@@ -89,32 +89,35 @@ export class GlobalTableStreamViewTypeStack extends cdk.Stack {
     }
 
     // go-to-k/cdkd#8485 (Phase 2g): a provisioned table whose write auto-scaling
-    // declares SeedCapacity (write-only), on the Cloud Control route, then a
-    // tags-only update (CDKD_TEST_SEED_TAG a -> b; a global table's tags live in
-    // its replica). Re-sending the unchanged WriteProvisionedThroughputSettings
-    // re-applied the declared scaling target over an out-of-band change.
+    // declares SeedCapacity (write-only), then a replica-tag-only update
+    // (CDKD_TEST_SEED_TAG a -> b; a global table's tags live in its replicas).
+    // Re-sending the unchanged WriteProvisionedThroughputSettings re-applied the
+    // declared scaling target over an out-of-band change. MultiRegionConsistency
+    // (multi-Region strong consistency, three replicas) is SDK-unwired, so the
+    // table takes the Cloud Control route the way a user's MRSC table does.
     const seedTag = process.env.CDKD_TEST_SEED_TAG;
     if (seedTag !== undefined) {
+      const seed = {
+        minCapacity: 1,
+        maxCapacity: 2,
+        seedCapacity: 1,
+        targetTrackingScalingPolicyConfiguration: { targetValue: 70 },
+      };
+      // An MRSC set: the stack's region plus two others of us-east-1 / us-east-2 / us-west-2.
+      const home = process.env.CDK_DEFAULT_REGION ?? 'us-east-1';
+      const regions = [home, ...['us-east-1', 'us-east-2', 'us-west-2'].filter((r) => r !== home)].slice(0, 3);
       new dynamodb.CfnGlobalTable(this, 'SeedTable8485', {
         tableName: 'CdkdGlobalTableSeed8485',
         attributeDefinitions: [{ attributeName: 'pk', attributeType: 'S' }],
         keySchema: [{ attributeName: 'pk', keyType: 'HASH' }],
         billingMode: 'PROVISIONED',
-        writeProvisionedThroughputSettings: {
-          writeCapacityAutoScalingSettings: {
-            minCapacity: 1,
-            maxCapacity: 2,
-            seedCapacity: 1,
-            targetTrackingScalingPolicyConfiguration: { targetValue: 70 },
-          },
-        },
-        replicas: [
-          {
-            region: this.region,
-            readProvisionedThroughputSettings: { readCapacityUnits: 1 },
-            tags: [{ key: 'cdkd-8485', value: seedTag }],
-          },
-        ],
+        multiRegionConsistency: 'STRONG',
+        writeProvisionedThroughputSettings: { writeCapacityAutoScalingSettings: seed },
+        replicas: regions.map((region, i) => ({
+          region,
+          readProvisionedThroughputSettings: { readCapacityAutoScalingSettings: seed },
+          ...(i === 0 ? { tags: [{ key: 'cdkd-8485', value: seedTag }] } : {}),
+        })),
       }).applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     }
 

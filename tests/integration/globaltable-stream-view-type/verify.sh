@@ -23,9 +23,10 @@
 #   2f. BillingMode PAY_PER_REQUEST beside a queue SQS refuses -> the rollback
 #      restores PROVISIONED (from the record's observed snapshot), its read
 #      capacity and its write auto-scaling
-#   2g. #8485: SeedTable8485 (write auto-scaling with SeedCapacity), moved to
-#      Cloud Control, its scaling target changed out of band, then a
-#      replica-tag-only update (--pin-cc-api): the target must stay.
+#   2g. #8485: SeedTable8485 (write auto-scaling with SeedCapacity; multi-Region
+#      strong consistency, which takes the Cloud Control route), its scaling
+#      target changed out of band, then a replica-tag-only update: the target
+#      must stay.
 #   3. destroy                                 -> tables, mapping, function,
 #      Kinesis stream and state gone
 
@@ -301,12 +302,10 @@ seed_target() {
     --resource-ids "table/${SEED_TABLE}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
     --region "${REGION}" --query 'ScalableTargets[0].[MinCapacity,MaxCapacity]' --output text
 }
-echo "==> Phase 2g: SeedTable8485 on Cloud Control, then a replica-tag-only update (#8485)"
+echo "==> Phase 2g: SeedTable8485 (MRSC, on Cloud Control), then a replica-tag-only update (#8485)"
+# MultiRegionConsistency is SDK-unwired: the table is created on Cloud Control.
 CDKD_TEST_UPDATE="${M2G}" CDKD_TEST_SEED_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-CDKD_TEST_UPDATE="${M2G}" CDKD_TEST_SEED_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
-  --recreate-via-cc-api SeedTable8485 --force-stateful-recreation
 [ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.SeedTable8485.provisionedBy')" = "cc-api" ] ||
   { echo "FAIL: #8485 premise: SeedTable8485 is not on the Cloud Control route" >&2; exit 1; }
 aws application-autoscaling register-scalable-target --service-namespace dynamodb \
@@ -315,7 +314,7 @@ aws application-autoscaling register-scalable-target --service-namespace dynamod
 OOB="$(seed_target)"
 [ "${OOB}" = "$(printf '2\t3')" ] || { echo "FAIL: #8485 premise: the out-of-band target reads '${OOB}', expected 2/3" >&2; exit 1; }
 CDKD_TEST_UPDATE="${M2G}" CDKD_TEST_SEED_TAG=b node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --pin-cc-api SeedTable8485
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SEED_ARN="$(aws dynamodb describe-table --table-name "${SEED_TABLE}" --region "${REGION}" --query 'Table.TableArn' --output text)"
 SEED_TAG_NOW="$(aws dynamodb list-tags-of-resource --resource-arn "${SEED_ARN}" --region "${REGION}" \
   --query "Tags[?Key=='cdkd-8485'].Value | [0]" --output text)"
