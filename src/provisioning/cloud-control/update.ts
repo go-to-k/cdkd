@@ -90,7 +90,7 @@ import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
 import { keysCarryingNoWriteOnlyValue, writeOnlyKeysSent } from './nested-write-only-keys.js';
-import { withMaskedReadMembersResent } from './read-masked-members.js';
+import { withMaskedReadMembersResent, withoutMaskedPlaceholders } from './read-masked-members.js';
 import {
   applyClearedSiblings,
   clearedSiblingBudgetOf,
@@ -830,7 +830,7 @@ export async function applyUpdateInIdLogScope(
       let unapplied = unappliedUpdatePaths({
         previous: cleanPreviousProperties,
         desired: cleanProperties,
-        live: result.attributes,
+        live: withoutMaskedPlaceholders(resourceType, result.attributes), // #8506: unjudged
         writeOnly: writeOnlyProperties,
       });
       // An interface's secondary addresses: applied through EC2 instead, as

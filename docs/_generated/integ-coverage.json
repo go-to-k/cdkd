@@ -564,6 +564,7 @@
         "cc-api-fallback-transitions",
         "cc-to-sdk-reroute-common-types-8",
         "drift-revert",
+        "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
         "local-aws-emulator",
@@ -603,6 +604,9 @@
           "l1"
         ],
         "drift-revert": [
+          "l1"
+        ],
+        "drift-sdk-unset-keys": [
           "l1"
         ],
         "export": [
@@ -753,6 +757,7 @@
         "api-gateway-retained-references",
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
         "local-aws-emulator",
@@ -773,6 +778,10 @@
           "l1"
         ],
         "cc-to-sdk-reroute-common-types-8": [
+          "l1",
+          "literal"
+        ],
+        "drift-sdk-unset-keys": [
           "l1",
           "literal"
         ],
@@ -6868,6 +6877,7 @@
         "drift-ecs-capacity-association",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-sdk-unset-keys",
         "ecs-bluegreen",
         "ecs-cluster-capacity-settings",
         "ecs-fargate",
@@ -6901,6 +6911,10 @@
         ],
         "drift-revert-autoscaling": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
+          "literal"
         ],
         "ecs-bluegreen": [
           "l2"
@@ -9343,6 +9357,7 @@
         "cross-backend-same-stack",
         "docdb-neptune",
         "drift-revert",
+        "drift-sdk-unset-keys",
         "drift-verbatim-readback",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-ondemand",
@@ -9391,6 +9406,10 @@
         ],
         "drift-revert": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
+          "literal"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -10667,6 +10686,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
+        "drift-sdk-unset-keys",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -10677,6 +10697,10 @@
         ],
         "cc-update-read-back-defaults": [
           "l1"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
+          "literal"
         ],
         "logs-delivery": [
           "l1",
@@ -10736,6 +10760,7 @@
         "drift-revert",
         "drift-revert-firehose",
         "drift-rotation-schedule-revert",
+        "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
         "ecs-fargate",
@@ -10844,6 +10869,9 @@
         ],
         "drift-rotation-schedule-revert": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "drift-sibling-query-logging-archive-rule": [
           "l1",

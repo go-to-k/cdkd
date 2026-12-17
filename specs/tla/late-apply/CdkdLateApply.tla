@@ -20,6 +20,8 @@
      src/deployment/rollback-executor/replay-revert.ts
      src/deployment/rollback-executor/replay-retry.ts
      src/deployment/rollback-executor/forward-removals.ts
+     src/deployment/deploy-engine/update-in-place/pending-removal-readds.ts
+     src/deployment/deploy-engine/removal-shown-keys.ts
      src/deployment/unsettled-convergence.ts
 
    ONE resource R routed through Cloud Control, ONE property P.  AWS holds
@@ -31,7 +33,7 @@
    CODE MAP (main):
      Update  one Cloud Control `update()` of R, desired d, from the record r:
        - the engine's convergence step (settleUnsettledPrevious,
-         unsettled-convergence.ts:129; update-in-place.ts:324,
+         unsettled-convergence.ts:129; update-in-place.ts:325,
          replay-retry.ts:90): an unsettled P's previous side becomes what a
          read of AWS returns (unsettled-convergence.ts:191).
        - P is sent when the previous side differs from d, or, Resend = TRUE
@@ -44,10 +46,10 @@
          keeps the previous side's value (withPreviousAtPaths,
          unapplied-update.ts:140).  MarkUnsettled = TRUE (main): the result
          names P (`leftUnsettled`, update.ts:894), and the record marks it
-         (update-in-place.ts:700, :903; replay-retry.ts:571).
+         (update-in-place.ts:701, :904; replay-retry.ts:571).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:346;
-         update-in-place.ts:687; the revert's withUnprovenUnsettled).
+         update-in-place.ts:688; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
@@ -99,13 +101,13 @@
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
          unapplied member (update.ts:884) instead of keeping it.
-     A6  DetectRemoval = TRUE in LA.cfg is ASSUMED, not main: #7099's
-         detector leaves a removal out, as CloudFormation keeps some removed
-         values by design.  LA-fwd.cfg drops the assumption and checks
-         RollbackRestores alone (holds with #8493's fix); with it off,
-         LA-detect-removal-prefix.cfg violates RecordTruthful: a DEPLOY
-         re-adding P while an earlier deploy's removal is still pending is
-         a handler no-op and the removal lands after it (tracked in #8509).
+     A6  DetectRemoval stays FALSE in LA.cfg (main): #7099's detector leaves
+         a removal out, as CloudFormation keeps some removed values by design.
+         #8493 (revert) and #8509 (deploy) confirm the re-add instead.
+         LA-detect-removal-prefix.cfg (ConfirmReadd FALSE) violates
+         RecordTruthful: a DEPLOY re-adding P while an earlier deploy's
+         removal is still pending is a handler no-op and the removal lands
+         after it.
      A7  The restored record holds a snapshot showing P whenever it declares
          P, so the confirmation of a re-add reads a missing P as not held
          (late-apply-settle.ts, showsSent; #8493).
@@ -115,8 +117,8 @@
    handler no-op and the removal landed after it.  ConfirmForwardRemoval =
    TRUE (main): a Cloud Control revert names a property the forward update
    removed unsettled (rollback-executor/forward-removals.ts), so it is re-sent
-   and confirmed.  LA-fwd.cfg (the removal-blind detector of main) holds
-   RollbackRestores with it; LA-fwd-prefix.cfg (FALSE) violates it.
+   and confirmed.  LA.cfg holds with it; LA-fwd-prefix.cfg (FALSE) violates
+   RollbackRestores.
 
    REMOVAL ON AN SDK ROUTE (#8453).  The same proof runs after an SDK
    provider's update (S3: `DeleteBucketLifecycle`, an empty notification Put),
@@ -152,10 +154,12 @@ EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
           Detect, Removed, InitUnsettled, ProveRemoval, ConfirmRemoval,
-          DetectRemoval, ConfirmForwardRemoval
+          DetectRemoval, ConfirmForwardRemoval, ConfirmReadd
 
 None == "none"
-Rec(v, u) == [val |-> v, uns |-> u]
+Rec(v, u) == [val |-> v, uns |-> u, obs |-> v]
+\* `obs`: the record's snapshot of P, the read-back right after its update.
+RecO(v, u, o) == [val |-> v, uns |-> u, obs |-> o]
 
 VARIABLES visible, pending, rec, phase, seg, n, rbGoal, fresh
 vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh>>
@@ -181,10 +185,10 @@ Update(d, r, u, lagged, vis, pend) ==
       val1 == IF flagged THEN settled ELSE d
       \* #8453: before the fix a removed name was proven by the call.
       uns1 == (MarkUnsettled /\ flagged) \/ (u /\ read # d /\ (ProveRemoval \/ d # Removed))
-  IN <<vis1, pend1, Rec(val1, uns1)>>
+  IN <<vis1, pend1, RecO(val1, uns1, read)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:231;
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:235;
 \* update.ts:136): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps
@@ -223,6 +227,12 @@ Init ==
   /\ rbGoal = None
   /\ fresh = FALSE
 
+\* #8509 (ConfirmReadd = TRUE, main): a deploy re-adding P the record omits
+\* while its snapshot still shows P (a removal whose read-back lagged) names P
+\* unsettled, so it is re-sent and confirmed (update-in-place/pending-removal-readds.ts;
+\* the snapshot evidence is removal-shown-keys.ts).
+Readd(t, r) == ConfirmReadd /\ t # Removed /\ r.val = Removed /\ r.obs # Removed
+
 \* Also after `--no-rollback`: a redeploy supersedes that journal segment.
 \* A failed
 \* automatic rollback keeps its journal: `cdkd rollback` may follow.
@@ -230,7 +240,7 @@ Deploy(t, out, lag1, lag2, ok1, ok2) ==
   /\ n < MaxDeploys
   /\ n' = n + 1
   /\ (t # rec.val \/ rec.uns)
-  /\ LET fwd == CUpdate(t, rec, rec.uns, lag1, ok1, FALSE, visible, pending)
+  /\ LET fwd == CUpdate(t, rec, rec.uns \/ Readd(t, rec), lag1, ok1, FALSE, visible, pending)
          rv == Revert(rec, fwd[3], lag2, ok2, fwd[1], fwd[2])
          rb == fwd[4] /\ out = "failRb"
          after == IF rb THEN rv ELSE <<fwd[1], fwd[2], fwd[3], FALSE>>
@@ -269,7 +279,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
   /\ visible \in Vals
   /\ pending \in Vals \cup {None}
-  /\ rec.val \in Vals /\ rec.uns \in BOOLEAN
+  /\ rec.val \in Vals /\ rec.uns \in BOOLEAN /\ rec.obs \in Vals
   /\ rbGoal \in Vals \cup {None}
   /\ fresh \in BOOLEAN
 

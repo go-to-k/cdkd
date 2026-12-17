@@ -50,6 +50,7 @@ import { customResourceStackIdField } from '../../provisioning/custom-resource-s
 import { recordedTypedPayloadLeavesOf } from '../../provisioning/custom-resource-payload-types.js';
 import { customResourcePayloadLeaves } from './custom-resource-payload-leaves.js';
 import { recordObservedContext, unsettledMarkSinks } from './update-in-place/unsettled-marks.js';
+import { withPendingRemovalReadds } from './update-in-place/pending-removal-readds.js';
 import { removedReferentsContext } from './update-in-place/removed-referents.js';
 import { updatePolicyContext } from './update-policy.js';
 import { acceptedCreateOnlyDropsField, secretNamedAttributesField } from './record-shape.js';
@@ -275,10 +276,10 @@ export async function updateInPlace(
       noEchoOnlyForProvider.delete(key);
     }
   }
-  // go-to-k/cdkd#5380: the keys an earlier failed update left unsettled, which
-  // `update/finish.ts` already counted in `changedProperties`; the provider is told
-  // which of them to converge against AWS.
-  const unsettled = unsettledPropertiesOf(currentResource);
+  // go-to-k/cdkd#5380: the names an earlier failed update left unsettled (counted in
+  // `changedProperties`), plus a Cloud Control re-add a pending removal may undo (#8509).
+  // prettier-ignore
+  const { unsettled, context: readdContext } = withPendingRemovalReadds(unsettledPropertiesOf(currentResource), currentResource, updateProps, updateDecision.provisionedBy);
   // go-to-k/cdkd#5498: what the failed update had been accepted for adding.
   const unsettledItems = unsettledItemsOf(currentResource);
   // Still nothing: an update the engine forces with no change as written (a
@@ -486,7 +487,7 @@ export async function updateInPlace(
               changedProperties: changedForProvider,
               ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
               ...unsettledMarkSinks(engine, logicalId, resolvedProps, currentResource),
-              ...(unsettled.size > 0 && { unsettledProperties: unsettled }),
+              ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
               ...recordObservedContext(unsettled, currentResource), // #7538, #8175
               ...removedReferentsContext(engine.stackRecordsView, currentResource), // #7538
               ...(unsettledItems.size > 0 && { unsettledItems }),

@@ -24,6 +24,10 @@
 #     of being replaced.
 #   - Phase 5 (issue #6799): an Amazon N2 certificate (RootHierarchyType +
 #     CertificateUsage) is created on the SDK route and ACM holds both values.
+#   - Phase 6 (issue #8510): ValidationMethod and DomainValidationOptions are
+#     compared by drift: a baseline naming other values is reported, its
+#     revert is refused, and a baseline captured before the read compares
+#     clean and is completed from the template.
 #
 # What this does NOT exercise:
 #   - The poll-until-ISSUED happy path (needs a real DNS zone the test
@@ -90,6 +94,12 @@ cleanup() {
   # assertion left the run reporting SUCCESS -- observed on this fixture's
   # first partial-outcome run.
   local rc=$?
+  # Phase 6 (issue #8510) seeds state.json; an interrupt between a seed and
+  # its restore puts the saved copy back before the destroy reads the state.
+  if [[ -n "${ORIG_8510_STATE:-}" && -f "${ORIG_8510_STATE}" ]]; then
+    aws s3 cp "${ORIG_8510_STATE}" "${STATE_URI_8510}" --region "${REGION}" >/dev/null 2>&1 || true
+    rm -f "${ORIG_8510_STATE}"
+  fi
   # The success path destroys (and sweeps state versions) itself; a second
   # destroy here would write fresh objects under the prefix it just certified.
   if [[ "${DESTROYED}" != "1" ]]; then
@@ -619,6 +629,145 @@ if [[ "${n2_drift_rc}" -gt 2 ]] || ! jq -e --arg stack "${STACK}" '
   exit 1
 fi
 echo "PASS: the readback holds both values and drift reads N2Certificate as clean"
+
+# --- Phase 6: ValidationMethod / DomainValidationOptions are compared (#8510) -
+#
+# Both used to be declared drift-unknown although DescribeCertificate returns
+# them per domain. No ACM call changes either, so the out-of-band difference
+# is made on the baseline side, as on the s3-tables fixture: a baseline naming
+# other values is reported, its revert is refused with the certificate left
+# as it was, and a baseline captured before the read compares clean (and is
+# completed from the template, so a declared value AWS does not hold is still
+# reported). The state is restored byte for byte afterwards. The phase 5 env
+# is kept, so nothing else in the template moves.
+echo "=== Phase 6: ValidationMethod / DomainValidationOptions are compared (issue #8510) ==="
+CDKD_NO_WAIT=true CDKD_TEST_SECRET_NAME="${SECRET_NAME}" CDKD_TEST_SECRET_CERT_TAG=v2 CDKD_TEST_N2=1 \
+  CDKD_TEST_DVO=1 $CDKD deploy --region "${REGION}" --state-bucket "${BUCKET}"
+
+STATE_URI_8510="s3://${BUCKET}/cdkd/${STACK}/${REGION}/state.json"
+dvo_arn=$(aws s3 cp "${STATE_URI_8510}" - --region "${REGION}" \
+  | jq -r '.resources.DvoCertificate.physicalId // ""')
+if [[ "${dvo_arn}" != arn:aws:acm:* ]]; then
+  echo "FAIL: state records no ACM ARN for DvoCertificate (got '${dvo_arn}')"
+  exit 1
+fi
+# ACM lists the validation entries shortly after RequestCertificate returns.
+dvo_method=""
+for _ in $(seq 1 30); do
+  dvo_method=$(aws acm describe-certificate --certificate-arn "${dvo_arn}" --region "${REGION}" \
+    --query 'Certificate.DomainValidationOptions[0].ValidationMethod' --output text)
+  [[ "${dvo_method}" == "DNS" ]] && break
+  sleep 2
+done
+if [[ "${dvo_method}" != "DNS" ]]; then
+  echo "FAIL: ACM lists no DNS validation entry for DvoCertificate after 60s (got '${dvo_method}'; premise)"
+  exit 1
+fi
+
+ORIG_8510_STATE="$(mktemp)"
+aws s3 cp "${STATE_URI_8510}" "${ORIG_8510_STATE}" --region "${REGION}" >/dev/null \
+  || { rm -f "${ORIG_8510_STATE}"; echo "FAIL: could not save the state before phase 6 (issue #8510)"; exit 1; }
+fail_8510() { # usage: fail_8510 <message> [<output>]: restore the state, then fail
+  aws s3 cp "${ORIG_8510_STATE}" "${STATE_URI_8510}" --region "${REGION}" >/dev/null || true
+  rm -f "${ORIG_8510_STATE}"
+  echo "FAIL: $1"
+  [[ -z "${2:-}" ]] || printf '%s\n' "$2"
+  exit 1
+}
+seed_8510_state() { # usage: seed_8510_state <jq filter over the original state>
+  local seeded
+  seeded="$(mktemp)"
+  jq "$1" "${ORIG_8510_STATE}" > "${seeded}" || { rm -f "${seeded}"; fail_8510 "could not build the seeded state (issue #8510)"; }
+  aws s3 cp "${seeded}" "${STATE_URI_8510}" --region "${REGION}" --content-type application/json >/dev/null \
+    || { rm -f "${seeded}"; fail_8510 "could not upload the seeded state (issue #8510)"; }
+  rm -f "${seeded}"
+}
+# Prints `drifted|clean|<DvoCertificate's changed paths, sorted, comma-joined>`
+# for this stack: the count of drifted resources, whether DvoCertificate is
+# clean (1/0), and its drifted paths.
+dvo_drift_8510() {
+  local out rc
+  set +e
+  out=$($CDKD drift "${STACK}" --region "${REGION}" --state-bucket "${BUCKET}" --json)
+  rc=$?
+  set -e
+  # Runs in a command substitution, so it reports instead of failing: an
+  # exit here would leave only the subshell, and the caller's comparison
+  # fails on the printed line.
+  if [[ "${rc}" -gt 2 ]]; then
+    printf 'drift exited %s: %s' "${rc}" "${out}"
+    return 0
+  fi
+  jq -r --arg stack "${STACK}" '
+    [.[] | select(.stack == $stack)][0] as $r |
+    "\($r.drifted | length)|\([$r.clean[] | select(.logicalId == "DvoCertificate")] | length)|\(
+      [$r.drifted[] | select(.logicalId == "DvoCertificate") | .changes[].path] | sort | join(","))"
+  ' <<<"${out}" || printf 'unparsable drift --json: %s' "${out}"
+}
+
+got=$(dvo_drift_8510)
+if [[ "${got}" != "0|1|" ]]; then
+  fail_8510 "drift after the deploy is '${got}', expected '0|1|' (nothing drifted, DvoCertificate compared and clean; premise for the revert below)"
+fi
+echo "PASS: DvoCertificate compares clean after its deploy"
+
+# A baseline naming another method and another validation entry is reported
+# at both paths. Pre-fix both were drift-unknown, so DvoCertificate stayed
+# clean here.
+seed_8510_state '.resources.DvoCertificate.observedProperties.ValidationMethod = "EMAIL"
+  | .resources.DvoCertificate.observedProperties.DomainValidationOptions = [{"DomainName": "other.example.test"}]'
+got=$(dvo_drift_8510)
+if [[ "${got}" != "1|0|DomainValidationOptions,ValidationMethod" ]]; then
+  fail_8510 "drift against a baseline naming EMAIL and another domain is '${got}', expected '1|0|DomainValidationOptions,ValidationMethod' (issue #8510)"
+fi
+echo "PASS: a ValidationMethod and DomainValidationOptions differing from the baseline are reported"
+
+set +e
+revert_8510_out=$($CDKD drift "${STACK}" --revert --yes --region "${REGION}" --state-bucket "${BUCKET}" 2>&1)
+revert_8510_rc=$?
+set -e
+if [[ "${revert_8510_rc}" -eq 0 ]] || ! grep -q "cannot change in place" <<<"${revert_8510_out}"; then
+  fail_8510 "cdkd drift --revert exited ${revert_8510_rc}, expected a non-zero exit refusing to change the certificate's validation in place (issue #8510)" "${revert_8510_out}"
+fi
+dvo_after=$(aws acm describe-certificate --certificate-arn "${dvo_arn}" --region "${REGION}" \
+  --query 'Certificate.[DomainName, DomainValidationOptions[0].ValidationMethod]' --output text) \
+  || fail_8510 "DvoCertificate ${dvo_arn} is gone after the refused revert (issue #8510)"
+if [[ "${dvo_after}" != "dvo."*$'\tDNS' ]]; then
+  fail_8510 "DvoCertificate reads '${dvo_after}' after the refused revert, expected its domain with DNS (issue #8510)"
+fi
+dvo_state_arn=$(aws s3 cp "${STATE_URI_8510}" - --region "${REGION}" | jq -r '.resources.DvoCertificate.physicalId // ""') \
+  || fail_8510 "could not read DvoCertificate's record after the refused revert (issue #8510)"
+if [[ "${dvo_state_arn}" != "${dvo_arn}" ]]; then
+  fail_8510 "state names DvoCertificate '${dvo_state_arn}' after the refused revert, expected '${dvo_arn}' (issue #8510)"
+fi
+echo "PASS: the revert is refused, and the certificate and its record are unchanged"
+
+# A baseline captured before the read returned them lacks both: clean...
+seed_8510_state '.resources.DvoCertificate.observedProperties |= (del(.ValidationMethod) | del(.DomainValidationOptions))'
+got=$(dvo_drift_8510)
+if [[ "${got}" != "0|1|" ]]; then
+  fail_8510 "drift on a baseline captured before the read is '${got}', expected '0|1|' (issue #8510)"
+fi
+# ...and completed from the template: a declared method AWS does not hold is
+# still reported.
+seed_8510_state '.resources.DvoCertificate.observedProperties |= (del(.ValidationMethod) | del(.DomainValidationOptions))
+  | .resources.DvoCertificate.properties.ValidationMethod = "EMAIL"'
+got=$(dvo_drift_8510)
+if [[ "${got}" != "1|0|ValidationMethod" ]]; then
+  fail_8510 "drift on a pre-read baseline declaring EMAIL is '${got}', expected '1|0|ValidationMethod' (issue #8510: the baseline was not completed from the template)"
+fi
+echo "PASS: a pre-read baseline compares clean, and is completed from the template"
+
+aws s3 cp "${ORIG_8510_STATE}" "${STATE_URI_8510}" --region "${REGION}" >/dev/null \
+  || fail_8510 "could not restore the state after phase 6 (issue #8510)"
+got=$(dvo_drift_8510)
+rm -f "${ORIG_8510_STATE}"
+ORIG_8510_STATE=""
+if [[ "${got}" != "0|1|" ]]; then
+  echo "FAIL: drift after restoring the state is '${got}', expected '0|1|' (issue #8510)"
+  exit 1
+fi
+echo "PASS: phase 6 restored the state; DvoCertificate compares clean"
 
 # Destroy on the success path (unpiped, so `set -e` stops the run if it
 # fails), then sweep every object version under the stack's prefix and assert
