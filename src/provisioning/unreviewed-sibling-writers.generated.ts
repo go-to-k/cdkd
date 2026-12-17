@@ -1379,7 +1379,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     'AWS::SMSVOICE::Pool',
     [{ child: 'AWS::SMSVOICE::NotifyConfiguration', keys: ['DeletionProtectionEnabled'] }],
   ],
-  ['AWS::SQS::Queue', [{ child: 'AWS::SNS::Subscription', keys: ['RedrivePolicy'] }]],
   [
     'AWS::SSM::MaintenanceWindowTask',
     [{ child: 'AWS::SSM::Association', keys: ['TaskInvocationParameters'] }],
