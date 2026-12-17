@@ -57,6 +57,7 @@ import {
   defaultDeleteCompanionDeps,
   reportDeleteCompanions,
   reportDeleteCompanionsNamedEarlier,
+  reportFailedDeleteCompanions,
   type CompanionCapture,
   COMPANION_RETRY_REUSE_MS,
 } from './cloud-control/delete-companions.js';
@@ -513,14 +514,13 @@ export class CloudControlProvider implements ResourceProvider {
         // go-to-k/cdkd#8546: a delete that erases the link first (EFS drops the
         // replication) may have done so before it failed; no re-run can read it.
         if (!warned && DELETE_COMPANION_ROWS[resourceType]?.warnIfDeleteFails === true) {
-          await reportDeleteCompanions(
+          warned = await reportFailedDeleteCompanions(
             companions,
             resourceType,
             logicalId,
             this.logger,
             describeAwsFailure(error).summary
           );
-          warned = true;
         }
         this.pendingDeleteCompanions.set(key, {
           capture: companions,

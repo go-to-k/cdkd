@@ -777,24 +777,18 @@ export async function captureDeleteCompanions(
 
 /**
  * Warns naming each survivor and the commands that delete it, or how to
- * find them, once the delete succeeded. Never throws. With `failure` (the
- * failed delete's summary; only for a `warnIfDeleteFails` row), says the
- * delete did not finish, since a re-run can no longer read the link.
+ * find them, once the delete succeeded. Never throws. A failed attempt's
+ * twin is {@link reportFailedDeleteCompanions}.
  */
 export async function reportDeleteCompanions(
   capture: CompanionCapture,
   resourceType: string,
   logicalId: string,
-  logger: Logger,
-  failure?: string
+  logger: Logger
 ): Promise<void> {
   const row = DELETE_COMPANION_ROWS[resourceType];
   if (row === undefined) return;
   const service = row.service;
-  if (failure !== undefined) {
-    await reportAfterFailedDelete(capture, row, resourceType, logicalId, logger, failure);
-    return;
-  }
   if (capture.kind === 'unidentified') {
     logger.warn(
       safeMsg`Deleted ${logicalId} (${resourceType}), but could not read beforehand what ${service} ` +
@@ -881,15 +875,18 @@ function survivorLines(
  * removed the only link to the survivors (EFS deletes the replication
  * first), so a re-run reads nothing. Names them now, as known before the
  * delete. Only a pre-delete list: an after-the-delete read cannot run here.
+ * Answers whether it printed anything, so a retry's success names the
+ * survivors itself when it did not.
  */
-async function reportAfterFailedDelete(
+export async function reportFailedDeleteCompanions(
   capture: CompanionCapture,
-  row: DeleteCompanionRow,
   resourceType: string,
   logicalId: string,
   logger: Logger,
   failure: string
-): Promise<void> {
+): Promise<boolean> {
+  const row = DELETE_COMPANION_ROWS[resourceType];
+  if (row === undefined) return false;
   const service = row.service;
   if (capture.kind === 'unidentified') {
     logger.warn(
@@ -899,7 +896,7 @@ async function reportAfterFailedDelete(
         safeMsg`name them; what is left can keep billing. To find it, ` +
         safeMsg`${asIsMessage(row.findBy(capture.region))}.`
     );
-    return;
+    return true;
   }
   const captured = capture.captured;
   let survivors: readonly DeleteSurvivor[];
@@ -909,7 +906,7 @@ async function reportAfterFailedDelete(
     survivors = [];
   }
   const unidentified = captured.unidentified ?? [];
-  if (survivors.length === 0 && unidentified.length === 0) return;
+  if (survivors.length === 0 && unidentified.length === 0) return false;
   logger.warn(
     safeMsg`An attempt to delete ${logicalId} (${resourceType}) failed (${failure}). It may ` +
       safeMsg`already have removed what links it to resources ${service} created for it, so a ` +
@@ -920,6 +917,7 @@ async function reportAfterFailedDelete(
       safeMsg`${asIsMessage(survivorLines(survivors, unidentified).join('\n'))}` +
       (captured.order !== undefined ? safeMsg`\n  ${captured.order}` : '')
   );
+  return true;
 }
 
 /**

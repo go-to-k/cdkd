@@ -123,11 +123,15 @@ export async function ecrReplicaSurvivors(
       findings.survivors.push({
         what:
           `ECR repository ${name} in ${region}, which may have been created by replication: ` +
-          `check before deleting (a repository of yours with that name receives the copies too, ` +
-          `and the command refuses one that still holds images)`,
+          `check its images first (a repository of yours with that name receives the copies ` +
+          `too); the delete refuses a repository that still holds images, and cdkd never ` +
+          `prints the option that would force it`,
         // Never `--force`: it would delete every image of a repository that
         // is not replication's.
-        commands: [cmd`aws ecr delete-repository --repository-name ${name} --region ${region}`],
+        commands: [
+          cmd`aws ecr describe-images --repository-name ${name} --region ${region}`,
+          cmd`aws ecr delete-repository --repository-name ${name} --region ${region}`,
+        ],
       });
     }
   }

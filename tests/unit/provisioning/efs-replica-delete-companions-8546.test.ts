@@ -220,6 +220,27 @@ describe('Cloud Control delete of an EFS replication source names the destinatio
     expect(calls.filter((c) => c === 'DescribeReplicationConfigurationsCommand')).toHaveLength(1);
   });
 
+  it('a failed attempt that printed nothing leaves the success to name the survivors in full', async () => {
+    const { reportFailedDeleteCompanions } = await import(
+      '../../../src/provisioning/cloud-control/delete-companions.js'
+    );
+    const logger = { debug: vi.fn(), warn: vi.fn() };
+    const empty = {
+      kind: 'identified' as const,
+      region: 'us-east-1',
+      captured: { survivors: () => Promise.reject(new Error('unreadable')), billing: 'x' },
+    };
+    await expect(reportFailedDeleteCompanions(empty, EFS, 'Src', logger, 'throttled')).resolves.toBe(false);
+    expect(logger.warn).not.toHaveBeenCalled();
+    const named = {
+      kind: 'identified' as const,
+      region: 'us-east-1',
+      captured: { survivors: () => Promise.resolve([{ what: 'w', commands: [] }]), billing: 'x' },
+    };
+    await expect(reportFailedDeleteCompanions(named, EFS, 'Src', logger, 'throttled')).resolves.toBe(true);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
   it('a delete failing twice still warns only once', async () => {
     cc(2);
     await expect(provider.delete('Src', SOURCE, EFS, {})).rejects.toThrow();

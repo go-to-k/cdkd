@@ -134,7 +134,12 @@ describe('ECR replication configuration delete names the replicated repositories
     expect(text).toContain('aws ecr delete-repository --repository-name app/web --region us-west-2');
     expect(text).not.toContain('--force');
     expect(text).not.toContain('ECR created resources');
-    expect(text).toContain('which may have been created by replication: check before deleting');
+    expect(text).toContain('which may have been created by replication: check its images first');
+    // The check comes before the delete, which refuses a repository with images.
+    const check = text.indexOf('aws ecr describe-images --repository-name app/web --region us-west-2');
+    expect(check).toBeGreaterThanOrEqual(0);
+    expect(check).toBeLessThan(text.indexOf('aws ecr delete-repository --repository-name app/web'));
+    expect(text).toContain('the delete refuses a repository that still holds images');
     // Not replicated (filter), or not in the destination.
     expect(text).not.toContain('--repository-name other');
     expect(text).not.toContain('app/api');
