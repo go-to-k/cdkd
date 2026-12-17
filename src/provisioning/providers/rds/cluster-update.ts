@@ -1,4 +1,3 @@
-import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
   DescribeGlobalClustersCommand,
   ModifyDBClusterCommand,
@@ -78,6 +77,10 @@ import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { slowCcOperationTimeoutMs } from '../../slow-cc-operation-timeouts.js';
 import { recordedExpressWriterId } from './express-writer.js';
 import { isRestoredRecord, recordedCreateOnlyDropsOf } from './cluster-restore.js';
+import {
+  GLOBAL_CLUSTER_REVERT_REFUSED,
+  refuseUnrestorableRevert,
+} from './cluster-revert-refusals.js';
 
 export async function updateDBCluster(
   this: RDSProvider,
@@ -236,24 +239,15 @@ export async function updateDBCluster(
   // modifyDbClusterRequest`) nor promotes the replica, so an addition, change or
   // removal leaves the live replication as it is; the record keeps the template's
   // value, as CloudFormation's model does.
-  // go-to-k/cdkd#8448: `drift --revert` now reads the source back, so a
-  // replica promoted (or re-pointed) out of band is a reported difference no
-  // call can restore: refused before any write, naming the remedies.
-  if (
-    context?.desiredFromAwsReadback === true &&
-    replicationSourceOf(properties) !== undefined &&
-    readableGlobalClusterId(previousProperties['ReplicationSourceIdentifier']) &&
-    replicationSourceOf(properties) !== replicationSourceOf(previousProperties)
-  ) {
-    throw markNonRetryable(
-      new ProvisioningError(
-        `${resourceType} ${logicalId}: drift --revert cannot restore ReplicationSourceIdentifier: ModifyDBCluster has no such member, so a cluster promoted or re-pointed out of band cannot be made a replica of its recorded source again. Replace the cluster, or record the live value with ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}`,
-        resourceType,
-        logicalId,
-        physicalId
-      )
-    );
-  }
+  // go-to-k/cdkd#8448: what `drift --revert` now reports but no call restores.
+  refuseUnrestorableRevert(
+    properties,
+    previousProperties,
+    resourceType,
+    logicalId,
+    physicalId,
+    context
+  );
   if (
     context?.replayingState !== true &&
     context?.desiredFromAwsReadback !== true &&
@@ -896,11 +890,11 @@ export async function planGlobalClusterUpdate(
   // keeping the previous side would record the read's absence and hide it.
   // Its message names the revert's own remedies: the template still matches
   // the record, so a deploy plans no change (go-to-k/cdkd#7362).
-  const revertRefusal = `drift --revert cannot restore GlobalClusterIdentifier: cdkd never adds an existing DB cluster to a global cluster, so a cluster detached from it or moved to another out of band keeps its current membership. Replace the cluster (for example with a new DBClusterIdentifier), or record the live membership with ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}`;
-  if (!stateBorne || context?.desiredFromAwsReadback === true) {
+  // A non-string one on a revert still warns and keeps, as a replay does.
+  if (!stateBorne || (context?.desiredFromAwsReadback === true && readable)) {
     throw markNonRetryable(
       new ProvisioningError(
-        `${resourceType} ${logicalId}: ${readable ? (stateBorne ? revertRefusal : GLOBAL_CLUSTER_CHANGE_REFUSED) : 'GlobalClusterIdentifier must be a string'}${unreadable}`,
+        `${resourceType} ${logicalId}: ${readable ? (stateBorne ? GLOBAL_CLUSTER_REVERT_REFUSED : GLOBAL_CLUSTER_CHANGE_REFUSED) : 'GlobalClusterIdentifier must be a string'}${unreadable}`,
         resourceType,
         logicalId,
         physicalId

@@ -255,7 +255,7 @@ describe('RDSProvider AWS::RDS::DBCluster EngineMode and AvailabilityZones (go-t
   );
 
   // go-to-k/cdkd#8448: DescribeDBClusters returns both, so a declared one is compared.
-  it('drift compares a declared engine mode and zone list, never the scalability type', () => {
+  it('drift compares a declared engine mode, zone list and scalability type', () => {
     const unknown = provider.getDriftUnknownPaths(CLUSTER, {
       ...BASE,
       EngineMode: 'provisioned',
@@ -264,9 +264,8 @@ describe('RDSProvider AWS::RDS::DBCluster EngineMode and AvailabilityZones (go-t
     });
     expect(unknown).not.toContain('EngineMode');
     expect(unknown).not.toContain('AvailabilityZones');
-    expect(unknown).toEqual(
-      expect.arrayContaining(['ClusterScalabilityType', 'MasterUserAuthenticationType'])
-    );
+    expect(unknown).not.toContain('ClusterScalabilityType');
+    expect(unknown).toContain('MasterUserAuthenticationType');
   });
 
   it('readCurrentState reports the engine mode and the zones (go-to-k/cdkd#8448)', async () => {

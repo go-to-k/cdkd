@@ -109,9 +109,6 @@ export function getDriftUnknownPaths(
   // baseline taken from the recorded `properties` (an import whose readback
   // failed) would compare them against nothing.
   const neverRead = [
-    // go-to-k/cdkd#8448: absent from DescribeDBClusters on a cluster created
-    // with `standard` declared (measured us-east-1, 2026-12-17).
-    'ClusterScalabilityType',
     'MasterUserAuthenticationType',
     // Write-only: a ModifyDBCluster input RDS applies to the instances.
     'DBInstanceParameterGroupName',
@@ -150,7 +147,8 @@ export function getDriftUnknownPaths(
  * (`provisioned`) and the zones on every cluster; a CDK `GlobalCluster` made
  * with `SourceDBClusterIdentifier` makes the cluster a member its template
  * never names, and a global member reports its write forwarding request
- * (`false`) unasked.
+ * (`false`) unasked. `ClusterScalabilityType` is create-only, read only when
+ * RDS reports it.
  */
 const DECLARED_ONLY_CLUSTER_KEYS = [
   'EngineMode',
@@ -158,6 +156,7 @@ const DECLARED_ONLY_CLUSTER_KEYS = [
   'GlobalClusterIdentifier',
   'ReplicationSourceIdentifier',
   'EnableGlobalWriteForwarding',
+  'ClusterScalabilityType',
 ] as const;
 
 /**
@@ -298,7 +297,8 @@ export async function canonicalizeDriftPair(
  *   (region, account, name) (`sameReplicaSource`). The AWS side then takes the
  *   baseline's spelling.
  * - RDS reports no forwarding request on a cluster outside a global cluster:
- *   that is a declared `false`.
+ *   the recorded flag stands there (nothing reads it); and no scalability type
+ *   on a `standard` one: a declared `standard`.
  */
 async function clusterDriftPair(
   this: RDSProvider,
@@ -339,11 +339,23 @@ async function clusterDriftPair(
       setLive('ReplicationSourceIdentifier', source);
     }
   }
+  // Outside any global cluster RDS reports no forwarding request: nothing to
+  // compare there, whichever flag the baseline records (a template keeping
+  // `true` after dropping its membership). A declared membership the cluster
+  // left still reads as GlobalClusterIdentifier drift.
   if (
-    baseline['EnableGlobalWriteForwarding'] === false &&
-    !Object.hasOwn(aws, 'EnableGlobalWriteForwarding')
+    typeof baseline['EnableGlobalWriteForwarding'] === 'boolean' &&
+    !Object.hasOwn(aws, 'EnableGlobalWriteForwarding') &&
+    !Object.hasOwn(aws, 'GlobalClusterIdentifier')
   ) {
-    setLive('EnableGlobalWriteForwarding', false);
+    setLive('EnableGlobalWriteForwarding', baseline['EnableGlobalWriteForwarding']);
+  }
+  // RDS reports no scalability type on a `standard` cluster (measured).
+  if (
+    baseline['ClusterScalabilityType'] === 'standard' &&
+    !Object.hasOwn(aws, 'ClusterScalabilityType')
+  ) {
+    setLive('ClusterScalabilityType', 'standard');
   }
   return { baseline, aws: live };
 }

@@ -323,6 +323,38 @@ describe('AWS::RDS::DBCluster members DescribeDBClusters returns (go-to-k/cdkd#8
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
   });
 
+  it('declared write forwarding on, on a cluster outside any global cluster, is not drift and sends nothing', async () => {
+    // rds-aurora's phase 2 drops the membership but keeps the flag declared.
+    for (const extra of [{}, current({ EnableGlobalWriteForwarding: true })]) {
+      mockGetState.mockResolvedValue(cluster({ EnableGlobalWriteForwarding: true }, extra));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    }
+    await runDrift(['--revert', '--yes']);
+    expect(sent('ModifyDBClusterCommand')).toEqual([]);
+  });
+
+  it('a declared standard scalability type, which RDS does not report, is clean; another reported one is drift', async () => {
+    for (const extra of [{}, current({})]) {
+      mockGetState.mockResolvedValue(cluster({ ClusterScalabilityType: 'standard' }, extra));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    }
+    live.cluster['ClusterScalabilityType'] = 'limitless';
+    mockGetState.mockResolvedValue(cluster({ ClusterScalabilityType: 'standard' }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['ClusterScalabilityType']);
+  });
+
+  it('a revert of an engine mode or zone list changed out of band is refused before any write', async () => {
+    live.cluster['EngineMode'] = 'serverless';
+    live.cluster['BackupRetentionPeriod'] = 7;
+    mockGetState.mockResolvedValue(
+      cluster({ EngineMode: 'provisioned', BackupRetentionPeriod: 1 }, current({ BackupRetentionPeriod: 1 }))
+    );
+    await runDrift(['--revert', '--yes']);
+    expect(sent('ModifyDBClusterCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toMatch(/cannot restore EngineMode.*cdkd drift --accept/);
+    expect(exitCode()).not.toBe(0);
+  });
+
   it('a membership, mode, zones and forwarding request the template never declares are not drift', async () => {
     // A CDK GlobalCluster made with SourceDBClusterIdentifier adopted the cluster.
     live.cluster['GlobalClusterIdentifier'] = 'g-1';
@@ -395,10 +427,7 @@ describe('AWS::RDS::DBCluster members DescribeDBClusters returns (go-to-k/cdkd#8
     for (const state of written) {
       expect(state.resources['C']?.observedProperties?.['GlobalClusterIdentifier']).toBe('g-1');
     }
-    expect(driftedPaths(await runDrift(['--json']))).toEqual([
-      'EnableGlobalWriteForwarding',
-      'GlobalClusterIdentifier',
-    ]);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['GlobalClusterIdentifier']);
   });
 
   it('a revert of a replica promoted out of band is refused before any write, naming the remedies', async () => {

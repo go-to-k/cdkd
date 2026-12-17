@@ -400,6 +400,17 @@ describe('RDSProvider DBCluster GlobalClusterIdentifier (go-to-k/cdkd#5639)', ()
       expect(result.effectiveProperties?.['GlobalClusterIdentifier']).toBe('g-1');
     });
 
+    it('drift --revert with a non-string membership warns and keeps it, as a replay does', async () => {
+      arm({ member: 'g-1' });
+      const result = await update(
+        { GlobalClusterIdentifier: ['g-1'] },
+        { GlobalClusterIdentifier: 'g-1' },
+        { desiredFromAwsReadback: true }
+      );
+      expect(names()).not.toContain('RemoveFromGlobalClusterCommand');
+      expect(result.effectiveProperties?.['GlobalClusterIdentifier']).toBe('g-1');
+    });
+
     it('a failed detach fails the update, non-retryable, before the ModifyDBCluster', async () => {
       arm({ member: 'g-1', removeError: awsError('InvalidParameterValue', 'no') });
       const error = await update({}, { GlobalClusterIdentifier: 'g-1' }).catch((e: unknown) => e);

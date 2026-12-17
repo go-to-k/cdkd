@@ -597,8 +597,13 @@ export async function readCurrentStateDBCluster(
   if (cluster.EngineLifecycleSupport !== undefined) {
     result['EngineLifecycleSupport'] = cluster.EngineLifecycleSupport;
   }
-  // go-to-k/cdkd#5639. `ClusterScalabilityType` is not read back: DescribeDBClusters
-  // omits it on a cluster created with `standard` declared (go-to-k/cdkd#8448).
+  // go-to-k/cdkd#8448: `ClusterScalabilityType` when RDS reports it, which it
+  // does not on a cluster created with `standard` declared (measured); drift
+  // reads that absence as `standard` (`canonicalizeDriftPair`). A limitless
+  // cluster's read is unmeasured.
+  if (cluster.ClusterScalabilityType !== undefined) {
+    result['ClusterScalabilityType'] = cluster.ClusterScalabilityType;
+  }
   // go-to-k/cdkd#8448: the engine mode, the zones (RDS adds a third to a
   // declared two), the global cluster the cluster is a member of (its bare
   // id), the replica source and the global write forwarding request, each only
