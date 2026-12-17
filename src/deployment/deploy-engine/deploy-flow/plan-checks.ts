@@ -22,6 +22,7 @@ import {
   replaceResourceIdsFor,
 } from '../../replace-resource-targets.js';
 import { markNonRetryable } from '../../retryable-errors.js';
+import { legacyIpv6EgressGroups, legacyIpv6EgressWarning } from '../../sg-ipv6-egress-advisory.js';
 import {
   CC_TOP_LEVEL_REMOVAL_REFUSED,
   findCcTopLevelRemovalRefusals,
@@ -97,6 +98,10 @@ export async function refuseUnsafePlan(
     diffResolverContext: ResolverContext;
   }
 ): Promise<{ deferredExports: AffectedExport[] }> {
+  // go-to-k/cdkd#8533: a warning only, read from state (no AWS call).
+  for (const id of legacyIpv6EgressGroups(currentState)) {
+    engine.logger.warn(legacyIpv6EgressWarning(id));
+  }
   // go-to-k/cdkd#7079: FIRST, so every check below, the summary and
   // `--require-approval` see each `--replace-resource` target as the
   // replacement it now is.

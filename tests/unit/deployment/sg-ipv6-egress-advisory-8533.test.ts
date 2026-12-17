@@ -1,0 +1,174 @@
+/**
+ * go-to-k/cdkd#8533: a deploy names each security group an earlier cdkd left
+ * holding AWS's `-1 ::/0` default egress although its template's
+ * `SecurityGroupEgress` replaces it, read from the record alone (its drift
+ * baseline holds the rule). A warning only: the deploy writes nothing to it,
+ * as CloudFormation's update would not. Driven through `DeployEngine.deploy`
+ * (`refuseUnsafePlan`) with the real `DiffCalculator` and a provider that
+ * must not be called.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
+import {
+  legacyIpv6EgressGroups,
+  legacyIpv6EgressWarning,
+} from '../../../src/deployment/sg-ipv6-egress-advisory.js';
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const fns = {
+    setLevel: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => fns,
+  };
+  return { getLogger: () => fns };
+});
+
+const renderer = {
+  start: vi.fn(),
+  stop: vi.fn(),
+  addTask: vi.fn(),
+  removeTask: vi.fn(),
+  updateTaskLabel: vi.fn(),
+  printAbove: (write: () => void) => write(),
+};
+vi.mock('../../../src/utils/live-renderer.js', () => ({ getLiveRenderer: () => renderer }));
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({ sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) } }),
+}));
+vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+
+const REGION = 'us-east-1';
+const STACK = 'sg-ipv6-advisory-stack';
+const SG = 'AWS::EC2::SecurityGroup';
+const NO_TRAFFIC = {
+  CidrIp: '255.255.255.255/32',
+  Description: 'Disallow all traffic',
+  FromPort: 252,
+  IpProtocol: 'icmp',
+  ToPort: 86,
+};
+const V6_DEFAULT = { IpProtocol: '-1', CidrIpv6: '::/0' };
+const V4_DEFAULT = { IpProtocol: '-1', CidrIp: '0.0.0.0/0' };
+const DUAL_V6 = {
+  CidrIpv6: '::/0',
+  Description: 'Allow all outbound ipv6 traffic by default',
+  IpProtocol: '-1',
+};
+
+const props = (egress?: unknown[]): Record<string, unknown> => ({
+  GroupDescription: 'd',
+  VpcId: 'vpc-1',
+  ...(egress !== undefined && { SecurityGroupEgress: egress }),
+});
+const record = (declared?: unknown[], baseline?: unknown[]): ResourceState =>
+  ({
+    physicalId: 'sg-1',
+    resourceType: SG,
+    provisionedBy: 'sdk',
+    properties: props(declared),
+    ...(baseline !== undefined && {
+      observedProperties: { ...props(declared), SecurityGroupEgress: baseline },
+    }),
+    attributes: { GroupId: 'sg-1' },
+    dependencies: [],
+  }) as ResourceState;
+
+/** Each record shape and whether it is named. */
+const CASES: Array<{ name: string; rec: ResourceState; named: boolean }> = [
+  { name: 'declared egress, baseline holding ::/0', rec: record([NO_TRAFFIC], [NO_TRAFFIC, V6_DEFAULT]), named: true },
+  { name: 'declared ::/0 rule', rec: record([NO_TRAFFIC, DUAL_V6], [NO_TRAFFIC, DUAL_V6]), named: false },
+  { name: 'no baseline', rec: record([NO_TRAFFIC]), named: false },
+  { name: 'IPv4-only baseline', rec: record([NO_TRAFFIC], [NO_TRAFFIC, V4_DEFAULT]), named: false },
+  { name: 'no egress declared', rec: record(undefined, [V4_DEFAULT, V6_DEFAULT]), named: false },
+  {
+    name: 'a described ::/0 rule (accepted out of band, not the default)',
+    rec: record([NO_TRAFFIC], [NO_TRAFFIC, { ...V6_DEFAULT, Description: 'ops' }]),
+    named: false,
+  },
+];
+
+function makeEngine(stateResources: Record<string, ResourceState>) {
+  const provider = {
+    create: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
+    getAttribute: vi.fn(),
+    readCurrentState: vi.fn().mockResolvedValue(undefined),
+  };
+  const state: StackState = {
+    version: STATE_SCHEMA_VERSION_CURRENT,
+    region: REGION,
+    stackName: STACK,
+    outputs: {},
+    lastModified: 0,
+    resources: stateResources,
+  };
+  const engine = new DeployEngine(
+    {
+      getState: vi.fn().mockResolvedValue({ state: structuredClone(state), etag: 'e' }),
+      saveState: vi.fn().mockResolvedValue('e2'),
+    } as never,
+    {
+      acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      releaseLock: vi.fn().mockResolvedValue(undefined),
+    } as never,
+    new DagBuilder(),
+    new DiffCalculator(),
+    {
+      getProvider: vi.fn().mockReturnValue(provider),
+      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+      getRegisteredTypes: vi.fn().mockReturnValue([]),
+      validateResourceTypes: vi.fn(),
+      validateResourceProperties: vi.fn(),
+      ccRouteUnavailableReason: vi.fn().mockReturnValue(undefined),
+    } as never,
+    { dryRun: false },
+    REGION,
+    {
+      updateForStack: vi.fn().mockResolvedValue(undefined),
+      prefetch: vi.fn().mockResolvedValue(undefined),
+      lookup: vi.fn().mockResolvedValue(null),
+      patchEntry: vi.fn().mockResolvedValue(undefined),
+    } as never
+  );
+  return { engine, provider };
+}
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('legacyIpv6EgressGroups (go-to-k/cdkd#8533)', () => {
+  it.each(CASES)('$name: named=$named', ({ rec, named }) => {
+    expect(legacyIpv6EgressGroups({ resources: { Sg: rec } })).toEqual(named ? ['Sg'] : []);
+  });
+
+  it('names the cause and the drift revert remedy, never a rule value', () => {
+    const text = legacyIpv6EgressWarning('Sg');
+    expect(text).toContain('SecurityGroup Sg');
+    expect(text).toContain('::/0');
+    expect(text).toContain('cdkd drift --revert');
+  });
+});
+
+describe('a deploy warns, and writes nothing (go-to-k/cdkd#8533)', () => {
+  it.each(CASES)('$name: warned=$named, no provider call', async ({ rec, named }) => {
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const warn = getLogger().warn as ReturnType<typeof vi.fn>;
+    const { engine, provider } = makeEngine({ Sg: rec });
+    const template: CloudFormationTemplate = {
+      Resources: { Sg: { Type: SG, Properties: rec.properties } },
+    };
+    await engine.deploy(STACK, template);
+    const warned = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('IPv6'));
+    expect(warned).toEqual(named ? [legacyIpv6EgressWarning('Sg')] : []);
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(provider.create).not.toHaveBeenCalled();
+  });
+});

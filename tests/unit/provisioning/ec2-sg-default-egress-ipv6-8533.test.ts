@@ -407,3 +407,101 @@ describe('a group an earlier cdkd left holding the ::/0 default (go-to-k/cdkd#85
     expect(live(physicalId)).toEqual([...expected('httpsOnly', true), render(IPV6_DEFAULT)].sort());
   });
 });
+
+describe('a baseline an earlier cdkd captured holding the ::/0 default (go-to-k/cdkd#8533)', () => {
+  /** Drift of a group whose live egress and baseline both read `baseline`, plus `added` live only. */
+  const driftWithBaseline = async (
+    shape: string,
+    baselineExtra: Entry[],
+    liveExtra: Entry[] = []
+  ): Promise<{ paths: string[]; physicalId: string; properties: Record<string, unknown> }> => {
+    use(true, 'answers');
+    const properties = bag(shape);
+    const { physicalId } = await provider.create('Sg', TYPE, properties);
+    const egress = fake.groups.get(physicalId)!;
+    egress.push(...baselineExtra.map((e) => ({ ...e })));
+    const read = async () =>
+      (await provider.readCurrentState(physicalId, 'Sg', TYPE, properties)) as Record<
+        string,
+        unknown
+      >;
+    const observedProperties = await read();
+    egress.push(...liveExtra.map((e) => ({ ...e })));
+    const aws = await read();
+    const outcomes: Array<{ kind: string; changes?: Array<{ path: string }> }> = [];
+    await compareDriftReadback({
+      region: 'us-east-1',
+      resolvePrincipalUniqueId: () => Promise.resolve(undefined),
+      outcomes: outcomes as never,
+      logger: childLogger as never,
+      secretResolvers: {} as never,
+      producerRegions: { regions: [], complete: true },
+      stackSecretNames: new Map(),
+      resource: {
+        resourceType: TYPE,
+        physicalId,
+        properties,
+        observedProperties,
+        attributes: {},
+      } as never,
+      logicalId: 'Sg',
+      provider,
+      secrets: new Map(),
+      printing: new Map(),
+      aws,
+    });
+    expect(outcomes).toHaveLength(1);
+    return { paths: (outcomes[0]!.changes ?? []).map((c) => c.path), physicalId, properties };
+  };
+
+  it.each(['cdkNoTraffic', 'cdkAllowAll', 'httpsOnly', 'empty', 'exactIpv4Default'])(
+    '%s: the ::/0 default in baseline and live is reported',
+    async (shape) => {
+      expect((await driftWithBaseline(shape, [IPV6_DEFAULT])).paths).toContain(
+        'SecurityGroupEgress'
+      );
+    }
+  );
+
+  it.each(['cdkAllowAllDualStack', 'exactIpv6Default'])(
+    '%s (declares ::/0): reads clean',
+    async (shape) => {
+      expect((await driftWithBaseline(shape, [])).paths).toEqual([]);
+    }
+  );
+
+  it('no egress declared: both defaults in baseline and live read clean', async () => {
+    expect((await driftWithBaseline('undeclared', [])).paths).toEqual([]);
+  });
+
+  it('a described ::/0 rule in the baseline (not the default) reads clean', async () => {
+    expect((await driftWithBaseline('cdkNoTraffic', [{ ...IPV6_DEFAULT, d: 'ops' }])).paths).toEqual(
+      []
+    );
+  });
+
+  it('an out-of-band ::/0 added after a clean capture is still reported', async () => {
+    expect((await driftWithBaseline('cdkNoTraffic', [], [IPV6_DEFAULT])).paths).toContain(
+      'SecurityGroupEgress'
+    );
+  });
+
+  it('the pair canonicalizer changes only the baseline, and the revert it feeds revokes the rule', async () => {
+    const { physicalId, properties } = await driftWithBaseline('cdkNoTraffic', [IPV6_DEFAULT]);
+    const live = (await provider.readCurrentState(physicalId, 'Sg', TYPE, properties)) as Record<
+      string,
+      unknown
+    >;
+    const pair = await provider.canonicalizeDriftPair!(TYPE, live, live, properties);
+    expect(pair.aws).toBe(live);
+    expect(JSON.stringify(pair.baseline['SecurityGroupEgress'])).not.toContain('::/0');
+    await provider.update('Sg', physicalId, TYPE, pair.baseline, live, {
+      desiredFromAwsReadback: true,
+    } as never);
+    expect(live_(physicalId)).toEqual(expected('cdkNoTraffic', true));
+  });
+});
+
+function live_(groupId: string): string[] {
+  return fake.groups.get(groupId)!.map(render).sort();
+}

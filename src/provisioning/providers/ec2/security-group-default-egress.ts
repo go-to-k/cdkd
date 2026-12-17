@@ -72,6 +72,55 @@ export function keepsIpv4DefaultEgress(rules: ReadonlyArray<Record<string, unkno
   return rules.length === 1 && isDefaultEgressRule(rules[0]!);
 }
 
+/** A rule shaped as AWS's `::/0` default: all traffic, no description. */
+function isIpv6DefaultShaped(rule: unknown): boolean {
+  if (rule === null || typeof rule !== 'object' || Array.isArray(rule)) return false;
+  const r = rule as Record<string, unknown>;
+  return isAllTrafficIpv6EgressRule(r) && (r['Description'] ?? '') === '';
+}
+
+/**
+ * Whether a group's drift baseline holds AWS's `::/0` default although its
+ * template declares `SecurityGroupEgress` without a `::/0` all-traffic rule.
+ * A group CloudFormation deploys from that template never holds the rule
+ * (measured), so such a baseline was captured from a group an earlier cdkd
+ * left open to all IPv6 egress (go-to-k/cdkd#8533). Reads only the record.
+ */
+export function baselineHoldsLegacyIpv6DefaultEgress(
+  properties: Record<string, unknown> | undefined,
+  baseline: Record<string, unknown> | undefined
+): boolean {
+  const declared = properties?.['SecurityGroupEgress'];
+  const recorded = baseline?.['SecurityGroupEgress'];
+  return (
+    Array.isArray(declared) &&
+    !declared.some(
+      (rule) =>
+        rule !== null &&
+        typeof rule === 'object' &&
+        isAllTrafficIpv6EgressRule(rule as Record<string, unknown>)
+    ) &&
+    Array.isArray(recorded) &&
+    recorded.some(isIpv6DefaultShaped)
+  );
+}
+
+/**
+ * The drift baseline of a group {@link baselineHoldsLegacyIpv6DefaultEgress}
+ * names, without that `::/0` rule, so `cdkd drift` reports the live rule and
+ * `drift --revert` revokes it. Only the baseline side changes; the live read
+ * is compared as read, so a rule added out of band after a clean capture is
+ * reported as before.
+ */
+export function withoutLegacyIpv6DefaultEgress(
+  baseline: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  if (!baselineHoldsLegacyIpv6DefaultEgress(properties, baseline)) return baseline;
+  const recorded = baseline['SecurityGroupEgress'] as unknown[];
+  return { ...baseline, SecurityGroupEgress: recorded.filter((r) => !isIpv6DefaultShaped(r)) };
+}
+
 /**
  * Whether a described group still holds AWS's `::/0` all-traffic egress rule:
  * `undefined` when the answer carries no egress list (a failed or empty
