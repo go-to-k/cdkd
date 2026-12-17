@@ -23,7 +23,9 @@
  *   member where CloudFormation does not. The plan warns, naming the member and
  *   the effect; no Cloud Control patch can avoid it.
  *
- * A row follows from a schema shape or from a measured handler. The shape: a
+ * A row follows from a schema shape or from a measured handler. A measured
+ * row may name a top-level write-only key the handler refuses on Cloud
+ * Control (DocumentDB `RotateMasterUserPassword`, go-to-k/cdkd#8543). The shape: a
  * required write-only member of a read-back object that is also create-only
  * (EMR `KerberosAttributes`, AmplifyGen3 `ProductionBranch`): the patch
  * without it fails model validation, and the patch with it is a create-only
@@ -41,6 +43,7 @@ import {
   mentionsMask,
   valueMentionsDynamicReference,
 } from '../deployment/secret-redaction/recorded-secrecy.js';
+import { coerceCfnBoolean } from './config-shape.js';
 
 /** One member of a type: what a Cloud Control update does with it, measured or derived. */
 export interface CcUpdateRefusedMember {
@@ -125,6 +128,32 @@ export const CC_UPDATE_REFUSED_MEMBERS: ReadonlyMap<string, readonly CcUpdateRef
             `move the cluster to cdkd's SDK provider (--recreate-via-sdk-provider ` +
             `${displayIdent(logicalId)}, which re-creates it), or ${replaceArm(logicalId)}, or ` +
             `deploy it with CloudFormation`,
+        },
+      ],
+    ],
+    [
+      // A type with an SDK provider, as EMR above (go-to-k/cdkd#8543).
+      'AWS::DocDB::DBCluster',
+      [
+        {
+          paths: [['RotateMasterUserPassword']],
+          member: 'RotateMasterUserPassword',
+          kind: 'refused',
+          basis: 'measured',
+          measuredOn: '2026-12-17',
+          evidence:
+            'cluster created with MasterUserPassword, then ManageMasterUserPassword true: a ' +
+            'patch adding RotateMasterUserPassword true, with ManageMasterUserPassword re-added, ' +
+            'failed "A ManageMasterUserPassword value is required when MasterUserSecretKmsKeyId ' +
+            'is specified"; CloudFormation\'s stack update adding it rotated the managed secret',
+          effect:
+            'Cloud Control refuses the update, so the managed master password is not rotated, ' +
+            'while CloudFormation rotates it',
+          nextStep: () =>
+            'leave RotateMasterUserPassword out of the template and rotate the managed secret ' +
+            'with Secrets Manager, or deploy the cluster with CloudFormation',
+          // Re-sent on every update while declared (write-only, go-to-k/cdkd#809).
+          appliesWhen: (desired) => coerceCfnBoolean(desired['RotateMasterUserPassword']) === true,
         },
       ],
     ],
