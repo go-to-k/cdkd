@@ -13,6 +13,7 @@ import {
   findCcTopLevelRemovalRefusals,
   renderCcTopLevelRemovalRefusal,
 } from '../../../src/provisioning/cc-top-level-removals.js';
+import { keptRemovalWarning } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::ServiceDiscovery::Service';
@@ -82,4 +83,24 @@ describe('Cloud Map Service top-level removals (#8559)', () => {
       expect(text).toContain('Instead: keep DnsConfig in the template, or replace the service');
     });
   }
+});
+
+// A Cloud Control rollback that keeps a refused removal names that property's
+// own refusal; only a row conditioned on its siblings names them all.
+describe('the rollback keep warning names the refusal of the row it keeps (#8559)', () => {
+  it.each([
+    [TYPE, 'DnsConfig'],
+    ['AWS::ApiGateway::Method', 'AuthorizationType'],
+    ['AWS::WAFv2::WebACL', 'DefaultAction'],
+  ])('%s %s', (type, key) => {
+    const text = keptRemovalWarning('R', type, key);
+    expect(text).toContain(`so a Cloud Control deploy of a template without ${key} is refused.`);
+    expect(text).not.toContain('omits all mutable settings');
+  });
+
+  it('the EventBridge archive row still names its mutable settings', () => {
+    expect(keptRemovalWarning('R', 'AWS::Events::Archive', 'Description')).toContain(
+      'Cloud Control deploys are refused if the template omits all mutable settings'
+    );
+  });
 });
