@@ -18,6 +18,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  * - `fail`  : values B, plus a queue AWS refuses (the deploy fails after the
  *             window's update completed)
  * - `fail2` : values C, plus the same refused queue
+ * - `nodesc`: the base values without a description (go-to-k/cdkd#8464:
+ *             a removal of an unsettled property)
  *
  * covers: AWS::SSM::MaintenanceWindow
  * covers: AWS::SQS::Queue
@@ -46,9 +48,14 @@ export class CcLateApplyRollbackStack extends cdk.Stack {
         allowUnassociatedTargets: true,
         description: 'mw third',
       },
+      nodesc: {
+        schedule: 'cron(0 2 ? * SAT *)',
+        duration: 2,
+        allowUnassociatedTargets: false,
+      },
     }[phase];
     if (values === undefined) {
-      throw new Error(`unknown phase '${phase}' (base | fail | fail2)`);
+      throw new Error(`unknown phase '${phase}' (base | fail | fail2 | nodesc)`);
     }
 
     const mw = new ssm.CfnMaintenanceWindow(this, 'Mw', {
@@ -57,7 +64,7 @@ export class CcLateApplyRollbackStack extends cdk.Stack {
       ...values,
     });
 
-    if (phase !== 'base') {
+    if (phase === 'fail' || phase === 'fail2') {
       // MessageRetentionPeriod must be 60..1209600; AWS refuses 1, so the
       // deploy fails after Mw's update (the dependency) completed.
       const bad = new sqs.CfnQueue(this, 'Bad', { messageRetentionPeriod: 1 });
