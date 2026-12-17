@@ -49,7 +49,11 @@ const delegates = new WeakMap<CloudControlProvider, Map<string, DynamoDBGlobalTa
  *
  * Decided on the live table in the Cloud Control client's region, which the
  * recorded-region pre-flight vetted: a strong consistency mode or a witness
- * delegates. Anything else keeps `DeleteResource`, as before: an eventually
+ * delegates. So does a record declaring either, whatever the live table reads:
+ * once its replicas are gone, DynamoDB reports no `MultiRegionConsistency` at
+ * all (measured 2026-12-17), so a destroy re-run after an earlier one died
+ * past the drop must still reach the SDK delete, which deregisters the
+ * scaling targets left in the replica regions the record names. Anything else keeps `DeleteResource`, as before: an eventually
  * consistent table (its handler removes the replicas one at a time, which
  * DynamoDB accepts), one already gone (the Cloud Control delete's not-found
  * arm owns the region check), and a describe that fails (the delete reports
@@ -59,7 +63,8 @@ export async function globalTableDeleteDelegate(
   this: CloudControlProvider,
   resourceType: string,
   logicalId: string,
-  physicalId: string
+  physicalId: string,
+  properties?: Record<string, unknown>
 ): Promise<DynamoDBGlobalTableProvider | undefined> {
   if (resourceType !== GLOBAL_TABLE_TYPE) return undefined;
   const region = await directDeleteRegion(
@@ -95,6 +100,10 @@ export async function globalTableDeleteDelegate(
     return undefined;
   }
   const strong =
-    table?.MultiRegionConsistency === 'STRONG' || (table?.GlobalTableWitnesses ?? []).length > 0;
-  return strong ? delegate : undefined;
+    table?.MultiRegionConsistency === 'STRONG' ||
+    (table?.GlobalTableWitnesses ?? []).length > 0 ||
+    properties?.['MultiRegionConsistency'] === 'STRONG' ||
+    (Array.isArray(properties?.['GlobalTableWitnesses']) &&
+      (properties['GlobalTableWitnesses'] as unknown[]).length > 0);
+  return strong && table !== undefined ? delegate : undefined;
 }

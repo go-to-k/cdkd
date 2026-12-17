@@ -370,7 +370,7 @@ export async function deleteInIdLogScope(
   );
 
   // go-to-k/cdkd#8541: a strong consistency global table goes to its SDK provider.
-  const globalTable = await globalTableDeleteDelegate.call(this, resourceType, logicalId, physicalId); // prettier-ignore
+  const globalTable = await globalTableDeleteDelegate.call(this, resourceType, logicalId, physicalId, properties); // prettier-ignore
   if (globalTable !== undefined) {
     return withIndeterminateGuard(
       await globalTable.delete(logicalId, physicalId, resourceType, properties, context),

@@ -39,6 +39,8 @@ interface FakeWorld {
   /** Commands that answer ThrottlingException once, armed when a drop is accepted. */
   throttleAfterDrop: Set<string>;
   armed: Set<string>;
+  /** Regions holding an unrelated, ACTIVE table of the same name. */
+  standalone: Set<string>;
   calls: Array<{ region: string; command: string; input: Record<string, unknown> }>;
 }
 
@@ -65,6 +67,14 @@ async function dynamoSend(region: string, command: { input: Record<string, unkno
   w.calls.push({ region, command: name, input });
   const gone = () =>
     new ResourceNotFoundException({ message: `Table: ${w.name} not found`, $metadata: {} });
+  if (
+    input['TableName'] === w.name &&
+    !w.tables.has(region) &&
+    w.standalone.has(region) &&
+    name === 'DescribeTableCommand'
+  ) {
+    return { Table: { TableName: w.name, TableId: 'other-table', TableStatus: 'ACTIVE' } };
+  }
   if (input['TableName'] !== w.name || !w.tables.has(region)) throw gone();
   if (w.armed.delete(name)) throw awsError('ThrottlingException', 'Rate exceeded');
   if (name === 'DescribeTableCommand') {
@@ -80,7 +90,14 @@ async function dynamoSend(region: string, command: { input: Record<string, unkno
         TableId: 'table-id-1',
         TableStatus: 'ACTIVE',
         DeletionProtectionEnabled: w.tables.get(region),
-        MultiRegionConsistency: w.strong ? 'STRONG' : 'EVENTUAL',
+        // Measured: a strong table stripped of every replica and witness
+        // reports no MultiRegionConsistency at all.
+        ...(w.strong &&
+        (w.tables.size > 1 || w.witnesses.size > 0 || w.dyingReplicas.size + w.dyingWitnesses.size > 0)
+          ? { MultiRegionConsistency: 'STRONG' }
+          : w.strong
+            ? {}
+            : { MultiRegionConsistency: 'EVENTUAL' }),
         Replicas: [...w.tables.keys()]
           .filter((r) => r !== region)
           .map((r) => ({ RegionName: r, ReplicaStatus: 'ACTIVE' }))
@@ -323,6 +340,7 @@ function seed(arm: Arm): void {
     dyingReplicas: new Map(),
     throttleAfterDrop: new Set(),
     armed: new Set(),
+    standalone: new Set(),
     calls: [],
   };
 }
@@ -515,8 +533,11 @@ describe('a delete re-entered after the batched drop (#8541)', () => {
       // the regions the first attempt dropped live on its delegate.
       const provider = new CloudControlProvider();
       const context = { expectedRegion: shape.home };
-      await expect(provider.delete('Table', TABLE, TYPE, undefined, context)).rejects.toThrow();
-      await provider.delete('Table', TABLE, TYPE, undefined, context);
+      // The state record, as a destroy passes it: once stripped, the live
+      // table reports no mode, so the record's declaration routes the retry.
+      const record = { MultiRegionConsistency: 'STRONG', Replicas: shape.replicas.map((Region) => ({ Region })) };
+      await expect(provider.delete('Table', TABLE, TYPE, record, context)).rejects.toThrow();
+      await provider.delete('Table', TABLE, TYPE, record, context);
       expectEverythingGone();
       expect(replicaDropCalls()).toHaveLength(1);
     }
@@ -534,7 +555,14 @@ describe('a fresh process re-running a destroy the batched drop interrupted (#85
       h.world.witnesses.clear();
       h.ccRegion = shape.home;
       h.ambientRegion = shape.home;
-      const record = { Replicas: shape.replicas.map((Region) => ({ Region })) };
+      // The live table, stripped, reports no mode: the record's declaration decides.
+      const record = {
+        MultiRegionConsistency: 'STRONG',
+        Replicas: shape.replicas.map((Region) => ({ Region })),
+        ...(shape.witnesses.length > 0 && {
+          GlobalTableWitnesses: shape.witnesses.map((Region) => ({ Region })),
+        }),
+      };
       await new CloudControlProvider().delete('Table', TABLE, TYPE, record, {
         expectedRegion: shape.home,
       });
@@ -542,6 +570,30 @@ describe('a fresh process re-running a destroy the batched drop interrupted (#85
       expect(replicaDropCalls()).toEqual([]);
     }
   );
+});
+
+describe('a recorded replica region holding an unrelated ACTIVE table of the same name (#8541)', () => {
+  it('keeps that table\'s scaling targets', async () => {
+    const shape = shapes().find((s) => s.strong && s.witnesses.length === 0)!;
+    seed({ shape, autoScaling: true, protectedReplicas: false, removeProtection: false });
+    const other = shape.replicas.find((r) => r !== shape.home)!;
+    for (const r of shape.replicas) if (r !== shape.home) h.world.tables.delete(r);
+    h.world.standalone.add(other);
+    h.ccRegion = shape.home;
+    h.ambientRegion = shape.home;
+    const record = {
+      MultiRegionConsistency: 'STRONG',
+      Replicas: shape.replicas.map((Region) => ({ Region })),
+    };
+    await new CloudControlProvider().delete('Table', TABLE, TYPE, record, {
+      expectedRegion: shape.home,
+    });
+    expect([...h.world.tables.keys()]).toEqual([]);
+    expect(h.world.targets.get(other)!.size).toBeGreaterThan(0);
+    for (const [region, held] of h.world.targets) {
+      if (region !== other) expect([...held]).toEqual([]);
+    }
+  });
 });
 
 describe('a GlobalTable whose consistency mode cannot be read (#8541)', () => {
