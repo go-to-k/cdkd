@@ -10,6 +10,7 @@
 import type { Logger } from '../types/config.js';
 import type { ResourceState } from '../types/state.js';
 import { displaySafe, safeMsg } from '../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 
 /**
  * One read right after cdkd's own write, and whether it missed (found the
@@ -56,6 +57,7 @@ export function settleOwnWriteRead(
   logger.warn(
     safeMsg`${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): cdkd could not read it back right after writing it, ` +
       `so it has no drift baseline; 'cdkd drift' reports it as not fully compared until ` +
-      `'cdkd state refresh-observed' or the stack's next deploy captures one.`
+      `${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} or the stack's next deploy ` +
+      `captures one.`
   );
 }

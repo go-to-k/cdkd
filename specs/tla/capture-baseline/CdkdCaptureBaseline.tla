@@ -18,7 +18,7 @@
                read missed; observed-capture.ts:278 settleOwnWriteRead stamps
                the record (MarkMissed); the rollback replay's re-create takes
                the same stamp (replay-observed-refresh.ts:165, :168)
-     Report    observed-capture-missed.ts:30 captureMissedOf: drift reports a
+     Report    observed-capture-missed.ts:31 captureMissedOf: drift reports a
                marked record with no baseline as not compared (the drift
                command's compare step), never clean
 
