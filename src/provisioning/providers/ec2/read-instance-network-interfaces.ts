@@ -19,9 +19,6 @@
  * - `AssociatePublicIpAddress` / `AssociateCarrierIpAddress`: launch-time
  *   requests (go-to-k/cdkd#1281); the address the request made is reported,
  *   the request is not, and an address attached later reads the same.
- * - `EnaSrdSpecification`: unmeasured (ENA Express needs an instance type that
- *   supports it), so whether DescribeInstances reports a declared `false` is
- *   not known.
  */
 import type { Instance, InstanceNetworkInterface } from '@aws-sdk/client-ec2';
 import { coerceCfnBoolean, coerceCfnInteger } from '../../config-shape.js';
@@ -37,7 +34,6 @@ const isBag = (value: unknown): value is Bag =>
 export const UNREAD_NETWORK_INTERFACE_MEMBERS = [
   'AssociatePublicIpAddress',
   'AssociateCarrierIpAddress',
-  'EnaSrdSpecification',
 ] as const;
 
 /**
@@ -174,6 +170,37 @@ export function readDeclaredInstanceIpv6(instance: Instance, properties: Bag | u
 }
 
 /**
+ * go-to-k/cdkd#8510: the attachment's ENA Express settings, with the members
+ * the declared block names, in their declared spelling. Measured (us-east-1):
+ * a c6gn.4xlarge launched with both flags on reports both, and each flag turned
+ * off out of band reads back `false`; a t3.nano launched declaring
+ * `EnaSrdEnabled: false` reports `{ EnaSrdEnabled: false }`; an interface
+ * launched without the block reports none. A declared member AWS does not
+ * report is left out of the read, so it compares as removed.
+ */
+function enaSrdSpecification(
+  live:
+    | { EnaSrdEnabled?: boolean; EnaSrdUdpSpecification?: { EnaSrdUdpEnabled?: boolean } }
+    | undefined,
+  declared: unknown
+): Bag | undefined {
+  if (!isBag(declared)) return undefined;
+  const out: Bag = {};
+  if (declared['EnaSrdEnabled'] != null && live?.EnaSrdEnabled !== undefined) {
+    out['EnaSrdEnabled'] = inDeclaredSpelling(declared['EnaSrdEnabled'], live.EnaSrdEnabled);
+  }
+  const udp = declared['EnaSrdUdpSpecification'];
+  if (isBag(udp)) {
+    const liveUdp = live?.EnaSrdUdpSpecification?.EnaSrdUdpEnabled;
+    out['EnaSrdUdpSpecification'] =
+      udp['EnaSrdUdpEnabled'] != null && liveUdp !== undefined
+        ? { EnaSrdUdpEnabled: inDeclaredSpelling(udp['EnaSrdUdpEnabled'], liveUdp) }
+        : {};
+  }
+  return out;
+}
+
+/**
  * Each readable member's live value, by CloudFormation member name; undefined
  * for any other member (no live value to compare).
  */
@@ -206,6 +233,8 @@ function liveMember(
       return privateAddresses(ni, declared, entry['SecondaryPrivateIpAddressCount'] != null);
     case 'Ipv6Addresses':
       return ipv6Addresses(ni, declared);
+    case 'EnaSrdSpecification':
+      return enaSrdSpecification(ni.Attachment?.EnaSrdSpecification, declared);
     case 'Ipv6AddressCount':
       return (ni.Ipv6Addresses ?? []).length;
     case 'SecondaryPrivateIpAddressCount':
@@ -234,6 +263,20 @@ export function foldNetworkInterfacesSent(value: unknown): unknown {
     const out: Bag = { ...entry };
     for (const m of INTEGER_MEMBERS) out[m] = coerceCfnInteger(entry[m]) ?? entry[m];
     for (const m of BOOLEAN_MEMBERS) out[m] = coerceCfnBoolean(entry[m]) ?? entry[m];
+    const ena = entry['EnaSrdSpecification'];
+    if (isBag(ena)) {
+      const udp = ena['EnaSrdUdpSpecification'];
+      out['EnaSrdSpecification'] = {
+        ...ena,
+        EnaSrdEnabled: coerceCfnBoolean(ena['EnaSrdEnabled']) ?? ena['EnaSrdEnabled'],
+        ...(isBag(udp) && {
+          EnaSrdUdpSpecification: {
+            ...udp,
+            EnaSrdUdpEnabled: coerceCfnBoolean(udp['EnaSrdUdpEnabled']) ?? udp['EnaSrdUdpEnabled'],
+          },
+        }),
+      };
+    }
     const addresses = entry['PrivateIpAddresses'];
     if (Array.isArray(addresses)) {
       out['PrivateIpAddresses'] = addresses.map((a) =>

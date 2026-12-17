@@ -376,6 +376,70 @@ describe('AWS::EC2::Instance NetworkInterfaces read back for drift (go-to-k/cdkd
     });
   });
 
+  describe('ENA Express (measured on a c6gn.4xlarge and a t3.nano)', () => {
+    const ena = (enabled: boolean, udp?: boolean): InstanceNetworkInterface =>
+      liveInterface({
+        Attachment: {
+          ...liveInterface().Attachment,
+          EnaSrdSpecification: {
+            EnaSrdEnabled: enabled,
+            ...(udp !== undefined && { EnaSrdUdpSpecification: { EnaSrdUdpEnabled: udp } }),
+          },
+        },
+      });
+    const DECLARED = {
+      ...CDK_ENTRY,
+      EnaSrdSpecification: { EnaSrdEnabled: 'true', EnaSrdUdpSpecification: { EnaSrdUdpEnabled: true } },
+    };
+
+    it('reads the declared flags in their spelling; clean as launched, drift when one is turned off', async () => {
+      const properties = { NetworkInterfaces: [DECLARED] };
+      liveInstance([ena(true, true)]);
+      expect((await read(properties))['NetworkInterfaces']).toEqual([
+        {
+          DeviceIndex: '0',
+          GroupSet: ['sg-a'],
+          SubnetId: 'subnet-1',
+          EnaSrdSpecification: { EnaSrdEnabled: 'true', EnaSrdUdpSpecification: { EnaSrdUdpEnabled: true } },
+        },
+      ]);
+      const observed = await read(properties);
+      await expect(driftPaths(properties)).resolves.toEqual([]);
+      liveInstance([ena(true, false)]);
+      await expect(driftPaths(properties, observed)).resolves.toEqual(['NetworkInterfaces']);
+      liveInstance([ena(false, false)]);
+      await expect(driftPaths(properties)).resolves.toEqual(['NetworkInterfaces']);
+    });
+
+    it('a declared false compares clean as reported, and {} against an interface with no block', async () => {
+      liveInstance([ena(false)]);
+      await expect(
+        driftPaths({ NetworkInterfaces: [{ ...CDK_ENTRY, EnaSrdSpecification: { EnaSrdEnabled: false } }] })
+      ).resolves.toEqual([]);
+      liveInstance();
+      await expect(
+        driftPaths({ NetworkInterfaces: [{ ...CDK_ENTRY, EnaSrdSpecification: {} }] })
+      ).resolves.toEqual([]);
+    });
+  });
+
+  it('never echoes a declared IPv6 reference for a live address that does not parse', async () => {
+    liveInstance([liveInterface({ Ipv6Addresses: [{ Ipv6Address: 'not-an-address' }] })]);
+    const out = await read({ Ipv6Addresses: [{ Ipv6Address: '{{resolve:ssm:/v6}}' }] });
+    expect(out['Ipv6Addresses']).toEqual([{ Ipv6Address: 'not-an-address' }]);
+  });
+
+  it('pairs a declared DeviceIndex with network card 0 only', async () => {
+    const otherCard = liveInterface({
+      Attachment: { ...liveInterface().Attachment, NetworkCardIndex: 1 },
+      SubnetId: 'subnet-9',
+    });
+    liveInstance([otherCard, liveInterface()]);
+    expect((await read({ NetworkInterfaces: [CDK_ENTRY] }))['NetworkInterfaces']).toEqual([
+      { DeviceIndex: '0', GroupSet: ['sg-a'], SubnetId: 'subnet-1' },
+    ]);
+  });
+
   it('a spelling-only difference in an interface is no change to update()', async () => {
     liveInstance();
     const spelled = { ...FULL_ENTRY, DeviceIndex: 0, DeleteOnTermination: true };

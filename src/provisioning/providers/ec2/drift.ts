@@ -469,7 +469,7 @@ export function getDriftUnknownPaths(
     // go-to-k/cdkd#8510: NetworkInterfaces is read back per declared entry
     // (`read-instance-network-interfaces.ts`), but for the members that read
     // leaves out: the launch-time `AssociatePublicIpAddress` (issue #1281) and
-    // its carrier twin, and the unmeasured ENA Express member. A
+    // its carrier twin. A
     // declaration the read cannot pair with live interfaces (no integer
     // DeviceIndex) is not compared at all.
     // go-to-k/cdkd#5630: `PropagateTagsToVolumeOnCreation` is a
