@@ -175,7 +175,7 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   (#4966). The pin binds only at ARMING: a later push lands on green CI, integ
   unrun (#5424). Before any push, body edit or lane hand-back, while
   `autoMergeRequest` is non-null, disarm in its OWN call:
-  `gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{pullRequestId:"<gh pr view n --json id -q .id>"}){clientMutationId}}'`
+  `gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{pullRequestId:"<id>"}){clientMutationId}}'`, `<id>` from `--json id`
   (`--disable-auto` trips `integ-destroy-gate` on a stale marker, #5475). Re-arm once that suite passes and, when it lists a scope,
   `mise exec -- markgate status integ-destroy` reads `match`; the turn holds to `MERGED`.
 
