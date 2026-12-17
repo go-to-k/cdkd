@@ -172,6 +172,7 @@ export function findPopulationProblems(input: PopulationInput): string[] {
     'AWS::CertificateManager::Certificate',
     'AWS::EC2::ClientVpnEndpoint',
     'AWS::Glue::Catalog',
+    'AWS::IAM::WorkloadIdentityProvider',
     'AWS::ServiceCatalog::PortfolioShare',
     'AWS::ODB::AutonomousDatabaseBackup',
     'AWS::SSO::TrustedTokenIssuer',
