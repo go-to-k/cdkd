@@ -77,6 +77,10 @@ import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { slowCcOperationTimeoutMs } from '../../slow-cc-operation-timeouts.js';
 import { recordedExpressWriterId } from './express-writer.js';
 import { isRestoredRecord, recordedCreateOnlyDropsOf } from './cluster-restore.js';
+import {
+  GLOBAL_CLUSTER_REVERT_REFUSED,
+  refuseUnrestorableRevert,
+} from './cluster-revert-refusals.js';
 
 export async function updateDBCluster(
   this: RDSProvider,
@@ -235,6 +239,15 @@ export async function updateDBCluster(
   // modifyDbClusterRequest`) nor promotes the replica, so an addition, change or
   // removal leaves the live replication as it is; the record keeps the template's
   // value, as CloudFormation's model does.
+  // go-to-k/cdkd#8448: what `drift --revert` now reports but no call restores.
+  refuseUnrestorableRevert(
+    properties,
+    previousProperties,
+    resourceType,
+    logicalId,
+    physicalId,
+    context
+  );
   if (
     context?.replayingState !== true &&
     context?.desiredFromAwsReadback !== true &&
@@ -805,8 +818,12 @@ export async function updateDBCluster(
  * - An unchanged one the live cluster does not show (a forward update that
  *   failed after its detach) is `drop`: the record loses the key, as the
  *   cluster did.
- * - A `drift --revert` readback never carries the key (a drift-unknown path),
- *   so its ABSENCE there is no change: `keep`, silently.
+ * - A `drift --revert` desired bag lacks the key only where neither the
+ *   baseline nor the live read holds one, so its ABSENCE there is no change:
+ *   `keep`, silently. One naming a membership the live read lacks (a detach
+ *   out of band, which drift reports since go-to-k/cdkd#8448) is refused like a
+ *   forward add, before any write: a warning and `keep` would record the
+ *   read's absence and hide the reported difference.
  */
 export async function planGlobalClusterUpdate(
   this: RDSProvider,
@@ -830,6 +847,9 @@ export async function planGlobalClusterUpdate(
   const previousId = recordedGlobalClusterIdentifier(previousProperties);
   if (readable && desiredId === previousId) {
     if (!stateBorne || desiredId === undefined) return { kind: 'none' };
+    // go-to-k/cdkd#8448: a revert's previous side is the live read, which
+    // carries the membership: nothing to look up.
+    if (context?.desiredFromAwsReadback === true) return { kind: 'none' };
     const live = await liveGlobalClusterMembership.call(this, physicalId, desiredId);
     if (live.kind !== 'answered' || live.member) return { kind: 'none' };
     // go-to-k/cdkd#5639: a restore (point in time or snapshot) never joined it, so the key
@@ -865,10 +885,16 @@ export async function planGlobalClusterUpdate(
       unreadable = ` (cdkd could not read the cluster's global cluster membership: ${live.summary})`;
     }
   }
-  if (!stateBorne) {
+  // go-to-k/cdkd#8448: a revert of a membership AWS no longer holds (a detach
+  // out of band, which drift now reports) is refused before any write:
+  // keeping the previous side would record the read's absence and hide it.
+  // Its message names the revert's own remedies: the template still matches
+  // the record, so a deploy plans no change (go-to-k/cdkd#7362).
+  // A non-string one on a revert still warns and keeps, as a replay does.
+  if (!stateBorne || (context?.desiredFromAwsReadback === true && readable)) {
     throw markNonRetryable(
       new ProvisioningError(
-        `${resourceType} ${logicalId}: ${readable ? GLOBAL_CLUSTER_CHANGE_REFUSED : 'GlobalClusterIdentifier must be a string'}${unreadable}`,
+        `${resourceType} ${logicalId}: ${readable ? (stateBorne ? GLOBAL_CLUSTER_REVERT_REFUSED : GLOBAL_CLUSTER_CHANGE_REFUSED) : 'GlobalClusterIdentifier must be a string'}${unreadable}`,
         resourceType,
         logicalId,
         physicalId
