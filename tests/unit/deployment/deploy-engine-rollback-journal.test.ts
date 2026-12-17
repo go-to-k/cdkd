@@ -413,15 +413,19 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       ['B', makeChange('B')],
     ]);
     const engine = buildEngine({ changes, deps: { A: [], B: [] }, failOn: new Set(['B']), currentEtag: 'e0' });
-    await expect(engine.deploy(stackName, template)).rejects.toThrow();
-    expect(journal.appendRollbackJournalSegment.mock.calls[0]![2].reason).toBe('auto-rollback-started');
-    expect(revertsRefusedAsInvalid(stackName, 'us-east-1')).toEqual([]);
-    expect(keptForRefusedReaders(stackName, 'us-east-1')).toEqual([]);
-    expect(revertsRefusedAsInvalid(`${stackName}~Child`, 'us-east-1')).toEqual([]);
-    expect(revertsRefusedAsInvalid(stackName, 'us-west-2')).toEqual(['OtherRegion']);
-    expect(revertsRefusedAsInvalid('other-stack', 'us-east-1')).toEqual(['OtherStack']);
-    forgetRevertRefusals(stackName, 'us-west-2');
-    forgetRevertRefusals('other-stack', 'us-east-1');
+    try {
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      expect(journal.appendRollbackJournalSegment.mock.calls[0]![2].reason).toBe('auto-rollback-started');
+      expect(revertsRefusedAsInvalid(stackName, 'us-east-1')).toEqual([]);
+      expect(keptForRefusedReaders(stackName, 'us-east-1')).toEqual([]);
+      expect(revertsRefusedAsInvalid(`${stackName}~Child`, 'us-east-1')).toEqual([]);
+      expect(revertsRefusedAsInvalid(stackName, 'us-west-2')).toEqual(['OtherRegion']);
+      expect(revertsRefusedAsInvalid('other-stack', 'us-east-1')).toEqual(['OtherStack']);
+    } finally {
+      for (const [s, r] of [[stackName, 'us-east-1'], [stackName, 'us-west-2'], ['other-stack', 'us-east-1']] as const) {
+        forgetRevertRefusals(s, r);
+      }
+    }
   });
 
   // go-to-k/cdkd#7367: a construct rename keeps an explicit name under a new

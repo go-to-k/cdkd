@@ -1,13 +1,15 @@
 /**
  * go-to-k/cdkd#8470 (a recurrence of #7747), the class: no rollback message
- * may promise that a re-run clears a failure AWS refuses for good. Over every
- * writer of the refusal record (a completed op's in-place revert, the
- * `--revert-failed` revert of a failed UPDATE) and every reader that would
+ * may promise that a re-run clears an in-place revert AWS refuses for good.
+ * Over every writer of the refusal record (a completed op's in-place revert,
+ * the `--revert-failed` revert of a failed UPDATE) and every reader that would
  * otherwise promise a re-run (the created-resource keep, the re-adopt keep,
  * the `cdkd rollback` tail), each reader's outcome is drawn from
  * {reverted, refused as invalid, throttled}, and the oracle is computed
  * here, independently of the record: the re-run advice appears exactly when
  * some failure may still clear, and every refused op is named for `--orphan`.
+ * Only in-place reverts are recorded: a re-create's or a delete's refusal is
+ * outside (#8479's negatives). A nested child's refusal: #8488.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -22,6 +24,7 @@ import { forgetRevertRefusals } from '../../../src/deployment/rollback-executor/
 import { failedRollbackTail } from '../../../src/cli/commands/rollback/render.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -43,6 +46,17 @@ const REGION = 'us-east-1';
 type Outcome = 'ok' | 'invalid' | 'throttle';
 const outcome = fc.constantFrom<Outcome>('ok', 'invalid', 'throttle');
 const failing = fc.constantFrom<Exclude<Outcome, 'ok'>>('invalid', 'throttle');
+
+/** What an SDK provider throws: its wrapper around the AWS error. */
+function sdkRefusal(kind: Exclude<Outcome, 'ok'>, type: string, logicalId: string, physicalId: string): Error {
+  const aws =
+    kind === 'invalid'
+      ? Object.assign(new Error('1 validation error detected: Value at policyDocument failed to satisfy constraint'), {
+          name: 'ValidationException',
+        })
+      : Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+  return new ProvisioningError(`Failed to update ${logicalId}`, type, logicalId, physicalId, aws);
+}
 
 function refusal(kind: Exclude<Outcome, 'ok'>, type: string, logicalId: string, physicalId: string): Error {
   return kind === 'invalid'
@@ -192,7 +206,7 @@ describe('#8470 class: re-run advice only while a failure may clear', () => {
           const o = readers[i]!;
           return o === 'ok'
             ? Promise.resolve({ physicalId: arn(i), wasReplaced: false })
-            : Promise.reject(refusal(o, MANAGED, logicalId, arn(i)));
+            : Promise.reject(sdkRefusal(o, MANAGED, logicalId, arn(i)));
         });
         const del = vi.fn(() => Promise.resolve());
         const ops = [
