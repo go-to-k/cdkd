@@ -145,10 +145,10 @@ async function updatePipe(
   this.logger.debug(mask(`Updating Pipe ${logicalId}: ${physicalId}`));
 
   // go-to-k/cdkd#6233: an unsettled TargetParameters reaches here with its
-  // recorded value replaced by the live read, which never returns this
-  // write-only block, so what AWS holds is unknown: re-send it, clearing any
-  // InputTemplate the template does not declare (a '' sent to a pipe holding
-  // none was measured accepted and inert).
+  // recorded value replaced by the live read, which omits it for a pipe at
+  // rest in a failed state (`readUnsettled`), so what AWS holds may be
+  // unknown: re-send it, clearing any InputTemplate the template does not
+  // declare (a '' sent to a pipe holding none was measured accepted and inert).
   const targetUnknown = context?.unsettledProperties?.has('TargetParameters') === true;
   let settled: DescribePipeCommandOutput | undefined;
   try {

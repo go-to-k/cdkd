@@ -33,6 +33,7 @@ import type {
   ResourceIdentityVerdict,
 } from '../../types/resource.js';
 import { asRecord } from './pipes/shared.js';
+import { canonicalPipeTimestamps } from './pipes/readback-params.js';
 import { create, createPreflight, retireFailedCreate } from './pipes/create.js';
 import { waitForSettled } from './pipes/settle.js';
 import { update } from './pipes/update.js';
@@ -54,7 +55,8 @@ export { toUpdateSourceParameters } from './pipes/shared.js';
  * WHY AN SDK PROVIDER. Cloud Control cannot express a change to a mutable
  * member of a Kinesis / DynamoDB / MSK / self-managed Kafka / ActiveMQ /
  * RabbitMQ source's `SourceParameters` (e.g. `KinesisStreamParameters.BatchSize`):
- * `SourceParameters` is write-only, so the read handler returns none of it, and
+ * `SourceParameters` is write-only, so Cloud Control's read handler returns
+ * none of it (`DescribePipe` does, go-to-k/cdkd#8448), and
  * any patch that brings the create-only `StartingPosition` back in is refused
  * as a create-only change while any patch without it fails model validation.
  * `UpdatePipe` takes an `UpdatePipeSource*Parameters` shape that simply has no
@@ -352,8 +354,20 @@ export class PipesPipeProvider implements ResourceProvider {
     return resourceType === 'AWS::Pipes::Pipe' ? PIPE_KEYS : [];
   }
 
-  getDriftUnknownPaths(): string[] {
-    return ['SourceParameters', 'TargetParameters'];
+  /** go-to-k/cdkd#8448: a Kinesis starting timestamp compared as an instant. */
+  canonicalizeDriftProperties(
+    _resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return canonicalPipeTimestamps(properties);
+  }
+
+  /** As {@link canonicalizeDriftProperties}, for the unsettled proof. */
+  canonicalizeUnsettledProperties(
+    _resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return canonicalPipeTimestamps(properties);
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
