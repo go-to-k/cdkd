@@ -49,10 +49,8 @@ export function oldBlueMembers(model: Record<string, unknown> | undefined): Memb
   const members = details
     .map((d) => memberOf((d as { SourceMember?: unknown } | null)?.SourceMember))
     .filter((m): m is Member => m !== undefined);
-  return [
-    ...members.filter((m) => m.kind === 'db'),
-    ...members.filter((m) => m.kind === 'cluster'),
-  ];
+  // Instances first: a cluster refuses its delete while it has instances.
+  return members.sort((a, b) => Number(a.kind === 'cluster') - Number(b.kind === 'cluster'));
 }
 
 async function blueGreenCompanions(
