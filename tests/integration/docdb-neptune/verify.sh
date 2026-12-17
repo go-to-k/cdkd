@@ -313,6 +313,10 @@ cleanup() {
       --remove-protection \
       --skip-final-snapshot \
       "${TIMEOUT_OVERRIDES[@]}" || true
+    # go-to-k/cdkd#8510's fixed-name alias, should the destroy leave it: the
+    # next run's create would collide with it.
+    aws kms delete-alias --alias-name "alias/${STACK}-docdb-secret-8510" \
+      --region "${REGION}" >/dev/null 2>&1 || true
   fi
   # Issue #5184: any final snapshot this run took, on every exit -- step 4's
   # destroy may have taken one before a later step failed.
