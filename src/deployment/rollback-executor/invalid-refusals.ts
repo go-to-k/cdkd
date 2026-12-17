@@ -23,12 +23,27 @@ interface StackRecord {
 const refused = new Map<string, StackRecord>();
 /** Per stack and region: the created resources kept only for those ops. */
 const keptForRefused = new Map<string, StackRecord>();
-/**
- * go-to-k/cdkd#8488: the nested children (state key `<parent>~<logicalId>`)
- * whose revert failed only on such refusals, so their parent's nested row
- * fails the same way on every re-run.
- */
-const nestedRefusedForGood = new Map<string, StackRecord>();
+interface CountRecord {
+  readonly stackName: string;
+  readonly region: string;
+  /** Permanent failures noted (refused reverts, kept resources, for-good nested reverts). */
+  noted: number;
+  /** go-to-k/cdkd#8488, a nested child: its reverts in this run that failed only on those. */
+  forGood: number;
+  /** A revert of the child in this run had a failure that may clear. */
+  clearable: boolean;
+}
+/** Per stack and region; a nested child's (`<parent>~<logicalId>`) feeds its parent's row. */
+const counts = new Map<string, CountRecord>();
+function countOf(stackName: string, region: string): CountRecord {
+  const key = producerRecordKey(stackName, region);
+  let rec = counts.get(key);
+  if (rec === undefined) {
+    rec = { stackName, region, noted: 0, forGood: 0, clearable: false };
+    counts.set(key, rec);
+  }
+  return rec;
+}
 
 function entry(map: Map<string, StackRecord>, stackName: string, region: string): Set<string> {
   const key = producerRecordKey(stackName, region);
@@ -55,8 +70,10 @@ export function noteRevertFailure(
   logicalId: string,
   refusedAsInvalid: boolean
 ): void {
-  if (refusedAsInvalid) entry(refused, stackName, region).add(logicalId);
-  else refused.get(producerRecordKey(stackName, region))?.ids.delete(logicalId);
+  if (refusedAsInvalid) {
+    entry(refused, stackName, region).add(logicalId);
+    countOf(stackName, region).noted++;
+  } else refused.get(producerRecordKey(stackName, region))?.ids.delete(logicalId);
 }
 
 /** {@link noteRevertFailure} for the error a revert threw. */
@@ -81,6 +98,7 @@ export function noteKeptForRefusedReaders(
   logicalId: string
 ): void {
   entry(keptForRefused, stackName, region).add(logicalId);
+  countOf(stackName, region).noted++;
 }
 
 /** The created resources of the stack kept only for refused readers. */
@@ -102,67 +120,76 @@ export function nestedRevertsRefusedAsInvalid(
     .map((r) => ({ childStackName: r.stackName, logicalIds: [...r.ids] }));
 }
 
-const isNestedUnder = (r: StackRecord, stackName: string, region: string): boolean =>
-  r.region === region && r.stackName.startsWith(`${stackName}~`);
+const isNestedUnder = (
+  r: { readonly stackName: string; readonly region: string },
+  stackName: string,
+  region: string
+): boolean => r.region === region && r.stackName.startsWith(`${stackName}~`);
+
+/** The stack's direct nested children's count records. */
+const directChildren = (stackName: string, region: string): CountRecord[] =>
+  [...counts.values()].filter(
+    (r) =>
+      isNestedUnder(r, stackName, region) && !r.stackName.slice(stackName.length + 1).includes('~')
+  );
 
 /**
- * go-to-k/cdkd#8488: the stack's nested rows whose child's revert failed only
- * on refusals a re-run sends again (its direct children; a grandchild counts
- * through its own row in the child).
+ * go-to-k/cdkd#8488: the stack's nested rows whose child's every revert in
+ * this run that failed did so only on refusals a re-run sends again (its
+ * direct children; a grandchild counts through its own row in the child).
  */
 export function nestedRowsRefusedForGood(stackName: string, region: string): readonly string[] {
-  return [...nestedRefusedForGood.values()]
-    .filter((r) => isNestedUnder(r, stackName, region))
-    .map((r) => r.stackName.slice(stackName.length + 1))
-    .filter((rowId) => !rowId.includes('~'));
+  return directChildren(stackName, region)
+    .filter((r) => r.forGood > 0 && !r.clearable)
+    .map((r) => r.stackName.slice(stackName.length + 1));
 }
 
 /**
  * The stack's failures a re-run cannot clear: its reverts refused as invalid,
- * the created resources kept only for them, and its nested rows whose child
- * failed only that way.
+ * the created resources kept only for them, and each failed revert of a
+ * nested row whose child failed only that way.
  */
 export function permanentRevertFailures(stackName: string, region: string): number {
   return (
     revertsRefusedAsInvalid(stackName, region).length +
     keptForRefusedReaders(stackName, region).length +
-    nestedRowsRefusedForGood(stackName, region).length
+    directChildren(stackName, region)
+      .filter((r) => !r.clearable)
+      .reduce((n, r) => n + r.forGood, 0)
   );
 }
 
 /**
- * go-to-k/cdkd#8488: start a nested child's revert. Its records start clean
- * (a row in two segments is reverted twice, and the first revert's refusals
- * are not the second's), and the returned call records how it failed.
+ * go-to-k/cdkd#8488: start a nested child's revert; the returned call records
+ * how it failed, from the child replay's failure count. Only what THIS revert
+ * noted counts (a row in two segments is reverted twice), and the verdict
+ * accumulates over the run: once one revert had a failure that may clear, the
+ * row is never for good, and a later success clears nothing.
  */
 export function trackNestedRevert(
   childStackName: string,
   region: string
 ): (failures: number) => void {
-  forgetRevertRefusals(childStackName, region);
-  return (failures) => noteNestedRevertFailures(childStackName, region, failures);
-}
-
-/**
- * Record how a nested child's revert failed, before the parent's row refuses:
- * `failures` is the child replay's count.
- */
-export function noteNestedRevertFailures(
-  childStackName: string,
-  region: string,
-  failures: number
-): void {
-  const key = producerRecordKey(childStackName, region);
-  if (failures > 0 && permanentRevertFailures(childStackName, region) >= failures) {
-    nestedRefusedForGood.set(key, { stackName: childStackName, region, ids: new Set() });
-  } else {
-    nestedRefusedForGood.delete(key);
-  }
+  const before = countOf(childStackName, region).noted;
+  return (failures) => {
+    if (failures === 0) return;
+    const child = countOf(childStackName, region);
+    if (child.noted - before >= failures) {
+      child.forGood++;
+      // The parent's row failed for good: a permanent failure of the parent's.
+      const parent = childStackName.slice(0, childStackName.lastIndexOf('~'));
+      countOf(parent, region).noted++;
+    } else {
+      child.clearable = true;
+    }
+  };
 }
 
 /** Forget the stack's records, its nested children's too: each rollback run starts clean. */
 export function forgetRevertRefusals(stackName: string, region: string): void {
-  for (const map of [refused, keptForRefused, nestedRefusedForGood]) {
+  for (const map of [refused, keptForRefused, counts] as Array<
+    Map<string, { readonly stackName: string; readonly region: string }>
+  >) {
     for (const [key, r] of [...map]) {
       if (
         (r.stackName === stackName && r.region === region) ||

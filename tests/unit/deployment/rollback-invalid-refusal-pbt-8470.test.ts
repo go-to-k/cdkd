@@ -23,8 +23,8 @@ import {
 import {
   forgetRevertRefusals,
   noteKeptForRefusedReaders,
-  noteNestedRevertFailures,
   noteRevertFailure,
+  trackNestedRevert,
 } from '../../../src/deployment/rollback-executor/invalid-refusals.js';
 import { failedRollbackTail } from '../../../src/cli/commands/rollback/render.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
@@ -293,12 +293,13 @@ describe('#8470 class: re-run advice only while a failure may clear', () => {
           const parent = await replayRollback(ops, state, S, ctxWith({ delete: vi.fn(), update, create: vi.fn() }, 'cc-api'), {});
           // The child's replay as its writers leave it.
           const child = `${S}~Nested`;
+          const childDone = trackNestedRevert(child, REGION);
           childOps.forEach((o, i) => {
             if (o === 'kept') noteKeptForRefusedReaders(child, REGION, `K${i}`);
             else if (o !== 'ok') noteRevertFailure(child, REGION, `C${i}`, o === 'invalid');
           });
           const childFailures = childOps.filter((o) => o !== 'ok').length;
-          noteNestedRevertFailures(child, REGION, childFailures);
+          childDone(childFailures);
 
           const failures = parent.failures + (childFailures > 0 ? 1 : 0);
           const refusedIds = ids.filter((_, i) => parentTables[i] === 'invalid');

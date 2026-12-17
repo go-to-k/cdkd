@@ -134,7 +134,6 @@ import { currentLogLineMasker } from '../../../src/utils/log-line-masker.js';
 import {
   forgetRevertRefusals,
   nestedRowsRefusedForGood,
-  noteNestedRevertFailures,
   noteRevertFailure,
 } from '../../../src/deployment/rollback-executor/invalid-refusals.js';
 
@@ -604,25 +603,23 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     await expect(harness({ segments: [seg('run-1', ['Q', 'R'])] }).run('run-1')).rejects.toThrow(/2 of its operation/);
     expect(nestedRowsRefusedForGood('Parent', REGION)).toEqual([]);
 
-    // A second revert of the same child (its row in another segment) starts
-    // from its own records: the first one's refusal does not make a throttled
-    // second failure permanent.
+    // A second revert of the same child (its row in another segment): only
+    // what it noted counts, and the verdict accumulates over the run (#8489
+    // review). Refused, then a success: still for good, the refusal still named.
     forgetRevertRefusals('Parent', REGION);
     replay.failuresFor.clear();
     replay.failuresFor.add('Q');
     replay.duringReplay = () => noteRevertFailure(CHILD, REGION, 'Q', true);
     await expect(harness({ segments: [seg('run-1', ['Q'])] }).run('run-1')).rejects.toThrow(/failed to revert/);
     replay.failuresFor.clear();
-    replay.failuresFor.add('R');
     replay.duringReplay = undefined;
-    await expect(harness({ segments: [seg('run-1', ['R'])] }).run('run-1')).rejects.toThrow(/failed to revert/);
-    expect(nestedRowsRefusedForGood('Parent', REGION)).toEqual([]);
+    await harness({ segments: [seg('run-1', ['R'])] }).run('run-1');
+    expect(nestedRowsRefusedForGood('Parent', REGION)).toEqual(['Child']);
 
-    // A later successful revert of the child clears it.
-    replay.failuresFor.clear();
-    replay.duringReplay = undefined;
-    noteNestedRevertFailures(CHILD, REGION, 1);
-    await harness({ segments: [seg('run-1', ['Q'])] }).run('run-1');
+    // Then a failure that may clear: the first refusal does not make it
+    // permanent, and the row stays clearable for the run.
+    replay.failuresFor.add('R');
+    await expect(harness({ segments: [seg('run-1', ['R'])] }).run('run-1')).rejects.toThrow(/failed to revert/);
     expect(nestedRowsRefusedForGood('Parent', REGION)).toEqual([]);
     forgetRevertRefusals('Parent', REGION);
   });
