@@ -142,24 +142,82 @@ describe('a Cloud Control revert of a forward removal confirms the re-add (go-to
   });
 });
 
+const rec = (properties: Bag | undefined, extra: Partial<ResourceState> = {}): ResourceState =>
+  res({ properties: properties as ResourceState['properties'], ...extra });
+
+describe('the post-update proof covers the forward-removed name (go-to-k/cdkd#8493)', () => {
+  /** AWS shows `after` once update() ran. */
+  const aws = (after: Bag) => {
+    let live: Bag = { ...BASE };
+    return {
+      update: vi.fn(async () => {
+        live = after;
+        return { physicalId: 'phys', wasReplaced: false };
+      }),
+      hooks: { readCurrentState: async () => ({ ...live }) },
+    };
+  };
+
+  it('revert of a completed UPDATE: a re-add the read shows otherwise stays unsettled', async () => {
+    const f = aws({ ...BASE, Note: 'other' });
+    const ops = [
+      {
+        logicalId: 'S',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: 'phys',
+        previousState: res({ properties: { ...WITH } }),
+      } as unknown as CompletedOperation,
+    ];
+    const state = { S: res({ properties: { ...BASE } }) };
+    await replayRollback(ops, state, 'stack', ctxWith(f.update, f.hooks));
+    expect(state.S.unsettledProperties).toEqual(['Note']);
+  });
+
+  it('--revert-failed: a re-add the read shows otherwise stays unsettled', async () => {
+    const f = aws({ ...BASE, Note: 'other' });
+    const ops = [
+      {
+        logicalId: 'S',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: 'phys',
+        previousState: res({ properties: { ...WITH } }),
+        attemptedProperties: { ...BASE },
+      } as unknown as FailedOperation,
+    ];
+    const state = { S: res({ properties: { ...WITH } }) };
+    await replayFailedOperations(ops, state, 'stack', ctxWith(f.update, f.hooks));
+    expect(state.S.unsettledProperties).toEqual(['Note']);
+  });
+});
+
 describe('withForwardRemovals (go-to-k/cdkd#8493)', () => {
+  it('names the keys a Cloud Control snapshot proves the read returns, never an SDK one or an omitted key', () => {
+    const observed = { ...WITH, Empty: '', Omitted: 'o' };
+    const cc = rec(WITH, { provisionedBy: 'cc-api', observedProperties: observed, ccReadModelOmittedKeys: ['Omitted'] });
+    expect([...(withForwardRemovals({}, cc, BASE, 'cc-api').restoredReadModelKeys ?? [])].sort()).toEqual(['DeliveryStreamName', 'Note']);
+    const sdk = rec(WITH, { provisionedBy: 'sdk', observedProperties: observed });
+    expect(withForwardRemovals({}, sdk, BASE, 'cc-api').restoredReadModelKeys).toBeUndefined();
+  });
+
   it('adds each name the restored record declares and the forward bag omits, Cloud Control only', () => {
-    expect(withForwardRemovals({}, WITH, BASE, 'cc-api').unsettledProperties).toEqual(new Set(['Note']));
-    expect(withForwardRemovals({}, WITH, BASE, 'sdk')).toEqual({});
-    expect(withForwardRemovals({}, WITH, BASE, undefined)).toEqual({});
+    expect(withForwardRemovals({}, rec(WITH), BASE, 'cc-api').unsettledProperties).toEqual(new Set(['Note']));
+    expect(withForwardRemovals({}, rec(WITH), BASE, 'sdk')).toEqual({});
+    expect(withForwardRemovals({}, rec(WITH), BASE, undefined)).toEqual({});
   });
 
   it('leaves Tags (merge semantics), a null on either side read as absent, and missing bags', () => {
-    expect(withForwardRemovals({}, { ...BASE, Tags: [{ Key: 'k', Value: 'v' }] }, BASE, 'cc-api')).toEqual({});
-    expect(withForwardRemovals({}, { ...BASE, Note: null }, BASE, 'cc-api')).toEqual({});
-    expect(withForwardRemovals({}, WITH, { ...BASE, Note: null }, 'cc-api').unsettledProperties).toEqual(new Set(['Note']));
-    expect(withForwardRemovals({}, undefined, BASE, 'cc-api')).toEqual({});
-    expect(withForwardRemovals({}, WITH, undefined, 'cc-api')).toEqual({});
+    expect(withForwardRemovals({}, rec({ ...BASE, Tags: [{ Key: 'k', Value: 'v' }] }), BASE, 'cc-api')).toEqual({});
+    expect(withForwardRemovals({}, rec({ ...BASE, Note: null }), BASE, 'cc-api')).toEqual({});
+    expect(withForwardRemovals({}, rec(WITH), { ...BASE, Note: null }, 'cc-api').unsettledProperties).toEqual(new Set(['Note']));
+    expect(withForwardRemovals({}, rec(undefined), BASE, 'cc-api')).toEqual({});
+    expect(withForwardRemovals({}, rec(WITH), undefined, 'cc-api')).toEqual({});
   });
 
   it('keeps the context as it is when nothing was removed, and unions with what it names', () => {
     const context = { unsettledProperties: new Set(['X']) };
-    expect(withForwardRemovals(context, BASE, BASE, 'cc-api')).toBe(context);
-    expect(withForwardRemovals(context, WITH, BASE, 'cc-api').unsettledProperties).toEqual(new Set(['X', 'Note']));
+    expect(withForwardRemovals(context, rec(BASE), BASE, 'cc-api')).toBe(context);
+    expect(withForwardRemovals(context, rec(WITH), BASE, 'cc-api').unsettledProperties).toEqual(new Set(['X', 'Note']));
   });
 });

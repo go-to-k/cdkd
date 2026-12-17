@@ -671,7 +671,7 @@ export async function replayFailedOperationsUnbound(
             warn: (message) => keptWarnings.push(message),
           });
           // #8493: plus what the forward update removed, on a Cloud Control revert.
-          const converge = withForwardRemovals(revertUnsettled, prev.properties, attemptedBag ?? current.properties, revertVia); // prettier-ignore
+          const converge = withForwardRemovals(revertUnsettled, prev, attemptedBag ?? current.properties, revertVia); // prettier-ignore
           // Previous side of the diff = the ATTEMPTED properties (what the
           // failed op may have partially applied), so a patch-based provider
           // generates ops that undo them. Falls back to the current state

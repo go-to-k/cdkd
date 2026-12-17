@@ -172,11 +172,14 @@ export function showsRemoved(
 }
 
 /**
- * {@link showsDesired} for a declared name, except that on a rollback revert a
- * key the read lacks is NOT shown when the restored snapshot holds it: that
- * snapshot proves the read model returns the key, so its absence is a write
- * still pending (a forward removal landing late, go-to-k/cdkd#8493), not a key
- * the read model omits.
+ * {@link showsDesired} for a declared name, on a rollback revert also:
+ *
+ * - shown when the read equals the restored snapshot's value, a read
+ *   respelling the sent value (a YAML document read back as JSON) included;
+ * - NOT shown when the read lacks a key the restored snapshot proves the
+ *   Cloud Control read returns (`UpdateContext.restoredReadModelKeys`): its
+ *   absence is a write still pending (a forward removal landing late,
+ *   go-to-k/cdkd#8493), not a key the read model omits.
  */
 function showsSent(
   name: string,
@@ -184,11 +187,20 @@ function showsSent(
   live: Record<string, unknown>,
   context: UpdateContext | undefined
 ): boolean {
-  if (live[name] === undefined && context?.replayingState === true) {
-    const restored = context.restoredObservedProperties;
-    // An empty value is one a read model may leave out.
-    if (restored !== undefined && !holdsNothing(restored[name]) && !holdsNothing(sent))
-      return false;
+  if (context?.replayingState === true) {
+    const restored = context.restoredObservedProperties?.[name];
+    if (
+      live[name] !== undefined &&
+      !holdsNothing(restored) &&
+      !isRedactedRecordedValue(restored) &&
+      sameUncutValue(restored, live[name])
+    ) {
+      return true;
+    }
+    if (live[name] === undefined && context.restoredReadModelKeys?.has(name) === true) {
+      // An empty sent value is one a read model may leave out.
+      if (!holdsNothing(sent)) return false;
+    }
   }
   return showsDesired(sent, live[name]);
 }

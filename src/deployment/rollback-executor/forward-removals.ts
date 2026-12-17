@@ -25,24 +25,43 @@ interface UnsettledContext {
   unsettledItems?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
+/** Whether `value` holds something: not absent, `null`, `''`, `[]` or `{}`. */
+function holdsSomething(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return true;
+}
+
 /**
- * `context` plus each top-level name the `restored` record declares and the
- * `forward` bag (what the reverted update sent) omits, when the revert goes
- * through Cloud Control. Unchanged otherwise, or when either bag is missing.
+ * `context` plus, on a revert routed through Cloud Control, each top-level
+ * name the `restored` record declares and the `forward` bag (what the
+ * reverted update sent) omits, and the keys the restored snapshot proves the
+ * Cloud Control read returns (`UpdateContext.restoredReadModelKeys`).
+ * Unchanged otherwise, or when either bag is missing.
  */
 export function withForwardRemovals<C extends UnsettledContext>(
   context: C,
-  restored: ResourceState['properties'] | undefined,
+  restored: ResourceState,
   forward: ResourceState['properties'] | undefined,
   revertVia: string | undefined
-): C {
-  if (revertVia !== 'cc-api' || restored == null || forward == null) return context;
-  const removed = Object.keys(restored).filter(
-    (name) => !MERGE_SEMANTICS_KEYS.has(name) && restored[name] != null && forward[name] == null
+): C & { unsettledProperties?: ReadonlySet<string>; restoredReadModelKeys?: ReadonlySet<string> } {
+  const declared = restored.properties;
+  if (revertVia !== 'cc-api' || declared == null || forward == null) return context;
+  const removed = Object.keys(declared).filter(
+    (name) => !MERGE_SEMANTICS_KEYS.has(name) && declared[name] != null && forward[name] == null
   );
   if (removed.length === 0) return context;
+  // The snapshot proves what the Cloud Control read returns only when that
+  // read wrote it (an SDK-provisioned record's comes from the SDK reader).
+  const observed = restored.provisionedBy === 'cc-api' ? restored.observedProperties : undefined;
+  const omitted = new Set(restored.ccReadModelOmittedKeys ?? []);
+  const readKeys = Object.entries(observed ?? {})
+    .filter(([name, value]) => !omitted.has(name) && holdsSomething(value))
+    .map(([name]) => name);
   return {
     ...context,
     unsettledProperties: new Set([...(context.unsettledProperties ?? []), ...removed]),
+    ...(readKeys.length > 0 && { restoredReadModelKeys: new Set(readKeys) }),
   };
 }

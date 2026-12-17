@@ -364,6 +364,46 @@ describe('confirmLateApplyRevert over a removal, branch by branch (go-to-k/cdkd#
     expect(failure).toMatch(/use AWS's spelling/);
   });
 
+  it('a revert counts a read equal to the restored snapshot as shown, a respelled value included', async () => {
+    const input = base({
+      desired: { ...BASE, Extra: 'a: 1' },
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Extra']),
+        restoredObservedProperties: { Extra: { a: 1 } },
+      },
+      read: async () => ({ ...BASE, Extra: { a: 1 } }),
+    });
+    const result = await confirmLateApplyRevert(input);
+    expect(result.leftUnsettled).toBeUndefined();
+    expect(input.resend).not.toHaveBeenCalled();
+  });
+
+  it('a missing key a read-model key proves is not held on a revert, unless the sent value is empty', async () => {
+    const context = (sent: unknown) =>
+      base({
+        desired: { ...BASE, Extra: sent },
+        context: {
+          replayingState: true,
+          unsettledProperties: new Set(['Extra']),
+          restoredReadModelKeys: new Set(['Extra']),
+        },
+        read: async () => ({ ...BASE }),
+      });
+    await expect(confirmLateApplyRevert(context('x'))).rejects.toThrow(/did not hold the sent Extra/);
+    await expect(confirmLateApplyRevert(context([]))).resolves.toBeDefined();
+  });
+
+  it('a deploy (no revert) still reads a missing key as shown, whatever the context names', async () => {
+    const input = base({
+      desired: { ...BASE, Extra: 'x' },
+      context: { unsettledProperties: new Set(['Extra']), restoredReadModelKeys: new Set(['Extra']) },
+      read: async () => ({ ...BASE }),
+    });
+    const result = await confirmLateApplyRevert(input);
+    expect(result.leftUnsettled).toBeUndefined();
+  });
+
   it('a failed read never confirms a removal', async () => {
     const input = base({ context: { replayingState: true, unsettledProperties: unsettled }, read: async () => undefined });
     await expect(confirmLateApplyRevert(input)).rejects.toThrow(/did not hold the sent Extra/);
@@ -430,7 +470,10 @@ describe('a revert re-adding a property the forward update removed (go-to-k/cdkd
         {
           replayingState: true,
           ...(names.length > 0 && { unsettledProperties: new Set(names) }),
-          ...(observed !== undefined && { restoredObservedProperties: observed }),
+          ...(observed !== undefined && {
+            restoredObservedProperties: observed,
+            restoredReadModelKeys: new Set(Object.keys(observed).filter((k) => observed[k] !== '')),
+          }),
         },
       ],
       'Mw',

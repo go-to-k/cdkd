@@ -582,7 +582,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // the forward update removed on a Cloud Control revert, is converged.
   const converge = withForwardRemovals(
     unsettledContextOf(current, restored),
-    restored.properties,
+    restored,
     current.properties,
     revertVia
   );

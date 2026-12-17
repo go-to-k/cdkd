@@ -361,7 +361,7 @@ assert_eq "arm 6: AWS description after the automatic rollback" "mw base" "$(mw_
 sleep 60
 assert_eq "arm 6: AWS description 60 s later (the removal did not land after the rollback)" "mw base" "$(mw_desc)"
 assert_eq "arm 6: record description after the rollback" "mw base" \
-  "$(state_json | jq -r '[.resources[] | select(.resourceType == "AWS::SSM::MaintenanceWindow") | .properties.Description] | first // ""')"
+  "$(state_json | jq -r '.resources.Mw.properties.Description // ""')"
 echo "    OK: the rollback re-added the description over the pending removal"
 
 # --- Arm 7: destroy ------------------------------------------------------
