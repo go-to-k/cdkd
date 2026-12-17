@@ -39,7 +39,9 @@ export async function withDeclaredReplicationKey(
   const client = new KMSClient({ ...ambientClientDefaults(), region });
   try {
     const { KeyMetadata: meta } = await client.send(new DescribeKeyCommand({ KeyId: declared }));
-    return meta?.Arn !== undefined && sameKmsKey(meta.Arn, live) ? { ...aws, [KEY]: declared } : aws;
+    return meta?.Arn !== undefined && sameKmsKey(meta.Arn, live)
+      ? { ...aws, [KEY]: declared }
+      : aws;
   } catch (error) {
     this.logger.warn(
       safeMsg`Could not resolve the declared KMS alias ${declared} of a DB instance's automated backup replication in ${region} (kms:DescribeKey: ${describeAwsFailure(error).summary}), so cdkd drift cannot match it to the live key and reports ${KEY} as drifted.`

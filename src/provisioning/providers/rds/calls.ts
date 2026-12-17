@@ -616,7 +616,8 @@ export async function replicatedBackup(
       ...(backup?.BackupRetentionPeriod !== undefined && {
         retention: backup.BackupRetentionPeriod,
       }),
-      ...(backup?.KmsKeyId !== undefined && backup.KmsKeyId !== '' && { kmsKeyId: backup.KmsKeyId }),
+      ...(backup?.KmsKeyId !== undefined &&
+        backup.KmsKeyId !== '' && { kmsKeyId: backup.KmsKeyId }),
     };
   } catch (error) {
     // The SDK's class name, or the bare AWS code a non-modeled error keeps.

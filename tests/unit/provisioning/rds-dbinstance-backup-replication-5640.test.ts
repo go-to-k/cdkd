@@ -951,7 +951,7 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
       ).toContain('AutomaticBackupReplicationRetentionPeriod');
     });
 
-    it('compares the retention only where declared, and never the write-only KMS key', () => {
+    it('compares the retention and the KMS key only where declared (go-to-k/cdkd#8510)', () => {
       expect(provider.getDriftUnknownPaths(INSTANCE, BASE)).toEqual(
         expect.arrayContaining([
           'AutomaticBackupReplicationKmsKeyId',
@@ -959,7 +959,7 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
         ])
       );
       const declared = provider.getDriftUnknownPaths(INSTANCE, REPLICATED);
-      expect(declared).toContain('AutomaticBackupReplicationKmsKeyId');
+      expect(declared).not.toContain('AutomaticBackupReplicationKmsKeyId');
       expect(declared).not.toContain('AutomaticBackupReplicationRetentionPeriod');
       expect(declared).not.toContain('AutomaticBackupReplicationRegion');
     });
