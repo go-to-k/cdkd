@@ -21,6 +21,7 @@
      src/deployment/rollback-executor/replay-retry.ts
      src/deployment/rollback-executor/forward-removals.ts
      src/deployment/deploy-engine/update-in-place/pending-removal-readds.ts
+     src/deployment/deploy-engine/removal-shown-keys.ts
      src/deployment/unsettled-convergence.ts
 
    ONE resource R routed through Cloud Control, ONE property P.  AWS holds
@@ -32,7 +33,7 @@
    CODE MAP (main):
      Update  one Cloud Control `update()` of R, desired d, from the record r:
        - the engine's convergence step (settleUnsettledPrevious,
-         unsettled-convergence.ts:129; update-in-place.ts:324,
+         unsettled-convergence.ts:129; update-in-place.ts:325,
          replay-retry.ts:90): an unsettled P's previous side becomes what a
          read of AWS returns (unsettled-convergence.ts:191).
        - P is sent when the previous side differs from d, or, Resend = TRUE
@@ -45,10 +46,10 @@
          keeps the previous side's value (withPreviousAtPaths,
          unapplied-update.ts:140).  MarkUnsettled = TRUE (main): the result
          names P (`leftUnsettled`, update.ts:894), and the record marks it
-         (update-in-place.ts:700, :903; replay-retry.ts:571).
+         (update-in-place.ts:701, :904; replay-retry.ts:571).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:346;
-         update-in-place.ts:687; the revert's withUnprovenUnsettled).
+         update-in-place.ts:688; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
@@ -187,7 +188,7 @@ Update(d, r, u, lagged, vis, pend) ==
   IN <<vis1, pend1, RecO(val1, uns1, read)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:231;
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:235;
 \* update.ts:136): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps
@@ -228,8 +229,8 @@ Init ==
 
 \* #8509 (ConfirmReadd = TRUE, main): a deploy re-adding P the record omits
 \* while its snapshot still shows P (a removal whose read-back lagged) names P
-\* unsettled, so it is re-sent and confirmed
-\* (update-in-place/pending-removal-readds.ts).
+\* unsettled, so it is re-sent and confirmed (update-in-place/pending-removal-readds.ts;
+\* the snapshot evidence is removal-shown-keys.ts).
 Readd(t, r) == ConfirmReadd /\ t # Removed /\ r.val = Removed /\ r.obs # Removed
 
 \* Also after `--no-rollback`: a redeploy supersedes that journal segment.

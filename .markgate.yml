@@ -301,6 +301,7 @@ gates:
       - "src/deployment/rollback-executor/replay-retry.ts"
       - "src/deployment/rollback-executor/forward-removals.ts"
       - "src/deployment/deploy-engine/update-in-place/pending-removal-readds.ts"
+      - "src/deployment/deploy-engine/removal-shown-keys.ts"
       - "src/deployment/rollback-executor/replay-reverse-replacement.ts"
       - "src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts"
       - "src/deployment/rollback-executor/replay-reverse-replacement/finish.ts"
