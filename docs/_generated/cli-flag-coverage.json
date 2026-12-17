@@ -755,7 +755,6 @@
         "fsx-windows",
         "generated-name-lifecycle",
         "globaltable-keyschema-replace",
-        "globaltable-stream-view-type",
         "glue-update-hardening",
         "healthimaging-stateful-update-fallback",
         "iam-recreate-reattach",
@@ -1588,8 +1587,7 @@
         "ec2-sg-source-group-name",
         "ecs-service-gateway-connectors",
         "efs-replication",
-        "eventbridge-archive",
-        "globaltable-stream-view-type"
+        "eventbridge-archive"
       ]
     },
     {
@@ -1661,7 +1659,6 @@
         "eventbridge-archive",
         "foreign-holder-creates",
         "generated-name-lifecycle",
-        "globaltable-stream-view-type",
         "iam-recreate-reattach",
         "iam-role-prefixed-name-update",
         "loggroup-never-expire-guard",

@@ -73,6 +73,37 @@ REMOVAL_TABLE="CdkdGlobalTableRemoval7538"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 SEED_TABLE="CdkdGlobalTableSeed8485"
+SEED_REGIONS="us-east-1 us-east-2 us-west-2"
+
+# go-to-k/cdkd#8541: cdkd's destroy of an MRSC table fails ("Deletion of only one
+# table replica is not supported ..."). Until that fix lands, remove every
+# other replica in ONE UpdateTable first; the fix deletes this workaround.
+seed_unreplicate() { # usage: seed_unreplicate -> 0 once the table has no replica left (or is gone)
+  local others updates
+  others="$(aws dynamodb describe-table --table-name "${SEED_TABLE}" --region "${REGION}" \
+    --query "Table.Replicas[?RegionName!='${REGION}'].RegionName" --output text 2>/dev/null)" || return 0
+  [ -n "${others}" ] && [ "${others}" != "None" ] || return 0
+  updates="$(for r in ${others}; do printf '{"Delete":{"RegionName":"%s"}},' "${r}"; done)"
+  aws dynamodb update-table --table-name "${SEED_TABLE}" --region "${REGION}" \
+    --replica-updates "[${updates%,}]" >/dev/null || return 1
+  for _ in $(seq 1 80); do
+    [ "$(aws dynamodb describe-table --table-name "${SEED_TABLE}" --region "${REGION}" \
+      --query "join(',', [Table.TableStatus, to_string(length(Table.Replicas || \`[]\`))])" --output text)" = "ACTIVE,0" ] && return 0
+    sleep 15
+  done
+  return 1
+}
+seed_targets_sweep() { # deregister every scaling target of the table, in each MRSC region
+  local rg dim
+  for rg in ${SEED_REGIONS}; do
+    for dim in $(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+        --resource-ids "table/${SEED_TABLE}" --region "${rg}" \
+        --query 'ScalableTargets[].ScalableDimension' --output text 2>/dev/null); do
+      aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
+        --resource-id "table/${SEED_TABLE}" --scalable-dimension "${dim}" --region "${rg}" >/dev/null 2>&1 || true
+    done
+  done
+}
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR="$(mktemp -d)"
 
@@ -82,10 +113,11 @@ cleanup() {
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws dynamodb delete-table --table-name "${TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
   aws dynamodb delete-table --table-name "${REMOVAL_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
+  # #8541: the MRSC seed table needs its replicas removed before any delete.
+  seed_unreplicate || echo "WARN: could not remove ${SEED_TABLE}'s replicas" >&2
   aws dynamodb delete-table --table-name "${SEED_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
-  aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
-    --resource-id "table/${SEED_TABLE}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
-    --region "${REGION}" >/dev/null 2>&1 || true
+  aws dynamodb wait table-not-exists --table-name "${SEED_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
+  seed_targets_sweep
   aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
     --resource-id "table/${REMOVAL_TABLE}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
     --region "${REGION}" >/dev/null 2>&1 || true
@@ -327,6 +359,10 @@ fi
 echo "    OK: Phase 2g: tag b landed; the out-of-band scaling target 2/3 kept"
 
 echo "==> Phase 3: destroy"
+# Workaround for go-to-k/cdkd#8541 (cdkd cannot yet delete an MRSC table): remove
+# SeedTable8485's other replicas out of band first. That issue's fix removes this.
+echo "    NOTE: removing ${SEED_TABLE}'s replicas out of band before the destroy (workaround for go-to-k/cdkd#8541)"
+seed_unreplicate || { echo "FAIL: could not remove ${SEED_TABLE}'s replicas before the destroy" >&2; exit 1; }
 CDKD_TEST_UPDATE=viewtype,micro,back,removals node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 aws dynamodb wait table-not-exists --table-name "${TABLE}" --region "${REGION}"
 aws dynamodb wait table-not-exists --table-name "${REMOVAL_TABLE}" --region "${REGION}"
@@ -342,6 +378,8 @@ SEED_TARGETS_LEFT="$(aws application-autoscaling describe-scalable-targets --ser
   --resource-ids "table/${SEED_TABLE}" --region "${REGION}" --query 'length(ScalableTargets)' --output text)"
 [ "${SEED_TARGETS_LEFT}" = "0" ] ||
   { echo "FAIL: ${SEED_TABLE} still has ${SEED_TARGETS_LEFT} scalable target(s) after destroy" >&2; exit 1; }
+# The replicas removed out of band leave their regions' targets behind (#8541).
+seed_targets_sweep
 assert_gone "function ${CONSUMER} remains" aws lambda get-function --function-name "${CONSUMER}" --region "${REGION}"
 MAPPING_GONE=""
 for _ in $(seq 1 24); do
