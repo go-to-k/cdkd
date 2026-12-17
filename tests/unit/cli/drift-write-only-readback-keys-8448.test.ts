@@ -515,6 +515,30 @@ describe('KMS key RotationPeriodInDays set out of band (go-to-k/cdkd#8448)', () 
     expect(exitCode()).toBe(0);
     expect(writes(kmsSend).map((c) => c.constructor.name)).toEqual(['DisableKeyRotationCommand']);
     expect(live).toMatchObject({ rotation: false, period: undefined });
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  it('with rotation declared on but no period read at capture, its revert sends the default 365', async () => {
+    // A capture that read rotation on but no period (a read racing the enable).
+    live.rotation = true;
+    const resource = await captured(KEY, KEY_ID, { ...keyTemplate(), EnableKeyRotation: true });
+    expect(resource.ccUnsetKeysAtCapture).toContain('RotationPeriodInDays');
+    live.period = 90;
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['RotationPeriodInDays']);
+    exitSpy.mockClear();
+    kmsSend.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(exitCode()).toBe(0);
+    expect(writes(kmsSend).map((c) => [c.constructor.name, c.input])).toEqual([
+      ['EnableKeyRotationCommand', { KeyId: KEY_ID, RotationPeriodInDays: 365 }],
+    ]);
+    // Measured: EnableKeyRotation with 365 on a rotating key reads back 365,
+    // the schema default drift does not report.
+    expect(live).toMatchObject({ rotation: true, period: 365 });
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
   });
 
   it('a key recorded rotating keeps its period in the baseline, never listed unset', async () => {

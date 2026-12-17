@@ -78,7 +78,10 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     kind: 'partial',
     why: 'UpdateCluster sends only the members that changed',
   },
-  'AWS::KMS::Key.RotationPeriodInDays': { kind: 'partial', why: 'DisableKeyRotation' },
+  'AWS::KMS::Key.RotationPeriodInDays': {
+    kind: 'partial',
+    why: 'DisableKeyRotation, or EnableKeyRotation with the period alone',
+  },
   'AWS::ApiGatewayV2::Route.RequestParameters': {
     kind: 'partial',
     why: 'DeleteRouteRequestParameter, one key per call',

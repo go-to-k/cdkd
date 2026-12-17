@@ -130,9 +130,11 @@ DEST_GROUP="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION
 # Map, and nothing in the stack owns it.
 SC_NAMESPACE="cdkd-8448-drift-sdk-unset-keys"
 delete_sc_namespace() {
+  # Every namespace of that name: an earlier failed run may have left one.
   local id
-  id="$(aws servicediscovery list-namespaces --region "${REGION}" --query "Namespaces[?Name=='${SC_NAMESPACE}'].Id" --output text)"
-  [ -z "${id}" ] || [ "${id}" = None ] || aws servicediscovery delete-namespace --id "${id}" --region "${REGION}" >/dev/null
+  for id in $(aws servicediscovery list-namespaces --region "${REGION}" --query "Namespaces[?Name=='${SC_NAMESPACE}'].Id" --output text); do
+    [ "${id}" = None ] || aws servicediscovery delete-namespace --id "${id}" --region "${REGION}" >/dev/null
+  done
 }
 TOPIC_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['Topic']['physicalId'])")"
 ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['FnRole']['physicalId'])")"

@@ -160,10 +160,16 @@ export const UNSET_REVERT_VERDICTS: Readonly<
         ServiceConnectDefaults: { ...M_8448, verdict: 'reset-by-value', value: { Namespace: '' } },
       },
     ],
-    // The period exists only while rotation is on, so it appears with
-    // `EnableKeyRotation` drifting to true; that key's own revert sends
-    // `DisableKeyRotation`, after which GetKeyRotationStatus had no period.
-    ['AWS::KMS::Key', { RotationPeriodInDays: { ...M_8448, verdict: 'reset-by-operation' } }],
+    // The period exists only while rotation is on. Sent as KMS's default 365:
+    // with `EnableKeyRotation` reverted to false, `DisableKeyRotation` removes
+    // it (GetKeyRotationStatus then had no period); with rotation kept on (a
+    // capture that read no period although rotation was declared),
+    // `EnableKeyRotation` with 365 on a rotating key read back 365, the
+    // schema default drift does not report.
+    [
+      'AWS::KMS::Key',
+      { RotationPeriodInDays: { ...M_8448, verdict: 'reset-by-value', value: 365 } },
+    ],
     // `DeleteRouteRequestParameter` per key: GetRoute then had none.
     [
       'AWS::ApiGatewayV2::Route',
