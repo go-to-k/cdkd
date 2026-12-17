@@ -121,6 +121,18 @@ const ECS_SERVICE_CLEARED: UnsetRevertVerdict = {
   verdict: 'reset-by-operation',
 };
 
+/**
+ * go-to-k/cdkd#8545: each ECS update's tag diff (`applyTagDiff`) untags the
+ * keys the desired side lacks; on a throwaway cluster, service and task
+ * definition, tags set out of band and untagged left `ListTagsForResource`
+ * with none.
+ */
+const ECS_UNTAGGED: UnsetRevertVerdict = {
+  measuredOn: '2026-12-17',
+  evidence: '#8545',
+  verdict: 'reset-by-operation',
+};
+
 /** The measured rows, by route, then type, then top-level key. */
 export const UNSET_REVERT_VERDICTS: Readonly<
   Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
@@ -170,6 +182,7 @@ export const UNSET_REVERT_VERDICTS: Readonly<
       'AWS::ECS::Cluster',
       {
         ServiceConnectDefaults: { ...M_8448, verdict: 'reset-by-value', value: { Namespace: '' } },
+        Tags: ECS_UNTAGGED,
       },
     ],
     // The period exists only while rotation is on. Sent as KMS's default 365:
@@ -216,15 +229,19 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     // go-to-k/cdkd#8545, on a throwaway Fargate service created with none of
     // them: each set out of band was cleared from the PRIMARY deployment by
     // the update's removal path (`{enabled: false}` / `[]`, a volume's with
-    // the task definition reverted in the same `UpdateService`).
+    // the task definition reverted in the same `UpdateService`; with the task
+    // definition unchanged ECS refuses `[]`, and `updateService` refuses that
+    // revert first).
     [
       'AWS::ECS::Service',
       {
         ServiceConnectConfiguration: ECS_SERVICE_CLEARED,
         VolumeConfigurations: ECS_SERVICE_CLEARED,
         VpcLatticeConfigurations: ECS_SERVICE_CLEARED,
+        Tags: ECS_UNTAGGED,
       },
     ],
+    ['AWS::ECS::TaskDefinition', { Tags: ECS_UNTAGGED }],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],
     ['AWS::SNS::Subscription', { FilterPolicy: BY_OPERATION }],
     ['AWS::Lambda::Function', { ReservedConcurrentExecutions: BY_OPERATION }],

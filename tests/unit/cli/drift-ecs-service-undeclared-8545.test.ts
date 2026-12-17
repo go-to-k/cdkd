@@ -152,6 +152,7 @@ interface Live {
   registries: unknown[] | undefined;
   launchType: string;
   strategy: unknown[] | undefined;
+  tags: Array<{ key: string; value: string }> | undefined;
   controller: string | undefined;
 }
 const live = vi.hoisted(() => ({}) as Live);
@@ -164,6 +165,7 @@ function resetLive(): void {
   live.registries = undefined;
   live.launchType = 'FARGATE';
   live.strategy = undefined;
+  live.tags = undefined;
   live.controller = undefined;
 }
 
@@ -208,7 +210,7 @@ function describeServices(): Record<string, unknown> {
                 ...(live.lattice !== undefined && { vpcLatticeConfigurations: live.lattice }),
               },
             ],
-        tags: [],
+        ...(live.tags !== undefined && { tags: live.tags }),
       },
     ],
     failures: [],
@@ -315,6 +317,11 @@ beforeEach(() => {
         case 'UpdateServiceCommand':
           applyUpdate(cmd.input);
           return { service: { serviceArn: SERVICE_ARN, deployments: [] } };
+        case 'UntagResourceCommand': {
+          const keys = cmd.input['tagKeys'] as string[];
+          live.tags = (live.tags ?? []).filter((t) => !keys.includes(t.key));
+          return {};
+        }
         default:
           return {};
       }
@@ -381,11 +388,60 @@ describe('AWS::ECS::Service undeclared deployment members (go-to-k/cdkd#8545)', 
     expect(driftedPaths(await runDrift(['--json']))).toContain('PlacementStrategies');
   });
 
+  it('an untagged service reads no Tags; a tag added out of band is reported, and --revert untags it', async () => {
+    const record = await capturedRecord();
+    expect(record.observedProperties).not.toHaveProperty('Tags');
+    expect(record.ccUnsetKeysAtCapture).toContain('Tags');
+    const declared = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, {
+      ...TEMPLATE,
+      Tags: [],
+    })) as Record<string, unknown>;
+    expect(declared['Tags']).toEqual([]);
+    live.tags = [{ key: 'oob', value: 'x' }];
+    mockGetState.mockResolvedValue(stackOf(record));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Tags']);
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(callsNamed('UntagResourceCommand').map((c) => c.input['tagKeys'])).toEqual([['oob']]);
+    expect(exitCode()).toBe(0);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  it('a service with no launch type: an empty undeclared capacity provider strategy is left out', async () => {
+    live.launchType = '';
+    const record = await capturedRecord();
+    expect(record.observedProperties).not.toHaveProperty('CapacityProviderStrategy');
+    expect(record.ccUnsetKeysAtCapture).toContain('CapacityProviderStrategy');
+    const declared = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, {
+      ...TEMPLATE,
+      CapacityProviderStrategy: [],
+    })) as Record<string, unknown>;
+    expect(declared['CapacityProviderStrategy']).toEqual([]);
+  });
+
+  it('a volume revert with the task definition unchanged is refused before any write', async () => {
+    // The template's task definition is the configured-at-launch one (an
+    // external revision), and a volume configuration was added out of band.
+    live.taskDefinition = TD_EBS;
+    const record = await capturedRecord();
+    record.properties = { ...TEMPLATE, TaskDefinition: TD_EBS };
+    live.volumes = LIVE_VOLUMES;
+    mockGetState.mockResolvedValue(stackOf(record));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['VolumeConfigurations']);
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(callsNamed('UpdateServiceCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toMatch(/ECS refuses to clear a service's VolumeConfigurations/);
+    expect(exitCode()).not.toBe(0);
+    expect(live.volumes).toEqual(LIVE_VOLUMES);
+  });
+
   it('a service registry added out of band is reported; its revert is refused (unmeasured)', async () => {
     const record = await capturedRecord();
     live.registries = [{ registryArn: REGISTRY_ARN }];
     mockGetState.mockResolvedValue(stackOf(record));
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['ServiceRegistries']);
+    exitSpy.mockClear();
     await runDrift(['--revert', '--yes']);
     expect(callsNamed('UpdateServiceCommand')).toEqual([]);
     expect(exitCode()).not.toBe(0);

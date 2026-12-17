@@ -3,6 +3,8 @@ import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lattice from 'aws-cdk-lib/aws-vpclattice';
 
 // cdkd ECS Service created without DesiredCount (issue #7365).
 //
@@ -16,10 +18,12 @@ import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 // definition revision), so the service is UPDATED with DesiredCount still
 // omitted, which must keep the live count.
 //
-// go-to-k/cdkd#8545: the service declares no ServiceConnectConfiguration.
-// verify.sh's Phase 2b turns Service Connect on out of band (in the HTTP
-// namespace below, which nothing in the template wires to the service) and
-// asserts `cdkd drift` reports it and `drift --revert` turns it off.
+// go-to-k/cdkd#8545: the service declares no ServiceConnectConfiguration or
+// VpcLatticeConfigurations. verify.sh's Phase 1b adds a VPC Lattice
+// configuration out of band (the target group and role below, which nothing
+// in the template wires to the service) and Phase 2b turns Service Connect on
+// (in the HTTP namespace below); each asserts `cdkd drift` reports it and
+// `drift --revert` removes it.
 export class EcsServiceDefaultDesiredCountStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -62,5 +66,21 @@ export class EcsServiceDefaultDesiredCountStack extends cdk.Stack {
     });
     service.node.addDependency(namespace);
     new cdk.CfnOutput(this, 'NamespaceArn', { value: namespace.namespaceArn });
+    // go-to-k/cdkd#8545: Phase 1b's VPC Lattice target group and the ECS
+    // infrastructure role that registers the tasks in it. The service is
+    // deleted first, so its targets are gone before the target group is.
+    const latticeTargetGroup = new lattice.CfnTargetGroup(this, 'LatticeTargetGroup8545', {
+      type: 'IP',
+      config: { port: 80, protocol: 'HTTP', vpcIdentifier: vpc.vpcId },
+    });
+    const latticeRole = new iam.Role(this, 'LatticeInfraRole8545', {
+      assumedBy: new iam.ServicePrincipal('ecs.amazonaws.com'),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName('AmazonECSInfrastructureRolePolicyForVpcLattice'),
+      ],
+    });
+    service.node.addDependency(latticeTargetGroup, latticeRole);
+    new cdk.CfnOutput(this, 'LatticeTargetGroupArn', { value: latticeTargetGroup.attrArn });
+    new cdk.CfnOutput(this, 'LatticeRoleArn', { value: latticeRole.roleArn });
   }
 }

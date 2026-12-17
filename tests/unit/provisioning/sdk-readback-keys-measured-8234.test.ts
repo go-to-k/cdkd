@@ -45,6 +45,10 @@ const MEASURED: ReadonlyArray<readonly [string, string]> = [
   ['AWS::ECS::Service', 'ServiceConnectConfiguration'],
   ['AWS::ECS::Service', 'VolumeConfigurations'],
   ['AWS::ECS::Service', 'VpcLatticeConfigurations'],
+  // go-to-k/cdkd#8545: untagged, each read none; tagged out of band, the tags.
+  ['AWS::ECS::Service', 'Tags'],
+  ['AWS::ECS::Cluster', 'Tags'],
+  ['AWS::ECS::TaskDefinition', 'Tags'],
 ];
 
 describe('measured omitted-while-unset keys are declared (#8234)', () => {

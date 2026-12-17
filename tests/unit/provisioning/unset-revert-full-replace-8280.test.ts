@@ -81,6 +81,9 @@ const ECS_UPDATE_SERVICE: Shape = {
   why: 'UpdateService changes only the members it is given',
 };
 
+/** go-to-k/cdkd#8545: the tag diff untags the keys the desired side lacks. */
+const ECS_UNTAG: Shape = { kind: 'partial', why: 'UntagResource removes only the keys given' };
+
 const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
   'AWS::SQS::Queue.RedriveAllowPolicy': { kind: 'partial', why: 'SetQueueAttributes sets only the attributes given' },
   'AWS::SNS::Subscription.FilterPolicy': { kind: 'partial', why: 'SetSubscriptionAttributes, one attribute per call' },
@@ -172,6 +175,9 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
   'AWS::ECS::Service.ServiceConnectConfiguration': ECS_UPDATE_SERVICE,
   'AWS::ECS::Service.VolumeConfigurations': ECS_UPDATE_SERVICE,
   'AWS::ECS::Service.VpcLatticeConfigurations': ECS_UPDATE_SERVICE,
+  'AWS::ECS::Service.Tags': ECS_UNTAG,
+  'AWS::ECS::Cluster.Tags': ECS_UNTAG,
+  'AWS::ECS::TaskDefinition.Tags': ECS_UNTAG,
   'AWS::Lambda::MicrovmImage.Description': MICROVM_UPDATE,
   'AWS::Lambda::MicrovmImage.AdditionalOsCapabilities': MICROVM_UPDATE,
   'AWS::Lambda::MicrovmImage.Hooks': MICROVM_UPDATE,

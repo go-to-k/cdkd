@@ -10,10 +10,14 @@
 #   1. Deploy. Assert the synthesized service declares no DesiredCount
 #      (sentinel: the fixture still exercises the omitted case) and the live
 #      service was created with desiredCount 1, and `cdkd diff --fail` is clean.
+#   1b. (go-to-k/cdkd#8545) Add a VPC Lattice configuration out of band to
+#      the service, whose template declares none. Assert `cdkd drift` reports
+#      VpcLatticeConfigurations (a build before #8545 does not: it skipped
+#      the `[]` it captured) and `drift --revert` removes it.
 #   2. Set the desired count to 2 out of band (as Application Auto Scaling
 #      would), then deploy a new task definition revision with DesiredCount
 #      still omitted. Assert the service moved to the new revision and kept 2.
-#   2b. (go-to-k/cdkd#8545) Turn Service Connect on out of band on the
+#   2b. (go-to-k/cdkd#8545, regression arm) Turn Service Connect on out of band on the
 #      service, whose template declares none. Assert `cdkd drift` reports
 #      ServiceConnectConfiguration on it (and did not before), and that
 #      `cdkd drift --revert` turns it off (absent on the PRIMARY deployment)
@@ -155,27 +159,6 @@ if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" diff "${STACK}" --fail \
   exit 1
 fi
 
-# --- Phase 2: an update omitting DesiredCount keeps the live count -------
-echo "==> Phase 2: set desiredCount 2 out of band, then deploy a new task definition"
-aws ecs update-service --cluster "${CLUSTER}" --service "${SVC}" --desired-count 2 \
-  --region "${REGION}" --query 'service.desiredCount' --output text
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-SHAPE_P2="$(service_shape "${SVC}")"
-echo "    desiredCount|taskDefinition (Phase 2): ${SHAPE_P2}"
-if [ "${SHAPE_P2#*|}" = "${TD_P1}" ]; then
-  echo "FAIL: the update did not move the service to a new task definition revision (still ${TD_P1})" >&2
-  exit 1
-fi
-if [ "${SHAPE_P2%%|*}" != "2" ]; then
-  echo "FAIL: an update omitting DesiredCount must keep the live count 2 (CloudFormation parity), got '${SHAPE_P2%%|*}'" >&2
-  exit 1
-fi
-
-# --- Phase 2b: an undeclared Service Connect set out of band (go-to-k/cdkd#8545) ---
-# Before #8545 the read reported `{Enabled: false}` for a service with none,
-# and a baseline holding it never listed the key unset; a record captured with
-# it absent now lists it, so drift compares it once it is set.
 # drift_svc_paths prints the service's drifted top-level keys, sorted,
 # comma-joined ("" when clean); an exit other than drift's verdicts, or a
 # payload in which the service is neither drifted nor clean (not compared),
@@ -207,6 +190,86 @@ primary_sc() {
   aws ecs describe-services --cluster "${CLUSTER}" --services "${SVC}" --region "${REGION}" --output json \
     | jq -r '[.services[0].deployments[] | select(.status == "PRIMARY")] | if length == 1 then (.[0].serviceConnectConfiguration.enabled // "absent" | tostring) else "no-primary" end'
 }
+# --- Phase 1b: an undeclared VPC Lattice configuration set out of band (go-to-k/cdkd#8545) ---
+# Before #8545 the read reported `VpcLatticeConfigurations: []` for a service
+# with none, and drift skips an undeclared key captured empty (#1498), so a
+# configuration added out of band was never reported. The read now leaves it
+# out while unset, the capture lists it unset, and drift compares it.
+primary_lattice_count() {
+  aws ecs describe-services --cluster "${CLUSTER}" --services "${SVC}" --region "${REGION}" --output json \
+    | jq -r '[.services[0].deployments[] | select(.status == "PRIMARY")] | if length == 1 then (.[0].vpcLatticeConfigurations // [] | length | tostring) else "no-primary" end'
+}
+echo "==> Phase 1b: a VPC Lattice configuration added out of band to a service that declares none (go-to-k/cdkd#8545)"
+P1B_OUT="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c '.outputs')"
+LATTICE_TG="$(echo "${P1B_OUT}" | jq -r '.LatticeTargetGroupArn // empty')"
+LATTICE_ROLE="$(echo "${P1B_OUT}" | jq -r '.LatticeRoleArn // empty')"
+if [ -z "${LATTICE_TG}" ] || [ -z "${LATTICE_ROLE}" ]; then
+  echo "FAIL: go-to-k/cdkd#8545 -- the state records no LatticeTargetGroupArn / LatticeRoleArn output" >&2
+  exit 1
+fi
+if [ "$(primary_lattice_count)" != "0" ]; then
+  echo "FAIL: go-to-k/cdkd#8545 -- premise: the service starts with '$(primary_lattice_count)' VPC Lattice configurations, expected 0" >&2
+  exit 1
+fi
+P1B_BEFORE="$(drift_svc_paths)"
+case ",${P1B_BEFORE}," in
+  *,VpcLatticeConfigurations,*)
+    echo "FAIL: go-to-k/cdkd#8545 -- drift reports VpcLatticeConfigurations ('${P1B_BEFORE}') before any out-of-band change" >&2
+    exit 1
+    ;;
+esac
+aws ecs update-service --cluster "${CLUSTER}" --service "${SVC}" --region "${REGION}" \
+  --vpc-lattice-configurations "[{\"roleArn\":\"${LATTICE_ROLE}\",\"targetGroupArn\":\"${LATTICE_TG}\",\"portName\":\"web\"}]" \
+  --output json >/dev/null
+if [ "$(primary_lattice_count)" != "1" ]; then
+  echo "FAIL: go-to-k/cdkd#8545 -- the out-of-band update left '$(primary_lattice_count)' VPC Lattice configurations on the PRIMARY deployment" >&2
+  exit 1
+fi
+# The assertion a build before #8545 fails: it never compared the key.
+P1B_DRIFTED="$(drift_svc_paths)"
+case ",${P1B_DRIFTED}," in
+  *,VpcLatticeConfigurations,*) ;;
+  *)
+    echo "FAIL: go-to-k/cdkd#8545 -- drift reports '${P1B_DRIFTED}' after a VPC Lattice configuration was added out of band, without VpcLatticeConfigurations" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: drift reports ${P1B_DRIFTED}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+if [ "$(primary_lattice_count)" != "0" ]; then
+  echo "FAIL: go-to-k/cdkd#8545 -- after drift --revert the PRIMARY deployment holds '$(primary_lattice_count)' VPC Lattice configurations, expected 0" >&2
+  exit 1
+fi
+P1B_AFTER="$(drift_svc_paths)"
+case ",${P1B_AFTER}," in
+  *,VpcLatticeConfigurations,*)
+    echo "FAIL: go-to-k/cdkd#8545 -- drift still reports VpcLatticeConfigurations ('${P1B_AFTER}') after the revert" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: drift --revert removed the VPC Lattice configuration, and drift no longer reports it"
+
+# --- Phase 2: an update omitting DesiredCount keeps the live count -------
+echo "==> Phase 2: set desiredCount 2 out of band, then deploy a new task definition"
+aws ecs update-service --cluster "${CLUSTER}" --service "${SVC}" --desired-count 2 \
+  --region "${REGION}" --query 'service.desiredCount' --output text
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+SHAPE_P2="$(service_shape "${SVC}")"
+echo "    desiredCount|taskDefinition (Phase 2): ${SHAPE_P2}"
+if [ "${SHAPE_P2#*|}" = "${TD_P1}" ]; then
+  echo "FAIL: the update did not move the service to a new task definition revision (still ${TD_P1})" >&2
+  exit 1
+fi
+if [ "${SHAPE_P2%%|*}" != "2" ]; then
+  echo "FAIL: an update omitting DesiredCount must keep the live count 2 (CloudFormation parity), got '${SHAPE_P2%%|*}'" >&2
+  exit 1
+fi
+
+# --- Phase 2b: an undeclared Service Connect set out of band (go-to-k/cdkd#8545) ---
+# A regression arm, not #8545's proof (Phase 1b is): a build before #8545
+# recorded `{Enabled: false}` for a service with none and compared that; the
+# read now leaves it out, the capture lists it unset, and drift compares it.
 echo "==> Phase 2b: Service Connect turned on out of band on a service that declares none (go-to-k/cdkd#8545)"
 if [ "$(primary_sc)" != "absent" ]; then
   echo "FAIL: go-to-k/cdkd#8545 -- premise: the service starts with Service Connect '$(primary_sc)', expected absent" >&2
@@ -271,5 +334,7 @@ echo "    cdkd state removed"
 # registered a Cloud Map service there) is gone too.
 assert_gone "namespace ${NS_ID} (Phase 2b) still exists after destroy" aws servicediscovery get-namespace --id "${NS_ID}" --region "${REGION}"
 echo "    namespace ${NS_ID} deleted"
+assert_gone "VPC Lattice target group ${LATTICE_TG} (Phase 1b) still exists after destroy" aws vpc-lattice get-target-group --target-group-identifier "${LATTICE_TG}" --region "${REGION}"
+echo "    VPC Lattice target group deleted"
 
 echo "[verify] PASS — a service whose template omits DesiredCount is created with 1, and an update omitting it keeps the live count"

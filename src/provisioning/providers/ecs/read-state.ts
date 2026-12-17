@@ -108,16 +108,33 @@ export async function readCurrentState(
   resourceType: string,
   properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
+  let read: Record<string, unknown> | ResourceNotFound | undefined;
   switch (resourceType) {
     case 'AWS::ECS::Cluster':
-      return this.readCurrentStateCluster(physicalId);
+      read = await this.readCurrentStateCluster(physicalId);
+      break;
     case 'AWS::ECS::Service':
-      return this.readCurrentStateService(physicalId, properties);
+      read = await this.readCurrentStateService(physicalId, properties);
+      break;
     case 'AWS::ECS::TaskDefinition':
-      return this.readCurrentStateTaskDefinition(physicalId);
+      read = await this.readCurrentStateTaskDefinition(physicalId);
+      break;
     default:
       return undefined;
   }
+  // go-to-k/cdkd#8545: `Tags` is a read-back key of all three types, so an
+  // empty one is left out unless the template declares it: a capture lists
+  // it unset and drift compares a tag added out of band.
+  if (
+    read !== undefined &&
+    read !== RESOURCE_NOT_FOUND &&
+    Array.isArray(read['Tags']) &&
+    read['Tags'].length === 0 &&
+    !declaresKey(properties, 'Tags')
+  ) {
+    delete read['Tags'];
+  }
+  return read;
 }
 
 export async function readCurrentStateCluster(
@@ -341,7 +358,8 @@ export async function readCurrentStateService(
   // free-form document copied verbatim.
   if (s.capacityProviderStrategy && s.capacityProviderStrategy.length > 0) {
     result['CapacityProviderStrategy'] = camelToPascalCaseKeys(s.capacityProviderStrategy);
-  } else if (!s.launchType) {
+  } else if (!s.launchType && declaresKey(properties, 'CapacityProviderStrategy')) {
+    // go-to-k/cdkd#8545: a read-back key, left out while empty and undeclared.
     result['CapacityProviderStrategy'] = [];
   }
   if (s.deploymentConfiguration) {
