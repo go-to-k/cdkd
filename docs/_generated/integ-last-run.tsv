@@ -185,7 +185,7 @@ drift-cc-unset-keys	2026-12-15T07:30:52Z	PASS	190	verify.sh	rc ok, orph clean
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
-drift-revert	2026-12-17T10:35:06Z	PASS	862	verify.sh	PR8538 1c1a4a767 us-east-1 rc ok, orph clean
+drift-revert	2026-12-17T12:29:01Z	PASS	851	verify.sh	rc ok, orph clean
 drift-revert-arrays	2026-11-29T13:05:18Z	PASS	396	verify.sh	PR7282 561d0f53c us-east-1 rc ok, orph clean
 drift-revert-autoscaling	2026-12-01T13:13:22Z	PASS	341	verify.sh	rc ok, orph clean; 4 phases, #7510 at cd8265bc1 (base not rebased onto origin/main)
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -227,7 +227,7 @@ ec2-instance	2026-12-17T11:17:21Z	PASS	1102	verify.sh	PR8538 a0bcf5efc rc ok, or
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance-volume-attachment-drift	2026-12-17T01:38:15Z	PASS	1920	verify.sh	rc ok, orph clean
 ec2-route-targets	2026-12-13T20:23:32Z	PASS	743	verify.sh	rc ok, orph clean
-ec2-sg-ipv6-default-egress	2026-12-17T11:41:50Z	PASS	165	verify.sh	PR8538 2381a5ea1 us-east-1 rc ok, orph clean
+ec2-sg-ipv6-default-egress	2026-12-17T12:29:01Z	PASS	165	verify.sh	rc ok, orph clean
 ec2-sg-source-group-name	2026-11-29T12:57:59Z	PASS	58	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-subnet-dns64	2026-11-29T10:52:25Z	PASS	287	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-vpc	2026-12-15T16:44:52Z	PASS	320	verify.sh	rc ok, orph clean, us-east-1
@@ -494,7 +494,7 @@ rds-aurora	2026-12-17T11:16:21Z	PASS	4533	verify.sh	rc ok, orph clean, re-run af
 rds-dbcluster-pitr-restore	2026-11-29T10:32:03Z	PASS	716	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-backfill	2026-12-11T04:31:04Z	PASS	4999	verify.sh	rc ok, orph clean (#8023 EngineLifecycleSupport reset)
-rds-dbinstance-backup-replication	2026-12-17T11:16:21Z	PASS	1287	verify.sh	rc ok, orph clean, re-run after #8537 (phase 3b ManageMasterUserPassword)
+rds-dbinstance-backup-replication	2026-12-17T12:29:01Z	PASS	1393	verify.sh	rc ok, orph clean
 rds-dbinstance-charset-timezone	2026-11-29T09:28:17Z	PASS	1064	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-getatt-attributes	2026-11-29T09:51:38Z	PASS	846	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-param-group-storage-optimization	2026-11-30T14:49:57Z	PASS	975	verify.sh	rc ok, orph clean; swap+grow returned in storage-optimization, rebooted, same DbiResourceId

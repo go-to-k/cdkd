@@ -42,6 +42,25 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
 const mockSaveState = vi.fn(async () => '"etag-2"');
+const SECRET_REF =
+  '{{resolve:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:Item-AbCdEf:SecretString:item::}}';
+const PLAINTEXT = 'pt-item-7f3e9c';
+
+vi.mock('../../../src/deployment/intrinsic-resolver/dynamic-refs.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/deployment/intrinsic-resolver/dynamic-refs.js')>();
+  return {
+    ...actual,
+    resolveDynamicReferences: vi.fn(
+      async (_r: unknown, leaf: string, ctx: { recordedSecretValues?: Map<string, string> }) => {
+        if (!leaf.includes(SECRET_REF)) return leaf;
+        ctx.recordedSecretValues?.set(PLAINTEXT, SECRET_REF);
+        return leaf.split(SECRET_REF).join(PLAINTEXT);
+      }
+    ),
+  };
+});
+
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
@@ -250,5 +269,49 @@ describe('cdkd drift --revert records a pair-canonicalized baseline key (go-to-k
     expect(
       legacyIpv6EgressGroups({ resources: { R: { ...sg, observedProperties: observed } } })
     ).toEqual([]);
+  });
+
+  it('a rewritten key holding a resolved secret is recorded as the expression, never the plaintext', async () => {
+    let reverted = false;
+    const provider = {
+      // AWS holds the resolved value beside the element the canonicalizer drops.
+      readCurrentState: vi.fn(async () => ({
+        Items: reverted ? [PLAINTEXT] : [PLAINTEXT, 'legacy'],
+        Other: 'kept',
+      })),
+      canonicalizeDriftPair: vi.fn(
+        async (_t: string, baseline: Record<string, unknown>, aws: Record<string, unknown>) => ({
+          baseline: Array.isArray(baseline['Items'])
+            ? { ...baseline, Items: (baseline['Items'] as unknown[]).filter((i) => i !== 'legacy') }
+            : baseline,
+          aws,
+        })
+      ),
+      update: vi.fn(async () => {
+        reverted = true;
+        return { physicalId: 'q-1', wasReplaced: false };
+      }),
+      create: vi.fn(),
+      delete: vi.fn(),
+    };
+    mockProvider.mockReturnValue(provider);
+    mockGetState.mockImplementation(async () =>
+      stateOf({
+        physicalId: 'q-1',
+        resourceType: TYPE,
+        properties: { Items: [SECRET_REF], Other: 'kept' },
+        observedProperties: { Items: [SECRET_REF, 'legacy'], Other: 'kept' },
+        attributes: {},
+        provisionedBy: 'sdk',
+      })
+    );
+    await runRevert();
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    // The revert sent the resolved value, so the rewritten key it records held it.
+    const sent = provider.update.mock.calls[0] as unknown as [string, string, string, Record<string, unknown>];
+    expect(sent[3]['Items']).toEqual([PLAINTEXT]);
+    expect(savedObserved()).toEqual({ Items: [SECRET_REF], Other: 'kept' });
+    const saved = mockSaveState.mock.calls.at(-1) as unknown as [string, string, StackState];
+    expect(JSON.stringify(saved[2])).not.toContain(PLAINTEXT);
   });
 });
