@@ -967,7 +967,6 @@ export async function defaultDeleteCompanionDeps(
     const byRegion = new Map<string, T>();
     return (r) => byRegion.get(r) ?? byRegion.set(r, make(r)).get(r)!;
   };
-  const config = (r: string) => ({ ...ambientClientDefaults(), credentials, region: r });
   return {
     region,
     clients: {
@@ -979,9 +978,15 @@ export async function defaultDeleteCompanionDeps(
       ec2: lazy(() => new EC2Client({ ...ambientClientDefaults(), credentials, region })),
       efs: lazy(() => new EFSClient({ ...ambientClientDefaults(), credentials, region })),
       rds: lazy(() => new RDSClient({ ...ambientClientDefaults(), credentials, region })),
-      ecrIn: perRegion((r) => new ECRClient(config(r))),
-      redshiftIn: perRegion((r) => new RedshiftClient(config(r))),
-      redshiftServerlessIn: perRegion((r) => new RedshiftServerlessClient(config(r))),
+      ecrIn: perRegion(
+        (r) => new ECRClient({ ...ambientClientDefaults(), credentials, region: r })
+      ),
+      redshiftIn: perRegion(
+        (r) => new RedshiftClient({ ...ambientClientDefaults(), credentials, region: r })
+      ),
+      redshiftServerlessIn: perRegion(
+        (r) => new RedshiftServerlessClient({ ...ambientClientDefaults(), credentials, region: r })
+      ),
     },
   };
 }

@@ -68,9 +68,10 @@ assert_empty() {
   assert_gone "lock still present" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"
 }
 
+# Only for a snapshot known to exist: any read failure surfaces.
 snapshot_status() { # usage: snapshot_status <name> <region>
   aws redshift-serverless get-snapshot --snapshot-name "$1" --region "$2" \
-    --query snapshot.status --output text 2>/dev/null || true
+    --query snapshot.status --output text
 }
 
 # Deletes a snapshot by name once it is not mid-copy (a no-op when gone).
@@ -136,7 +137,7 @@ for i in $(seq 1 40); do
 done
 # The copy shows in DEST (COPYING first) once the source snapshot is taken.
 for i in $(seq 1 80); do
-  [ -n "$(snapshot_status "${COPY}" "${DEST}")" ] && break
+  (gone_probe aws redshift-serverless get-snapshot --snapshot-name "${COPY}" --region "${DEST}") || break
   [ "${i}" -lt 80 ] || { echo "FAIL: premise: no copy ${COPY} appeared in ${DEST}" >&2; exit 1; }
   sleep 15
 done
@@ -148,8 +149,10 @@ STACK_PHASE=destroyed
 assert_gone "namespace ${NAME} still exists after destroy" aws redshift-serverless get-namespace --namespace-name "${NAME}" --region "${REGION}"
 assert_gone "workgroup ${NAME} still exists after destroy" aws redshift-serverless get-workgroup --workgroup-name "${NAME}" --region "${REGION}"
 # --- #8557: the destroy names the copy it leaves -----------------------------
-[ -n "$(snapshot_status "${COPY}" "${DEST}")" ] ||
-  { echo "FAIL: #8557 premise: the destroy removed the copy ${COPY} in ${DEST}" >&2; exit 1; }
+if (gone_probe aws redshift-serverless get-snapshot --snapshot-name "${COPY}" --region "${DEST}"); then
+  echo "FAIL: #8557 premise: the destroy removed the copy ${COPY} in ${DEST}" >&2
+  exit 1
+fi
 grep -Eq "aws( --profile [^ ]+)? redshift-serverless delete-snapshot --snapshot-name ${COPY} --region ${DEST}" "${DESTROY_LOG}" ||
   { echo "FAIL [#8557]: the destroy did not name the copy ${COPY} it leaves in ${DEST}" >&2; exit 1; }
 # The snapshot taken in the source region is the user's, not a copy: never named.
