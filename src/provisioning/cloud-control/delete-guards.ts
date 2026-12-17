@@ -208,23 +208,142 @@ export const SDK_DELETE_FAMILIES: ReadonlyMap<string, 'rds' | 'neptune'> = new M
  * go-to-k/cdkd#7915: the snapshot-capable types handed to their SDK provider
  * ONLY when the delete carries a `finalSnapshotIdentifier`. Their Cloud
  * Control handler takes no snapshot of its own (`AWS::ElastiCache::CacheCluster`,
- * measured by `cc-final-snapshot-handlers`), so a `Delete`-policy delete stays
+ * measured by `cc-final-snapshot-handlers`; `AWS::DocDB::DBCluster`, whose
+ * bare `DeleteResource` sent `SkipFinalSnapshot: true` in CloudTrail,
+ * go-to-k/cdkd#8543), so a `Delete`-policy delete stays
  * on `DeleteResource`; but `DeleteResource` has no final-snapshot parameter,
  * so a `Snapshot`-policy delete goes to the SDK provider, which sends one.
  * Disjoint from {@link SDK_DELETE_FAMILIES}; together they are
  * `CC_ROUTED_SDK_SNAPSHOT_TYPES` (`final-snapshot.ts`), pinned by
  * `cc-routed-final-snapshot-7906.test.ts`.
  */
-export const SNAPSHOT_SDK_DELETE_FAMILIES: ReadonlyMap<string, 'elasticache'> = new Map([
+export const SNAPSHOT_SDK_DELETE_FAMILIES: ReadonlyMap<string, 'elasticache' | 'docdb'> = new Map<
+  string,
+  'elasticache' | 'docdb'
+>([
   ['AWS::ElastiCache::CacheCluster', 'elasticache'],
+  ['AWS::DocDB::DBCluster', 'docdb'],
 ]);
 
-/** The SDK provider family a Cloud Control-routed delete is handed to. */
-export type SdkDeleteFamily = 'rds' | 'neptune' | 'elasticache';
+/**
+ * go-to-k/cdkd#8543: the types whose `--remove-protection` delete on the Cloud
+ * Control route is handed to their SDK provider. Their protection is a flag
+ * `DeleteResource` cannot lift and the Cloud Control registry
+ * (`cc-protection-properties.ts`) does not flip; the SDK provider owns the flip
+ * and its #2204 compensation, and addresses the resource by the identifier
+ * Cloud Control records. `remove-protection-cc-handoff-8543.test.ts` binds
+ * every `SDK_REMOVE_PROTECTION_TYPES` type to this table or to the branch
+ * that already covers it.
+ */
+export const REMOVE_PROTECTION_SDK_DELETE_FAMILIES: ReadonlyMap<
+  string,
+  RemoveProtectionSdkDeleteFamily
+> = new Map<string, RemoveProtectionSdkDeleteFamily>([
+  ['AWS::DocDB::DBCluster', 'docdb'],
+  ['AWS::Neptune::DBInstance', 'neptune'],
+  ['AWS::Cognito::UserPool', 'cognito'],
+  ['AWS::ElasticLoadBalancingV2::LoadBalancer', 'elbv2'],
+  // go-to-k/cdkd#8549
+  ['AWS::DynamoDB::Table', 'dynamodb-table'],
+  ['AWS::DynamoDB::GlobalTable', 'dynamodb-globaltable'],
+  ['AWS::Logs::LogGroup', 'logs-loggroup'],
+]);
 
-/** {@link SDK_DELETE_FAMILIES} then {@link SNAPSHOT_SDK_DELETE_FAMILIES}. */
+type RemoveProtectionSdkDeleteFamily =
+  | 'docdb'
+  | 'neptune'
+  | 'cognito'
+  | 'elbv2'
+  | 'dynamodb-table'
+  | 'dynamodb-globaltable'
+  | 'logs-loggroup';
+
+/** The SDK provider family a Cloud Control-routed delete is handed to. */
+export type SdkDeleteFamily = 'rds' | 'elasticache' | RemoveProtectionSdkDeleteFamily;
+
+/**
+ * go-to-k/cdkd#8549: every branch of `CloudControlProvider.delete` that hands
+ * the delete to an SDK provider, as the types it covers and the delete
+ * context it requires. Each branch in `cloud-control/delete.ts` opens through
+ * {@link ccDeleteHandsOff}; a branch may add property checks of its own, so
+ * {@link ccDeleteMayHandOff} is a superset of the real hand-off. The destroy
+ * runner reads it to give a Cloud Control-routed delete its delegate's
+ * deadline floor (`getMinResourceTimeoutMs`).
+ */
+export const CC_DELETE_HAND_OFFS = {
+  // #798
+  asg: {
+    types: new Set(['AWS::AutoScaling::AutoScalingGroup']),
+    when: (c: DeleteContext | undefined) => c?.removeProtection === true,
+  },
+  // #6975
+  emr: {
+    types: new Set(['AWS::EMR::Cluster']),
+    when: (c: DeleteContext | undefined) => c?.removeProtection === true,
+  },
+  // go-to-k/cdkd#7915, #8543
+  'final-snapshot': {
+    types: new Set(SNAPSHOT_SDK_DELETE_FAMILIES.keys()),
+    when: (c: DeleteContext | undefined) => c?.finalSnapshotIdentifier !== undefined,
+  },
+  // #3993, #4029, go-to-k/cdkd#7906
+  'no-snapshot': {
+    types: new Set(SDK_DELETE_FAMILIES.keys()),
+    when: (c: DeleteContext | undefined) =>
+      c?.deletionPolicy === 'Delete' ||
+      c?.skipFinalSnapshot === true ||
+      c?.finalSnapshotIdentifier !== undefined,
+  },
+  // go-to-k/cdkd#8541: any delete that removes the table; the branch's own
+  // check (`isStrongGlobalTable`) reads the live table and the record.
+  'mrsc-global-table': {
+    types: new Set(['AWS::DynamoDB::GlobalTable']),
+    when: (c: DeleteContext | undefined) => c?.deletionPolicy !== 'Retain',
+  },
+  // go-to-k/cdkd#8543, #8549
+  'remove-protection': {
+    types: new Set(REMOVE_PROTECTION_SDK_DELETE_FAMILIES.keys()),
+    when: (c: DeleteContext | undefined) => c?.removeProtection === true,
+  },
+} as const satisfies Record<
+  string,
+  { types: ReadonlySet<string>; when: (c: DeleteContext | undefined) => boolean }
+>;
+
+export type CcDeleteHandOff = keyof typeof CC_DELETE_HAND_OFFS;
+
+/** Whether `branch` of the Cloud Control delete takes this type under this context. */
+export function ccDeleteHandsOff(
+  branch: CcDeleteHandOff,
+  resourceType: string,
+  context: DeleteContext | undefined
+): boolean {
+  const entry = CC_DELETE_HAND_OFFS[branch];
+  return entry.types.has(resourceType) && entry.when(context);
+}
+
+/** Whether any {@link CC_DELETE_HAND_OFFS} branch may take this delete. */
+export function ccDeleteMayHandOff(
+  resourceType: string,
+  context: DeleteContext | undefined
+): boolean {
+  return (Object.keys(CC_DELETE_HAND_OFFS) as CcDeleteHandOff[]).some((branch) =>
+    ccDeleteHandsOff(branch, resourceType, context)
+  );
+}
+
+/**
+ * {@link SDK_DELETE_FAMILIES}, then {@link SNAPSHOT_SDK_DELETE_FAMILIES}, then
+ * {@link REMOVE_PROTECTION_SDK_DELETE_FAMILIES}.
+ */
 export function sdkDeleteFamilyOf(resourceType: string): SdkDeleteFamily | undefined {
-  return SDK_DELETE_FAMILIES.get(resourceType) ?? SNAPSHOT_SDK_DELETE_FAMILIES.get(resourceType);
+  return (
+    SDK_DELETE_FAMILIES.get(resourceType) ??
+    SNAPSHOT_SDK_DELETE_FAMILIES.get(resourceType) ??
+    // go-to-k/cdkd#8541: the strong consistency GlobalTable hand-off shares
+    // this family, so both reach one cached delegate.
+    REMOVE_PROTECTION_SDK_DELETE_FAMILIES.get(resourceType)
+  );
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys } from './removal-shown-keys.js';
+import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js'; // #8554
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
@@ -280,11 +281,9 @@ export class ObservedCapture {
         // just proven the stored record already holds the token at that leaf,
         // so a readback carrying today's plaintext converges on the same
         // answer rather than fabricating one.
-        //
         // A COPY (PR 2753 review): the schema-upgrade auto-refresh hands
         // `readCurrentState` the PREVIOUS generation's `properties`, which a
         // provider returning it by identity would mark same-generation.
-        //
         // Pinned from outside: `scrubResourceRecord` states the mark as the
         // walk's same-generation claim (go-to-k/cdkd#5047).
         // A masked-baseline re-capture (issue #3595) is installed UNMARKED: it
@@ -299,8 +298,9 @@ export class ObservedCapture {
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         const prior = sent?.inPlace === true ? previous[logicalId] : undefined; // #8255
+        const read = withCarriedKeys(this.deps, target, observed, !recapturedFrom && prior);
         target.observedProperties =
-          recapturedFrom !== undefined ? observed : markSameGenerationBag({ ...observed });
+          recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });
         // go-to-k/cdkd#8171: the keys cdkd sent that Cloud Control's model,
         // read right after, lacked: the proof a read model omits a key; no
         // other capture writes it (see `ResourceState.ccReadModelOmittedKeys`).
@@ -316,7 +316,7 @@ export class ObservedCapture {
         if (recapturedFrom === undefined) {
           const route = stampProviderOf(this.deps.providerRegistry, target);
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
-          stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(observed, target, prior));
+          stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(read, target, prior));
         }
         // NOTHING CLEARS `observedBaselineRefused` HERE, and that is a finding
         // rather than an omission (issue #2944). An explicit `delete` was

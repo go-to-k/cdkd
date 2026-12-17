@@ -17,7 +17,7 @@ import type {
   RefuseCreateAfterReadsContext,
   UpdateContext,
 } from '../../types/resource.js';
-import type { CredentialConfig } from '../../utils/ambient-client-defaults.js';
+import { clientDefaultsFor, type CredentialConfig } from '../../utils/ambient-client-defaults.js';
 import {
   getCreateClient,
   getMinResourceTimeoutMs,
@@ -76,6 +76,10 @@ import {
   restoreReplicaDeletionProtection,
   waitForRegionalCopyReleased,
 } from './dynamodb-globaltable/replica-ops.js';
+import {
+  dropReplicasForDelete,
+  dropAllReplicasAtOnce,
+} from './dynamodb-globaltable/delete-replicas.js';
 import { protectedRegionsBeforeDelete } from './dynamodb-globaltable/protection-preflight.js';
 import {
   update,
@@ -292,6 +296,14 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
    */
   readonly droppedReplicaRegions = new Map<string, Set<string>>();
 
+  /**
+   * go-to-k/cdkd#8541: the regions a batched drop removed whose leftover
+   * scaling targets are not deregistered yet, keyed and released as above,
+   * so a re-entered delete that no longer reads them off the table still
+   * deregisters them.
+   */
+  readonly replicaTargetsPending = new Map<string, Set<string>>();
+
   handledProperties = new Map<string, ReadonlySet<string>>([
     [
       'AWS::DynamoDB::GlobalTable',
@@ -347,13 +359,27 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     ],
   ]);
 
-  constructor() {
+  /**
+   * `region` pins the local client instead of the shared ambient one: the
+   * Cloud Control `--remove-protection` delete hand-off (go-to-k/cdkd#8549)
+   * passes its OWN client's region, the one its recorded-region pre-flight
+   * vetted. Every local-region client is `dynamoDBClient` or built in its
+   * region (`getCreateClient`, `getLocalAutoScalingClient`); replica clients
+   * name their replica's region.
+   */
+  constructor(options?: { region?: string }) {
     const awsClients = getAwsClients();
-    this.dynamoDBClient = awsClients.dynamoDB;
     // A test double may carry no `credentialConfig`: degrade to `{}`, as
     // `ambientCredentialConfig` does.
     this.credentialConfig =
       (awsClients as { credentialConfig?: CredentialConfig }).credentialConfig ?? {};
+    this.dynamoDBClient =
+      options?.region !== undefined
+        ? new DynamoDBClient({
+            ...clientDefaultsFor(this.credentialConfig),
+            region: options.region,
+          })
+        : awsClients.dynamoDB;
   }
 
   getCreateClient(...args: Parameters<typeof getCreateClient>) {
@@ -572,6 +598,14 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
 
   dropReplicaForDelete(...args: Parameters<typeof dropReplicaForDelete>) {
     return dropReplicaForDelete.call(this, ...args);
+  }
+
+  dropReplicasForDelete(...args: Parameters<typeof dropReplicasForDelete>) {
+    return dropReplicasForDelete.call(this, ...args);
+  }
+
+  dropAllReplicasAtOnce(...args: Parameters<typeof dropAllReplicasAtOnce>) {
+    return dropAllReplicasAtOnce.call(this, ...args);
   }
 
   protectedRegionsBeforeDelete(...args: Parameters<typeof protectedRegionsBeforeDelete>) {

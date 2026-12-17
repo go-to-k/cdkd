@@ -20,6 +20,23 @@ const LOGGING_8389: CcRemovalMeasurement = {
   verdict: 'reset',
 };
 
+// go-to-k/cdkd#8559: AWS fixed CloudFormation's Cloud Map Service handler on
+// 2026-12-10; batch 9 measured Description as kept before that fix reached
+// us-east-1. Re-measured: a Cloud Control `remove` of Description or
+// HealthCheckConfig clears it, as CloudFormation now does, and a `remove` of
+// DnsConfig fails in both handlers.
+const CLOUD_MAP_8559 = { measuredOn: '2026-12-18', evidence: '#8559' } as const;
+const CLOUD_MAP_RESET_8559: CcRemovalMeasurement = { ...CLOUD_MAP_8559, verdict: 'reset' };
+const CLOUD_MAP_DNS_CONFIG: CcRemovalMeasurement = {
+  ...CLOUD_MAP_8559,
+  verdict: 'refuse-cfn-fails',
+  // The SDK provider refuses it in update() (removedDnsRecordsRefusal).
+  onlyViaCloudControl: true,
+  cause: 'Cloud Map cannot take the DNS configuration away from an existing DNS service',
+  nextStep:
+    'keep DnsConfig in the template, or replace the service, for example by giving it a new Name',
+};
+
 // Both handlers rejected a method with just the API, resource and HTTP verb.
 const METHOD_AUTHORIZATION: CcRemovalMeasurement = {
   ...BATCH_9,
@@ -40,6 +57,14 @@ function requiredWebAclKey(property: 'DefaultAction' | 'VisibilityConfig'): CcRe
     nextStep: `keep ${property} in the template or specify its new value`,
   };
 }
+
+// PR #8543: one DocumentDB cluster per side, created with every property
+// below declared and non-default, then updated without them (two groups of
+// removals). CloudFormation and Cloud Control left the same values: Port went
+// back to 27017 and the tags were removed; every other value stayed.
+const DOCDB_8543 = { measuredOn: '2026-12-17', evidence: '#8543' } as const;
+const DOCDB_RESET: CcRemovalMeasurement = { ...DOCDB_8543, verdict: 'reset' };
+const DOCDB_KEPT: CcRemovalMeasurement = { ...DOCDB_8543, verdict: 'kept-cfn-parity' };
 
 export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
@@ -105,6 +130,24 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
     },
   ],
   ['AWS::Bedrock::RetrievalInstruction', { Description: RESET_9 }],
+  [
+    'AWS::DocDB::DBCluster',
+    {
+      BackupRetentionPeriod: DOCDB_KEPT,
+      CopyTagsToSnapshot: DOCDB_KEPT,
+      DBClusterParameterGroupName: DOCDB_KEPT,
+      DeletionProtection: DOCDB_KEPT,
+      EnableCloudwatchLogsExports: DOCDB_KEPT,
+      EngineVersion: DOCDB_KEPT,
+      Port: DOCDB_RESET,
+      PreferredBackupWindow: DOCDB_KEPT,
+      PreferredMaintenanceWindow: DOCDB_KEPT,
+      ServerlessV2ScalingConfiguration: DOCDB_KEPT,
+      StorageType: DOCDB_KEPT,
+      Tags: DOCDB_RESET,
+      VpcSecurityGroupIds: DOCDB_KEPT,
+    },
+  ],
   [
     'AWS::DynamoDB::Table',
     {
@@ -215,7 +258,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   ['AWS::ServiceDiscovery::HttpNamespace', { Description: RESET_9, Tags: RESET_9 }],
   [
     'AWS::ServiceDiscovery::Service',
-    { Description: KEPT_9, ServiceAttributes: RESET_9, Tags: RESET_9 },
+    {
+      Description: CLOUD_MAP_RESET_8559,
+      DnsConfig: CLOUD_MAP_DNS_CONFIG,
+      HealthCheckConfig: CLOUD_MAP_RESET_8559,
+      ServiceAttributes: RESET_9,
+      Tags: RESET_9,
+    },
   ],
   ['AWS::Transcribe::CallAnalyticsCategory', { Tags: RESET_9 }],
   ['AWS::Transcribe::Vocabulary', { Tags: RESET_9 }],

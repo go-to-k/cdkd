@@ -33,6 +33,7 @@ import { getPropertyCoverage } from '../../../src/provisioning/property-coverage
 import { SDK_UNMODELLED_NESTED_PATHS } from '../../../src/provisioning/sdk-unmodelled-nested-paths.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { CC_UPDATE_REFUSED_MEMBERS } from '../../../src/provisioning/cc-update-refused-members.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 
 type TypesOf<T> = { types: Record<string, T> };
 const fixture = <T>(name: string): Record<string, T> =>
@@ -124,6 +125,15 @@ const REASONS: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
+/** Measured top-level rows of the table (go-to-k/cdkd#8543), outside the nested shape. */
+const TOP_LEVEL_MEASURED: ReadonlyMap<string, readonly string[]> = new Map([
+  ['AWS::DocDB::DBCluster', ['RotateMasterUserPassword']],
+]);
+
+function topLevelWriteOnly(type: string, key: string): boolean {
+  return (WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).some((p) => p.length === 1 && p[0] === key);
+}
+
 describe('Cloud Control types whose read model omits a required write-only member (go-to-k/cdkd#8111)', () => {
   const POPULATION = population();
 
@@ -146,9 +156,12 @@ describe('Cloud Control types whose read model omits a required write-only membe
   });
 
   it('each #8140 row names a member of the population', () => {
+    // go-to-k/cdkd#8543: a measured top-level write-only key is outside the
+    // nested shape; it must still be write-only.
     const offPopulation = [...tableRows()].flatMap(([type, paths]) =>
       paths
         .filter(([path]) => POPULATION.get(type)?.includes(path) !== true)
+        .filter(([path]) => !(TOP_LEVEL_MEASURED.get(type)?.includes(path) === true && topLevelWriteOnly(type, path)))
         .map(([path]) => `${type}:${path}`)
     );
     expect(offPopulation).toEqual([]);

@@ -222,7 +222,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     kind: 'plan-time',
     measuredOn: '2026-12-15',
     evidence: '#8040',
-    remeasure: 'remove AuthorizationType from an API Gateway method, or DefaultAction or VisibilityConfig from a WAF web ACL, with only the other required keys remaining',
+    remeasure: 'remove AuthorizationType from an API Gateway method, or DefaultAction or VisibilityConfig from a WAF web ACL, with only the other required keys remaining; remove DnsConfig from a Cloud Map DNS service (#8559)',
   },
   {
     id: 'cc-readback-omitted-virtual-mfa-tags',

@@ -184,6 +184,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`cc-kept-removal-omission`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-kept-removal-omission/)
 - [`cc-late-apply-rollback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-late-apply-rollback/)
 - [`cc-model-dependent-deletes`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-model-dependent-deletes/)
+- [`cc-mrsc-global-table-destroy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-mrsc-global-table-destroy/)
 - [`cc-nat-secondary-count`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-nat-secondary-count/)
 - [`cc-nested-create-only-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-nested-create-only-update/)
 - [`cc-notification-rule-removals`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-notification-rule-removals/)

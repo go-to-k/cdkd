@@ -343,9 +343,13 @@ export function keptRemovalWarning(
     ? 'The restored record holds the value the reverted update sent, which AWS may hold and Cloud Control cannot read back'
     : 'The restored record holds the value AWS keeps';
   const row = table.get(resourceType)?.[property];
-  const refusal = row?.onlyViaCloudControl
-    ? 'Cloud Control deploys are refused if the template omits all mutable settings'
-    : `a deploy of a template without ${safe(property)} is refused`;
+  // Only a row conditioned on its siblings (the EventBridge archive's) is
+  // refused for omitting them all; the rest for omitting this one property.
+  const refusal = !row?.onlyViaCloudControl
+    ? `a deploy of a template without ${safe(property)} is refused`
+    : row.onlyWhileUndeclared !== undefined
+      ? 'Cloud Control deploys are refused if the template omits all mutable settings'
+      : `a Cloud Control deploy of a template without ${safe(property)} is refused`;
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): ${safe(property)} is kept, not removed: ` +
     `${t.cause}. ${holds}, ` +

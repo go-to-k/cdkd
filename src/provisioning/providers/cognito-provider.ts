@@ -138,8 +138,17 @@ const READBACK_KEYS: readonly string[] = [
 export class CognitoUserPoolProvider implements ResourceProvider {
   private cognitoClient?: CognitoIdentityProviderClient;
   private cognitoCreateClient?: CognitoIdentityProviderClient;
-  private readonly providerRegion = ambientRegion();
+  private readonly providerRegion: string | undefined;
   logger: ConsoleLogger = getLogger().child('CognitoUserPoolProvider');
+  /**
+   * `region` pins the client instead of the ambient region: the Cloud Control
+   * `--remove-protection` delete hand-off (go-to-k/cdkd#8543) passes its OWN
+   * client's region, the one its recorded-region pre-flight vetted.
+   */
+  constructor(options?: { region?: string }) {
+    this.providerRegion = options?.region ?? ambientRegion();
+  }
+
   /** `--remove-protection` flips, keyed so a re-entered delete keeps them (#2204). */
   readonly protectionFlips = new ProtectionFlipRegistry();
   /**

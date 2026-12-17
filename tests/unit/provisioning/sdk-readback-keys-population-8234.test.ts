@@ -89,6 +89,8 @@ const WRITE_ONLY_READ_BACK: ReadonlyMap<string, readonly string[]> = new Map([
     'AWS::Lambda::MicrovmImage',
     ['Description', 'AdditionalOsCapabilities', 'Hooks', 'EnvironmentVariables', 'KmsKeyIdentifier'],
   ],
+  // go-to-k/cdkd#8545: tests/unit/cli/drift-ecs-service-undeclared-8545.test.ts.
+  ['AWS::ECS::Service', ['ServiceConnectConfiguration', 'VolumeConfigurations']],
 ]);
 
 describe('write-only keys an SDK read returns (#8458)', () => {

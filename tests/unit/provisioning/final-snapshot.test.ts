@@ -104,7 +104,10 @@ describe('finalSnapshotMechanism / refusesFinalSnapshot (#1366)', () => {
     // class so a matrix collapse cannot pass by agreeing everywhere.
     expect(refusesFinalSnapshot('AWS::RDS::DBInstance', 'sdk')).toBe(false);
     expect(refusesFinalSnapshot('AWS::RDS::DBInstance', 'cc-api')).toBe(false);
-    expect(refusesFinalSnapshot('AWS::DocDB::DBCluster', 'cc-api')).toBe(true);
+    expect(refusesFinalSnapshot('AWS::DocDB::DBCluster', 'cc-api')).toBe(false);
+    expect(
+      refusesFinalSnapshot('AWS::Neptune::DBCluster', 'cc-api', { GlobalClusterIdentifier: 'g1' })
+    ).toBe(true);
     expect(refusesFinalSnapshot('AWS::EC2::Volume', 'cc-api')).toBe(false);
     expect(refusesFinalSnapshot('AWS::S3::Bucket', 'sdk')).toBe(true);
   });

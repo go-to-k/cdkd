@@ -1725,6 +1725,7 @@
     {
       "resourceType": "AWS::DocDB::DBCluster",
       "integs": [
+        "cc-final-snapshot-handlers",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -1734,6 +1735,10 @@
         "local-aws-emulator"
       ],
       "signals": {
+        "cc-final-snapshot-handlers": [
+          "l1",
+          "literal"
+        ],
         "docdb-fix-forward-orphan": [
           "l1"
         ],
@@ -1789,6 +1794,7 @@
     {
       "resourceType": "AWS::DocDB::DBSubnetGroup",
       "integs": [
+        "cc-final-snapshot-handlers",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -1797,6 +1803,10 @@
         "lambda-esm-documentdb"
       ],
       "signals": {
+        "cc-final-snapshot-handlers": [
+          "l1",
+          "literal"
+        ],
         "docdb-fix-forward-orphan": [
           "l1"
         ],
@@ -1820,6 +1830,8 @@
     {
       "resourceType": "AWS::DynamoDB::GlobalTable",
       "integs": [
+        "cc-mrsc-global-table-destroy",
+        "cc-protection-flip",
         "cc-update-read-back-defaults",
         "dynamodb-globaltable",
         "dynamodb-globaltable-implied-stream",
@@ -1836,6 +1848,13 @@
         "tags-propagation"
       ],
       "signals": {
+        "cc-mrsc-global-table-destroy": [
+          "l1",
+          "literal"
+        ],
+        "cc-protection-flip": [
+          "literal"
+        ],
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
@@ -1898,6 +1917,7 @@
         "app-autoscaling-recreate",
         "appsync",
         "bench-sdk",
+        "cc-protection-flip",
         "composite-stack",
         "data-pipeline",
         "drift-revert",
@@ -1950,6 +1970,10 @@
         ],
         "bench-sdk": [
           "l2"
+        ],
+        "cc-protection-flip": [
+          "l1",
+          "literal"
         ],
         "composite-stack": [
           "l2",
@@ -8510,6 +8534,7 @@
         "ec2-instance-fanout",
         "ecs-bluegreen",
         "ecs-gateway-role-propagation",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "eks-service-omissions",
         "elastic-beanstalk-environment-stack-failure",
@@ -8797,6 +8822,9 @@
         "ecs-gateway-role-propagation": [
           "l2",
           "literal"
+        ],
+        "ecs-service-default-desired-count": [
+          "l2"
         ],
         "ecs-service-gateway-connectors": [
           "l2"
@@ -10776,6 +10804,7 @@
         "apigw-stage-throttling",
         "cache-streaming",
         "cc-kept-removal-omission",
+        "cc-protection-flip",
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
         "cloudtrail-trail",
@@ -10851,6 +10880,10 @@
           "l2"
         ],
         "cc-kept-removal-omission": [
+          "literal"
+        ],
+        "cc-protection-flip": [
+          "l1",
           "literal"
         ],
         "cc-to-sdk-reroute-common-types-12": [

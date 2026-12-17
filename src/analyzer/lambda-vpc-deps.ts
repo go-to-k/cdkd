@@ -20,6 +20,7 @@
  */
 import type { TemplateResource } from '../types/resource.js';
 import { injectiveKey } from '../state/record-keys.js';
+import type { DeleteOrderingResource } from './implicit-delete-deps.js';
 
 /** A single dependency edge for the DELETE phase. */
 export interface DeleteDepEdge {
@@ -121,4 +122,58 @@ function collectRefIds(value: unknown, out: Set<string>): void {
   // Other intrinsics (Fn::Join, Fn::If, ...) cannot be statically resolved
   // without a full IntrinsicResolver pass; the regular extractDependencies
   // path handles those at deploy time.
+}
+
+/** The ids `value` names: `{Ref}` / `{Fn::GetAtt}` logical ids and plain strings. */
+function namedIds(value: unknown, out: Set<string>): void {
+  if (typeof value === 'string') {
+    out.add(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) namedIds(item, out);
+    return;
+  }
+  if (typeof value !== 'object' || value === null) return;
+  const ref: unknown = (value as Record<string, unknown>)['Ref'];
+  if (typeof ref === 'string') out.add(ref);
+  const getAtt: unknown = (value as Record<string, unknown>)['Fn::GetAtt'];
+  if (Array.isArray(getAtt) && typeof getAtt[0] === 'string') out.add(getAtt[0]);
+}
+
+/**
+ * What a Lambda function's `VpcConfig` names (go-to-k/cdkd#7888): the logical
+ * ids (`Ref` / `Fn::GetAtt` in a template) and plain strings (the physical ids
+ * a record holds) of its `SubnetIds` and `SecurityGroupIds`. Empty for any
+ * other resource or a function outside a VPC.
+ */
+export function lambdaVpcNames(resource: DeleteOrderingResource | undefined): ReadonlySet<string> {
+  const named = new Set<string>();
+  if (resource?.resourceType !== 'AWS::Lambda::Function') return named;
+  const vpcConfig: unknown = resource.properties?.['VpcConfig'];
+  if (typeof vpcConfig !== 'object' || vpcConfig === null || Array.isArray(vpcConfig)) return named;
+  namedIds((vpcConfig as Record<string, unknown>)['SubnetIds'], named);
+  namedIds((vpcConfig as Record<string, unknown>)['SecurityGroupIds'], named);
+  return named;
+}
+
+/**
+ * Whether `target` (a subnet or security group, at logical id `targetId`) is
+ * one `names` ({@link lambdaVpcNames}) holds: by logical id or physical id.
+ */
+export function namesVpcTarget(
+  names: ReadonlySet<string>,
+  targetId: string,
+  target: DeleteOrderingResource | undefined
+): boolean {
+  if (names.size === 0) return false;
+  if (
+    target?.resourceType !== 'AWS::EC2::Subnet' &&
+    target?.resourceType !== 'AWS::EC2::SecurityGroup'
+  ) {
+    return false;
+  }
+  return (
+    names.has(targetId) || (typeof target.physicalId === 'string' && names.has(target.physicalId))
+  );
 }

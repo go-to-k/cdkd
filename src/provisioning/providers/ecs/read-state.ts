@@ -17,8 +17,20 @@ import {
   type RuntimePlatform,
   type ProxyConfiguration,
   type DeploymentController,
+  type Deployment,
+  type ServiceCurrentRevisionSummary,
 } from '@aws-sdk/client-ecs';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
+import { undeclaredDriftKeys } from '../../drift-declared-projection.js';
+import {
+  SERVICE_DECLARED_ONLY_KEYS,
+  canonicalizeServiceDriftPair,
+  declaresKey,
+  deploymentConfigsToCfn,
+  primaryDeploymentOf,
+  readDeclaredRevisionConfigs,
+  roleReadback,
+} from './service-readback.js';
 import { camelToPascalCaseKeys } from '../agentcore-case-convert.js';
 import type { ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
@@ -32,38 +44,44 @@ import {
 } from './shared.js';
 
 /**
- * State property paths `readCurrentState` deliberately cannot read back
- * from AWS (issue #609) — fed into the drift comparator's `ignorePaths` so
- * a template that sets them does not phantom-drift as "removed" on every
- * run:
- *   - `ServiceConnectConfiguration` / `VolumeConfigurations` /
- *     `VpcLatticeConfigurations`: DescribeServices does not return them on
- *     the top-level `Service` shape (they surface only per-deployment
- *     under `deployments[]`, which is rollout metadata, not service
- *     config). `VolumeConfigurations` is also registry-recorded write-only.
- *   - `Monitoring` / `GatewayConnectors` (go-to-k/cdkd#5634): not returned
- *     by DescribeServices at all — only the service REVISION carries them
- *     (`GatewayConnectors` is also registry-recorded write-only).
+ * State property paths `readCurrentState` does not read back from AWS — fed
+ * into the drift comparator's `ignorePaths`:
  *   - `ForceNewDeployment`: a write-only rollout trigger, not persisted
  *     service state.
- *   - `Role`: AWS reports `Service.roleArn` as the service-linked
- *     AWSServiceRoleForECS ARN when the template omits Role, and always as
- *     a full ARN when the template may carry a bare role name — a
- *     mechanical reverse-map would manufacture drift in both directions.
+ *   - `Monitoring` / `GatewayConnectors` / `Role` where the template does not
+ *     declare them (go-to-k/cdkd#8510): the first two are read from the
+ *     service revision, an extra call made only for a declared one, and
+ *     `roleArn` holds the service-linked role for a template that sets none.
+ * `ServiceConnectConfiguration` / `VolumeConfigurations` /
+ * `VpcLatticeConfigurations` are read from the PRIMARY deployment
+ * (`./service-readback.ts`).
  */
-export function getDriftUnknownPaths(this: ECSProvider, resourceType: string): string[] {
+export function getDriftUnknownPaths(
+  this: ECSProvider,
+  resourceType: string,
+  properties?: Record<string, unknown>
+): string[] {
   if (resourceType === 'AWS::ECS::Service') {
-    return [
-      'ServiceConnectConfiguration',
-      'VolumeConfigurations',
-      'VpcLatticeConfigurations',
-      'Monitoring',
-      'ForceNewDeployment',
-      'Role',
-      'GatewayConnectors',
-    ];
+    return ['ForceNewDeployment', ...undeclaredDriftKeys(SERVICE_DECLARED_ONLY_KEYS, properties)];
   }
   return [];
+}
+
+/** go-to-k/cdkd#8510: the Service members drift compares on the template's declaration. */
+export async function canonicalizeDriftPair(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties?: Record<string, unknown>
+): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  return resourceType === 'AWS::ECS::Service'
+    ? canonicalizeServiceDriftPair(baseline, aws, properties)
+    : { baseline, aws };
+}
+
+/** `UpdateService` gates a connector's `Filters.AccessTypes` as a set (go-to-k/cdkd#5634). */
+export function getDriftUnorderedPaths(resourceType: string): string[] {
+  return resourceType === 'AWS::ECS::Service' ? ['GatewayConnectors.Filters.AccessTypes'] : [];
 }
 
 /**
@@ -87,18 +105,36 @@ export async function readCurrentState(
   this: ECSProvider,
   physicalId: string,
   _logicalId: string,
-  resourceType: string
+  resourceType: string,
+  properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
+  let read: Record<string, unknown> | ResourceNotFound | undefined;
   switch (resourceType) {
     case 'AWS::ECS::Cluster':
-      return this.readCurrentStateCluster(physicalId);
+      read = await this.readCurrentStateCluster(physicalId);
+      break;
     case 'AWS::ECS::Service':
-      return this.readCurrentStateService(physicalId);
+      read = await this.readCurrentStateService(physicalId, properties);
+      break;
     case 'AWS::ECS::TaskDefinition':
-      return this.readCurrentStateTaskDefinition(physicalId);
+      read = await this.readCurrentStateTaskDefinition(physicalId);
+      break;
     default:
       return undefined;
   }
+  // go-to-k/cdkd#8545: `Tags` is a read-back key of all three types, so an
+  // empty one is left out unless the template declares it: a capture lists
+  // it unset and drift compares a tag added out of band.
+  if (
+    read !== undefined &&
+    read !== RESOURCE_NOT_FOUND &&
+    Array.isArray(read['Tags']) &&
+    read['Tags'].length === 0 &&
+    !declaresKey(properties, 'Tags')
+  ) {
+    delete read['Tags'];
+  }
+  return read;
 }
 
 export async function readCurrentStateCluster(
@@ -179,7 +215,8 @@ export async function readCurrentStateCluster(
 
 export async function readCurrentStateService(
   this: ECSProvider,
-  physicalId: string
+  physicalId: string,
+  properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   // Service physicalId can be either the composite form `<clusterArn>|<serviceName>`
   // or the service ARN. `createService` stores the ARN (which has no `|`), so a
@@ -225,6 +262,10 @@ export async function readCurrentStateService(
       serviceRegistries?: ServiceRegistry[];
       availabilityZoneRebalancing?: string;
       deploymentController?: DeploymentController;
+      serviceArn?: string;
+      roleArn?: string;
+      deployments?: Deployment[];
+      currentServiceRevisions?: ServiceCurrentRevisionSummary[];
       tags?: Array<{ key?: string; value?: string }>;
     }>;
     failures?: Array<{ reason?: string }>;
@@ -295,7 +336,15 @@ export async function readCurrentStateService(
   if (s.networkConfiguration) {
     result['NetworkConfiguration'] = camelToPascalCaseKeys(s.networkConfiguration);
   }
-  result['LoadBalancers'] = camelToPascalCaseKeys(s.loadBalancers ?? []);
+  // go-to-k/cdkd#8545: these three are read-back keys, so each is left out
+  // while unset unless the template declares it (`[]` then): a capture lists
+  // it unset and drift compares one set out of band.
+  const putList = (key: string, list: unknown[] | undefined): void => {
+    if ((list?.length ?? 0) > 0 || declaresKey(properties, key)) {
+      result[key] = camelToPascalCaseKeys(list ?? []);
+    }
+  };
+  putList('LoadBalancers', s.loadBalancers);
   // Class 1: LaunchType vs CapacityProviderStrategy are mutually exclusive
   // on the AWS API side. UpdateService rejects when both arrive together
   // (e.g. `launchType=FARGATE` + `capacityProviderStrategy=[]`). Skip the
@@ -309,7 +358,8 @@ export async function readCurrentStateService(
   // free-form document copied verbatim.
   if (s.capacityProviderStrategy && s.capacityProviderStrategy.length > 0) {
     result['CapacityProviderStrategy'] = camelToPascalCaseKeys(s.capacityProviderStrategy);
-  } else if (!s.launchType) {
+  } else if (!s.launchType && declaresKey(properties, 'CapacityProviderStrategy')) {
+    // go-to-k/cdkd#8545: a read-back key, left out while empty and undeclared.
     result['CapacityProviderStrategy'] = [];
   }
   if (s.deploymentConfiguration) {
@@ -318,7 +368,7 @@ export async function readCurrentStateService(
       DEPLOYMENT_CONFIG_PRESERVE_KEYS_CAMEL
     );
   }
-  result['PlacementConstraints'] = camelToPascalCaseKeys(s.placementConstraints ?? []);
+  putList('PlacementConstraints', s.placementConstraints);
   // Class 1: PlacementStrategy is EC2-only. Emitting `[]` on a Fargate
   // service means `cdkd drift --revert` pushes `placementStrategy: []` to
   // UpdateService, which AWS rejects with "Placement strategies are not
@@ -332,7 +382,14 @@ export async function readCurrentStateService(
   // pre-#613-fix templates that wrote the legacy `PlacementStrategy`
   // AND post-fix templates that use the CFn-canonical
   // `PlacementStrategies` both round-trip cleanly.
-  if (s.launchType === 'EC2' || s.launchType === 'EXTERNAL') {
+  // go-to-k/cdkd#8545: `PlacementStrategies` is a read-back key, so an empty
+  // one is emitted only where the template declares either spelling.
+  const declaresStrategy =
+    declaresKey(properties, 'PlacementStrategies') || declaresKey(properties, 'PlacementStrategy');
+  if (
+    (s.launchType === 'EC2' || s.launchType === 'EXTERNAL') &&
+    ((s.placementStrategy?.length ?? 0) > 0 || declaresStrategy)
+  ) {
     const strategy = camelToPascalCaseKeys(s.placementStrategy ?? []);
     result['PlacementStrategy'] = strategy;
     result['PlacementStrategies'] = strategy;
@@ -343,21 +400,27 @@ export async function readCurrentStateService(
     result['PlacementStrategy'] = strategy;
     result['PlacementStrategies'] = strategy;
   }
-  result['ServiceRegistries'] = camelToPascalCaseKeys(s.serviceRegistries ?? []);
-  // issue #609 read-back additions. Only what the top-level `Service` shape
-  // actually returns is surfaced: DescribeServices does NOT return
-  // `serviceConnectConfiguration` / `volumeConfigurations` /
-  // `vpcLatticeConfigurations` / `monitoring` / `gatewayConnectors`
-  // (#5634) on the Service itself (the first three only appear
-  // per-deployment under `deployments[]`), and `ForceNewDeployment` is a
-  // write-only rollout trigger — all six are declared in
-  // `getDriftUnknownPaths` instead of being fabricated here.
-  // `Role` is deliberately NOT reverse-mapped from `Service.roleArn`: for
-  // the typical template that omits Role, AWS reports the
-  // AWSServiceRoleForECS service-linked role ARN there, and a template that
-  // DOES set Role may carry a role NAME while AWS always reports the full
-  // ARN — either way a mechanical read-back would manufacture phantom
-  // drift, so Role is also covered by `getDriftUnknownPaths`.
+  putList('ServiceRegistries', s.serviceRegistries);
+  // go-to-k/cdkd#8510: ServiceConnectConfiguration / VolumeConfigurations /
+  // VpcLatticeConfigurations from the PRIMARY deployment (none: not read);
+  // Monitoring / GatewayConnectors from its service revision, only when
+  // declared; Role only when declared, in its spelling when `roleArn` names
+  // the same role. `ForceNewDeployment` is a write-only trigger.
+  const primary = primaryDeploymentOf(s.deployments);
+  if (primary !== undefined) Object.assign(result, deploymentConfigsToCfn(primary, properties));
+  Object.assign(
+    result,
+    await readDeclaredRevisionConfigs.call(
+      this,
+      s.serviceName,
+      s.serviceArn ?? `${s.clusterArn ?? cluster ?? ''}/${s.serviceName}`,
+      primary,
+      s.currentServiceRevisions,
+      properties
+    )
+  );
+  const role = roleReadback(s.roleArn, properties?.['Role']);
+  if (role !== undefined) result['Role'] = role;
   if (s.availabilityZoneRebalancing !== undefined) {
     result['AvailabilityZoneRebalancing'] = s.availabilityZoneRebalancing;
   }

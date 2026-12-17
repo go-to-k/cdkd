@@ -1,6 +1,7 @@
 import * as cc from '../provisioning/cc-top-level-removals.js';
 import { apiGatewayTargetId, retainedApiGatewayChild } from './api-gateway-retained-references.js';
 import { connectCampaignDeleteEdges } from './connect-campaign-delete-edges.js';
+import { lambdaVpcNames, namesVpcTarget } from './lambda-vpc-deps.js';
 
 /**
  * Deploy and destroy share AWS deletion constraints beyond the reversed
@@ -397,60 +398,6 @@ export function advisoryTypePairEdges(
   return { edges, dropped };
 }
 
-/** The ids `value` names: `{Ref}` / `{Fn::GetAtt}` logical ids and plain strings. */
-function namedIds(value: unknown, out: Set<string>): void {
-  if (typeof value === 'string') {
-    out.add(value);
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) namedIds(item, out);
-    return;
-  }
-  if (typeof value !== 'object' || value === null) return;
-  const ref: unknown = (value as Record<string, unknown>)['Ref'];
-  if (typeof ref === 'string') out.add(ref);
-  const getAtt: unknown = (value as Record<string, unknown>)['Fn::GetAtt'];
-  if (Array.isArray(getAtt) && typeof getAtt[0] === 'string') out.add(getAtt[0]);
-}
-
-/**
- * What a Lambda function's `VpcConfig` names (go-to-k/cdkd#7888): the logical
- * ids (`Ref` / `Fn::GetAtt` in a template) and plain strings (the physical ids
- * a record holds) of its `SubnetIds` and `SecurityGroupIds`. Empty for any
- * other resource or a function outside a VPC.
- */
-export function lambdaVpcNames(resource: DeleteOrderingResource | undefined): ReadonlySet<string> {
-  const named = new Set<string>();
-  if (resource?.resourceType !== 'AWS::Lambda::Function') return named;
-  const vpcConfig: unknown = resource.properties?.['VpcConfig'];
-  if (typeof vpcConfig !== 'object' || vpcConfig === null || Array.isArray(vpcConfig)) return named;
-  namedIds((vpcConfig as Record<string, unknown>)['SubnetIds'], named);
-  namedIds((vpcConfig as Record<string, unknown>)['SecurityGroupIds'], named);
-  return named;
-}
-
-/**
- * Whether `target` (a subnet or security group, at logical id `targetId`) is
- * one `names` ({@link lambdaVpcNames}) holds: by logical id or physical id.
- */
-export function namesVpcTarget(
-  names: ReadonlySet<string>,
-  targetId: string,
-  target: DeleteOrderingResource | undefined
-): boolean {
-  if (names.size === 0) return false;
-  if (
-    target?.resourceType !== 'AWS::EC2::Subnet' &&
-    target?.resourceType !== 'AWS::EC2::SecurityGroup'
-  ) {
-    return false;
-  }
-  return (
-    names.has(targetId) || (typeof target.physicalId === 'string' && names.has(target.physicalId))
-  );
-}
-
 /**
  * A VPC Lambda leaves an ENI in each subnet, bound to each security group,
  * its `VpcConfig` names; AWS detaches it asynchronously after the function is
@@ -656,6 +603,16 @@ function addRetainedId(
   key: string,
   value: unknown
 ): void {
+  // go-to-k/cdkd#8543: a DocumentDB cluster keeps its security groups when the
+  // template removes VpcSecurityGroupIds, so it is deleted before them.
+  if (resource.resourceType === 'AWS::DocDB::DBCluster' && key === 'VpcSecurityGroupIds') {
+    for (const id of Array.isArray(value) ? value : [value]) {
+      if (typeof id === 'string' && /^sg-[a-f0-9]+$/.test(id)) {
+        result.add(typedId('AWS::EC2::SecurityGroup', id));
+      }
+    }
+    return;
+  }
   if (typeof value !== 'string') return;
   switch (`${resource.resourceType}.${key}`) {
     case 'AWS::EC2::VPNConnection.TransitGatewayId':

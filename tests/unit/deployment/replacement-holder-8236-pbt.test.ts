@@ -51,13 +51,14 @@ async function probe(plan: typeof plans[number], logicalId: string, currentResou
 }
 
 it.each([
-  ['AWS::EC2::SubnetNetworkAclAssociation', 'sdk', 'does not implement final snapshots'],
-  ['AWS::DocDB::DBCluster', 'cc-api', 'managed via the Cloud Control API route'],
-] as const)('refuses a Snapshot on %s before dispatch without retrying', async (type, route, reason) => {
+  ['AWS::EC2::SubnetNetworkAclAssociation', 'sdk', 'does not implement final snapshots', {}],
+  // go-to-k/cdkd#8543: a record the Cloud Control hand-off cannot take.
+  ['AWS::Neptune::DBCluster', 'cc-api', 'managed via the Cloud Control API route', { GlobalClusterIdentifier: 'g1' }],
+] as const)('refuses a Snapshot on %s before dispatch without retrying', async (type, route, reason, properties) => {
   const create = vi.fn();
   const result = replaceCreateFirst({ options: {}, logger: { info: vi.fn() } } as never, {
     logicalId: 'Resource', oldResourceType: type, resourceType: type,
-    currentResource: { resourceType: type, provisionedBy: route, physicalId: 'old' },
+    currentResource: { resourceType: type, provisionedBy: route, physicalId: 'old', properties },
     updateReplacePolicy: 'Snapshot', replaceProvider: { create },
   } as never);
   const error = await result.catch((cause: unknown) => cause);

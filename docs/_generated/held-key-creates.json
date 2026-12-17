@@ -4938,6 +4938,14 @@
       ]
     },
     {
+      "type": "AWS::DocDB::DBCluster",
+      "verdict": "own-object",
+      "evidence": "ModifyDBCluster acts on the DBCluster its own create (CreateDBCluster or a restore) makes; CreateDBCluster refuses a taken DBClusterIdentifier (DBClusterAlreadyExistsFault) before it (inferred)",
+      "writes": [
+        "rds:ModifyDBCluster"
+      ]
+    },
+    {
       "type": "AWS::DocDB::DBClusterParameterGroup",
       "verdict": "own-object",
       "evidence": "ModifyDBClusterParameterGroup act on the DBClusterParameterGroup its own create makes (inferred)",

@@ -19,6 +19,8 @@ import {
 import { deleteEc2VolumeDirect } from '../ec2-volume-delete.js';
 import { directDeleteRegion } from './write-only-delete-parameters.js';
 import { directDeleteFor } from './model-dependent-deletes.js';
+import { isStrongGlobalTable } from './global-table-mrsc-delete.js';
+import type { DynamoDBGlobalTableProvider } from '../providers/dynamodb-globaltable-provider.js';
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { isMarkedNotGone, markNotGone } from '../not-gone.js';
@@ -42,14 +44,12 @@ import {
   markNotGoneOnNeedle,
 } from './poll-failure.js';
 import {
-  SDK_DELETE_FAMILIES,
-  SNAPSHOT_SDK_DELETE_FAMILIES,
+  ccDeleteHandsOff,
   deletesThroughSdkProvider,
   type ProtectedEc2Instance,
   ccDeleteMayHaveActed,
 } from './delete-guards.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
-import { CloudControlOperationFailedError } from './shared.js';
 import {
   UNSETTLED_DELETE_DELAY_MS,
   UNSETTLED_DELETE_RESENDS,
@@ -61,17 +61,9 @@ import {
 } from './handler-settle.js';
 import { clientCertificateRefusal } from './apigw-stage-referent.js';
 import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
-import { getAccountInfo } from '../../deployment/intrinsic-function-resolver.js';
-import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { ccSdkHandOffAccepts } from '../final-snapshot.js';
-import {
-  IPAM_CIDR_HAS_ALLOCATIONS,
-  ipamPoolCidrReleaseBudgetMs,
-  ipamPoolIdOfPoolCidr,
-  MAX_IPAM_RECHECKS,
-  waitForLingeringIpamAllocations,
-  type IpamReleaseVerdict,
-} from '../ipam-pool-cidr-release.js';
+import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snapshot.js';
+import { ipamPoolCidrReleaseBudgetMs, MAX_IPAM_RECHECKS } from '../ipam-pool-cidr-release.js';
+import { awaitIpamPoolCidrRelease, isCidrHasAllocationsRefusal } from './delete-ipam-release.js';
 
 /**
  * go-to-k/cdkd#7394: types whose Cloud Control identifier is also the SDK
@@ -136,9 +128,9 @@ export async function deleteInIdLogScope(
   // Fail closed on `DeletionPolicy: Snapshot` (issue #1352): Cloud Control
   // `DeleteResource` has no final-snapshot parameter, so this provider
   // CANNOT honor `finalSnapshotIdentifier` itself. An RDS cluster or
-  // instance, a Neptune cluster or a cache cluster its SDK provider can
-  // delete is handed to it below with the identifier (go-to-k/cdkd#7906,
-  // go-to-k/cdkd#7915); the call sites refuse
+  // instance, a Neptune cluster, a cache cluster or a DocumentDB cluster its
+  // SDK provider can delete is handed to it below with the identifier
+  // (go-to-k/cdkd#7906, go-to-k/cdkd#7915, go-to-k/cdkd#8543); the call sites refuse
   // every other cc-api-routed atomic type before the delete, so this is
   // defense-in-depth against a call site passing the field to a provider
   // that would silently ignore it — the exact silent data loss the field
@@ -250,24 +242,9 @@ export async function deleteInIdLogScope(
   // protection flip or an ASG force-delete against the wrong resource is
   // already damage, not merely a wasted call.
   //
-  // With the PRODUCTION tables that ordering is unobservable: the only
-  // guarded type is `AWS::S3::Bucket`, which has no entry in
-  // `cc-protection-properties.ts` and is neither delegating type, so today
-  // no mutating step actually precedes the probe for any member of the set.
-  // Measured: moving this call below all three `--remove-protection` blocks
-  // left the unit suite fully green UNTIL the injected case described below
-  // was added, so "zero Cloud Control traffic on a refusal" fences a
-  // mutation that SKIPS the guard but not one that MOVES it. That half is
-  // now fenced by
-  // `cloud-control-s3-delete-identity-2283.test.ts`, which injects a
-  // `ccProtectionProperty` entry for the bucket type so the delete has a
-  // real `UpdateResourceCommand` to issue first -- a test-side injection,
-  // with no production routing changed. The SDK delegations below
-  // (`AWS::AutoScaling::AutoScalingGroup`, `AWS::EC2::Instance`, and the
-  // `AWS::RDS::DBCluster` / `AWS::RDS::DBInstance` pair of issue #3993) remain
-  // UNFENCED, and deliberately so: fencing them would mean putting a
-  // delegating type into `CC_DELETE_IDENTITY_CHECKED_TYPES`, which is a
-  // routing change rather than a test.
+  // The ordering is fenced by `cloud-control-s3-delete-identity-2283.test.ts`,
+  // which injects a protection entry for the bucket type; the SDK delegations
+  // below stay unfenced (fencing one would be a routing change).
   // Issue #2301 item 3: a guard that could NOT answer proceeds, but the
   // outcome must survive the run. A provider cannot reach the deployment-event
   // recorder, so the verdict rides out on `ResourceDeleteResult` and the
@@ -294,7 +271,7 @@ export async function deleteInIdLogScope(
   // single source of truth for protected-ASG deletion shared across both
   // routing paths (issue #798; the SDK path is issue #796). `context` carries
   // `expectedRegion`, so the delegated provider's region check is preserved.
-  if (context?.removeProtection === true && resourceType === 'AWS::AutoScaling::AutoScalingGroup') {
+  if (ccDeleteHandsOff('asg', resourceType, context)) {
     this.logger.debug(
       `Delegating protected AutoScalingGroup ${logicalId} delete to the SDK ASGProvider (Cloud Control cannot force-delete a protected ASG)`
     );
@@ -350,7 +327,7 @@ export async function deleteInIdLogScope(
   // the SDK provider owns the flip-then-terminate sequence and its #2204
   // compensation, addressing the cluster by the same `j-` id Cloud Control
   // records. Its verdict is propagated, as the ASG delegate's is.
-  if (context?.removeProtection === true && resourceType === 'AWS::EMR::Cluster') {
+  if (ccDeleteHandsOff('emr', resourceType, context)) {
     this.logger.debug(
       safeMsg`Delegating protected EMR cluster ${logicalId} delete to the SDK EMRClusterProvider (Cloud Control cannot lift termination protection)`
     );
@@ -383,6 +360,28 @@ export async function deleteInIdLogScope(
     context
   );
 
+  // go-to-k/cdkd#8541: a strong consistency global table goes to its SDK
+  // provider, the same delegate #8549's protected-table branch below uses, so
+  // a protected strong table gets the batched drop AND the protection flips.
+  if (ccDeleteHandsOff('mrsc-global-table', resourceType, context)) {
+    const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
+    if (
+      await isStrongGlobalTable.call(
+        this,
+        delegate as DynamoDBGlobalTableProvider,
+        logicalId,
+        physicalId,
+        properties
+      )
+    ) {
+      // prettier-ignore
+      return withIndeterminateGuard(
+        await delegate.delete(logicalId, physicalId, resourceType, properties, context),
+        indeterminateGuard
+      );
+    }
+  }
+
   // Issue #3993: under an explicit `DeletionPolicy: Delete`, or when the user
   // opted out with `--skip-final-snapshot` (#4029), an RDS cluster or
   // instance, or a Neptune cluster (#4029), is deleted through its SDK
@@ -396,25 +395,17 @@ export async function deleteInIdLogScope(
   // A live RDS read replica or cluster member (go-to-k/cdkd#6047) carries
   // no identifier and reaches `DeleteResource` below: the handler takes no
   // snapshot of either.
-  // go-to-k/cdkd#7915: a cache cluster goes to its SDK provider only for the
-  // final snapshot; its handler takes none of its own, so any other delete
-  // stays on `DeleteResource`.
-  if (
-    context?.finalSnapshotIdentifier !== undefined &&
-    SNAPSHOT_SDK_DELETE_FAMILIES.has(resourceType)
-  ) {
+  // go-to-k/cdkd#7915, #8543: a cache cluster or DocumentDB cluster goes to its
+  // SDK provider only for the final snapshot; its handler takes none of its
+  // own, so any other delete stays on `DeleteResource`.
+  if (ccDeleteHandsOff('final-snapshot', resourceType, context)) {
     const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
     return withIndeterminateGuard(
       await delegate.delete(logicalId, physicalId, resourceType, properties, context),
       indeterminateGuard
     );
   }
-  if (
-    (context?.deletionPolicy === 'Delete' ||
-      context?.skipFinalSnapshot === true ||
-      context?.finalSnapshotIdentifier !== undefined) &&
-    SDK_DELETE_FAMILIES.has(resourceType)
-  ) {
+  if (ccDeleteHandsOff('no-snapshot', resourceType, context)) {
     if (deletesThroughSdkProvider(resourceType, properties)) {
       const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
       return withIndeterminateGuard(
@@ -470,6 +461,24 @@ export async function deleteInIdLogScope(
   // instance destroyed WITHOUT the flag still fails fast.
   const isProtectedEc2Instance =
     context?.removeProtection === true && resourceType === 'AWS::EC2::Instance';
+
+  // go-to-k/cdkd#8543: `--remove-protection` for a type whose protection only
+  // its SDK provider can lift (`REMOVE_PROTECTION_SDK_DELETE_FAMILIES`). The
+  // delegate is pinned to this provider's Cloud Control client region, as the
+  // final-snapshot hand-off's is, and its verdict is propagated. A cluster
+  // whose recorded `GlobalClusterIdentifier` the SDK provider cannot detach
+  // from stays here, as it does for the final snapshot.
+  if (
+    ccDeleteHandsOff('remove-protection', resourceType, context) &&
+    (!CC_ROUTED_SDK_SNAPSHOT_TYPES.has(resourceType) ||
+      ccSdkHandOffAccepts(resourceType, properties))
+  ) {
+    const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
+    return withIndeterminateGuard(
+      await delegate.delete(logicalId, physicalId, resourceType, properties, context),
+      indeterminateGuard
+    );
+  }
 
   // `--remove-protection` for CC-routed types whose deletion protection is
   // an ordinary top-level property (issues #1312 / #1314, e.g.
@@ -889,64 +898,6 @@ export async function deleteThroughCloudControl(
       }
     }
   }
-}
-
-/**
- * go-to-k/cdkd#5975: the handler's own refusal of a pool CIDR delete while
- * the CIDR has allocations. Read off the FAILED operation only: the message
- * also carries the logical id, which cannot spell this sentence.
- */
-function isCidrHasAllocationsRefusal(error: unknown): boolean {
-  return (
-    error instanceof CloudControlOperationFailedError &&
-    error.ccOperation === 'DELETE' &&
-    error.message.includes(IPAM_CIDR_HAS_ALLOCATIONS)
-  );
-}
-
-/**
- * go-to-k/cdkd#5975: the release wait {@link waitForLingeringIpamAllocations}
- * describes, for a refused `AWS::EC2::IPAMPoolCidr` delete. Anything that
- * keeps it from reading (an identifier of another shape, a region mismatch, an
- * unknown account, a spent budget) answers `'none'`, so the caller fails with
- * the handler's refusal, as before.
- */
-async function awaitIpamPoolCidrRelease(
-  this: CloudControlProvider,
-  logicalId: string,
-  physicalId: string,
-  resourceType: string,
-  budgetMs: number,
-  afterRelease: boolean,
-  allowRecheck: boolean
-): Promise<IpamReleaseVerdict> {
-  const poolId = ipamPoolIdOfPoolCidr(physicalId);
-  if (poolId === undefined || budgetMs <= 0) return 'none';
-  let ec2: EC2Client;
-  let accountId: string;
-  let region: string;
-  try {
-    ec2 = await this.ec2ClientInCcRegion(resourceType, logicalId, physicalId);
-    region = canonicalizeRegion((await ec2.config.region()).trim());
-    accountId = (await getAccountInfo(region)).accountId;
-  } catch (error) {
-    this.logger.debug(
-      safeMsg`${logicalId}: cannot read IPAM pool ${poolId}'s allocations, so the pool CIDR delete is not retried: ${describeAwsFailure(error).detail}`
-    );
-    return 'none';
-  }
-  return waitForLingeringIpamAllocations({
-    ec2,
-    poolId,
-    accountId,
-    region,
-    resourceType,
-    logger: this.logger,
-    maxWaitMs: budgetMs,
-    afterRelease,
-    allowRecheck,
-    sleep: (ms) => this.sleep(ms),
-  });
 }
 
 /**

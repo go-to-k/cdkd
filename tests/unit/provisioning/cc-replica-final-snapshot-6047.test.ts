@@ -196,11 +196,24 @@ describe('replacement / engine delete: prepareFinalSnapshotForDelete', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it('a cc-api DocDB cluster is still refused, without a read', async () => {
+  it('go-to-k/cdkd#8543: a cc-api DocDB cluster gets the identifier without a read', async () => {
     await expect(
       prepareFinalSnapshotForDelete(deps(), 'Cl', 'AWS::DocDB::DBCluster', record, 'Snapshot')
+    ).resolves.toMatch(/^db-1-final-/);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('a cc-api Neptune cluster in a global cluster is still refused, without a read', async () => {
+    await expect(
+      prepareFinalSnapshotForDelete(
+        deps(),
+        'Cl',
+        'AWS::Neptune::DBCluster',
+        { ...record, properties: { GlobalClusterIdentifier: 'g1' } },
+        'Snapshot'
+      )
     ).rejects.toThrow(
-      ccRoutedFinalSnapshotError('Cl', 'AWS::DocDB::DBCluster', '--skip-final-snapshot').message
+      ccRoutedFinalSnapshotError('Cl', 'AWS::Neptune::DBCluster', '--skip-final-snapshot').message
     );
     expect(mockSend).not.toHaveBeenCalled();
   });
@@ -247,13 +260,26 @@ describe('rollback of a CREATE: prepareCreateRollbackFinalSnapshot', () => {
     ).resolves.toMatch(/^db-1-final-/);
   });
 
-  it('a cc-api DocDB cluster is still refused', async () => {
+  it('go-to-k/cdkd#8543: a cc-api DocDB cluster gets the identifier', async () => {
     await expect(
       prepareCreateRollbackFinalSnapshot(
         { ...op, resourceType: 'AWS::DocDB::DBCluster' },
         'cc-api',
         ctx(),
         identity
+      )
+    ).resolves.toMatch(/^db-1-final-/);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('a cc-api Neptune cluster in a global cluster is still refused', async () => {
+    await expect(
+      prepareCreateRollbackFinalSnapshot(
+        { ...op, resourceType: 'AWS::Neptune::DBCluster' },
+        'cc-api',
+        ctx(),
+        identity,
+        { GlobalClusterIdentifier: 'g1' }
       )
     ).rejects.toMatchObject({ code: 'FINAL_SNAPSHOT_UNSUPPORTED' });
     expect(mockSend).not.toHaveBeenCalled();

@@ -594,7 +594,7 @@ cc-api AWS::DMS::ReplicationConfig ComputeConfig ReplicationConfigIdentifier Rep
 cc-api AWS::DMS::ReplicationInstance AllocatedStorage AutoMinorVersionUpgrade AvailabilityZone DnsNameServers EngineVersion KmsKeyId MultiAZ NetworkType PreferredMaintenanceWindow PubliclyAccessible ReplicationInstanceClass ReplicationInstanceIdentifier ReplicationSubnetGroupIdentifier Tags VpcSecurityGroupIds
 cc-api AWS::DMS::ReplicationSubnetGroup ReplicationSubnetGroupDescription ReplicationSubnetGroupIdentifier SubnetIds Tags
 cc-api AWS::DMS::ReplicationTask CdcStartPosition CdcStopPosition MigrationType ReplicationInstanceArn ReplicationTaskIdentifier ReplicationTaskSettings ResourceIdentifier SourceEndpointArn TableMappings Tags TargetEndpointArn TaskData
-cc-api AWS::DocDB::DBCluster AvailabilityZones BackupRetentionPeriod CopyTagsToSnapshot DBClusterIdentifier DBClusterParameterGroupName DBSubnetGroupName DeletionProtection EnableCloudwatchLogsExports EngineVersion GlobalClusterIdentifier KmsKeyId MasterUserSecretKmsKeyId MasterUsername NetworkType Port PreferredBackupWindow PreferredMaintenanceWindow ServerlessV2ScalingConfiguration StorageEncrypted StorageType Tags VpcSecurityGroupIds
+cc-api AWS::DocDB::DBCluster AvailabilityZones BackupRetentionPeriod CopyTagsToSnapshot DBClusterIdentifier DBClusterParameterGroupName DBSubnetGroupName DeletionProtection EnableCloudwatchLogsExports EngineVersion GlobalClusterIdentifier KmsKeyId MasterUserSecretKmsKeyId MasterUsername NetworkType PreferredBackupWindow PreferredMaintenanceWindow ServerlessV2ScalingConfiguration StorageEncrypted StorageType VpcSecurityGroupIds
 cc-api AWS::DocDB::DBClusterParameterGroup Description Family Name Parameters
 cc-api AWS::DocDB::DBInstance AutoMinorVersionUpgrade AvailabilityZone CACertificateIdentifier DBClusterIdentifier DBInstanceClass DBInstanceIdentifier EnablePerformanceInsights PreferredMaintenanceWindow Tags
 cc-api AWS::DocDB::DBSubnetGroup DBSubnetGroupDescription DBSubnetGroupName SubnetIds Tags
@@ -1763,7 +1763,7 @@ cc-api AWS::ServiceDiscovery::HttpNamespace Name
 cc-api AWS::ServiceDiscovery::Instance InstanceAttributes InstanceId ServiceId
 cc-api AWS::ServiceDiscovery::PrivateDnsNamespace Description Name Properties Tags
 cc-api AWS::ServiceDiscovery::PublicDnsNamespace Description Name Properties Tags
-cc-api AWS::ServiceDiscovery::Service Description DnsConfig HealthCheckConfig HealthCheckCustomConfig Name NamespaceId Type
+cc-api AWS::ServiceDiscovery::Service DnsConfig HealthCheckCustomConfig Name NamespaceId Type
 cc-api AWS::SES::ConfigurationSet Name TrackingOptions
 cc-api AWS::SES::ConfigurationSetEventDestination ConfigurationSetName EventDestination
 cc-api AWS::SES::ContactList ContactListName
@@ -2026,9 +2026,9 @@ sdk AWS::EC2::VPC CidrBlock EnableDnsHostnames EnableDnsSupport InstanceTenancy 
 sdk AWS::EC2::VPCEndpoint IpAddressType PrivateDnsEnabled ResourceConfigurationArn RouteTableIds SecurityGroupIds ServiceName ServiceNetworkArn SubnetIds Tags VpcEndpointType VpcId
 sdk AWS::EC2::VPCGatewayAttachment InternetGatewayId VpcId VpnGatewayId
 sdk AWS::ECR::Repository EncryptionConfiguration ImageScanningConfiguration ImageTagMutability ImageTagMutabilityExclusionFilters RepositoryName Tags
-sdk AWS::ECS::Cluster CapacityProviders ClusterName ClusterSettings Configuration DefaultCapacityProviderStrategy Tags
-sdk AWS::ECS::Service AvailabilityZoneRebalancing CapacityProviderStrategy Cluster DeploymentConfiguration DeploymentController DesiredCount EnableECSManagedTags EnableExecuteCommand HealthCheckGracePeriodSeconds LaunchType LoadBalancers NetworkConfiguration PlacementConstraints PlacementStrategies PlatformVersion PropagateTags SchedulingStrategy ServiceName ServiceRegistries Tags TaskDefinition
-sdk AWS::ECS::TaskDefinition ContainerDefinitions Cpu EnableFaultInjection EphemeralStorage ExecutionRoleArn Family IpcMode Memory NetworkMode PidMode PlacementConstraints ProxyConfiguration RequiresCompatibilities RuntimePlatform Tags TaskRoleArn Volumes
+sdk AWS::ECS::Cluster CapacityProviders ClusterName ClusterSettings Configuration DefaultCapacityProviderStrategy
+sdk AWS::ECS::Service AvailabilityZoneRebalancing CapacityProviderStrategy Cluster DeploymentConfiguration DeploymentController DesiredCount EnableECSManagedTags EnableExecuteCommand HealthCheckGracePeriodSeconds LaunchType NetworkConfiguration PlatformVersion PropagateTags SchedulingStrategy ServiceName TaskDefinition
+sdk AWS::ECS::TaskDefinition ContainerDefinitions Cpu EnableFaultInjection EphemeralStorage ExecutionRoleArn Family IpcMode Memory NetworkMode PidMode PlacementConstraints ProxyConfiguration RequiresCompatibilities RuntimePlatform TaskRoleArn Volumes
 sdk AWS::EFS::AccessPoint AccessPointTags FileSystemId PosixUser RootDirectory
 sdk AWS::EFS::FileSystem AvailabilityZoneName BackupPolicy Encrypted FileSystemPolicy FileSystemProtection FileSystemTags KmsKeyId LifecyclePolicies PerformanceMode ProvisionedThroughputInMibps ThroughputMode
 sdk AWS::EFS::MountTarget FileSystemId IpAddress Ipv6Address SecurityGroups SubnetId

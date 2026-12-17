@@ -7,7 +7,8 @@
  * a verdict:
  *
  * - a `MODEL_DEPENDENT_DELETES` row: measured to need the model, deleted with
- *   CloudFormation's calls;
+ *   CloudFormation's calls (or a `MODEL_DEPENDENT_SDK_DELETES` one, whose
+ *   Cloud Control delete goes to its SDK provider, go-to-k/cdkd#8541);
  * - an `IDENTIFIER_ONLY_DELETES` entry: measured to delete from the
  *   identifier alone;
  * - or a line of `scripts/cc-model-dependent-delete-unreviewed-baseline.txt`,
@@ -28,6 +29,7 @@ import {
 } from '../../../scripts/cc-model-dependent-delete-population.ts';
 import { MODEL_DEPENDENT_DELETES } from '../../../src/provisioning/cloud-control/model-dependent-deletes.js';
 import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
+import { MODEL_DEPENDENT_SDK_DELETES } from '../../../src/provisioning/cloud-control/global-table-mrsc-delete.js';
 
 const root = resolve(__dirname, '../../..');
 const read = (p: string): string => readFileSync(resolve(root, p), 'utf8');
@@ -40,6 +42,24 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
     'calls CloudFormation sends; afterwards DescribeType by name answers TypeNotFoundException ' +
     '(by ARN it keeps answering the type as DEPRECATED); a CloudFormation stack delete sent the same DeactivateType(arn). No integ covers it: ' +
     'cc-model-dependent-deletes activates its hook out of band until go-to-k/cdkd#8179 is fixed',
+  // go-to-k/cdkd#8541's sweep of the types that remove copies in other regions on delete.
+  'AWS::SecretsManager::Secret':
+    'measured 2026-12-17 (CloudTrail, us-east-1): with a us-east-2 replica, a bare DeleteResource ' +
+    'made the handler send RemoveRegionsFromReplication(us-east-2) then DeleteSecret(' +
+    'ForceDeleteWithoutRecovery), the calls a stack delete sent; neither left the secret or its replica',
+  'AWS::Cassandra::Keyspace':
+    'measured 2026-12-17 (CloudTrail, us-east-1): a MULTI_REGION keyspace (us-east-1 / us-east-2) ' +
+    'took one DropKeyspace from a bare DeleteResource, as from a stack delete; neither left it in ' +
+    'either region',
+  'AWS::EFS::FileSystem':
+    'measured 2026-12-17 (CloudTrail, us-east-1): with a us-east-2 replication destination, a bare ' +
+    'DeleteResource made the handler send DeleteReplicationConfiguration then, once it was gone, ' +
+    'DeleteFileSystem, the calls a stack delete sent; both left the destination file system',
+  'AWS::DocDB::DBCluster':
+    'measured 2026-12-17 (CloudTrail, us-east-1, #8543): a bare DeleteResource by the cluster ' +
+    'identifier sent DeleteDBCluster(identifier, SkipFinalSnapshot true) and nothing else; a ' +
+    'CloudFormation stack delete (DeletionPolicy Delete) sent the same call. Both clusters had ' +
+    'no member instance',
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');
@@ -50,7 +70,8 @@ const population = new Map(
   [...modelDependentDeletePopulation(capture)].filter(([t]) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(t))
 );
 const baseline = parseBaseline(read('scripts/cc-model-dependent-delete-unreviewed-baseline.txt'));
-const rows = new Set(MODEL_DEPENDENT_DELETES.keys());
+// go-to-k/cdkd#8541: a model-dependent delete the SDK provider takes over.
+const rows = new Set([...MODEL_DEPENDENT_DELETES.keys(), ...MODEL_DEPENDENT_SDK_DELETES.keys()]);
 const reviewed = new Set(Object.keys(IDENTIFIER_ONLY_DELETES));
 
 describe('model-dependent delete population (#8172)', () => {
@@ -103,7 +124,7 @@ describe('model-dependent delete population (#8172)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBe(492);
+    expect(baseline.length).toBe(488);
   });
 
   it('every row and reviewed entry names a type of the population (the classifier sees it)', () => {

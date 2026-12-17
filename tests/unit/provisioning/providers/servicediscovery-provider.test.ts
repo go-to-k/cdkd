@@ -25,6 +25,7 @@ import {
 } from '@aws-sdk/client-servicediscovery';
 import { ServiceDiscoveryProvider } from '../../../../src/provisioning/providers/servicediscovery-provider.js';
 import { ProvisioningError } from '../../../../src/utils/error-handler.js';
+import { isMarkedNonRetryable } from '../../../../src/deployment/retryable-errors.js';
 import { generatedNameFor, withStackScope } from '../../../../src/provisioning/resource-name.js';
 import { getLogger } from '../../../../src/utils/logger.js';
 
@@ -162,15 +163,12 @@ describe('ServiceDiscoveryProvider — update', () => {
   );
 });
 
-// Issue #1160: a Description / DnsConfig / HealthCheckConfig removed from the
-// template follows CloudFormation (live A/Bs, go-to-k/cdkd#1160
-// issuecomment-6272137682 and issuecomment-6281592365): kept on its own;
-// cleared (DnsConfig: refused by AWS) beside a Description / HealthCheckConfig
-// change; kept beside a DnsRecords-only change, which cdkd applies although
-// CloudFormation drops it.
-describe('ServiceDiscoveryProvider — Service property removal follows CloudFormation (#1160)', () => {
+// go-to-k/cdkd#8559: a Description / HealthCheckConfig removed from the template
+// is CLEARED, on its own or beside another change, and a removed DnsConfig is
+// refused, as CloudFormation's handler does since AWS fixed it on 2026-12-10
+// (re-measured live in us-east-1; the #1160 A/Bs recorded the bug).
+describe('ServiceDiscoveryProvider — Service property removal follows CloudFormation (#8559)', () => {
   let provider: ServiceDiscoveryProvider;
-  const LIVE_HC = { Type: 'HTTP', ResourcePath: '/live', FailureThreshold: 4 };
   const LIVE_ARN = 'arn:aws:servicediscovery:us-east-1:111111111111:service/srv-1';
   const FULL = {
     Name: 'svc',
@@ -193,7 +191,7 @@ describe('ServiceDiscoveryProvider — Service property removal follows CloudFor
             Arn: LIVE_ARN,
             Description: 'live-desc',
             DnsConfig: { NamespaceId: 'ns-abc', RoutingPolicy: 'WEIGHTED', DnsRecords: [{ Type: 'A', TTL: 120 }] },
-            HealthCheckConfig: LIVE_HC,
+            HealthCheckConfig: { Type: 'HTTP', ResourcePath: '/live', FailureThreshold: 4 },
           },
         };
       }
@@ -218,13 +216,83 @@ describe('ServiceDiscoveryProvider — Service property removal follows CloudFor
   };
   const ttl = (n: number) => ({ RoutingPolicy: 'WEIGHTED', DnsRecords: [{ Type: 'A', TTL: n }] });
 
-  it.each([['Description'], ['HealthCheckConfig'], ['DnsConfig']] as const)(
-    'removal-only (%s): no UpdateService, so the live value is kept',
-    async (key) => {
-      await provider.update('Svc', 'srv-1', TYPE, desired([key]), structuredClone(FULL));
-      expect(mockSend).not.toHaveBeenCalled();
-    }
-  );
+  // Each removal, with and without the engine's changed keys (a deploy passes
+  // them; a rollback revert or `drift --revert` does not).
+  for (const changedProperties of [undefined, 'engine'] as const) {
+    const keysFor = (keys: string[]) =>
+      changedProperties === undefined ? undefined : { changedProperties: new Set(keys) };
+
+    describe(changedProperties === undefined ? 'without changed keys' : 'with the engine changed keys', () => {
+      it.each([
+        ['Description', [], 'HealthCheckConfig'],
+        ['HealthCheckConfig', [], 'Description'],
+        ['Description', ['HealthCheckConfig'], undefined],
+      ] as const)(
+        '%s removed on its own (beside %j removed): UpdateService is sent without it, clearing it',
+        async (key, alsoRemoved, kept) => {
+          const removed = [key, ...alsoRemoved];
+          await provider.update('Svc', 'srv-1', TYPE, desired(removed), structuredClone(FULL), keysFor(removed));
+          const change = sentChange();
+          for (const k of removed) expect(Object.hasOwn(change, k)).toBe(false);
+          if (kept !== undefined) expect(change[kept]).toEqual(FULL[kept]);
+          expect(change.DnsConfig).toEqual({ DnsRecords: FULL.DnsConfig.DnsRecords });
+          // The removed field is never re-filled from the live service.
+          expect(getServiceCalls()).toBe(0);
+        }
+      );
+
+      it.each([['Description'], ['HealthCheckConfig']] as const)(
+        '%s removed beside a DnsRecords TTL change: the TTL is sent and the removed field cleared',
+        async (key) => {
+          await provider.update(
+            'Svc',
+            'srv-1',
+            TYPE,
+            desired([key], { DnsConfig: ttl(240) }),
+            structuredClone(FULL),
+            keysFor([key, 'DnsConfig'])
+          );
+          const change = sentChange();
+          expect(change.DnsConfig).toEqual({ DnsRecords: [{ Type: 'A', TTL: 240 }] });
+          expect(Object.hasOwn(change, key)).toBe(false);
+          expect(getServiceCalls()).toBe(0);
+        }
+      );
+
+      it.each([
+        ['DnsConfig removed whole', desired(['DnsConfig'])],
+        ['DnsConfig removed beside a Description change', desired(['DnsConfig'], { Description: 'changed' })],
+        ['DnsConfig.DnsRecords removed', desired([], { DnsConfig: { RoutingPolicy: 'WEIGHTED' } })],
+      ])('%s: refused before any call, naming the way out', async (_label, next) => {
+        const err = await provider
+          .update('Svc', 'srv-1', TYPE, next, structuredClone(FULL), keysFor(['DnsConfig', 'Description']))
+          .catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ProvisioningError);
+        expect((err as ProvisioningError).message).toContain(
+          'Cannot update service discovery service Svc: its DnsConfig (or DnsConfig.DnsRecords) was removed'
+        );
+        expect((err as ProvisioningError).message).toContain('Keep DnsConfig in the template, or replace the service');
+        expect(isMarkedNonRetryable(err)).toBe(true);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+    });
+  }
+
+  it('a service that never had DnsRecords (an HTTP service) is not refused for an absent DnsConfig', async () => {
+    const prev = { Name: 'svc', NamespaceId: 'ns-http', Description: 'template-desc', ServiceAttributes: { k: 'v1' } };
+    await provider.update('Svc', 'srv-1', TYPE, { Name: 'svc', NamespaceId: 'ns-http', ServiceAttributes: { k: 'v2' } }, prev);
+    // The removed Description is sent (AWS refuses UpdateService there; #6484
+    // pins that arm) and the attribute change applied.
+    expect(Object.hasOwn(sentChange(), 'Description')).toBe(false);
+    expect(mockSend.mock.calls.some(([c]) => c instanceof UpdateServiceAttributesCommand)).toBe(true);
+  });
+
+  it('the engine naming only a DnsConfig it reports unchanged does not refuse a stale record', async () => {
+    await provider.update('Svc', 'srv-1', TYPE, desired(['DnsConfig'], { Tags: [{ Key: 'k', Value: 'v' }] }), FULL, {
+      changedProperties: new Set(['Tags']),
+    });
+    expect(updateCall()).toBeUndefined();
+  });
 
   // The state record is REDACTED while the desired bag is resolved, so a
   // recorded `{{resolve:` / `***` leaf counts as CHANGED: never dropping a
@@ -251,12 +319,11 @@ describe('ServiceDiscoveryProvider — Service property removal follows CloudFor
     ['a NoEcho mask', '***'],
   ] as const;
 
-  // go-to-k/cdkd#5112: the provider half only. Given keys that leave out an
-  // unchanged stand-in, it sends nothing. Which keys the ENGINE hands over (a
-  // NoEcho `***` is left out only once AWS confirmed holding it) is pinned in
-  // tests/unit/deployment/deploy-engine-changed-properties-5112.test.ts.
+  // go-to-k/cdkd#5112: the provider half only. Which keys the ENGINE hands
+  // over (a NoEcho `***` is left out only once AWS confirmed holding it) is
+  // pinned in tests/unit/deployment/deploy-engine-changed-properties-5112.test.ts.
   it.each(STAND_INS)(
-    'given changed keys leaving out an unchanged Description recorded as %s, a removed HealthCheckConfig beside it sends nothing, keeping the health check (CloudFormation parity)',
+    'given changed keys leaving out an unchanged Description recorded as %s, a removed HealthCheckConfig beside it is still sent, clearing the health check',
     async (_label, recorded) => {
       await provider.update(
         'Svc',
@@ -266,24 +333,24 @@ describe('ServiceDiscoveryProvider — Service property removal follows CloudFor
         { ...structuredClone(FULL), Description: recorded },
         { changedProperties: new Set(['HealthCheckConfig']) }
       );
-      expect(mockSend).not.toHaveBeenCalled();
+      const change = sentChange();
+      expect(change.Description).toBe('resolved-plaintext');
+      expect(Object.hasOwn(change, 'HealthCheckConfig')).toBe(false);
     }
   );
 
   it.each(STAND_INS)(
-    'with the engine changed keys, a Description recorded as %s that CHANGED is sent, clearing the removed health check as CloudFormation does',
+    'given changed keys leaving out an unchanged Description recorded as %s, a Tags-only change sends no UpdateService',
     async (_label, recorded) => {
       await provider.update(
         'Svc',
         'srv-1',
         TYPE,
-        desired(['HealthCheckConfig'], { Description: 'resolved-plaintext' }),
+        desired([], { Description: 'resolved-plaintext' }),
         { ...structuredClone(FULL), Description: recorded },
-        { changedProperties: new Set(['Description', 'HealthCheckConfig']) }
+        { changedProperties: new Set<string>() }
       );
-      const change = sentChange();
-      expect(change.Description).toBe('resolved-plaintext');
-      expect(Object.hasOwn(change, 'HealthCheckConfig')).toBe(false);
+      expect(mockSend).not.toHaveBeenCalled();
     }
   );
 
@@ -299,37 +366,6 @@ describe('ServiceDiscoveryProvider — Service property removal follows CloudFor
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it('with the engine changed keys naming DnsConfig, a records-only change is sent and keeps the live fields', async () => {
-    await provider.update(
-      'Svc',
-      'srv-1',
-      TYPE,
-      desired(['Description', 'HealthCheckConfig'], { DnsConfig: ttl(300) }),
-      structuredClone(FULL),
-      { changedProperties: new Set(['Description', 'HealthCheckConfig', 'DnsConfig']) }
-    );
-    const change = sentChange();
-    expect(change.DnsConfig?.DnsRecords).toEqual([{ Type: 'A', TTL: 300 }]);
-    expect(change.Description).toBe('live-desc');
-    expect(change.HealthCheckConfig).toEqual(LIVE_HC);
-  });
-
-  it.each(STAND_INS)(
-    'with NO changed keys (a rollback revert, drift --revert), an unchanged Description recorded as %s still counts as changed: the fallback never drops a change',
-    async (_label, recorded) => {
-      await provider.update(
-        'Svc',
-        'srv-1',
-        TYPE,
-        desired(['HealthCheckConfig'], { Description: 'resolved-plaintext' }),
-        { ...structuredClone(FULL), Description: recorded }
-      );
-      const change = sentChange();
-      expect(change.Description).toBe('resolved-plaintext');
-      expect(Object.hasOwn(change, 'HealthCheckConfig')).toBe(false);
-    }
-  );
-
   it('a recorded stand-in leaf inside HealthCheckConfig does not hide a change to a sibling leaf', async () => {
     const hc = { Type: 'HTTP', ResourcePath: '/resolved', FailureThreshold: 2 };
     await provider.update('Svc', 'srv-1', TYPE, desired([], { HealthCheckConfig: hc }), {
@@ -339,61 +375,20 @@ describe('ServiceDiscoveryProvider — Service property removal follows CloudFor
     expect(sentChange().HealthCheckConfig).toEqual(hc);
   });
 
-  it('(a) Description removed + DnsRecords TTL changed: TTL is sent and the live Description kept', async () => {
-    await provider.update('Svc', 'srv-1', TYPE, desired(['Description'], { DnsConfig: ttl(240) }), FULL);
-    const change = sentChange();
-    expect(change.DnsConfig).toEqual({ DnsRecords: [{ Type: 'A', TTL: 240 }] });
-    expect(change.Description).toBe('live-desc');
-    expect(change.HealthCheckConfig).toEqual(FULL.HealthCheckConfig);
-  });
-
-  it('DnsRecords-only change with HealthCheckConfig removed keeps the live HealthCheckConfig', async () => {
-    await provider.update('Svc', 'srv-1', TYPE, desired(['HealthCheckConfig'], { DnsConfig: ttl(240) }), FULL);
-    const change = sentChange();
-    expect(change.HealthCheckConfig).toEqual(LIVE_HC);
-    expect(change.Description).toBe('template-desc');
-  });
-
-  it("(a'') Description removed + HealthCheckConfig changed: the Description is cleared (omitted), no read-back", async () => {
+  it('Description removed + HealthCheckConfig changed: the Description is cleared (omitted)', async () => {
     const hc = { Type: 'HTTP', ResourcePath: '/health', FailureThreshold: 2 };
     await provider.update('Svc', 'srv-1', TYPE, desired(['Description'], { HealthCheckConfig: hc }), FULL);
     const change = sentChange();
     expect(Object.hasOwn(change, 'Description')).toBe(false);
     expect(change.HealthCheckConfig).toEqual(hc);
-    expect(getServiceCalls()).toBe(0);
   });
 
-  it('(b) HealthCheckConfig removed + Description changed: the HealthCheckConfig is cleared (omitted)', async () => {
-    await provider.update('Svc', 'srv-1', TYPE, desired(['HealthCheckConfig'], { Description: 'changed' }), FULL);
+  it('a DnsRecords-only change sends the declared Description and HealthCheckConfig with no read-back', async () => {
+    await provider.update('Svc', 'srv-1', TYPE, desired([], { DnsConfig: ttl(240) }), FULL);
     const change = sentChange();
-    expect(change.Description).toBe('changed');
-    expect(Object.hasOwn(change, 'HealthCheckConfig')).toBe(false);
-    expect(change.DnsConfig).toEqual({ DnsRecords: FULL.DnsConfig.DnsRecords });
+    expect(change.Description).toBe('template-desc');
+    expect(change.HealthCheckConfig).toEqual(FULL.HealthCheckConfig);
     expect(getServiceCalls()).toBe(0);
-  });
-
-  it('(c) DnsConfig removed + Description changed: sent without DnsConfig, and the AWS refusal surfaces', async () => {
-    const refusal = Object.assign(new Error('Service dns config cannot be null'), { name: 'InvalidInput' });
-    mockSend.mockImplementation(async (cmd: unknown) => {
-      if (cmd instanceof UpdateServiceCommand) throw refusal;
-      return {};
-    });
-    const err = await provider
-      .update('Svc', 'srv-1', TYPE, desired(['DnsConfig'], { Description: 'changed' }), FULL)
-      .catch((e: unknown) => e);
-    const change = (updateCall()![0] as UpdateServiceCommand).input.Service!;
-    expect(Object.hasOwn(change, 'DnsConfig')).toBe(false);
-    expect(change.Description).toBe('changed');
-    expect(err).toBeInstanceOf(ProvisioningError);
-    expect((err as ProvisioningError).message).toContain('Service dns config cannot be null');
-    expect(getServiceCalls()).toBe(0);
-  });
-
-  it('(d) HTTP service: Description removed + ServiceAttributes changed sends no UpdateService', async () => {
-    const prev = { Name: 'svc', NamespaceId: 'ns-http', Description: 'template-desc', ServiceAttributes: { k: 'v1' } };
-    await provider.update('Svc', 'srv-1', TYPE, { Name: 'svc', NamespaceId: 'ns-http', ServiceAttributes: { k: 'v2' } }, prev);
-    expect(updateCall()).toBeUndefined();
-    expect(mockSend.mock.calls.some(([c]) => c instanceof UpdateServiceAttributesCommand)).toBe(true);
   });
 
   it('a declared but unchanged bag sends no UpdateService (a Tags-only change)', async () => {
@@ -403,40 +398,9 @@ describe('ServiceDiscoveryProvider — Service property removal follows CloudFor
     expect((tag![0] as TagResourceCommand).input.ResourceARN).toBe(LIVE_ARN);
   });
 
-  it('the DnsRecords-only arm spends no GetService when Description and HealthCheckConfig are both declared', async () => {
-    await provider.update('Svc', 'srv-1', TYPE, desired([], { DnsConfig: ttl(240) }), FULL);
-    expect(sentChange().Description).toBe('template-desc');
-    expect(getServiceCalls()).toBe(0);
-  });
-
-  it('a live service without the removed field echoes nothing for it on the DnsRecords-only arm', async () => {
-    mockSend.mockImplementationOnce(async () => ({ Service: { Id: 'srv-1' } }));
-    await provider.update('Svc', 'srv-1', TYPE, desired(['Description'], { DnsConfig: ttl(240) }), FULL);
+  it('a removal beside a Tags change sends the UpdateService and tags the read ARN', async () => {
+    await provider.update('Svc', 'srv-1', TYPE, desired(['Description'], { Tags: [{ Key: 'k', Value: 'v' }] }), FULL);
     expect(Object.hasOwn(sentChange(), 'Description')).toBe(false);
-  });
-
-  it('a failed GetService read-back sends no UpdateService and throws a wrapped error carrying the cause', async () => {
-    const boom = new Error('throttled');
-    mockSend.mockImplementationOnce(async () => {
-      throw boom;
-    });
-    const err = await provider
-      .update('Svc', 'srv-1', TYPE, desired(['Description'], { DnsConfig: ttl(240) }), FULL)
-      .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ProvisioningError);
-    expect((err as ProvisioningError).message).toContain('Failed to update service discovery service Svc');
-    expect((err as ProvisioningError).cause).toBe(boom);
-    expect(updateCall()).toBeUndefined();
-  });
-
-  it('a Tags change on the DnsRecords-only arm reuses the read-back ARN instead of a second GetService', async () => {
-    await provider.update(
-      'Svc',
-      'srv-1',
-      TYPE,
-      desired(['Description'], { DnsConfig: ttl(240), Tags: [{ Key: 'k', Value: 'v' }] }),
-      FULL
-    );
     expect(getServiceCalls()).toBe(1);
     const tag = mockSend.mock.calls.find(([c]) => c instanceof TagResourceCommand);
     expect((tag![0] as TagResourceCommand).input.ResourceARN).toBe(LIVE_ARN);
@@ -630,8 +594,11 @@ describe('ServiceDiscoveryProvider — unapplied DnsConfig members are named (#5
         provider.update('Svc', 'srv-1', TYPE, dns({ DnsRecords: [{ Type: 'A', TTL: 90 }] }), structuredClone(BASE)),
     ],
     [
-      'DnsConfig removed whole (the #1160 removal path)',
-      () => provider.update('Svc', 'srv-1', TYPE, { Name: 'svc', Description: 'desc' }, structuredClone(BASE)),
+      'DnsConfig removed whole (refused instead, #8559)',
+      () =>
+        provider
+          .update('Svc', 'srv-1', TYPE, { Name: 'svc', Description: 'desc' }, structuredClone(BASE))
+          .catch(() => undefined),
     ],
     [
       'the engine says DnsConfig did not change template to template',

@@ -71,7 +71,7 @@ describe('ECSProvider.readCurrentState', () => {
       CapacityProviders: ['FARGATE'],
       DefaultCapacityProviderStrategy: [],
       ClusterSettings: [{ Name: 'containerInsights', Value: 'enabled' }],
-      Tags: [],
+      // go-to-k/cdkd#8545: no tags and none declared -> no Tags key.
     });
   });
 
@@ -108,19 +108,18 @@ describe('ECSProvider.readCurrentState', () => {
       DesiredCount: 2,
       LaunchType: 'FARGATE',
       EnableExecuteCommand: true,
-      LoadBalancers: [],
-      PlacementConstraints: [],
-      ServiceRegistries: [],
+      // go-to-k/cdkd#8545: LoadBalancers / PlacementConstraints /
+      // ServiceRegistries are left out while empty and undeclared.
       // issue #609: DescribeServices omits `deploymentController` for the
       // default ECS controller, so an absent field MEANS ECS — the reader
       // emits the CFn shape either way so an explicit `{Type: ECS}` template
       // does not phantom-drift.
       DeploymentController: { Type: 'ECS' },
-      Tags: [],
+      // go-to-k/cdkd#8545: no tags and none declared -> no Tags key.
     });
   });
 
-  it('reverse-maps the #609 Service additions (AvailabilityZoneRebalancing / DeploymentController) and never fabricates the unreadable members', async () => {
+  it('reverse-maps the #609 Service additions (AvailabilityZoneRebalancing / DeploymentController) and never fabricates the members it has no source for', async () => {
     mockSend.mockResolvedValueOnce({
       services: [
         {
@@ -145,8 +144,9 @@ describe('ECSProvider.readCurrentState', () => {
 
     expect(result['AvailabilityZoneRebalancing']).toBe('ENABLED');
     expect(result['DeploymentController']).toEqual({ Type: 'CODE_DEPLOY' });
-    // Not readable from the top-level Service shape (declared in
-    // getDriftUnknownPaths instead) — never fabricated:
+    // No PRIMARY deployment and no declared Role / Monitoring (go-to-k/cdkd#8510:
+    // those are read from the deployment, the revision, and `roleArn` only
+    // where the template declares them) — never fabricated:
     expect(result).not.toHaveProperty('Role');
     expect(result).not.toHaveProperty('ServiceConnectConfiguration');
     expect(result).not.toHaveProperty('VolumeConfigurations');
@@ -241,7 +241,7 @@ describe('ECSProvider.readCurrentState', () => {
       PlacementConstraints: [],
       EphemeralStorage: { SizeInGiB: 21 },
       ContainerDefinitions: [],
-      Tags: [],
+      // go-to-k/cdkd#8545: no tags and none declared -> no Tags key.
     });
   });
 
@@ -1028,7 +1028,8 @@ describe('ECSProvider.readCurrentState', () => {
       'AWS::ECS::Cluster'
     )) as Record<string, unknown> | undefined;
 
-    expect(result?.Tags).toEqual([]);
+    // go-to-k/cdkd#8545: left out (a read-back key) unless the template declares Tags.
+    expect(result).not.toHaveProperty('Tags');
   });
 
   it('emits ServiceConnectDefaults when DescribeClusters returns one', async () => {

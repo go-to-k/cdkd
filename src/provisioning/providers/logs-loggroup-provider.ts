@@ -3,6 +3,7 @@ import { STSClient } from '@aws-sdk/client-sts';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
+import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
 import {
@@ -143,7 +144,18 @@ export class LogsLogGroupProvider implements ResourceProvider {
     ],
   ]);
 
-  constructor() {
+  /**
+   * `region` pins both clients instead of the shared ambient ones: the Cloud
+   * Control `--remove-protection` delete hand-off (go-to-k/cdkd#8549) passes
+   * its OWN client's region, the one its recorded-region pre-flight vetted.
+   */
+  constructor(options?: { region?: string }) {
+    if (options?.region !== undefined) {
+      const region = options.region;
+      this.logsClient = new CloudWatchLogsClient({ ...ambientClientDefaults(), region });
+      this.stsClient = new STSClient({ ...ambientClientDefaults(), region });
+      return;
+    }
     const awsClients = getAwsClients();
     this.logsClient = awsClients.cloudWatchLogs;
     this.stsClient = awsClients.sts;

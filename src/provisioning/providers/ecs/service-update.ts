@@ -30,6 +30,7 @@ import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { readConfigString } from '../../config-shape.js';
 import { withKeptServiceRemovals, type ServiceRemovedReferents } from './service-removal-keep.js';
 import { resetRemovedDeploymentAlarms } from './convert-service.js';
+import { sameServiceRole } from './service-readback.js';
 import {
   recordedServiceNames,
   requestedRolloutOf,
@@ -46,6 +47,9 @@ import {
 export const ECS_SERVICE_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
   { key: 'ServiceName' },
 ];
+
+/** A role name and the ARN ending in it are one Role (go-to-k/cdkd#8510). */
+const ECS_SERVICE_ROLE: ImmutableProperty = { key: 'Role', same: sameServiceRole };
 
 export async function updateService(
   this: ECSProvider,
@@ -158,6 +162,25 @@ async function updateServiceInPlace(
       resourceType,
       logicalId,
       physicalId
+    );
+  }
+
+  // go-to-k/cdkd#8510: `UpdateService` has no role member, and Role is
+  // create-only, so a deploy replaces on a change and never reaches here.
+  // Drift compares a declared Role; a drift --revert to another role would
+  // send nothing while the record claimed it, so it is refused before any call.
+  if (
+    desiredFromAwsReadback &&
+    immutablePropertyChange(ECS_SERVICE_ROLE, properties, previousProperties, {
+      desiredFromAwsReadback,
+    }) !== undefined
+  ) {
+    throw markRevertOwnedRefusal(
+      new ResourceUpdateNotSupportedError(
+        resourceType,
+        logicalId,
+        `UpdateService cannot change a service's Role (create-only), so drift --revert cannot restore it. Destroy + redeploy the stack to restore it, or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the live value`
+      )
     );
   }
 
@@ -572,8 +595,9 @@ async function updateServiceInPlace(
   //     the SDK supports an explicit change for ECS<->CODE_DEPLOY
   //     migration).
   //   - Role -> create-only (registry schema createOnlyProperties); a
-  //     change is classified as replacement by the diff layer, so update()
-  //     never delivers it (UpdateService has no role member).
+  //     change is classified as replacement by the diff layer, so a deploy
+  //     never delivers it (UpdateService has no role member), and a drift
+  //     --revert of one is refused above (go-to-k/cdkd#8510).
   const availabilityZoneRebalancingChanged =
     JSON.stringify(previousProperties['AvailabilityZoneRebalancing'] ?? null) !==
     JSON.stringify(properties['AvailabilityZoneRebalancing'] ?? null);
@@ -619,6 +643,26 @@ async function updateServiceInPlace(
         []
       )
     : undefined;
+
+  // go-to-k/cdkd#8545: a live volume configuration means the live task
+  // definition has a configured-at-launch volume, and ECS refuses `[]` while
+  // the service keeps it (measured). A revert clearing one with the task
+  // definition unchanged would only fail at UpdateService: refuse it first.
+  if (
+    desiredFromAwsReadback &&
+    Array.isArray(volumeConfigurationsInput) &&
+    volumeConfigurationsInput.length === 0 &&
+    JSON.stringify(properties['TaskDefinition'] ?? null) ===
+      JSON.stringify(previousProperties['TaskDefinition'] ?? null)
+  ) {
+    throw markRevertOwnedRefusal(
+      new ResourceUpdateNotSupportedError(
+        resourceType,
+        logicalId,
+        `ECS refuses to clear a service's VolumeConfigurations while its task definition (unchanged by this revert) has a volume configured at launch, so drift --revert cannot remove it. Declare the volume configuration in the template and deploy, or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the live value`
+      )
+    );
+  }
 
   const vpcLatticeConfigurationsChanged =
     JSON.stringify(previousProperties['VpcLatticeConfigurations'] ?? null) !==

@@ -229,9 +229,11 @@ export class CloudControlProvider implements ResourceProvider {
 
   /**
    * The SDK provider per family a Cloud Control-routed RDS or Neptune delete,
-   * or a cache cluster's final-snapshot delete, goes through (issues #3993,
-   * #4029, go-to-k/cdkd#7915; see {@link deletesThroughSdkProvider} and
-   * `SNAPSHOT_SDK_DELETE_FAMILIES`, keyed by `sdkDeleteFamilyOf`),
+   * a cache or DocumentDB cluster's final-snapshot delete, or a
+   * `--remove-protection` delete goes through (issues #3993, #4029,
+   * go-to-k/cdkd#7915, go-to-k/cdkd#8543; see {@link deletesThroughSdkProvider},
+   * `SNAPSHOT_SDK_DELETE_FAMILIES` and `REMOVE_PROTECTION_SDK_DELETE_FAMILIES`,
+   * keyed by `sdkDeleteFamilyOf`),
    * and the region its client is pinned to. Kept across calls, not built per call:
    * its `--remove-protection` compensation registry latches across a
    * re-entered delete (`deletion-protection-compensation.ts`), which a fresh

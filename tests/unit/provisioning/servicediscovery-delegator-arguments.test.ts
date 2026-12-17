@@ -113,7 +113,6 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['updateService', 'service', 'updateService', 8],
   ['planServiceChange', 'service', 'planServiceChange', 3],
   ['warnUnappliedDnsConfigMembers', 'service', 'warnUnappliedDnsConfigMembers', 4],
-  ['keepUndeclaredServiceFields', 'service', 'keepUndeclaredServiceFields', 2],
   ['deleteService', 'service', 'deleteService', 4],
   ['extractSoaTtlProperties', 'core', 'extractSoaTtlProperties', 1],
   ['resolveSoaTtlChange', 'core', 'resolveSoaTtlChange', 3],
