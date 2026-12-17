@@ -74,6 +74,12 @@ export function microvmBuildConfigFromVersion(
   const put = (key: string, value: unknown): void => {
     if (value === undefined) return;
     if (AWS_FILLED_KEYS.has(key) && !declares(declared, key)) return;
+    // An empty list is no configuration: reported only where the template
+    // declares one, so a revert never sends a `[]` the record never held.
+    if (Array.isArray(value) && value.length === 0) {
+      const want = declared[key];
+      if (!Array.isArray(want) || want.length > 0) return;
+    }
     read[key] = value;
   };
   put('BaseImageArn', version.baseImageArn);

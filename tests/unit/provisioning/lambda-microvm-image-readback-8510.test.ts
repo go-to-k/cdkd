@@ -171,6 +171,16 @@ describe('MicroVM image build configuration read-back (#8510)', () => {
     });
   });
 
+  it('reports an empty list only where the template declares an empty list (#7025)', async () => {
+    answer(image(), { ...MINIMAL_VERSION, additionalOsCapabilities: [], egressNetworkConnectors: [] });
+    const undeclared = await read(required());
+    expect(undeclared).not.toHaveProperty('AdditionalOsCapabilities');
+    expect(undeclared).not.toHaveProperty('EgressNetworkConnectors');
+    const declared = await read({ ...required(), AdditionalOsCapabilities: [], EgressNetworkConnectors: [EGRESS] });
+    expect(declared['AdditionalOsCapabilities']).toEqual([]);
+    expect(declared).not.toHaveProperty('EgressNetworkConnectors');
+  });
+
   it('projects the default CloudWatch logging onto the declared Logging', async () => {
     answer(image(), MINIMAL_VERSION);
     expect((await read({ ...required(), Logging: {} }))['Logging']).toEqual({});
