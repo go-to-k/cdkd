@@ -75,7 +75,7 @@
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
             value read as Default.
           - t declared, P unsettled: the previous side is what AWS holds now
-            (settleUnsettledPrevious, unsettled-convergence.ts:128,
+            (settleUnsettledPrevious, unsettled-convergence.ts:129,
             update-in-place.ts:324), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
             (apply-diffs.ts:590, kinesis/update.ts:226, retention-restore.ts:39,
@@ -116,9 +116,9 @@
           (update-in-place.ts:855-912) and kicks off a capture
           (update-in-place.ts:954) that only the success path drains.  P stays
           unsettled only when it was, the template declares it and AWS does
-          not show it yet (update-in-place.ts:687, unsettled-convergence.ts:327;
+          not show it yet (update-in-place.ts:687, unsettled-convergence.ts:346;
           an undeclared name is proven unless the provider's removal verdict
-          sees the read still holding it, unsettled-convergence.ts:428; a
+          sees the read still holding it, unsettled-convergence.ts:466; a
           keep-on-removal property sends nothing and has none).
           (A Cloud Control update also marks a name its read-back showed
           unapplied, update-in-place.ts:700; no provider here routes through
@@ -226,7 +226,9 @@
           level off.
           The restored record's snapshot is re-read after the revert, only
           when it has one (replay-observed-refresh.ts:112-119); P stays
-          unsettled only if declared and not shown (replay-revert.ts:851).
+          unsettled only if declared and not shown, or undeclared while the
+          read still shows the forward value, not the snapshot
+          (replay-revert.ts:851, #8464).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:754 passes the
@@ -321,8 +323,8 @@
          (cluster-rollback-restore.ts:63) is a snapshot holding Default.
      A6  A readback always reports P and AWS is never mid-change at the next
          deploy: the code also keeps a name unsettled when it is moving or the
-         read fails (unsettled-convergence.ts:382-384, :413-414), and refuses the update
-         while it moves (unsettled-convergence.ts:128); neither writes P. *)
+         read fails (unsettled-convergence.ts:420-422, :451-452), and refuses the update
+         while it moves (unsettled-convergence.ts:129); neither writes P. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, Default, MaxDeploys, MaxOob, DeclareDefault, Lag,
@@ -385,10 +387,21 @@ Revert(prev, failedDecl, u, cur) ==
       skip == LiveReadOnAbsent /\ prev.decl # None /\ failedDecl = None /\ ~u
       sent == ~skip /\ x[1] # None /\ x[1] # EffOld(failedDecl, cur)
       after == IF sent THEN x[1] ELSE cur
-      uns == (u \/ prev.uns) /\ prev.decl # None /\ after # prev.decl
+      \* unsettled-convergence.ts (#8464): an undeclared P stays unsettled
+      \* while the read still shows the forward value and not the restored
+      \* snapshot; any other read is proven by the call.
+      uns == (u \/ prev.uns) /\
+             IF prev.decl # None THEN after # prev.decl
+             ELSE prev.obs # None /\ failedDecl # None /\ after = failedDecl
+                  /\ after # prev.obs
   IN <<after, x[2],
-       \* replay-observed-refresh.ts:119: re-read only a record that has a snapshot
-       Rec(prev.decl, IF prev.obs # None THEN after ELSE None, uns)>>
+       \* replay-observed-refresh.ts:119: re-read only a record that has a snapshot;
+       \* an undeclared P kept unsettled keeps the restored snapshot's value
+       \* (withUnprovenUnsettled, unsettled-convergence.ts, #8464).
+       Rec(prev.decl,
+           IF prev.obs = None THEN None
+           ELSE IF uns /\ prev.decl = None THEN prev.obs ELSE after,
+           uns)>>
 
 \* A capture clears the out-of-band flag only when AWS holds what the record
 \* declares: a reading of a drifted declared value keeps it (drift, which

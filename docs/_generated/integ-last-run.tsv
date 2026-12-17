@@ -64,7 +64,7 @@ cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean
 cc-kept-removal-omission	2026-12-15T16:37:04Z	PASS	450	verify.sh	rc ok, orph clean, us-east-1
-cc-late-apply-rollback	2026-12-11T20:43:03Z	PASS	715	verify.sh	all 5 arms pass at 10fe4ce4e, destroy 0 errors, orph clean
+cc-late-apply-rollback	2026-12-17T02:56:06Z	PASS	927	verify.sh	all 6 arms pass at f255d70a9 (arm 5 removal-confirm #8464; pre-fix tree fails arm 5), destroy 0 errors, orph clean
 cc-model-dependent-deletes	2026-12-12T15:20:23Z	PASS	230	verify.sh	final sha 015bd939f rc 0 orph clean
 cc-nat-secondary-count	2026-12-16T02:53:16Z	PASS	445	verify.sh	us-east-1; count and explicit zero reverted in place, 5 deleted, 0 errors, 0 orphans; all own S3 versions purged
 cc-nested-create-only-update	2026-12-15T13:42:43Z	PASS	74	verify.sh	862a2ecf9 rc ok, orph clean
@@ -253,7 +253,7 @@ elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph cl
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elb-classic-policy-detach	2026-12-12T20:33:08Z	PASS	436	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
-emr-cluster	2026-12-17T04:24:50Z	FAIL	1007	verify.sh	phase 3 import assert properties.StepConcurrencyLevel=5 not 1 (stale vs #8214); destroy/cleanup clean
+emr-cluster	2026-12-17T05:04:59Z	PASS	1948	verify.sh	rc ok, orph clean
 emr-instance-configs	2026-12-09T19:12:28Z	PASS	2079	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-12-15T16:47:02Z	PASS	125	verify.sh	us-east-1; ESM replacement rollback and redeploy passed; destroy 5 deleted/0 errors and 0 orphans; dedicated state bucket removed
@@ -262,7 +262,7 @@ eventbridge	2026-12-16T17:16:05Z	PASS	325	verify.sh	rc ok, orph clean; Phase 1.1
 eventbridge-api-destination	2026-11-29T12:54:20Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-archive	2026-12-13T20:00:08Z	PASS	147	verify.sh	rc ok, orph clean
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbridge-pipes	2026-12-09T03:23:13Z	PASS	321	verify.sh	rc ok, orph clean
+eventbridge-pipes	2026-12-17T03:46:45Z	PASS	390	verify.sh	rc ok, orph clean
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbus-policy	2026-12-11T13:24:05Z	PASS	200	verify.sh	rc ok, orph clean; PR #8051 1639cde4f
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
@@ -567,7 +567,7 @@ s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean
 s3-asset-deploy	2026-12-15T00:41:45Z	PASS	105	verify.sh	Issue 8319: Lambda asset approval and masked sibling refusal; destroy clean and dedicated bucket removed
 s3-autodelete-objects-disable	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 s3-bucket-policy-existing	2026-12-15T16:57:23Z	PASS	146	verify.sh	rc ok, orph clean, us-east-1
-s3-cloudfront	2026-12-09T01:25:25Z	PASS	381	verify.sh	rc ok, orph clean
+s3-cloudfront	2026-12-17T04:12:58Z	PASS	401	verify.sh	rc ok, orph clean
 s3-directory-bucket	2026-12-03T13:10:28Z	PASS	215	verify.sh	rc ok, orph clean (#7640 b3)
 s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep

@@ -170,8 +170,8 @@ echo "    OK: pipe reached AWS (CurrentState=${STATE}, Source=${SRCARN})"
 # so a 5s per-type deadline fails the update after the call. Before the fix the
 # record kept BatchSize 1, so the redeploy of the base template below diffed
 # empty and the pipe stayed at 2. Now the record names SourceParameters
-# unsettled, and the redeploy compares it with the live pipe (SourceParameters
-# is never read back, so it is sent again) and puts BatchSize 1 back.
+# unsettled, and the redeploy compares it with the live pipe (read back since
+# go-to-k/cdkd#8448) and puts BatchSize 1 back.
 pipe_unsettled() { # the pipe record's unsettledProperties, comma-joined
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | jq -r '[.resources[] | select(.resourceType == "AWS::Pipes::Pipe")
@@ -252,6 +252,52 @@ read -r UPDATED_STATE UPDATED_MODIFIED <<<"$(aws pipes describe-pipe --name "${P
 [ "${UPDATED_STATE}" = "RUNNING" ] || { echo "FAIL: pipe is '${UPDATED_STATE}' right after the UPDATE, expected RUNNING (the update did not wait to settle)" >&2; exit 1; }
 [[ "${UPDATED_MODIFIED}" > "${BASE_MODIFIED}" ]] || { echo "FAIL: LastModifiedTime did not advance across the UPDATE (${BASE_MODIFIED} -> ${UPDATED_MODIFIED})" >&2; exit 1; }
 echo "    OK: in-place UPDATE reached AWS (BatchSize=${BS}, RUNNING, LastModifiedTime ${BASE_MODIFIED} -> ${UPDATED_MODIFIED})"
+
+# --- Drift on the parameter blocks (go-to-k/cdkd#8448) ----------------------
+# DescribePipe returns SourceParameters and TargetParameters (AWS defaults
+# filled), so drift compares them: clean right after the deploy, an
+# out-of-band BatchSize / InputTemplate change reported at its member path,
+# and `--revert` putting both back. Before #8448 both were declared unknown
+# and the change was never reported.
+pipe_drift_paths() { # the drifted member paths of the pipe, sorted, comma-joined
+  local report rc=0
+  report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || rc=$?
+  [ "${rc}" = 0 ] || [ "${rc}" = 1 ] || { echo "FAIL: cdkd drift --json exited ${rc}" >&2; exit 1; }
+  jq -r '[.[].drifted[] | select(.type == "AWS::Pipes::Pipe") | .changes[].path] | sort | join(",")' <<<"${report}"
+}
+wait_pipe_settled() {
+  local st=""
+  for _ in $(seq 1 60); do
+    st=$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query CurrentState --output text) || return 1
+    case "${st}" in RUNNING|STOPPED) return 0 ;; *_FAILED) echo "FAIL: pipe went ${st}" >&2; exit 1 ;; esac
+    sleep 5
+  done
+  echo "FAIL: pipe did not settle (last ${st})" >&2; exit 1
+}
+echo "==> Drift: clean right after the deploy (AWS-filled defaults are no drift; go-to-k/cdkd#8448)"
+DRIFTED=$(pipe_drift_paths)
+[ -z "${DRIFTED}" ] || { echo "FAIL: drift reported '${DRIFTED}' on the pipe nobody touched (go-to-k/cdkd#8448)" >&2; exit 1; }
+echo "    OK: no drift"
+echo "==> Drift: BatchSize and InputTemplate changed out of band are reported (go-to-k/cdkd#8448)"
+TEMPLATE_INPUT=$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query TargetParameters.InputTemplate --output text)
+PIPE_ROLE=$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query RoleArn --output text)
+aws pipes update-pipe --name "${PIPE}" --region "${REGION}" --role-arn "${PIPE_ROLE}" \
+  --source-parameters '{"SqsQueueParameters":{"BatchSize":7}}' \
+  --target-parameters '{"InputTemplate":"{\"oob\": <$.body>}"}' >/dev/null
+wait_pipe_settled
+DRIFTED=$(pipe_drift_paths)
+[ "${DRIFTED}" = "SourceParameters.SqsQueueParameters.BatchSize,TargetParameters.InputTemplate" ] \
+  || { echo "FAIL: drift after the out-of-band change reported '${DRIFTED}', expected SourceParameters.SqsQueueParameters.BatchSize,TargetParameters.InputTemplate (go-to-k/cdkd#8448)" >&2; exit 1; }
+echo "    OK: drift reported ${DRIFTED}"
+echo "==> Drift --revert puts BatchSize 2 and the template's InputTemplate back (go-to-k/cdkd#8448)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+read -r REV_BS REV_INPUT <<<"$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" \
+  --query '[SourceParameters.SqsQueueParameters.BatchSize, TargetParameters.InputTemplate]' --output text)"
+[ "${REV_BS}" = "2" ] || { echo "FAIL: BatchSize after drift --revert is '${REV_BS}', expected 2" >&2; exit 1; }
+[ "${REV_INPUT}" = "${TEMPLATE_INPUT}" ] || { echo "FAIL: InputTemplate after drift --revert is '${REV_INPUT}', expected '${TEMPLATE_INPUT}'" >&2; exit 1; }
+DRIFTED=$(pipe_drift_paths)
+[ -z "${DRIFTED}" ] || { echo "FAIL: drift after the revert still reports '${DRIFTED}'" >&2; exit 1; }
+echo "    OK: reverted, and drift is clean again"
 
 echo "==> Named-replacement collision (Source switch on the named pipe) — must FAIL without --replace"
 COLLIDE_LOG="$(mktemp)"

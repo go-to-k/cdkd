@@ -310,6 +310,14 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       '`applyNoEchoPersist` (go-to-k/cdkd#4043): masks the `NoEcho` coordinates of a ' +
       'bag `scrubResourceRecord` already redacted, on the same persist choke point.',
   },
+  'src/deployment/unsettled-convergence.ts': {
+    sites: 1,
+    why:
+      '`withRestoredSnapshotOfKept` (go-to-k/cdkd#8464): a revert that kept a removed ' +
+      'name unsettled puts back one member of the restored record\'s STORED ' +
+      '`observedProperties` (already redacted at its persist); `usableRestoredValue` ' +
+      'refuses a `***` or `{{resolve:` value, so nothing unredacted is introduced.',
+  },
   'src/deployment/ssm-slashed-name-heal.ts': {
     sites: 1,
     why:
@@ -423,9 +431,10 @@ describe('observedProperties write population (issue #2828)', () => {
     // go-to-k/cdkd#7292's revision-reader copy of a stored bag added one: 27 across 20.
     // go-to-k/cdkd#7538's observed-key drop after a detach added one: 28 across 21.
     // go-to-k/cdkd#8399's recorded OIDC secret strip added one: 32 across 22.
+    // go-to-k/cdkd#8464's kept-removal snapshot put-back added one: 33 across 23.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(32);
-    expect(Object.keys(EXPECTED)).toHaveLength(22);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(33);
+    expect(Object.keys(EXPECTED)).toHaveLength(23);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

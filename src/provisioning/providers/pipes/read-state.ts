@@ -10,6 +10,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import { MOVING_STATES } from './shared.js';
+import { sourceParametersFromSdk, targetParametersFromSdk } from './readback-params.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
@@ -49,11 +50,11 @@ export async function getAttribute(
 }
 
 /**
- * Drift read-back. `SourceParameters` and `TargetParameters` are WRITE-ONLY
- * in the CFn schema, and `DescribePipe` fills them with AWS defaults the
- * template never declared, so they are left out and declared unknown
- * ({@link getDriftUnknownPaths}) rather than reported as drift on every
- * pipe. Returns `RESOURCE_NOT_FOUND` when the pipe is gone (`NotFoundException`).
+ * Drift read-back. `SourceParameters` and `TargetParameters` are write-only
+ * in the CFn schema, yet `DescribePipe` returns both (AWS defaults filled), so
+ * each is read whenever AWS returns it (go-to-k/cdkd#8448,
+ * `pipes/readback-params.ts`). Returns `RESOURCE_NOT_FOUND` when the pipe is
+ * gone (`NotFoundException`).
  */
 export async function readCurrentState(
   this: PipesPipeProvider,
@@ -72,14 +73,18 @@ export async function readCurrentState(
   for (const [key, value] of Object.entries(r.Tags ?? {})) {
     if (!key.startsWith('aws:')) tags[key] = value;
   }
+  const sourceParameters = sourceParametersFromSdk(r.SourceParameters);
+  const targetParameters = targetParametersFromSdk(r.TargetParameters);
   return {
     Name: r.Name ?? physicalId,
     Description: r.Description ?? '',
     DesiredState: r.DesiredState ?? 'RUNNING',
     Source: r.Source,
+    ...(sourceParameters !== undefined && { SourceParameters: sourceParameters }),
     Enrichment: r.Enrichment ?? '',
     EnrichmentParameters: r.EnrichmentParameters ?? {},
     Target: r.Target,
+    ...(targetParameters !== undefined && { TargetParameters: targetParameters }),
     RoleArn: r.RoleArn,
     LogConfiguration: r.LogConfiguration ?? {},
     KmsKeyIdentifier: r.KmsKeyIdentifier ?? '',

@@ -168,8 +168,8 @@ export function convertToSdkFormat(
  * The inversion is the mirror image of the create / update conversion:
  * every `{ Quantity, Items }` wrapper becomes its bare `Items` array
  * (top-level list fields + the nested cache-behavior / origin fields),
- * and `CallerReference` is dropped (a create-time idempotency token CDK
- * never templates — see `getDriftUnknownPaths`).
+ * and `CallerReference` is dropped (cdkd's create-time idempotency token, not
+ * a CloudFormation member — see `canonicalizeDriftProperties`).
  *
  * Lossiness note: the conversion is NOT perfectly lossless because
  * `convertToSdkFormat` injects SDK-required defaults the CFn template may
@@ -193,7 +193,7 @@ export function convertToCfnFormat(
 ): Record<string, unknown> {
   const result = { ...config };
 
-  // Drop the create-time idempotency token (never templated by CDK).
+  // Drop the create-time idempotency token (not a CloudFormation member).
   delete result['CallerReference'];
 
   // SDK -> CFn acronym-casing inversions (issue #1370). Without these the

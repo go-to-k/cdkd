@@ -9,6 +9,7 @@ import {
 } from '@aws-sdk/client-cloudfront';
 import { DISTRIBUTION_LIST_ORDER } from './shared.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { hasOwnKey } from '../../../utils/own-keys.js';
 import {
   type ResourceImportInput,
   type ResourceImportResult,
@@ -31,10 +32,9 @@ import {
  * not need to surface every AWS-injected field; it returns the same
  * `DistributionConfig` / `Tags` keys the provider manages.
  *
- * `CallerReference` (a create-time idempotency token AWS echoes back
- * but CDK never templates) is dropped so it cannot fire phantom drift.
- * The remaining write-only / never-readable sub-fields are declared in
- * `getDriftUnknownPaths`.
+ * `CallerReference`, which the read also returns, is cdkd's own create token
+ * (`acquireIdempotencyToken`, issue #2079), not a CloudFormation member, so it
+ * is left out (see `canonicalizeDriftProperties`).
  */
 export async function readCurrentState(
   this: CloudFrontDistributionProvider,
@@ -95,42 +95,61 @@ export async function readCurrentState(
 }
 
 /**
- * State property paths cdkd cannot read back faithfully from AWS, so
- * the drift comparator skips them rather than firing a guaranteed
- * false positive every run (mirrors the Lambda `Code.S3*` precedent).
+ * go-to-k/cdkd#8448: drop `DistributionConfig.CallerReference` from both drift
+ * sides. It is not a CloudFormation member (the schema's `DistributionConfig`
+ * is closed without it), so no template sets it: cdkd mints its own at create
+ * (`acquireIdempotencyToken`, issue #2079) and the deploy pre-flight refuses a
+ * template carrying one (#7944). A record written before that refusal may
+ * still hold the template's value, which would compare against a readback
+ * that, in CloudFormation shape, has none. It is not declared drift-unknown:
+ * the read returns it.
  *
- * - `DistributionConfig.CallerReference`: a create-time idempotency
- *   token. cdkd generates it internally (`acquireIdempotencyToken`, issue
- *   #2079 — a per-process digest, `cdkd-<sha256 prefix>`); AWS echoes it
- *   back, but it is never templated by CDK, so comparing it would diff
- *   cdkd's generated value on every run. It is not even stable across
- *   cdkd RUNS by design (a process nonce is mixed in), so suppression is
- *   required rather than merely convenient. `convertToCfnFormat` already
- *   drops it from the AWS side; declaring it here also excludes it from
- *   the observed-baseline side.
- *
- * `DistributionConfig.Logging.Bucket` is compared (go-to-k/cdkd#6854): it
- * was skipped on the premise that CloudFront rewrites the domain on read,
- * but CloudFront returns it verbatim — `<bucket>.s3.us-east-1.amazonaws.com`
- * (CDK's `bucketRegionalDomainName`), `<bucket>.s3.amazonaws.com` and
- * `<bucket>.s3-us-east-1.amazonaws.com` each read back as sent, and a bare
- * bucket name is refused (measured us-east-1, 2026-11-23). Skipping it hid
- * an out-of-band switch of the log bucket.
- *
- * NOTE: `DistributionConfig.OriginGroups` is NO LONGER suppressed (issue
- * #873). The earlier suppression worked around `convertToCfnFormat`
- * incorrectly unwrapping the top-level OriginGroups `{ Quantity, Items }`
- * wrapper; the real fix (dropping OriginGroups from `QUANTITY_ITEM_FIELDS` so
- * it passes through untouched in both directions) makes OriginGroups compare
- * equal, so it is now drift-checked normally and a real OriginGroups change
- * IS reported.
+ * `DistributionConfig.Logging.Bucket` is compared (go-to-k/cdkd#6854):
+ * CloudFront returns it verbatim. `DistributionConfig.OriginGroups` is
+ * compared too (issue #873): it passes through `convertToCfnFormat` untouched.
  */
-export function getDriftUnknownPaths(
+export function canonicalizeDriftProperties(
   this: CloudFrontDistributionProvider,
-  resourceType: string
-): string[] {
-  if (resourceType !== 'AWS::CloudFront::Distribution') return [];
-  return ['DistributionConfig.CallerReference'];
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  return withoutCallerReference(resourceType, properties);
+}
+
+/**
+ * go-to-k/cdkd#8448: the same drop for the proof after `update()`. It proves
+ * nothing settled unread: `mergeUpdateConfig` never sends the bag's
+ * `CallerReference`, it sends back the immutable one it reads from AWS.
+ */
+export function canonicalizeUnsettledProperties(
+  this: CloudFrontDistributionProvider,
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  return withoutCallerReference(resourceType, properties);
+}
+
+/**
+ * `properties` without `DistributionConfig.CallerReference`, a member
+ * CloudFormation does not have (go-to-k/cdkd#8448). Non-mutating; the input by
+ * identity when nothing applies.
+ */
+function withoutCallerReference(
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  if (resourceType !== 'AWS::CloudFront::Distribution') return properties;
+  const config = properties['DistributionConfig'];
+  if (
+    typeof config !== 'object' ||
+    config === null ||
+    Array.isArray(config) ||
+    !hasOwnKey(config, 'CallerReference')
+  ) {
+    return properties;
+  }
+  const { CallerReference: _dropped, ...rest } = config as Record<string, unknown>;
+  return { ...properties, DistributionConfig: rest };
 }
 
 /**

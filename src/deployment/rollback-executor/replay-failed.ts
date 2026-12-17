@@ -867,6 +867,10 @@ export async function replayFailedOperationsUnbound(
               ...(revertUnsettled.unsettledItems !== undefined && {
                 attemptedItems: revertUnsettled.unsettledItems,
               }),
+              // go-to-k/cdkd#8464: the snapshot the revert may have sent from, and
+              // what the forward update sent.
+              restoredObserved: prev.observedProperties,
+              forwardProperties: attemptedBag ?? current.properties,
             },
             (message) => logger.warn(mask(message))
           );
