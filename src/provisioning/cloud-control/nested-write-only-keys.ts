@@ -1,5 +1,9 @@
 import type { UpdateContext } from '../../types/resource.js';
-import { getSettledWriteOnlyPropertyPaths, holdsValueAt } from '../write-only-properties.js';
+import {
+  getSettledWriteOnlyPropertyPaths,
+  holdsValueAt,
+  writeOnlyKeysKeptWhenOmittedTable,
+} from '../write-only-properties.js';
 
 /**
  * go-to-k/cdkd#8485: the write-only top-level keys `CloudControlProvider.update`
@@ -35,8 +39,11 @@ export function keysCarryingNoWriteOnlyValue(
   const observedBefore = context?.observedBeforeUpdate;
   if (observedBefore === undefined) return result;
   const paths = getSettledWriteOnlyPropertyPaths(resourceType);
+  const table = writeOnlyKeysKeptWhenOmittedTable().get(resourceType);
   for (const key of new Set(paths.map((path) => path[0]!))) {
     if (properties[key] === undefined || observedBefore[key] === undefined) continue;
+    // #6788 / #8085 measured these re-sent beside the row's omitted keys.
+    if (table?.row.has(key) === true || table?.measuredBeside.has(key) === true) continue;
     if (context?.readModelOmittedKeys?.includes(key) === true) continue;
     // A top-level write-only path is held by any value, so such a key never passes.
     if (paths.some((path) => path[0] === key && holdsValueAt(properties, path))) continue;

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { keysCarryingNoWriteOnlyValue } from '../../../src/provisioning/cloud-control/nested-write-only-keys.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import { writeOnlyKeysKeptWhenOmittedTable } from '../../../src/provisioning/write-only-properties.js';
 
 /**
  * go-to-k/cdkd#8485 over the whole committed snapshot: every type/key pair
@@ -40,8 +41,30 @@ describe('keysCarryingNoWriteOnlyValue over the write-only snapshot (go-to-k/cdk
     expect(topLevel.length).toBeGreaterThan(500);
   });
 
-  it('leaves out each nested-only key whose value holds no write-only member', () => {
+  it('re-adds a key the kept-when-omitted table names, as #6788 / #8085 measured it', () => {
+    const named = nestedOnly.filter(({ type, key }) => {
+      const t = writeOnlyKeysKeptWhenOmittedTable().get(type);
+      return t?.row.has(key) === true || t?.measuredBeside.has(key) === true;
+    });
+    expect(named.map(({ type, key }) => `${type} ${key}`).sort()).toEqual([
+      'AWS::DMS::Endpoint MicrosoftSqlServerSettings',
+      'AWS::DMS::Endpoint OracleSettings',
+      'AWS::EC2::VPNConnection VpnTunnelOptionsSpecifications',
+      'AWS::KinesisAnalyticsV2::Application ApplicationConfiguration',
+      'AWS::Lambda::Function Code',
+      'AWS::Synthetics::Canary Code',
+      'AWS::Synthetics::Canary RunConfig',
+    ]);
+    for (const { type, key, paths } of named) {
+      const properties: Bag = { [key]: readableValue(paths) };
+      expect(keysCarryingNoWriteOnlyValue(type, properties, { observedBeforeUpdate: properties }).has(key)).toBe(false);
+    }
+  });
+
+  it('leaves out each other nested-only key whose value holds no write-only member', () => {
     const missed = nestedOnly.filter(({ type, key, paths }) => {
+      const t = writeOnlyKeysKeptWhenOmittedTable().get(type);
+      if (t?.row.has(key) === true || t?.measuredBeside.has(key) === true) return false;
       const value = readableValue(paths);
       const properties: Bag = { [key]: value };
       return !keysCarryingNoWriteOnlyValue(type, properties, { observedBeforeUpdate: { [key]: value } }).has(key);
