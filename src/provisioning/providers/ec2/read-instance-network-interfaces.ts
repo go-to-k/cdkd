@@ -178,7 +178,8 @@ export function readDeclaredInstanceIpv6(instance: Instance, properties: Bag | u
  * the declared block names, in their declared spelling. Measured (us-east-1):
  * a c6gn.4xlarge launched with both flags on reports both, and each flag turned
  * off out of band reads back `false`; a t3.nano launched declaring
- * `EnaSrdEnabled: false` reports `{ EnaSrdEnabled: false }`; an interface
+ * `EnaSrdEnabled: false` reports `{ EnaSrdEnabled: false }`, and one declaring
+ * both flags false reports both; an interface
  * launched without the block reports none. A declared member AWS does not
  * report is left out of the read, so it compares as removed.
  */

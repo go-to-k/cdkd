@@ -420,6 +420,18 @@ describe('AWS::EC2::Instance NetworkInterfaces read back for drift (go-to-k/cdkd
       await expect(
         driftPaths({ NetworkInterfaces: [{ ...CDK_ENTRY, EnaSrdSpecification: {} }] })
       ).resolves.toEqual([]);
+      // A t3.nano launched with both flags false reports both (measured).
+      liveInstance([ena(false, false)]);
+      await expect(
+        driftPaths({
+          NetworkInterfaces: [
+            {
+              ...CDK_ENTRY,
+              EnaSrdSpecification: { EnaSrdEnabled: false, EnaSrdUdpSpecification: { EnaSrdUdpEnabled: false } },
+            },
+          ],
+        })
+      ).resolves.toEqual([]);
     });
   });
 
