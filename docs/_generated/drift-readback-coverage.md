@@ -14,11 +14,11 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 - SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
 - Handled properties classified: **1627**
-- Named on the readback path: **1475**
+- Named on the readback path: **1478**
 - Declared unreadable by `getDriftUnknownPaths`: **125**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
-- **Gaps (blocks CI): 3**
+- **Gaps (blocks CI): 0**
 
 ## Gaps and baseline entries
 
@@ -33,9 +33,6 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::Connect::Instance` | `DirectoryId` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
 | `AWS::DocDB::DBCluster` | `MasterUserPassword` | baseline |  | a password: DescribeDBClusters never returns it |
 | `AWS::EFS::FileSystem` | `BypassPolicyLockoutSafetyCheck` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
-| `AWS::EMR::InstanceFleetConfig` | `InstanceTypeConfigs` | gap |  |  |
-| `AWS::EMR::InstanceFleetConfig` | `LaunchSpecifications` | gap |  |  |
-| `AWS::EMR::InstanceFleetConfig` | `ResizeSpecifications` | gap |  |  |
 | `AWS::Events::EventBus` | `EventSourceName` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
 | `AWS::Glue::Trigger` | `StartOnCreation` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
 | `AWS::Lambda::Url` | `Qualifier` | baseline |  | create-only and part of the physical id: it cannot change out of band |
@@ -136,7 +133,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::ElasticLoadBalancingV2::LoadBalancer` | `ELBv2Provider` | EnablePrefixForIpv6SourceNat, EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic, IpAddressType, Ipv4IpamPoolId, LoadBalancerAttributes, MinimumLoadBalancerCapacity, Name, Scheme, SecurityGroups, SubnetMappings, Subnets, Tags, Type | EnableCapacityReservationProvisionStabilize |
 | `AWS::ElasticLoadBalancingV2::TargetGroup` | `ELBv2Provider` | HealthCheckEnabled, HealthCheckIntervalSeconds, HealthCheckPath, HealthCheckPort, HealthCheckProtocol, HealthCheckTimeoutSeconds, HealthyThresholdCount, IpAddressType, Matcher, Name, Port, Protocol, ProtocolVersion, Tags, TargetControlPort, TargetGroupAttributes, Targets, TargetType, UnhealthyThresholdCount, VpcId |  |
 | `AWS::EMR::Cluster` | `EMRClusterProvider` | Applications, AutoScalingRole, AutoTerminationPolicy, Configurations, CustomAmiId, EbsRootVolumeIops, EbsRootVolumeSize, EbsRootVolumeThroughput, Instances, JobFlowRole, KerberosAttributes, LogEncryptionKmsKeyId, LogUri, ManagedScalingPolicy, MonitoringConfiguration, Name, OSReleaseLabel, PlacementGroupConfigs, ReleaseLabel, ScaleDownBehavior, SecurityConfiguration, ServiceRole, SessionEnabled, StepConcurrencyLevel, Tags, VisibleToAllUsers | AdditionalInfo, BootstrapActions, Steps |
-| `AWS::EMR::InstanceFleetConfig` | `EMRInstanceFleetConfigProvider` | ClusterId, InstanceFleetType, Name, TargetOnDemandCapacity, TargetSpotCapacity |  |
+| `AWS::EMR::InstanceFleetConfig` | `EMRInstanceFleetConfigProvider` | ClusterId, InstanceFleetType, InstanceTypeConfigs, LaunchSpecifications, Name, ResizeSpecifications, TargetOnDemandCapacity, TargetSpotCapacity |  |
 | `AWS::EMR::InstanceGroupConfig` | `EMRInstanceGroupConfigProvider` | AutoScalingPolicy, BidPrice, Configurations, CustomAmiId, EbsConfiguration, InstanceCount, InstanceRole, InstanceType, JobFlowId, Market, Name |  |
 | `AWS::Events::Archive` | `EventBridgeArchiveProvider` | ArchiveName, Description, EventPattern, KmsKeyIdentifier, RetentionDays, SourceArn |  |
 | `AWS::Events::EventBus` | `EventBridgeBusProvider` | DeadLetterConfig, Description, KmsKeyIdentifier, LogConfig, Name, Policy, Tags |  |

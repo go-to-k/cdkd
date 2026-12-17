@@ -70,6 +70,21 @@ const S3_VERSIONING: UnsetRevertVerdict = {
     'S3 cannot turn versioning off once it has been enabled; removing it leaves the bucket Suspended, not unset',
 };
 
+/**
+ * go-to-k/cdkd#8448: create-only on an EMR cluster. A throwaway emr-7.14.0
+ * cluster read each back as `RunJobFlow` set it, and the cluster's update
+ * calls (`ModifyCluster`, `SetTerminationProtection`, `SetVisibleToAllUsers`,
+ * `SetKeepJobFlowAliveWhenNoSteps`, the policy and tag calls) take none of
+ * them; `update()` refuses a change to one as a replacement.
+ */
+const EMR_CREATE_ONLY: UnsetRevertVerdict = {
+  measuredOn: '2026-12-17',
+  evidence: '#8448',
+  verdict: 'irreversible',
+  reason:
+    'EMR fixes it when the cluster is created and no EMR call changes or removes it afterwards; only a replacement puts the recorded value back',
+};
+
 /** The measured rows, by route, then type, then top-level key. */
 export const UNSET_REVERT_VERDICTS: Readonly<
   Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
@@ -89,6 +104,16 @@ export const UNSET_REVERT_VERDICTS: Readonly<
           measuredOn: '2026-12-17',
           evidence: '#8458',
         },
+      },
+    ],
+    [
+      'AWS::EMR::Cluster',
+      {
+        Configurations: EMR_CREATE_ONLY,
+        KerberosAttributes: EMR_CREATE_ONLY,
+        MonitoringConfiguration: EMR_CREATE_ONLY,
+        PlacementGroupConfigs: EMR_CREATE_ONLY,
+        SessionEnabled: EMR_CREATE_ONLY,
       },
     ],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],

@@ -68,5 +68,14 @@ export async function readCurrentState(
     out['TargetOnDemandCapacity'] = fleet.TargetOnDemandCapacity;
   }
   if (fleet.TargetSpotCapacity !== undefined) out['TargetSpotCapacity'] = fleet.TargetSpotCapacity;
-  return { ...out, ...fleetSubSpecsOf(fleet, properties) };
+  const sub = fleetSubSpecsOf(fleet, properties);
+  if (sub['InstanceTypeConfigs'] !== undefined)
+    out['InstanceTypeConfigs'] = sub['InstanceTypeConfigs'];
+  if (sub['LaunchSpecifications'] !== undefined) {
+    out['LaunchSpecifications'] = sub['LaunchSpecifications'];
+  }
+  if (sub['ResizeSpecifications'] !== undefined) {
+    out['ResizeSpecifications'] = sub['ResizeSpecifications'];
+  }
+  return out;
 }

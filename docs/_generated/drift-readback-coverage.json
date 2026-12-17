@@ -3,10 +3,10 @@
     "types": 153,
     "noReadback": 1,
     "properties": 1627,
-    "read": 1475,
+    "read": 1478,
     "unknown": 125,
     "baseline": 24,
-    "gap": 3,
+    "gap": 0,
     "outsideSchema": 12
   },
   "types": [
@@ -3991,11 +3991,11 @@
         },
         {
           "property": "InstanceTypeConfigs",
-          "status": "gap"
+          "status": "read"
         },
         {
           "property": "LaunchSpecifications",
-          "status": "gap"
+          "status": "read"
         },
         {
           "property": "Name",
@@ -4003,7 +4003,7 @@
         },
         {
           "property": "ResizeSpecifications",
-          "status": "gap"
+          "status": "read"
         },
         {
           "property": "TargetOnDemandCapacity",
