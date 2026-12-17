@@ -28,6 +28,7 @@ import { camelToPascalCaseKeys } from '../agentcore-case-convert.js';
 import { projectDeclaredDriftPair, type FilledDefault } from '../../drift-declared-projection.js';
 import { isPermissionDenial } from '../../identity-read-denied.js';
 import { readUnlessReported } from '../../reported-mode.js';
+import { coerceCfnBoolean } from '../../config-shape.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
 type Bag = Record<string, unknown>;
@@ -303,11 +304,11 @@ export function canonicalizeServiceDriftPair(
     const value = bag['ServiceConnectConfiguration'];
     // A disabled Service Connect reads `{Enabled: false}` alone (measured):
     // a declared disabled one compares on `Enabled` only.
-    // A template may spell the flag as the string "false" (CFn accepts it).
+    // A template may spell the flag as a string in any case (CFn accepts it).
     if (
-      String(declared['Enabled']) === 'false' &&
+      coerceCfnBoolean(declared['Enabled']) === false &&
       isBag(value) &&
-      String(value['Enabled']) === 'false'
+      coerceCfnBoolean(value['Enabled']) === false
     ) {
       return Object.keys(value).length === 1 && value['Enabled'] === false
         ? bag

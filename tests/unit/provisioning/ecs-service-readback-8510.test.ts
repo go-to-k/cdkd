@@ -196,6 +196,14 @@ describe('canonicalizeServiceDriftPair', () => {
     );
     expect(textPair.aws['ServiceConnectConfiguration']).toEqual({ Enabled: false });
     expect(textPair.baseline['ServiceConnectConfiguration']).toEqual({ Enabled: false });
+    // CFn reads a boolean string in any case.
+    const upper = { ServiceConnectConfiguration: { Enabled: 'FALSE', Namespace: 'ns.local' } };
+    const upperPair = canonicalizeServiceDriftPair(
+      { ServiceConnectConfiguration: upper.ServiceConnectConfiguration },
+      { ServiceConnectConfiguration: { Enabled: false } },
+      upper
+    );
+    expect(upperPair.baseline['ServiceConnectConfiguration']).toEqual({ Enabled: false });
     // Enabled out of band is still reported.
     const enabled = canonicalizeServiceDriftPair(
       {},
