@@ -480,6 +480,13 @@ Lambda takes on `UpdateFunctionCode`. Issue #6788 measured more: passwords
 and tokens the handler re-sets (a Redshift cluster's `MasterUserPassword`),
 a Synthetics canary's `Code`, and re-sends the handler refuses (a CloudFront
 KeyValueStore's `ImportSource`).
+A third exception is an unchanged property that is write-only only through
+a nested member (`AWS::S3::Bucket.LifecycleConfiguration`, through a rule's
+`ExpiredObjectDeleteMarker`) whose value sets none of those members: it
+carries nothing the read model lacks, so it is left out once the snapshot
+read after the previous deploy shows the read model returns it, and the
+handler sees its own value on both sides (issue #8485). A value setting such
+a member is still re-sent.
 A password passed as a `{{resolve:...}}` reference is left out too, but only
 when the secret version this deploy resolved is the one the state record
 attests was last sent (issue #6824). Before any update sends another version,
