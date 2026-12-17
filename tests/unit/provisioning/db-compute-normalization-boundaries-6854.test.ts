@@ -245,8 +245,12 @@ describe('FSx FileSystem (fsx-filesystem/read-state.ts)', () => {
     expect(sameAfter(canon, aliases(['a.corp.example.com']), aliases(['b.corp.example.com']))).toBe(false);
   });
 
-  it('declares only the alias list unordered (DNS server order may be a preference)', () => {
-    expect(fsxUnordered.call(stub, 'AWS::FSx::FileSystem')).toEqual(['WindowsConfiguration.Aliases']);
+  it('declares the alias list and the root volume clients and quotas unordered, never DnsIps (DNS server order may be a preference)', () => {
+    expect(fsxUnordered.call(stub, 'AWS::FSx::FileSystem')).toEqual([
+      'WindowsConfiguration.Aliases',
+      'OpenZFSConfiguration.RootVolumeConfiguration.NfsExports.ClientConfigurations[]',
+      'OpenZFSConfiguration.RootVolumeConfiguration.UserAndGroupQuotas',
+    ]);
   });
 });
 
