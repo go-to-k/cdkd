@@ -67,10 +67,10 @@ Run these sequentially and report results.
    when it exits.
 
    A user-level hook may refuse this suite on a maintainer's machine; follow
-   its reason. Mid-PR the PR's CI stands in for step 4 (`gh pr checks <N>`);
-   at the final SHA, put the remote call it names in place of `vp test run`
-   in the block below (it prints the same merged report). If that remote run
-   refuses (its daily allowance is used up), the PR's CI stands in; do not retry.
+   its reason: put the remote call it names in place of `vp test run` in the
+   block below (it prints the same merged report), once per SHA. If that
+   remote run refuses (its daily allowance is used up), the PR's CI stands in
+   for step 4 (`gh pr checks <N>`); do not retry.
 
    Read the summary's NUMBERS, not its colour, and read the `Errors` line, which
    is NOT `Type Errors`. `Test Files N passed (N)` is self-consistent over a
