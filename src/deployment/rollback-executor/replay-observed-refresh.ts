@@ -243,9 +243,9 @@ function unread(
   missed = false
 ): ResourceState {
   if (missed && (refresh.recreated === true || isReplacedByRevert(record))) {
-    const marked = unread(record, refresh);
-    if (marked.observedProperties !== undefined) return marked;
-    const copy = { ...marked };
+    // A copy: `unread` may hand back `record` itself. The stamp skips a
+    // record that still holds a baseline.
+    const copy = { ...unread(record, refresh) };
     stampObservedCaptureMissed(copy, true);
     return copy;
   }
@@ -277,6 +277,7 @@ function withoutReplacedBaseline(record: ResourceState): ResourceState {
     // go-to-k/cdkd#8456: the late-read paths of the dropped baseline\'s read.
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     undeclaredWrittenKeys: _staleWrittenKeys,
+    observedCaptureMissed: _staleCaptureMissed, // #8569: the deleted copy's missed read
     ...rest
   } = record;
   return rest as ResourceState;

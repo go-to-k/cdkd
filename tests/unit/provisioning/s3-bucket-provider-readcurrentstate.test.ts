@@ -274,6 +274,12 @@ describe('S3BucketProvider.readCurrentState', () => {
 
         expect(await pending).toMatchObject({ BucketName: 'b' });
         expect(sent(HeadBucketCommand)).toHaveLength(3);
+        // Each 404 HEAD asked the GET, and its denial is named (by error name).
+        expect(sent(GetBucketLocationCommand)).toHaveLength(2);
+        expect(providerDebug()).toHaveBeenCalledWith(
+          expect.stringContaining('GetBucketLocation could not confirm')
+        );
+        expect(providerDebug()).toHaveBeenCalledWith(expect.stringContaining('(AccessDenied)'));
       } finally {
         vi.useRealTimers();
       }

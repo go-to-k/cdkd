@@ -31,7 +31,11 @@ import {
   ANY_OF_IT_COMPARED,
   UNCOMPARED_REASONS,
 } from '../../../src/cli/commands/drift/uncompared-reasons.js';
-import { captureMissedOf } from '../../../src/deployment/observed-capture-missed.js';
+import {
+  captureMissedOf,
+  stampObservedCaptureMissed,
+} from '../../../src/deployment/observed-capture-missed.js';
+import { recordAfterRollbackUpdate } from '../../../src/deployment/rollback-executor/replay-retry.js';
 import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -117,6 +121,75 @@ describe('the drain marks a record whose own-write read missed (generated over t
   });
 });
 
+describe('a later capture of the same id that is not an own write', () => {
+  // The kickoff forgets the earlier own-write read, and the drain also keys
+  // on the very task it queued: either alone keeps the stale miss out.
+  it('leaves no marker from an earlier missed own-write read', async () => {
+    const capture = captureWith(providerAnswering('notFound'), vi.fn());
+    const record: ResourceState = { physicalId: 'b', resourceType: TYPE, properties: {} };
+    capture.kickOffObservedCapture(providerAnswering('notFound'), 'Bucket', 'b', TYPE, {}, {
+      afterOwnWrite: true,
+    });
+    capture.kickOffObservedCapture(providerAnswering('unsupported'), 'Bucket', 'b', TYPE, {}, {});
+    expect(capture.ownWriteReads.has('Bucket')).toBe(false);
+    await capture.drainObservedCaptures({ Bucket: record }, {});
+    expect(record.observedCaptureMissed).toBeUndefined();
+  });
+});
+
+describe('stampObservedCaptureMissed', () => {
+  it('never marks a record that holds a baseline', () => {
+    const record: ResourceState = {
+      physicalId: 'b',
+      resourceType: TYPE,
+      properties: {},
+      observedProperties: { BucketName: 'b' },
+    };
+    stampObservedCaptureMissed(record, true);
+    expect(record.observedCaptureMissed).toBeUndefined();
+  });
+});
+
+describe('every site that drops a baseline drops the marker with it', () => {
+  // A baseline installed after the miss (refresh-observed, --accept, import)
+  // moots the marker; a site that later drops that baseline must not revive
+  // it for a read that never happened.
+  const srcRoot = join(__dirname, '../../../src');
+  const files = (dir: string): string[] =>
+    readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      return statSync(path).isDirectory() ? files(path) : path.endsWith('.ts') ? [path] : [];
+    });
+  const sites = files(srcRoot).flatMap((file) => {
+    const text = readFileSync(file, 'utf8');
+    const rel = file.slice(srcRoot.length + 1);
+    const out: Array<{ site: string; drops: boolean }> = [];
+    for (const m of text.matchAll(/observedProperties:\s*_\w+,/g)) {
+      const end = text.indexOf('} =', m.index);
+      out.push({
+        site: `${rel}@${m.index}`,
+        drops: /observedCaptureMissed:\s*_\w+/.test(text.slice(m.index, end)),
+      });
+    }
+    for (const m of text.matchAll(/delete (\w+)\.observedProperties;/g)) {
+      const next = text.slice(m.index, m.index + 400);
+      out.push({
+        site: `${rel}@${m.index}`,
+        drops: next.includes(`delete ${m[1]}.observedCaptureMissed`),
+      });
+    }
+    return out;
+  });
+
+  it('finds the sites (floor)', () => {
+    // Three rollback destructures and the two import refusals.
+    expect(sites.length).toBeGreaterThanOrEqual(5);
+  });
+  it('each one drops observedCaptureMissed', () => {
+    expect(sites.filter((s) => !s.drops).map((s) => s.site)).toEqual([]);
+  });
+});
+
 describe('every deploy-time capture call site says which kind of read it takes', () => {
   const srcRoot = join(__dirname, '../../../src');
   const files = (dir: string): string[] =>
@@ -187,6 +260,62 @@ describe('the rollback replay marks a re-created record whose read missed', () =
     expect(record.observedCaptureMissed).toBeUndefined(); // never mutates its input
   });
 
+  it('a re-created record that still holds a baseline takes no marker', async () => {
+    const record: ResourceState = {
+      physicalId: 'b',
+      resourceType: TYPE,
+      properties: {},
+      observedProperties: { BucketName: 'b' },
+    };
+    const out = await refresh(record, 'notFound', true);
+    expect(out.observedCaptureMissed).toBeUndefined();
+    expect(out.observedProperties).toMatchObject({ BucketName: 'b' });
+  });
+
+  const replaced = (extra: Partial<ResourceState> = {}): ResourceState =>
+    recordAfterRollbackUpdate(
+      {
+        physicalId: 'b',
+        resourceType: TYPE,
+        properties: {},
+        observedProperties: { BucketName: 'b' },
+        ...extra,
+      },
+      { physicalId: 'b', wasReplaced: true }
+    );
+
+  it.each(['notFound', 'throws'] as const)(
+    'a revert answered with a replacement, read %s: marked',
+    async (outcome) => {
+      const out = await refresh(replaced(), outcome, false);
+      expect(out.observedProperties).toBeUndefined();
+      expect(out.observedCaptureMissed).toBe(true);
+    }
+  );
+
+  it('a replacement that drops a later-installed baseline drops a stale marker with it', async () => {
+    // Marked once, then given a baseline (refresh-observed); the revert's
+    // replacement drops that baseline and takes no read here.
+    const record = replaced({ observedCaptureMissed: true });
+    const out = await withRefreshedObservedBaseline(record, {
+      provider: {} as ResourceProvider,
+      routedTo: 'sdk',
+      op: { logicalId: 'Bucket', resourceType: TYPE },
+      desiredProps: record.properties,
+      restored: record,
+      stateResources: {},
+      secrets: new Map(),
+      noEcho: { substituted: [] },
+      mask: (text: string) => text,
+      logger: { debug: () => {} },
+      inScope: <T>(fn: () => T) => fn(),
+      capture: undefined,
+      publicTokens: new Set(),
+    } as never);
+    expect(out.observedProperties).toBeUndefined();
+    expect(out.observedCaptureMissed).toBeUndefined();
+  });
+
   it('a restored record keeps its earlier baseline and takes no marker', async () => {
     const record: ResourceState = {
       physicalId: 'b',
@@ -251,6 +380,20 @@ describe('cdkd drift reports a marked record as not compared', () => {
       { BucketName: 'other' }
     );
     expect(outcome.kind).toBe('drifted');
+  });
+
+  it('outranks an exit-0 cause (a NoEcho parameter position)', async () => {
+    const noEcho = { properties: { BucketName: '***' }, noEchoLeaves: [['BucketName']] };
+    // Control: without the marker the position is the exit-0 noEchoParameter.
+    const control = await compare(noEcho, { BucketName: 'live-secret-value' });
+    expect(control).toMatchObject({ kind: 'notCompared', notComparedCause: 'noEchoParameter' });
+    expect(outcomeExitSignal(control)).toBe('none');
+    const outcome = await compare(
+      { ...noEcho, observedCaptureMissed: true },
+      { BucketName: 'live-secret-value' }
+    );
+    expect(outcome).toMatchObject({ kind: 'notCompared', notComparedCause: 'captureMissed' });
+    expect(outcomeExitSignal(outcome)).toBe('incomplete');
   });
 
   it('names the partial comparison and the remedy', () => {

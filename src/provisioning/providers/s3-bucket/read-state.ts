@@ -605,8 +605,9 @@ async function bucketAnswersGet(this: S3BucketProvider, physicalId: string): Pro
     return true;
   } catch (err) {
     if (!isNoSuchBucketError(err)) {
+      // The error NAME only: an S3 message can echo the bucket name.
       this.logger.debug(
-        `GetBucketLocation could not confirm a bucket HeadBucket answered 404 for right after cdkd's own write`
+        safeMsg`GetBucketLocation could not confirm a bucket HeadBucket answered 404 for right after cdkd's own write (${err instanceof Error ? err.name : typeof err})`
       );
     }
     return false;
