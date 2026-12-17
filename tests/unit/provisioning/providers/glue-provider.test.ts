@@ -2165,7 +2165,7 @@ describe('Glue read-path CatalogId scoping (issue #1675)', () => {
 
     const input = mockGlueSend.mock.calls[0][0].input as Record<string, unknown>;
     expect(input).not.toHaveProperty('CatalogId');
-    expect(input).toEqual({ Name: 'myconn' });
+    expect(input).toEqual({ Name: 'myconn', HidePassword: true });
   });
 
   it('readCurrentState(Database) reports a NotFound as RESOURCE_NOT_FOUND when the catalog is usable', async () => {
@@ -2237,7 +2237,7 @@ describe('Glue read-path CatalogId scoping (issue #1675)', () => {
 
     const input = mockGlueSend.mock.calls[0][0].input as Record<string, unknown>;
     expect(input).not.toHaveProperty('CatalogId');
-    expect(input).toEqual({ Name: 'myconn' });
+    expect(input).toEqual({ Name: 'myconn', HidePassword: true });
   });
 
   it('GlueConnectionProvider.import still forwards a literal CatalogId', async () => {
@@ -2254,6 +2254,7 @@ describe('Glue read-path CatalogId scoping (issue #1675)', () => {
 
     expect(mockGlueSend.mock.calls[0][0].input).toEqual({
       Name: 'myconn',
+      HidePassword: true,
       CatalogId: '210987654321',
     });
   });

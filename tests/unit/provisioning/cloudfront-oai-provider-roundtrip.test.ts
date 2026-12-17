@@ -145,17 +145,20 @@ describe('CloudFrontOAIProvider read-update round-trip', () => {
     expect(input.CloudFrontOriginAccessIdentityConfig.CallerReference).toBe('OAILogical');
   });
 
-  it('declares CloudFrontOriginAccessIdentityConfig.CallerReference as drift-unknown', async () => {
-    // Guard against the false-positive-drift bug: state.properties
-    // (from the resolved template) carries CallerReference, but
-    // readCurrentState intentionally does not surface it (cdkd always
-    // sets it to logicalId at create time). Without this declaration
-    // the comparator would fire drift on every clean run for any
-    // stack whose template templated CallerReference. Field is
-    // immutable in AWS post-create, so omitting it is also
-    // semantically correct.
-    expect(provider.getDriftUnknownPaths?.()).toEqual([
-      'CloudFrontOriginAccessIdentityConfig.CallerReference',
-    ]);
+  it('drops CallerReference, which is not a CloudFormation member, from a drift side (#8448)', () => {
+    const recorded = { CloudFrontOriginAccessIdentityConfig: { Comment: 'c', CallerReference: 'Oai' } };
+    const canonical = provider.canonicalizeDriftProperties(
+      'AWS::CloudFront::CloudFrontOriginAccessIdentity',
+      recorded
+    );
+    expect(canonical).toEqual({ CloudFrontOriginAccessIdentityConfig: { Comment: 'c' } });
+    // Non-mutating: the bag is the state record.
+    expect(recorded.CloudFrontOriginAccessIdentityConfig.CallerReference).toBe('Oai');
+    // Identity when nothing applies.
+    const clean = { CloudFrontOriginAccessIdentityConfig: { Comment: 'c' } };
+    expect(
+      provider.canonicalizeDriftProperties('AWS::CloudFront::CloudFrontOriginAccessIdentity', clean)
+    ).toBe(clean);
+    expect(provider.canonicalizeDriftProperties('AWS::S3::Bucket', recorded)).toBe(recorded);
   });
 });

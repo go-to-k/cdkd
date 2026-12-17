@@ -96,16 +96,25 @@ import {
 } from './firehose/describe-to-cfn.js';
 import { withoutSnowflakeCredentials } from './firehose/snowflake.js';
 
+// Schema write-only blocks the SDK read reports whenever set are declared too
+// (the #8234 population test's WRITE_ONLY_READ_BACK rows: Snowflake
+// go-to-k/cdkd#8458; the other six go-to-k/cdkd#8448). Never
+// `S3DestinationConfiguration`: AWS describes every S3 stream with an
+// `ExtendedS3DestinationDescription` too, and the read reports that one.
 const DELIVERY_STREAM_READBACK_KEYS = [
+  'AmazonOpenSearchServerlessDestinationConfiguration',
+  'AmazonopensearchserviceDestinationConfiguration',
   'DeliveryStreamEncryptionConfigurationInput',
   'DeliveryStreamName',
   'DeliveryStreamType',
   'DirectPutSourceConfiguration',
+  'ElasticsearchDestinationConfiguration',
   'ExtendedS3DestinationConfiguration',
   'HttpEndpointDestinationConfiguration',
+  'IcebergDestinationConfiguration',
+  'KinesisStreamSourceConfiguration',
+  'MSKSourceConfiguration',
   'RedshiftDestinationConfiguration',
-  // go-to-k/cdkd#8458: schema write-only, but the SDK read reports it whenever
-  // set (the #8234 population test's WRITE_ONLY_READ_BACK row).
   'SnowflakeDestinationConfiguration',
   'SplunkDestinationConfiguration',
   'Tags',

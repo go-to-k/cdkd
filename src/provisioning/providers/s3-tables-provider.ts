@@ -58,6 +58,7 @@ import {
   readTableCurrentState,
   readTableMaintenance,
   readUnsettled,
+  canonicalizeDriftPair,
 } from './s3-tables/read-state.js';
 import { importImpl, importTableBucket, importNamespace, importTable } from './s3-tables/import.js';
 import {
@@ -74,6 +75,9 @@ const TABLE_BUCKET_READBACK_KEYS = [
   'Tags',
   'UnreferencedFileRemoval',
 ] as const;
+// A Table's `StorageClassConfiguration` is read on every existing table, so
+// never captured unset; a baseline lacking it predates the read
+// (`canonicalizeDriftPair`, go-to-k/cdkd#8448).
 const TABLE_READBACK_KEYS = [
   'Compaction',
   'OpenTableFormat',
@@ -157,17 +161,33 @@ export class S3TablesProvider implements ResourceProvider {
   ]);
 
   /**
-   * What `cdkd drift` does not read back for a Table, all create-only: Iceberg
-   * metadata is written once into the table's metadata file (there is no Get
-   * for it), and `WithoutMetadata` is a create-time declaration with no
-   * AWS-side value. The storage class IS readable (GetTableStorageClass), but
-   * no API changes it, so a difference could never be reverted in place: it is
-   * left out by choice, as the other create-only properties' readbacks are.
+   * What `cdkd drift` does not read back for a Table, both create-only and
+   * schema write-only: Iceberg metadata is written once into the table's
+   * metadata file (no S3 Tables Get returns it; `GetTable` names only the
+   * file's location), and `WithoutMetadata` is a create-time declaration with
+   * no AWS-side value. `StorageClassConfiguration` is read back
+   * (`GetTableStorageClass`, go-to-k/cdkd#8448); a revert of it is refused
+   * by `update()`, as no API changes it in place.
    */
   getDriftUnknownPaths(resourceType: string): string[] {
-    return resourceType === 'AWS::S3Tables::Table'
-      ? ['IcebergMetadata', 'StorageClassConfiguration', 'WithoutMetadata']
-      : [];
+    return resourceType === 'AWS::S3Tables::Table' ? ['IcebergMetadata', 'WithoutMetadata'] : [];
+  }
+
+  /**
+   * go-to-k/cdkd#8448: an observed baseline captured before the Table read
+   * returned `StorageClassConfiguration` lacks it (the read now returns it on
+   * every table, so only such a baseline does), and drift compares no
+   * top-level key the baseline lacks. Where the template declares the class,
+   * the baseline is completed with it, so a table holding another class is
+   * still reported. The readback is never touched.
+   */
+  canonicalizeDriftPair(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return canonicalizeDriftPair.call(this, resourceType, baseline, aws, properties);
   }
 
   /**
