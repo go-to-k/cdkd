@@ -85,7 +85,7 @@ cc-to-sdk-reroute-common-types-10	2026-11-29T11:29:52Z	PASS	122	verify.sh	rc ok,
 cc-to-sdk-reroute-common-types-11	2026-12-01T17:41:16Z	PASS	2510	verify.sh	rc ok, orph clean; #7506 6c/6d
 cc-to-sdk-reroute-common-types-12	2026-12-15T20:51:13Z	PASS	191	verify.sh	rc 0; churn-free SDK reroute, clean drift and destroy; all 12 resource IDs gone
 cc-to-sdk-reroute-common-types-2	2026-12-15T20:12:59Z	PASS	456	verify.sh	rc ok, orph clean, us-east-1, 8e474f075
-cc-to-sdk-reroute-common-types-3	2026-11-29T10:50:27Z	PASS	272	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-to-sdk-reroute-common-types-3	2026-12-17T02:45:57Z	PASS	296	verify.sh	rc ok, orph clean; PR 8491
 cc-to-sdk-reroute-common-types-4	2026-11-29T10:31:57Z	PASS	476	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-5	2026-11-29T11:12:10Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-6	2026-11-29T10:41:35Z	PASS	570	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -190,7 +190,7 @@ drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph c
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-create-only	2026-12-15T13:42:43Z	PASS	223	verify.sh	862a2ecf9 rc ok, orph clean
 drift-revert-events-connection-basic	2026-12-11T01:01:50Z	PASS	153	verify.sh	rc ok, orph clean; #8019 07f4601d5
-drift-revert-firehose	2026-12-16T17:26:03Z	PASS	771	verify.sh	PR 8467 sha 90c2b5b33: rc ok, orph clean; phase 9f ok
+drift-revert-firehose	2026-12-17T03:22:07Z	PASS	852	verify.sh	rc ok, orph clean
 drift-revert-nested-write-only	2026-12-12T20:33:08Z	PASS	255	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 drift-revert-readback-placeholders	2026-12-12T20:33:08Z	PASS	245	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 drift-revert-storage-lens	2026-12-12T20:33:08Z	PASS	90	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
@@ -302,7 +302,7 @@ globaltable-keyschema-replace	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d7
 globaltable-stream-view-type	2026-12-15T16:03:51Z	PASS	972	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 globaltable-template-baseline-drift	2026-12-16T10:45:41Z	PASS	90	verify.sh	PR8433 head d52eb8b5b; rc ok, orph clean
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
-glue-update-hardening	2026-12-16T17:56:44Z	PASS	476	verify.sh	rc ok, orph clean, #8439 assertion 19, #8457 assertion 20
+glue-update-hardening	2026-12-17T02:48:35Z	PASS	476	verify.sh	rc ok, orph clean, #8490 HidePassword PR 8494
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-12-11T01:01:50Z	PASS	312	verify.sh	rc ok, orph clean; #8019 07f4601d5
 held-key-rename	2026-12-13T15:29:01Z	PASS	180	verify.sh	us-east-1; #8236 PR #8239

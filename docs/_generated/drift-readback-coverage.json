@@ -3,8 +3,8 @@
     "types": 153,
     "noReadback": 1,
     "properties": 1627,
-    "read": 1480,
-    "unknown": 123,
+    "read": 1481,
+    "unknown": 122,
     "baseline": 24,
     "gap": 0,
     "outsideSchema": 12
@@ -6165,7 +6165,7 @@
         },
         {
           "property": "ClusterScalabilityType",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "CopyTagsToSnapshot",
