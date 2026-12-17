@@ -183,8 +183,9 @@ export async function readCurrentState(
   // Destinations: Firehose holds at most one destination on a delivery
   // stream. CDK constructs typically emit ExtendedS3 (the modern shape)
   // even for plain S3 use cases; legacy `S3DestinationDescription` is
-  // still surfaced separately for templates that pin the legacy shape.
-  // The two shapes are mutually exclusive on AWS responses.
+  // surfaced only when AWS returns no ExtendedS3 description. AWS describes
+  // every S3 stream, legacy- or extended-declared, with both (measured,
+  // go-to-k/cdkd#8448), so the ExtendedS3 branch wins on a real response.
   const dest = desc.Destinations?.[0];
   if (dest?.ExtendedS3DestinationDescription) {
     result['ExtendedS3DestinationConfiguration'] = mapExtendedS3DescriptionToCfn(

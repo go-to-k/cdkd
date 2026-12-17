@@ -71,6 +71,27 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     why: 'irreversible: nothing is sent',
   },
   'AWS::EMR::Cluster.SessionEnabled': {
+  'AWS::KinesisFirehose::DeliveryStream.ElasticsearchDestinationConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::KinesisFirehose::DeliveryStream.AmazonopensearchserviceDestinationConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::KinesisFirehose::DeliveryStream.AmazonOpenSearchServerlessDestinationConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::KinesisFirehose::DeliveryStream.IcebergDestinationConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::KinesisFirehose::DeliveryStream.KinesisStreamSourceConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::KinesisFirehose::DeliveryStream.MSKSourceConfiguration': {
     kind: 'partial',
     why: 'irreversible: nothing is sent',
   },

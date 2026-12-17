@@ -15,6 +15,7 @@ import { CdkdError, ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { errorNamed, readGlobalAbsence } from '../resource-absence.js';
 import { readConfigString } from '../config-shape.js';
+import { hasOwnKey } from '../../utils/own-keys.js';
 import { reserveStackCreateToken } from './create-token-ledger.js';
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../types/resource.js';
 import type {
@@ -450,9 +451,10 @@ export class CloudFrontOAIProvider implements ResourceProvider {
    * Read the AWS-current OAI configuration in CFn-property shape.
    *
    * Issues a single `GetCloudFrontOriginAccessIdentity` and surfaces the
-   * `CloudFrontOriginAccessIdentityConfig.Comment` key — the only
-   * cdkd-managed property (CallerReference is set by cdkd itself and is
-   * not part of the user-configurable surface).
+   * `CloudFrontOriginAccessIdentityConfig.Comment` key — the config's only
+   * CloudFormation member. The `CallerReference` the read also returns is
+   * cdkd's own create token, not a CloudFormation member, so it is left out
+   * (see `canonicalizeDriftProperties`).
    *
    * Returns `RESOURCE_NOT_FOUND` when the OAI is gone
    * (`NoSuchCloudFrontOriginAccessIdentity`).
@@ -506,22 +508,31 @@ export class CloudFrontOAIProvider implements ResourceProvider {
   }
 
   /**
-   * State property paths the comparator must skip during drift detection.
-   *
-   * `CloudFrontOriginAccessIdentityConfig.CallerReference` is set by cdkd
-   * to `logicalId` at create time regardless of what the CDK template
-   * specified, so it ends up in `state.properties` (from the resolved
-   * template) but is intentionally not surfaced by `readCurrentState`. A
-   * keys-from-state walk would otherwise compare `state.CallerReference`
-   * against `aws=undefined` and fire a guaranteed false positive on every
-   * clean run for any stack whose template templated CallerReference.
-   *
-   * The field is also immutable in AWS — the OAI's CallerReference cannot
-   * change post-create — so omitting it from drift is also semantically
-   * correct.
+   * go-to-k/cdkd#8448: drop `CloudFrontOriginAccessIdentityConfig.CallerReference`
+   * from both drift sides. It is not a CloudFormation member (the schema's
+   * config is closed on `Comment`), so no template sets it: cdkd mints its own
+   * at create and the deploy pre-flight refuses a template carrying one
+   * (#7944). A record written before that refusal may still hold the template's
+   * value, which would compare against a readback that, in CloudFormation
+   * shape, has none. It is not declared drift-unknown: the read returns it.
    */
-  getDriftUnknownPaths(): string[] {
-    return ['CloudFrontOriginAccessIdentityConfig.CallerReference'];
+  canonicalizeDriftProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return withoutCallerReference(resourceType, properties);
+  }
+
+  /**
+   * go-to-k/cdkd#8448: the same drop for the proof after `update()`. It proves
+   * nothing settled unread: `update()` never sends the bag's `CallerReference`,
+   * it sends back the immutable one it reads from AWS.
+   */
+  canonicalizeUnsettledProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return withoutCallerReference(resourceType, properties);
   }
 
   /**
@@ -560,6 +571,29 @@ export class CloudFrontOAIProvider implements ResourceProvider {
       }),
     };
   }
+}
+
+/**
+ * `properties` without `CloudFrontOriginAccessIdentityConfig.CallerReference`,
+ * a member CloudFormation does not have (go-to-k/cdkd#8448). Non-mutating; the
+ * input by identity when nothing applies.
+ */
+function withoutCallerReference(
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  if (resourceType !== 'AWS::CloudFront::CloudFrontOriginAccessIdentity') return properties;
+  const config = properties['CloudFrontOriginAccessIdentityConfig'];
+  if (
+    typeof config !== 'object' ||
+    config === null ||
+    Array.isArray(config) ||
+    !hasOwnKey(config, 'CallerReference')
+  ) {
+    return properties;
+  }
+  const { CallerReference: _dropped, ...rest } = config as Record<string, unknown>;
+  return { ...properties, CloudFrontOriginAccessIdentityConfig: rest };
 }
 
 /**
