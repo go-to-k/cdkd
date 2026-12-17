@@ -41,6 +41,14 @@ const MEASURED: ReadonlyArray<readonly [string, string]> = [
   ['AWS::Lambda::MicrovmImage', 'Hooks'],
   ['AWS::Lambda::MicrovmImage', 'EnvironmentVariables'],
   ['AWS::Lambda::MicrovmImage', 'KmsKeyIdentifier'],
+  // go-to-k/cdkd#8545: the PRIMARY deployment of a Fargate service created without each.
+  ['AWS::ECS::Service', 'ServiceConnectConfiguration'],
+  ['AWS::ECS::Service', 'VolumeConfigurations'],
+  ['AWS::ECS::Service', 'VpcLatticeConfigurations'],
+  // go-to-k/cdkd#8545: untagged, each read none; tagged out of band, the tags.
+  ['AWS::ECS::Service', 'Tags'],
+  ['AWS::ECS::Cluster', 'Tags'],
+  ['AWS::ECS::TaskDefinition', 'Tags'],
 ];
 
 describe('measured omitted-while-unset keys are declared (#8234)', () => {

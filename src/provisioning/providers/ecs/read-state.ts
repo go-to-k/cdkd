@@ -25,6 +25,7 @@ import { undeclaredDriftKeys } from '../../drift-declared-projection.js';
 import {
   SERVICE_DECLARED_ONLY_KEYS,
   canonicalizeServiceDriftPair,
+  declaresKey,
   deploymentConfigsToCfn,
   primaryDeploymentOf,
   readDeclaredRevisionConfigs,
@@ -107,16 +108,33 @@ export async function readCurrentState(
   resourceType: string,
   properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
+  let read: Record<string, unknown> | ResourceNotFound | undefined;
   switch (resourceType) {
     case 'AWS::ECS::Cluster':
-      return this.readCurrentStateCluster(physicalId);
+      read = await this.readCurrentStateCluster(physicalId);
+      break;
     case 'AWS::ECS::Service':
-      return this.readCurrentStateService(physicalId, properties);
+      read = await this.readCurrentStateService(physicalId, properties);
+      break;
     case 'AWS::ECS::TaskDefinition':
-      return this.readCurrentStateTaskDefinition(physicalId);
+      read = await this.readCurrentStateTaskDefinition(physicalId);
+      break;
     default:
       return undefined;
   }
+  // go-to-k/cdkd#8545: `Tags` is a read-back key of all three types, so an
+  // empty one is left out unless the template declares it: a capture lists
+  // it unset and drift compares a tag added out of band.
+  if (
+    read !== undefined &&
+    read !== RESOURCE_NOT_FOUND &&
+    Array.isArray(read['Tags']) &&
+    read['Tags'].length === 0 &&
+    !declaresKey(properties, 'Tags')
+  ) {
+    delete read['Tags'];
+  }
+  return read;
 }
 
 export async function readCurrentStateCluster(
@@ -318,7 +336,15 @@ export async function readCurrentStateService(
   if (s.networkConfiguration) {
     result['NetworkConfiguration'] = camelToPascalCaseKeys(s.networkConfiguration);
   }
-  result['LoadBalancers'] = camelToPascalCaseKeys(s.loadBalancers ?? []);
+  // go-to-k/cdkd#8545: these three are read-back keys, so each is left out
+  // while unset unless the template declares it (`[]` then): a capture lists
+  // it unset and drift compares one set out of band.
+  const putList = (key: string, list: unknown[] | undefined): void => {
+    if ((list?.length ?? 0) > 0 || declaresKey(properties, key)) {
+      result[key] = camelToPascalCaseKeys(list ?? []);
+    }
+  };
+  putList('LoadBalancers', s.loadBalancers);
   // Class 1: LaunchType vs CapacityProviderStrategy are mutually exclusive
   // on the AWS API side. UpdateService rejects when both arrive together
   // (e.g. `launchType=FARGATE` + `capacityProviderStrategy=[]`). Skip the
@@ -332,7 +358,8 @@ export async function readCurrentStateService(
   // free-form document copied verbatim.
   if (s.capacityProviderStrategy && s.capacityProviderStrategy.length > 0) {
     result['CapacityProviderStrategy'] = camelToPascalCaseKeys(s.capacityProviderStrategy);
-  } else if (!s.launchType) {
+  } else if (!s.launchType && declaresKey(properties, 'CapacityProviderStrategy')) {
+    // go-to-k/cdkd#8545: a read-back key, left out while empty and undeclared.
     result['CapacityProviderStrategy'] = [];
   }
   if (s.deploymentConfiguration) {
@@ -341,7 +368,7 @@ export async function readCurrentStateService(
       DEPLOYMENT_CONFIG_PRESERVE_KEYS_CAMEL
     );
   }
-  result['PlacementConstraints'] = camelToPascalCaseKeys(s.placementConstraints ?? []);
+  putList('PlacementConstraints', s.placementConstraints);
   // Class 1: PlacementStrategy is EC2-only. Emitting `[]` on a Fargate
   // service means `cdkd drift --revert` pushes `placementStrategy: []` to
   // UpdateService, which AWS rejects with "Placement strategies are not
@@ -355,7 +382,14 @@ export async function readCurrentStateService(
   // pre-#613-fix templates that wrote the legacy `PlacementStrategy`
   // AND post-fix templates that use the CFn-canonical
   // `PlacementStrategies` both round-trip cleanly.
-  if (s.launchType === 'EC2' || s.launchType === 'EXTERNAL') {
+  // go-to-k/cdkd#8545: `PlacementStrategies` is a read-back key, so an empty
+  // one is emitted only where the template declares either spelling.
+  const declaresStrategy =
+    declaresKey(properties, 'PlacementStrategies') || declaresKey(properties, 'PlacementStrategy');
+  if (
+    (s.launchType === 'EC2' || s.launchType === 'EXTERNAL') &&
+    ((s.placementStrategy?.length ?? 0) > 0 || declaresStrategy)
+  ) {
     const strategy = camelToPascalCaseKeys(s.placementStrategy ?? []);
     result['PlacementStrategy'] = strategy;
     result['PlacementStrategies'] = strategy;
@@ -366,14 +400,14 @@ export async function readCurrentStateService(
     result['PlacementStrategy'] = strategy;
     result['PlacementStrategies'] = strategy;
   }
-  result['ServiceRegistries'] = camelToPascalCaseKeys(s.serviceRegistries ?? []);
+  putList('ServiceRegistries', s.serviceRegistries);
   // go-to-k/cdkd#8510: ServiceConnectConfiguration / VolumeConfigurations /
   // VpcLatticeConfigurations from the PRIMARY deployment (none: not read);
   // Monitoring / GatewayConnectors from its service revision, only when
   // declared; Role only when declared, in its spelling when `roleArn` names
   // the same role. `ForceNewDeployment` is a write-only trigger.
   const primary = primaryDeploymentOf(s.deployments);
-  if (primary !== undefined) Object.assign(result, deploymentConfigsToCfn(primary));
+  if (primary !== undefined) Object.assign(result, deploymentConfigsToCfn(primary, properties));
   Object.assign(
     result,
     await readDeclaredRevisionConfigs.call(

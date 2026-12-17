@@ -4761,6 +4761,7 @@
     "--vpc-id",
     "--vpc-identifier",
     "--vpc-ids",
+    "--vpc-lattice-configurations",
     "--vpc-link-id",
     "--vpc-peering-connection-ids",
     "--vpc-security-group-ids",
