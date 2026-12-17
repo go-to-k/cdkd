@@ -374,10 +374,16 @@ export async function unsettledAfterUpdateWithItems(
     /** go-to-k/cdkd#8464: the bag the reverted forward update sent. */
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
   }
-): Promise<{ kept: string[]; heldItems: Map<string, ReadonlySet<string>> }> {
+): Promise<{
+  kept: string[];
+  heldItems: Map<string, ReadonlySet<string>>;
+  /** go-to-k/cdkd#8464: the kept names a revert's read still shows at the forward value. */
+  keptOverRestore: Set<string>;
+}> {
   const heldItems = new Map<string, ReadonlySet<string>>();
-  const kept = await keptAfterUpdate(args, heldItems);
-  return { kept, heldItems };
+  const keptOverRestore = new Set<string>();
+  const kept = await keptAfterUpdate(args, heldItems, keptOverRestore);
+  return { kept, heldItems, keptOverRestore };
 }
 
 async function keptAfterUpdate(
@@ -390,7 +396,8 @@ async function keptAfterUpdate(
     /** go-to-k/cdkd#8464: the bag the reverted forward update sent. */
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
   },
-  heldItems: Map<string, ReadonlySet<string>>
+  heldItems: Map<string, ReadonlySet<string>>,
+  keptOverRestore: Set<string>
 ): Promise<string[]> {
   const { names, desired, provider } = args;
   if (names.size === 0) return [];
@@ -494,6 +501,7 @@ async function keptAfterUpdate(
             ).length === 0;
           if (restored !== undefined && forward !== undefined && same(forward) && !same(restored)) {
             kept.push(name);
+            keptOverRestore.add(name);
           }
         }
         continue;
@@ -566,15 +574,14 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
   },
   warn: (message: string) => void
 ): Promise<R> {
-  const { kept, heldItems } = await unsettledAfterUpdateWithItems(args);
+  const { kept, heldItems, keptOverRestore } = await unsettledAfterUpdateWithItems(args);
   if (kept.length === 0) return record;
   warn(
     safeMsg`${args.logicalId} (${args.resourceType}): the update succeeded, but AWS does not yet show the requested ${kept.join(', ')}; cdkd keeps ${kept.length === 1 ? 'it' : 'them'} unsettled and converges again on the next deploy.`
   );
   const withNames = withRestoredSnapshotOfKept(
     withUnsettledProperties(record, kept),
-    kept,
-    args.desired,
+    keptOverRestore,
     args.restoredObserved
   );
   // go-to-k/cdkd#5498: only the kept keys' attempted names, never the others'.
@@ -587,23 +594,23 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
 }
 
 /**
- * go-to-k/cdkd#8464: `record` with each kept name the revert REMOVED holding
- * the restored snapshot's value in `observedProperties`, not the read the
- * revert's refresh took: AWS has not shown that read settled, and a later
- * convergence restoring from the snapshot must restore what AWS held before
- * the failed deploy. Only a record that has a snapshot, and only a usable value.
+ * go-to-k/cdkd#8464: `record` with each name a revert's read still showed at
+ * the forward value (`keptOverRestore`, the snapshot comparison's kept names
+ * only) holding the restored snapshot's value in `observedProperties`, not
+ * the read the revert's refresh took: AWS has not shown that read settled,
+ * and a later convergence restoring from the snapshot must restore what AWS
+ * held before the failed deploy. Only a record that has a snapshot, and only
+ * a usable value.
  */
 function withRestoredSnapshotOfKept<R extends ResourceState>(
   record: R,
-  kept: readonly string[],
-  desired: Record<string, unknown>,
+  keptOverRestore: ReadonlySet<string>,
   restored: Readonly<Record<string, unknown>> | undefined
 ): R {
   const observed = record.observedProperties;
   if (observed === undefined) return record;
   let out: Record<string, unknown> | undefined;
-  for (const name of kept) {
-    if (desired[name] !== undefined) continue;
+  for (const name of keptOverRestore) {
     const value = usableRestoredValue(restored, name);
     if (value === undefined) continue;
     out ??= { ...observed };

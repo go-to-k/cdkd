@@ -15,7 +15,10 @@ import {
   type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
+import {
+  unsettledAfterUpdate,
+  withUnprovenUnsettled,
+} from '../../../src/deployment/unsettled-convergence.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -214,5 +217,39 @@ describe('the shared proof over a removed name with a restored snapshot (go-to-k
   it('a Cloud Control provider confirmed its removals itself: the snapshot is not read', async () => {
     const cc = Object.create(CloudControlProvider.prototype) as ResourceProvider;
     await expect(proof(cc, FORWARD, { Note: 'kept' })).resolves.toEqual([]);
+  });
+});
+
+describe('only a name the snapshot comparison kept takes the snapshot as its baseline (go-to-k/cdkd#8464)', () => {
+  const kept = (provider: Record<string, unknown>, desired: Bag) =>
+    withUnprovenUnsettled(
+      res({ properties: { ...BASE }, observedProperties: { ...BASE, Note: 'read' } }),
+      {
+        provider: {
+          readCurrentState: async () => ({ ...BASE, Note: 'read' }),
+          ...provider,
+        } as unknown as ResourceProvider,
+        logicalId: 'S',
+        physicalId: 'phys',
+        resourceType: TYPE,
+        recordedProperties: {},
+        names: new Set(['Note']),
+        desired,
+        restoredObserved: { ...BASE, Note: 'kept' },
+        forwardProperties: { ...BASE, Note: 'read' },
+      },
+      () => undefined
+    );
+
+  it("a removal the provider's verdict kept keeps the read as its baseline", async () => {
+    const record = await kept({ unsettledValueSettled: () => false }, { ...BASE });
+    expect(record.unsettledProperties).toEqual(['Note']);
+    expect(record.observedProperties?.['Note']).toBe('read');
+  });
+
+  it('a declared name kept unsettled keeps the read as its baseline', async () => {
+    const record = await kept({}, { ...BASE, Note: 'wanted' });
+    expect(record.unsettledProperties).toEqual(['Note']);
+    expect(record.observedProperties?.['Note']).toBe('read');
   });
 });

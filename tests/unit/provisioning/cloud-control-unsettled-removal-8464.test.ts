@@ -263,6 +263,8 @@ describe('a removed unsettled name is confirmed against AWS (go-to-k/cdkd#8464)'
         (error: unknown) => error
       );
     expect(String(failure)).toMatch(/Failed to restore Mw: .*did not hold the sent Extra/);
+    expect(String(failure)).toMatch(/AWS still holds the removed Extra.*cdkd drift.*--accept/);
+    expect(String(failure)).not.toMatch(/use AWS's spelling/);
   });
 
   it('a deploy whose removal never shows warns and keeps the name unsettled', async () => {
@@ -278,6 +280,9 @@ describe('a removed unsettled name is confirmed against AWS (go-to-k/cdkd#8464)'
       unsettledProperties: unsettled,
     });
     expect(result.leftUnsettled).toEqual(['Extra']);
+    const warned = mockWarn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warned).toMatch(/AWS still holds the removed Extra.*cdkd drift.*--accept/);
+    expect(warned).not.toMatch(/use AWS's spelling/);
   });
 });
 

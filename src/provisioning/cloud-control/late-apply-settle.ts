@@ -279,11 +279,15 @@ export async function confirmLateApplyRevert(
     `${unheld.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s within ${bound / 1000}s ` +
     `(${resends} re-send(s); the service applies these changes after reporting success, go-to-k/cdkd#8098)`;
   const accept = proseQuoted(cdkdRemedy('cdkd drift', '--accept'));
+  // go-to-k/cdkd#8464: a removal has no spelling to fix; AWS keeping the value is the case.
+  const removed = unheld.filter((name) => removals.has(name));
+  const advice =
+    removed.length > 0
+      ? `AWS still holds the removed ${removed.join(', ')}; if AWS keeps ${removed.length === 1 ? 'it' : 'them'} when removed, record what it holds with ${accept}.`
+      : `If the template spells a value AWS normalizes, use AWS's spelling; if AWS never applies this value, record what it holds with ${accept}.`;
   if (!replaying) {
     input.warn(
-      `${what}. cdkd keeps them unsettled and sends them again on the next deploy. If the ` +
-        `template spells a value AWS normalizes, use AWS's spelling; if AWS never applies this ` +
-        `value, record what it holds with ${accept}.`
+      `${what}. cdkd keeps them unsettled and sends them again on the next deploy. ${advice}`
     );
     return {
       ...result,
@@ -294,8 +298,7 @@ export async function confirmLateApplyRevert(
   throw markNonRetryable(
     new ProvisioningError(
       `Failed to restore ${input.logicalId}: ${what}. The record keeps them unsettled; run ` +
-        `${proseQuoted(cdkdRemedy('cdkd rollback'))} again once AWS has settled. If the template spells a value AWS normalizes, ` +
-        `use AWS's spelling; if AWS never applies this value, record what it holds with ${accept}.`,
+        `${proseQuoted(cdkdRemedy('cdkd rollback'))} again once AWS has settled. ${advice}`,
       input.resourceType,
       input.logicalId,
       input.physicalId
