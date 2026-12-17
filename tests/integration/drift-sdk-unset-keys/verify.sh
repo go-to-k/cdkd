@@ -68,6 +68,7 @@ cleanup() {
   if [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) — attempting destroy to clean up"
     ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force || true
+    [ -z "${SC_NAMESPACE:-}" ] || delete_sc_namespace || true
   fi
   exit "${rc}"
 }
@@ -118,12 +119,28 @@ read -r S_ROUTE SUB_ARN S_ABSENT S_LISTED <<<"$(record_of Sub FilterPolicy)"
 read -r F_ROUTE FN F_ABSENT F_LISTED <<<"$(record_of Fn ReservedConcurrentExecutions)"
 read -r A_ROUTE ALARM A_ABSENT A_LISTED <<<"$(record_of Alarm ExtendedStatistic)"
 read -r U_ROUTE IAM_USER U_ABSENT U_LISTED <<<"$(record_of User Tags)"
+# go-to-k/cdkd#8448: schema write-only keys each SDK read reports whenever set.
+read -r C_ROUTE CLUSTER C_ABSENT C_LISTED <<<"$(record_of Cluster ServiceConnectDefaults)"
+read -r K_ROUTE KEY_ID K_ABSENT K_LISTED <<<"$(record_of Key RotationPeriodInDays)"
+read -r R_ROUTE WS_ROUTE R_ABSENT R_LISTED <<<"$(record_of WsRoute RequestParameters)"
+read -r D_ROUTE DEST D_ABSENT D_LISTED <<<"$(record_of Dest DeliveryDestinationPolicy)"
+WS_API="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['WsApi']['physicalId'])")"
+DEST_GROUP="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['DestGroup']['physicalId'])")"
+# The default namespace `verify.sh` sets out of band: ECS creates it in Cloud
+# Map, and nothing in the stack owns it.
+SC_NAMESPACE="cdkd-8448-drift-sdk-unset-keys"
+delete_sc_namespace() {
+  local id
+  id="$(aws servicediscovery list-namespaces --region "${REGION}" --query "Namespaces[?Name=='${SC_NAMESPACE}'].Id" --output text)"
+  [ -z "${id}" ] || [ "${id}" = None ] || aws servicediscovery delete-namespace --id "${id}" --region "${REGION}" >/dev/null
+}
 TOPIC_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['Topic']['physicalId'])")"
 ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['FnRole']['physicalId'])")"
 echo "[verify] queue=${QUEUE_URL} (${Q_ROUTE} ${Q_ABSENT} ${Q_LISTED}) sub=${SUB_ARN} (${S_ROUTE} ${S_ABSENT} ${S_LISTED}) fn=${FN} (${F_ROUTE} ${F_ABSENT} ${F_LISTED})"
 # The premise, true before the fix too: all three on the SDK route, each
 # property absent from the snapshot (the provider's read omits it unset).
-for row in "Queue:${Q_ROUTE}:${Q_ABSENT}" "Sub:${S_ROUTE}:${S_ABSENT}" "Fn:${F_ROUTE}:${F_ABSENT}" "User:${U_ROUTE}:${U_ABSENT}"; do
+for row in "Queue:${Q_ROUTE}:${Q_ABSENT}" "Sub:${S_ROUTE}:${S_ABSENT}" "Fn:${F_ROUTE}:${F_ABSENT}" "User:${U_ROUTE}:${U_ABSENT}" \
+  "Cluster:${C_ROUTE}:${C_ABSENT}" "Key:${K_ROUTE}:${K_ABSENT}" "WsRoute:${R_ROUTE}:${R_ABSENT}" "Dest:${D_ROUTE}:${D_ABSENT}"; do
   IFS=: read -r lid route absent <<<"${row}"
   [ "${route}" = "sdk" ] || { echo "[verify] FAIL: ${lid} is not on the SDK route (${route})"; exit 1; }
   [ "${absent}" = "absent" ] || { echo "[verify] FAIL: ${lid}: the snapshot already holds the key; the fixture no longer reaches #8234"; exit 1; }
@@ -170,21 +187,34 @@ aws sns set-subscription-attributes --subscription-arn "${SUB_ARN}" --attribute-
 aws lambda put-function-concurrency --function-name "${FN}" --reserved-concurrent-executions 1 \
   --region "${REGION}" </dev/null >/dev/null
 aws iam tag-user --user-name "${IAM_USER}" --tags Key=cdkd-oob,Value=oob </dev/null
+# go-to-k/cdkd#8448: the four write-only keys.
+aws ecs update-cluster --cluster "${CLUSTER}" --service-connect-defaults "namespace=${SC_NAMESPACE}" \
+  --region "${REGION}" </dev/null >/dev/null
+aws kms enable-key-rotation --key-id "${KEY_ID}" --rotation-period-in-days 90 --region "${REGION}" </dev/null
+aws apigatewayv2 update-route --api-id "${WS_API}" --route-id "${WS_ROUTE}" \
+  --request-parameters '{"route.request.querystring.cdkd":{"Required":true}}' --region "${REGION}" </dev/null >/dev/null
+DEST_ARN="arn:aws:logs:${REGION}:${ACCOUNT_ID}:delivery-destination:${DEST}"
+aws logs put-delivery-destination-policy --delivery-destination-name "${DEST}" --region "${REGION}" \
+  --delivery-destination-policy "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"CdkdOob\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"${ACCOUNT_ID}\"},\"Action\":\"logs:CreateDelivery\",\"Resource\":\"${DEST_ARN}\"}]}" \
+  </dev/null >/dev/null
 
-echo "[verify] step 5: cdkd drift reports all four (#8234, #8283)"
+echo "[verify] step 5: cdkd drift reports all eight (#8234, #8283, #8448)"
 expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
-for needle in "Queue (AWS::SQS::Queue)" "RedriveAllowPolicy" "Sub (AWS::SNS::Subscription)" "FilterPolicy" "Fn (AWS::Lambda::Function)" "ReservedConcurrentExecutions" "User (AWS::IAM::User)" "cdkd-oob"; do
+for needle in "Queue (AWS::SQS::Queue)" "RedriveAllowPolicy" "Sub (AWS::SNS::Subscription)" "FilterPolicy" "Fn (AWS::Lambda::Function)" "ReservedConcurrentExecutions" "User (AWS::IAM::User)" "cdkd-oob" \
+  "ServiceConnectDefaults" "RotationPeriodInDays" "RequestParameters" "DeliveryDestinationPolicy"; do
   grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle} (#8234)"; exit 1; }
 done
 # The fix's proof, after the user-visible assertion: each capture listed the key.
-for row in "Queue:${Q_LISTED}" "Sub:${S_LISTED}" "Fn:${F_LISTED}" "User:${U_LISTED}"; do
+for row in "Queue:${Q_LISTED}" "Sub:${S_LISTED}" "Fn:${F_LISTED}" "User:${U_LISTED}" \
+  "Cluster:${C_LISTED}" "Key:${K_LISTED}" "WsRoute:${R_LISTED}" "Dest:${D_LISTED}"; do
   IFS=: read -r lid listed <<<"${row}"
   [ "${listed}" = "listed" ] || { echo "[verify] FAIL: ${lid}: the capture did not record its unset property (#8234)"; exit 1; }
 done
 
-echo "[verify] step 6: cdkd drift --revert resets all four (each measured to reset on removal, #8280)"
+echo "[verify] step 6: cdkd drift --revert resets all eight (each measured to reset, #8280, #8448)"
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
-for res in "Queue (AWS::SQS::Queue)" "Sub (AWS::SNS::Subscription)" "Fn (AWS::Lambda::Function)" "User (AWS::IAM::User)"; do
+for res in "Queue (AWS::SQS::Queue)" "Sub (AWS::SNS::Subscription)" "Fn (AWS::Lambda::Function)" "User (AWS::IAM::User)" \
+  "Cluster (AWS::ECS::Cluster)" "Key (AWS::KMS::Key)" "WsRoute (AWS::ApiGatewayV2::Route)" "Dest (AWS::Logs::DeliveryDestination)"; do
   grep -qF "provider.update on ${res}" "${LOG}" || { echo "[verify] FAIL: the plan did not revert ${res}"; exit 1; }
 done
 if grep -qF "NOT reverted" "${LOG}"; then
@@ -198,6 +228,15 @@ LIVE_RC="$(aws lambda get-function-concurrency --function-name "${FN}" --region 
 case "${LIVE_RC}" in ""|None) ;; *) echo "[verify] FAIL: reserved concurrency not reset (${LIVE_RC})"; exit 1 ;; esac
 LIVE_UT="$(aws iam list-user-tags --user-name "${IAM_USER}" --query 'length(Tags)' --output text)"
 [ "${LIVE_UT}" = 0 ] || { echo "[verify] FAIL: the out-of-band user tag was not removed (${LIVE_UT} tag(s) left)"; exit 1; }
+LIVE_SC="$(aws ecs describe-clusters --clusters "${CLUSTER}" --region "${REGION}" --query 'clusters[0].serviceConnectDefaults' --output text)"
+case "${LIVE_SC}" in ""|None) ;; *) echo "[verify] FAIL: ServiceConnectDefaults not cleared (${LIVE_SC}) (#8448)"; exit 1 ;; esac
+delete_sc_namespace
+LIVE_ROT="$(aws kms get-key-rotation-status --key-id "${KEY_ID}" --region "${REGION}" --query '[KeyRotationEnabled,RotationPeriodInDays]' --output text)"
+case "${LIVE_ROT}" in False*None|False) ;; *) echo "[verify] FAIL: key rotation not turned off (${LIVE_ROT}) (#8448)"; exit 1 ;; esac
+LIVE_RP="$(aws apigatewayv2 get-route --api-id "${WS_API}" --route-id "${WS_ROUTE}" --region "${REGION}" --query RequestParameters --output text)"
+case "${LIVE_RP}" in ""|None) ;; *) echo "[verify] FAIL: route RequestParameters not deleted (${LIVE_RP}) (#8448)"; exit 1 ;; esac
+LIVE_DP="$(aws logs get-delivery-destination-policy --delivery-destination-name "${DEST}" --region "${REGION}" --query policy.deliveryDestinationPolicy --output text)"
+case "${LIVE_DP}" in ""|None) ;; *) echo "[verify] FAIL: delivery destination policy not deleted (#8448)"; exit 1 ;; esac
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
 echo "[verify] step 7: set one again; cdkd drift --accept records it; drift is clean"
@@ -227,6 +266,11 @@ assert_gone "topic ${TOPIC_ARN} leaked" aws sns get-topic-attributes --topic-arn
 assert_gone "function ${FN} leaked" aws lambda get-function --function-name "${FN}" --region "${REGION}"
 assert_gone "role ${ROLE} leaked" aws iam get-role --role-name "${ROLE}"
 assert_gone "user ${IAM_USER} leaked" aws iam get-user --user-name "${IAM_USER}"
+[ "$(aws ecs describe-clusters --clusters "${CLUSTER}" --region "${REGION}" --query 'clusters[0].status' --output text)" = INACTIVE ] || { echo "FAIL: cluster ${CLUSTER} survived destroy"; exit 1; }
+[ "$(aws kms describe-key --key-id "${KEY_ID}" --region "${REGION}" --query KeyMetadata.KeyState --output text)" = PendingDeletion ] || { echo "FAIL: key ${KEY_ID} not scheduled for deletion"; exit 1; }
+assert_gone "WebSocket API ${WS_API} leaked" aws apigatewayv2 get-api --api-id "${WS_API}" --region "${REGION}"
+assert_gone "delivery destination ${DEST} leaked" aws logs get-delivery-destination --name "${DEST}" --region "${REGION}"
+[ -z "$(aws logs describe-log-groups --log-group-name-prefix "${DEST_GROUP}" --region "${REGION}" --query "logGroups[?logGroupName=='${DEST_GROUP}'].logGroupName" --output text)" ] || { echo "FAIL: log group ${DEST_GROUP} leaked"; exit 1; }
 [ "$(alarm_stats)" = null ] || { echo "FAIL: alarm survived destroy"; exit 1; }
 if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>"${LOG}"; then
   echo "[verify] FAIL: state.json survived the destroy"
