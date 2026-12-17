@@ -149,6 +149,14 @@
    AWS traits (per run):
      prop   C's create/update fails transiently while P's principal propagates
             (Bound ticks after P's create)                            trait 1
+            Its LAST tick (pc = 1) is refused in a second wording: the
+            role is assumable, a policy on it has not propagated yet
+            (#8534: CodeBuild's "Not authorized to perform
+            DescribeSecurityGroups" after "not authorized to perform:
+            sts:AssumeRole"; fresh-role-patterns.ts
+            FRESH_ROLE_UNNAMED_REFUSALS).  ClassifyPolicyWording TRUE on
+            main; FALSE = main before #8534, the `R-8534-prefix` witness:
+            the retry classifies that wording as nothing and surfaces it.
      asyncC/asyncP  a delete returns, the resource stays "deleting" Bound
             ticks, holding its name and its reference to P            trait 2
      pend   P is "pending" Bound ticks after create; C refused        trait 3
@@ -179,7 +187,8 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
           DelFirstOldBudget, DelFirstNewBudget, PreFlight, PreFlightReads,
           RefuseRead, RetryConflict, ConflictBudget, RepointReaders,
-          RepointRecreated, SettleLost, LateArm, HeldFromSweep
+          RepointRecreated, SettleLost, LateArm, HeldFromSweep,
+          ClassifyPolicyWording
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
@@ -226,7 +235,8 @@ TickAws ==
   /\ cw' = IF cw > 0 THEN cw - 1 ELSE 0
 
 \* Outcome of one attempt of op o: "ok", "transient" (clears on its own within
-\* Bound ticks), or "perm".
+\* Bound ticks), "unmatched" (the same, in a wording the retry does not
+\* classify: #8534's pre-fix witness), or "perm".
 AwsOutcome(o) ==
   LET r == o.r IN
   CASE o.k = "cr" /\ r = "F" -> IF fFails THEN "perm" ELSE "ok"
@@ -236,7 +246,9 @@ AwsOutcome(o) ==
     [] o.k \in {"cr", "crLate", "upd", "rp"} /\ r = "C" ->
          IF aws["P"] = "pending" THEN "transient"                    \* trait 3
          ELSE IF ~Exists("P") THEN "perm"
-         ELSE IF pc > 0 THEN "transient"                             \* trait 1
+         ELSE IF pc > 1 THEN "transient"                             \* trait 1
+         ELSE IF pc = 1 THEN IF ClassifyPolicyWording THEN "transient" \* its policy stage
+                             ELSE "unmatched"
          ELSE "ok"
     [] o.k \in {"del", "delOld"} ->
          IF aws[r] \in {"none", "deleting"} THEN "ok"                \* not found = gone
@@ -389,10 +401,10 @@ Step ==
         /\ TickAws
         /\ UNCHANGED <<phase, ops, idx, att, st, created, hardFails, p2bad, ended, gen, cref>>
      \/ /\ (out \in {"perm", "refused"} \/ (out = "lost" /\ ~SettleLost)
-            \/ (out = "transient" /\ att >= Budget(o))
+            \/ (out = "transient" /\ att >= Budget(o)) \/ out = "unmatched"
             \/ (out = "conflict" /\ (~RetryConflict \/ catt >= ConflictBudget)))  \* surfaced
         /\ hardFails' = hardFails \cup {[ph |-> phase, op |-> o, cause |-> out]}
-        /\ p2bad' = (p2bad \/ out \in {"transient", "conflict"})
+        /\ p2bad' = (p2bad \/ out \in {"transient", "conflict", "unmatched"})
         /\ att' = 0 /\ catt' = 0
         /\ UNCHANGED <<aws, tm, pc, st, created, cw, gen>>
         \* A reversal that fails while the forward's copy is live and recorded

@@ -125,12 +125,12 @@ export const VOCABULARY: Record<'journal' | 'segments' | 'traits' | 'dag', Recor
 /**
  * Every label the traits mapper knows (traits-mbt.test.ts): the Init per arm,
  * a free AWS tick, the end of an empty op list, and each op of each phase with
- * its outcome (a pre-fix witness's `fail-transient`, `fail-conflict` and
- * `fail-lost` included: the fixed code makes none of them, and the
+ * its outcome (a pre-fix witness's `fail-transient`, `fail-conflict`,
+ * `fail-unmatched` and `fail-lost` included: the fixed code makes none of them, and the
  * invariant is what is checked).
  */
 export const TRAITS_LABEL =
-  /^(Init:(deploy|rbRev|rbFail|rbLost|rbLate)|EnvTick|Finish|Step:(fwd|rb|destroy|replace):(cr|crLate|del|delOld|upd|rp|pre|preR|fwdRep|fwdFail|fwdLost|fwdLate|rvLost):[PCF]:(ok|retry|conflict-retry|fail-(perm|refused|transient|conflict|lost)))$/;
+  /^(Init:(deploy|rbRev|rbFail|rbLost|rbLate)|EnvTick|Finish|Step:(fwd|rb|destroy|replace):(cr|crLate|del|delOld|upd|rp|pre|preR|fwdRep|fwdFail|fwdLost|fwdLate|rvLost):[PCF]:(ok|retry|conflict-retry|fail-(perm|refused|transient|conflict|lost|unmatched)))$/;
 
 /** Whether `label` is one the model's mapper knows. */
 export function knownLabel(model: 'journal' | 'segments' | 'traits' | 'dag', label: string): boolean {
