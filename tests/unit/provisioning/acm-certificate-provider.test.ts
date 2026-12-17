@@ -1970,11 +1970,8 @@ describe('ACMCertificateProvider', () => {
   });
 
   describe('getDriftUnknownPaths', () => {
-    it('declares ValidationMethod and DomainValidationOptions as drift-unknown', () => {
-      expect(provider.getDriftUnknownPaths('AWS::CertificateManager::Certificate')).toEqual([
-        'ValidationMethod',
-        'DomainValidationOptions',
-      ]);
+    it('declares nothing drift-unknown for a literal template (go-to-k/cdkd#8510)', () => {
+      expect(provider.getDriftUnknownPaths('AWS::CertificateManager::Certificate')).toEqual([]);
     });
   });
 
