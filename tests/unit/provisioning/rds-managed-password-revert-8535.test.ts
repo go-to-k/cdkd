@@ -36,3 +36,34 @@ describe('refuseManagedPasswordOffRevert (go-to-k/cdkd#8535)', () => {
     ).not.toThrow();
   });
 });
+
+describe('a revert restoring a MasterUserSecret (go-to-k/cdkd#8535)', () => {
+  const secret = { MasterUserSecret: { KmsKeyId: 'arn:aws:kms:us-east-1:000000000000:key/k' } };
+  it('refuses it beside an undeclared or false managed password, the secret gone live', () => {
+    for (const flag of [undefined, false]) {
+      expect(() =>
+        refuseManagedPasswordOffRevert(
+          { ...secret, ManageMasterUserPassword: flag },
+          { ManageMasterUserPassword: false },
+          names
+        )
+      ).toThrow(/cannot restore MasterUserSecret/);
+    }
+  });
+  it('passes it beside a declared true, or while the live secret exists', () => {
+    expect(() =>
+      refuseManagedPasswordOffRevert(
+        { ...secret, ManageMasterUserPassword: true },
+        { ManageMasterUserPassword: false },
+        names
+      )
+    ).not.toThrow();
+    expect(() =>
+      refuseManagedPasswordOffRevert(
+        { ...secret, ManageMasterUserPassword: true },
+        { ...secret, ManageMasterUserPassword: true },
+        names
+      )
+    ).not.toThrow();
+  });
+});

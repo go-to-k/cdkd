@@ -10,13 +10,32 @@ import { type ReplicaSourceChange, sameReplicaSource } from './read-replica.js';
  * `false` that was turned on out of band cannot be reverted: RDS turns the
  * managed password off only beside a new `MasterUserPassword`, which a revert
  * (built from the read) does not hold, so it is refused before any write.
- * Turning a declared `true` back on needs no password and goes through.
+ * Turning a declared `true` back on needs no password and goes through; a
+ * recorded `MasterUserSecret` with no declared `true` is refused too.
  */
 export function refuseManagedPasswordOffRevert(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   { resourceType, logicalId, physicalId }: ResourceNames
 ): void {
+  const secret = properties['MasterUserSecret'];
+  if (
+    secret !== null &&
+    typeof secret === 'object' &&
+    previousProperties['MasterUserSecret'] === undefined &&
+    coerceCfnBoolean(properties['ManageMasterUserPassword']) !== true
+  ) {
+    // A recorded secret whose managed password is off now, with no declared
+    // `true` to turn it on: RDS takes the secret's key only beside `true`.
+    throw markNonRetryable(
+      new ProvisioningError(
+        `${resourceType} ${logicalId}: drift --revert cannot restore MasterUserSecret: the managed master password is off, and the template does not declare ManageMasterUserPassword: true, which RDS needs to create the secret again. Nothing was changed. Declare it and run ${proseQuoted(cdkdRemedy('cdkd deploy'))}, or record the live value with ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
+  }
   const password = properties['MasterUserPassword'];
   if (
     coerceCfnBoolean(properties['ManageMasterUserPassword']) !== false ||

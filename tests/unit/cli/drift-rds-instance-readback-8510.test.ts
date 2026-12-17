@@ -600,6 +600,18 @@ describe('ManageMasterUserPassword (go-to-k/cdkd#8510)', () => {
       expect(exitCode()).not.toBe(0);
     });
 
+    it('a revert restoring a recorded secret with no declared managed password is refused before any write', async () => {
+      mockGetState.mockResolvedValue(
+        record({}, { observedProperties: { ...legacy, MasterUserSecret: { KmsKeyId: SECRET.KmsKeyId } } })
+      );
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['MasterUserSecret']);
+      exitSpy.mockClear();
+      await runDrift(['--revert', '--yes']);
+      expect([...sent('ModifyDBInstanceCommand'), ...sent('ModifyDBClusterCommand')]).toEqual([]);
+      expect(logged.lines.join('\n')).toMatch(/cannot restore MasterUserSecret.*cdkd drift --accept/);
+      expect(exitCode()).not.toBe(0);
+    });
+
     it('a baseline captured before the read mapped it takes the declared value', async () => {
       liveOf()['MasterUserSecret'] = SECRET;
       mockGetState.mockResolvedValue(
