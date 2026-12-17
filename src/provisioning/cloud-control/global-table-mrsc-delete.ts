@@ -2,6 +2,7 @@ import { DescribeTableCommand, ResourceNotFoundException } from '@aws-sdk/client
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { DynamoDBGlobalTableProvider } from '../providers/dynamodb-globaltable-provider.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { directDeleteRegion } from './write-only-delete-parameters.js';
 
 export const GLOBAL_TABLE_TYPE = 'AWS::DynamoDB::GlobalTable';
@@ -87,8 +88,8 @@ export async function globalTableDeleteDelegate(
   } catch (error) {
     if (!(error instanceof ResourceNotFoundException)) {
       this.logger.debug(
-        `Could not read ${logicalId}'s consistency mode before its delete, so it goes to ` +
-          `Cloud Control: ${describeAwsFailure(error).summary}`
+        safeMsg`Could not read ${logicalId}'s consistency mode before its delete, so it goes to ` +
+          safeMsg`Cloud Control: ${describeAwsFailure(error).summary}`
       );
     }
     return undefined;

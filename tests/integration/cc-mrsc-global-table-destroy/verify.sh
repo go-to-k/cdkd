@@ -69,28 +69,33 @@ targets_of() { # usage: targets_of <table> <region>
     --query 'ScalableTargets[].ScalableDimension' --output text | tr '\t' '\n' | sed '/^$/d'
 }
 
-# Out-of-band teardown of one MRSC table: every other replica and the witness
-# in ONE UpdateTable (a lone removal is refused), then the table, then each
-# region's scaling targets. Best-effort.
-force_delete_table() { # usage: force_delete_table <table> <witness-region-or-empty>
-  local t="$1" w="$2" others
+# Out-of-band removal of every other replica and the witness of one MRSC
+# table, in ONE UpdateTable (a lone removal is refused), waiting until none is
+# listed. Returns non-zero when the table cannot be read (already gone).
+drop_replicas() { # usage: drop_replicas <table> <witness-region-or-empty>
+  local t="$1" w="$2" others left
   others="$(aws dynamodb describe-table --table-name "${t}" --region "${REGION}" \
-    --query "Table.Replicas[?RegionName!='${REGION}'].RegionName" --output text 2>/dev/null)"
-  if [ -n "${others}" ] && [ "${others}" != "None" ]; then
-    local updates=() r
-    for r in ${others}; do updates+=("Delete={RegionName=${r}}"); done
-    local witness_args=()
-    [ -n "${w}" ] && witness_args=(--global-table-witness-updates "Delete={RegionName=${w}}")
-    aws dynamodb update-table --table-name "${t}" --region "${REGION}" \
-      --replica-updates "${updates[@]}" "${witness_args[@]}" >/dev/null 2>&1
-    aws dynamodb wait table-exists --table-name "${t}" --region "${REGION}" >/dev/null 2>&1
-    for _ in $(seq 1 60); do
-      left="$(aws dynamodb describe-table --table-name "${t}" --region "${REGION}" \
-        --query 'length(Table.Replicas || `[]`)' --output text 2>/dev/null)"
-      [ "${left:-0}" = "0" ] && break
-      sleep 10
-    done
-  fi
+    --query "Table.Replicas[?RegionName!='${REGION}'].RegionName" --output text 2>/dev/null)" || return 1
+  [ -n "${others}" ] && [ "${others}" != "None" ] || return 0
+  local updates=() r
+  for r in ${others}; do updates+=("Delete={RegionName=${r}}"); done
+  local witness_args=()
+  [ -n "${w}" ] && witness_args=(--global-table-witness-updates "Delete={RegionName=${w}}")
+  aws dynamodb update-table --table-name "${t}" --region "${REGION}" \
+    --replica-updates "${updates[@]}" "${witness_args[@]}" >/dev/null 2>&1
+  for _ in $(seq 1 60); do
+    left="$(aws dynamodb describe-table --table-name "${t}" --region "${REGION}" \
+      --query 'length(Table.Replicas || `[]`)' --output text 2>/dev/null)" || return 1
+    [ "${left}" = "0" ] && return 0
+    sleep 10
+  done
+}
+
+# Out-of-band teardown of one MRSC table: its replicas and witness, then the
+# table, then each region's scaling targets. Best-effort.
+force_delete_table() { # usage: force_delete_table <table> <witness-region-or-empty>
+  local t="$1" r dim
+  drop_replicas "$1" "$2" || true
   aws dynamodb delete-table --table-name "${t}" --region "${REGION}" >/dev/null 2>&1
   for r in "${REGIONS[@]}"; do
     for dim in $(targets_of "${t}" "${r}" 2>/dev/null); do
@@ -131,12 +136,12 @@ for t in "${THREE}" "${WITNESS}"; do
     --query 'Table.MultiRegionConsistency' --output text)"
   [ "${mode}" = "STRONG" ] || { echo "FAIL: Phase 1: ${t} is ${mode}, not STRONG" >&2; exit 1; }
 done
-[ "$(aws dynamodb describe-table --table-name "${THREE}" --region "${REGION}" \
-  --query "length(Table.Replicas[?RegionName=='us-east-2' || RegionName=='us-west-2'])" --output text)" = "2" ] \
-  || { echo "FAIL: Phase 1: ${THREE} lacks its us-east-2 / us-west-2 replicas" >&2; exit 1; }
-[ "$(aws dynamodb describe-table --table-name "${WITNESS}" --region "${REGION}" \
-  --query "length(Table.GlobalTableWitnesses[?RegionName=='us-west-2'])" --output text)" = "1" ] \
-  || { echo "FAIL: Phase 1: ${WITNESS} has no us-west-2 witness" >&2; exit 1; }
+others="$(aws dynamodb describe-table --table-name "${THREE}" --region "${REGION}" \
+  --query "join(',', sort(Table.Replicas[?RegionName!='us-east-1'].RegionName))" --output text)"
+[ "${others}" = "us-east-2,us-west-2" ] || { echo "FAIL: Phase 1: ${THREE} lacks its us-east-2 / us-west-2 replicas" >&2; exit 1; }
+witnesses="$(aws dynamodb describe-table --table-name "${WITNESS}" --region "${REGION}" \
+  --query "length(Table.GlobalTableWitnesses[?RegionName=='us-west-2'])" --output text)"
+[ "${witnesses}" = "1" ] || { echo "FAIL: Phase 1: ${WITNESS} has no us-west-2 witness" >&2; exit 1; }
 # Every replica region holds the table's write and read targets: the destroy
 # has something to leave behind in each.
 for pair in "${THREE}:us-east-1" "${THREE}:us-east-2" "${THREE}:us-west-2" "${WITNESS}:us-east-1" "${WITNESS}:us-east-2"; do
