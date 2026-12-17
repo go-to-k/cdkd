@@ -250,6 +250,8 @@ EVENTS_2B=""
 REVERT_1A_LOG=""
 # Phase 1a's revert identity snapshots (go-to-k/cdkd#6639), removed by cleanup.
 REVERT_1A_DIR=""
+REVERT_8448_LOG=""
+REVERT_8448_DIR=""
 # Phase 1c's captured deploy output (issue #4087), removed by cleanup likewise.
 DEPLOY_1C_LOG=""
 # Phase 2's captured deploy output (issue #1160 DBProxy arm), likewise.
@@ -360,6 +362,8 @@ cleanup() {
   [ -n "${DEPLOY_1C_LOG}" ] && rm -f "${DEPLOY_1C_LOG}"
   [ -n "${REVERT_1A_LOG}" ] && rm -f "${REVERT_1A_LOG}"
   [ -n "${REVERT_1A_DIR}" ] && rm -rf "${REVERT_1A_DIR}"
+  [ -n "${REVERT_8448_LOG}" ] && rm -f "${REVERT_8448_LOG}"
+  [ -n "${REVERT_8448_DIR}" ] && rm -rf "${REVERT_8448_DIR}"
   [ -n "${DEPLOY_2_LOG}" ] && rm -f "${DEPLOY_2_LOG}"
   [ -n "${DEPLOY_2C_LOG}" ] && rm -f "${DEPLOY_2C_LOG}"
   if [ -n "${OOB_INSTANCE_ID}" ]; then
