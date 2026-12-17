@@ -188,7 +188,7 @@ describe("the rollback replay's refresh carries it too (#8554)", () => {
       noEcho: { substituted: [] },
       mask: (text: string) => text,
       logger: { debug: () => {} },
-      inScope: (fn) => fn(),
+      inScope: <T>(fn: () => T) => fn(),
       capture: undefined,
       publicTokens: new Set(),
       ...(recreated && { recreated }),
