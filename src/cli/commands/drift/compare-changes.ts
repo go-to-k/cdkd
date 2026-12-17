@@ -35,6 +35,7 @@ import {
   preFixBaselineUncomparedDriftKeys,
   readOnlyUncomparedDriftPaths,
   stripDerivedEchoMembers,
+  customResourceWrittenDriftKeys,
 } from './baseline-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
@@ -329,8 +330,16 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // (a bucket's NotificationConfiguration) is not compared, whichever
   // baseline is in use. The table names no IAM principal key: those are
   // go-to-k/cdkd#6627's grant keys, compared above.
+  // A key a CDK construct's custom resource of the stack writes onto this
+  // resource is not compared either (#8568 review).
   const ownedIgnorePaths = [
     ...undeclaredUncomparedDriftKeys(resource.resourceType, resource.properties),
+    ...customResourceWrittenDriftKeys(
+      resource.resourceType,
+      resource.physicalId,
+      resource.properties,
+      readContext?.siblings
+    ),
     ...undeclaredGrantIgnorePaths(grantBaseline, paired.aws, grantKeys),
   ];
   // go-to-k/cdkd#5749: a baseline value a pre-#5737 cdkd recorded by

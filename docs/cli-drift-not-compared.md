@@ -255,7 +255,9 @@ value is still empty, the schema's own default, made only of read-only members
 or of AWS service tags, or when the key is one that another resource type
 writes onto this one (such as a cluster's `CapacityProviders`, a topic's
 `Subscription` or the rules of a security group declared as separate
-resources), wherever that resource lives. On a resource cdkd manages through
+resources), wherever that resource lives. An OpenSearch or Elasticsearch
+domain's `AccessPolicies` is not compared either while the stack holds the
+custom resource CDK's `accessPolicies` creates for that domain. On a resource cdkd manages through
 its own SDK code, only the properties that type's read reports whenever they
 are set are compared this way; on one managed through Cloud Control, the
 properties of the type's schema.

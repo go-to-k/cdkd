@@ -25,6 +25,7 @@ import { effectiveLifecycleConfiguration } from './lifecycle-fold.js';
 import { effectiveNotificationConfiguration } from './effective-items.js';
 import { metadataConfigurationRefusal } from './metadata.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { isCapturedEmpty } from '../../cc-unset-at-capture.js';
 import { recordLifecycleWrite } from './lifecycle-baseline.js';
 import { restoredAccelerateConfiguration } from './accelerate-restore.js';
 import { effectiveBucketEncryption } from './apply-lifecycle.js';
@@ -477,7 +478,7 @@ export async function applySubConfigDiffs(
       // bag (`cdkd drift --revert` of a website set out of band,
       // go-to-k/cdkd#8568) it means REMOVE; a Put of it is refused
       // (InvalidArgument, measured). The CORS / lifecycle twins above.
-      if (context?.desiredFromAwsReadback === true && isEmptyObject(cfg)) {
+      if (context?.desiredFromAwsReadback === true && isCapturedEmpty(cfg)) {
         await this.s3Client.send(new DeleteBucketWebsiteCommand({ Bucket: bucketName }));
         this.logger.debug(
           safeMsg`Deleted website configuration on bucket ${this.shown(bucketName)} (reverting to an unset baseline)`
@@ -561,7 +562,7 @@ export async function applySubConfigDiffs(
     async (cfg) => {
       // `{}` is the read's "no replication": REMOVE on a readback-derived bag
       // (go-to-k/cdkd#8568), as for the website above.
-      if (context?.desiredFromAwsReadback === true && isEmptyObject(cfg)) {
+      if (context?.desiredFromAwsReadback === true && isCapturedEmpty(cfg)) {
         await this.s3Client.send(new DeleteBucketReplicationCommand({ Bucket: bucketName }));
         this.logger.debug(
           safeMsg`Deleted replication configuration on bucket ${this.shown(bucketName)} (reverting to an unset baseline)`
@@ -841,14 +842,4 @@ export async function applySubConfigDiffs(
     }
   }
   return overrides;
-}
-
-/** A plain object with no own keys: the S3 reads' spelling of an unset sub-configuration. */
-function isEmptyObject(value: unknown): boolean {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.keys(value).length === 0
-  );
 }

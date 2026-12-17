@@ -28,6 +28,7 @@ import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-cha
 import { unsetKeyRevertSplit } from '../../../src/cli/commands/drift/revert-unset-keys.js';
 import { customWriterRevertRefusal } from '../../../src/cli/commands/drift/revert-sibling.js';
 import {
+  customResourceWrittenDriftKeys,
   undeclaredEmptyComparedDriftKeys,
   undeclaredUncomparedDriftKeys,
 } from '../../../src/cli/commands/drift/baseline-keys.js';
@@ -388,5 +389,66 @@ describe('a measured irreversible row still refuses an empty-recorded key at pla
     const split = unsetKeyRevertSplit(type, record, changes, aws, { ccRead: false, provider });
     expect(split.refused).toEqual(['VersioningConfiguration']);
     expect(split.irreversible?.['VersioningConfiguration']).toMatch(/Suspended/);
+  });
+});
+
+describe('S3 Object Lock recorded {} and enabled out of band is refused at plan (#8568 review)', () => {
+  it('the measured irreversible row refuses it', async () => {
+    const type = 'AWS::S3::Bucket';
+    const provider = registry.getProvider(type);
+    const record = sdkRecord(type, { ObjectLockConfiguration: {} });
+    const aws = { ObjectLockConfiguration: { ObjectLockEnabled: 'Enabled' } };
+    const changes = await computeDriftChanges({
+      resource: record,
+      logicalId: 'R',
+      provider,
+      comparisonBaseline: record.observedProperties!,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path.split('.', 1)[0])).toContain('ObjectLockConfiguration');
+    const split = unsetKeyRevertSplit(type, record, changes, aws, { ccRead: false, provider });
+    expect(split.refused).toEqual(['ObjectLockConfiguration']);
+    expect(split.irreversible?.['ObjectLockConfiguration']).toMatch(/Object Lock/);
+  });
+});
+
+describe('a key a CDK custom resource of the stack writes stays quiet (#8568 review)', () => {
+  const provider = new CloudControlProvider();
+  it.each([
+    ['AWS::OpenSearchService::Domain', 'Custom::OpenSearchAccessPolicy'],
+    ['AWS::Elasticsearch::Domain', 'Custom::ElasticsearchAccessPolicy'],
+  ])('%s AccessPolicies with and without %s', async (type, child) => {
+    const observed = { DomainName: 'my-domain', AccessPolicies: {} };
+    const policy = { Statement: [{ Effect: 'Allow', Principal: { AWS: '*' }, Action: 'es:*' }] };
+    const run = async (siblings: Record<string, { resourceType: string; properties: Record<string, unknown> }>) =>
+      (
+        await computeDriftChanges({
+          resource: {
+            physicalId: 'my-domain',
+            resourceType: type,
+            properties: {},
+            observedProperties: observed,
+            provisionedBy: 'cc-api',
+          },
+          logicalId: 'Domain',
+          provider,
+          comparisonBaseline: observed,
+          aws: { ...observed, AccessPolicies: policy },
+          resolvePrincipalUniqueId: async () => undefined,
+          readOnlyPathsLookup: Promise.resolve([]),
+          readContext: { siblings },
+        })
+      ).map((c) => c.path.split('.', 1)[0]);
+    const writer = {
+      Cr: { resourceType: child, properties: { Create: '{"parameters":{"DomainName":"my-domain"}}' } },
+    };
+    expect(customResourceWrittenDriftKeys(type, 'my-domain', {}, writer)).toEqual(['AccessPolicies']);
+    expect(await run(writer)).not.toContain('AccessPolicies');
+    // No writer, or one naming another domain: an out-of-band policy is drift.
+    expect(await run({})).toContain('AccessPolicies');
+    expect(
+      await run({ Cr: { resourceType: child, properties: { Create: '{"DomainName":"other"}' } } })
+    ).toContain('AccessPolicies');
   });
 });

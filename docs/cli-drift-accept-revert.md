@@ -239,7 +239,7 @@ value out of band, reverting, and reading it back.
   to an empty value, which API Gateway reads back as unset.
 - When AWS cannot represent the unset state, the revert refuses the resource
   and says why. S3 cannot turn versioning off once it has been enabled; it can
-  only be suspended.
+  only be suspended. Nor can it turn Object Lock off once a bucket has it.
 - If you changed an EBS volume from gp2 to gp3 outside cdkd, Cloud Control
   restores gp2 and drops the gp3-only `Throughput` in the same update.
   Removing `Throughput` alone would keep its value on gp3.

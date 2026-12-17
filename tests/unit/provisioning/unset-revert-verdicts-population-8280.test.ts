@@ -54,9 +54,10 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // PlacementStrategies (measured: `[]` clears each).
 // #8559: -2 cc-api Cloud Map Service Description and HealthCheckConfig, measured
 // to reset on removal.
-const BASELINE_PAIRS = 12181;
+// #8568: -1 sdk S3 Bucket ObjectLockConfiguration (measured irreversible).
+const BASELINE_PAIRS = 12180;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '73cc6e15a9c0d83279fcd48ded565bc8ad14df9e33fd161cc997ed4b07196379';
+const BASELINE_DIGEST = '78fb4c3f46def78cf00c583cf49728ebd5524eb1844d0ef6ab1dd98bc3d15983';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

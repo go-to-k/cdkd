@@ -105,6 +105,55 @@ const UNDECLARED_UNCOMPARED_KEYS: Readonly<Record<string, readonly string[]>> = 
 };
 
 /**
+ * Undeclared top-level keys a CDK construct's custom resource writes onto a
+ * parent after the parent's capture (go-to-k/cdkd#8568 review): CDK
+ * `opensearchservice.Domain` / `elasticsearch.Domain` `accessPolicies` become a
+ * `Custom::OpenSearchAccessPolicy` / `Custom::ElasticsearchAccessPolicy` that
+ * calls `UpdateDomainConfig`. Not in `SIBLING_WRITE_PAIRS`, whose per-type
+ * exclusion would hide an access policy added out of band on every domain:
+ * the key leaves the comparison only while the stack holds such a custom
+ * resource naming this parent's physical id.
+ */
+const CUSTOM_RESOURCE_WRITTEN_KEYS: Readonly<
+  Record<string, readonly { child: string; keys: readonly string[] }[]>
+> = {
+  'AWS::OpenSearchService::Domain': [
+    { child: 'Custom::OpenSearchAccessPolicy', keys: ['AccessPolicies'] },
+  ],
+  'AWS::Elasticsearch::Domain': [
+    { child: 'Custom::ElasticsearchAccessPolicy', keys: ['AccessPolicies'] },
+  ],
+};
+
+/**
+ * The {@link CUSTOM_RESOURCE_WRITTEN_KEYS} of `resourceType` that the template
+ * does not declare and that a custom resource among `siblings` writes onto
+ * `physicalId` (its properties name the id as a literal). Pure.
+ */
+export function customResourceWrittenDriftKeys(
+  resourceType: string,
+  physicalId: string,
+  properties: Record<string, unknown> | undefined,
+  siblings: Readonly<
+    Record<string, { resourceType: string; properties: Record<string, unknown> }>
+  > = {}
+): string[] {
+  const rows = hasOwnKey(CUSTOM_RESOURCE_WRITTEN_KEYS, resourceType)
+    ? CUSTOM_RESOURCE_WRITTEN_KEYS[resourceType]!
+    : [];
+  if (rows.length === 0 || physicalId === '') return [];
+  const keys = new Set<string>();
+  for (const { child, keys: written } of rows) {
+    const writes = Object.values(siblings).some(
+      (s) => s.resourceType === child && JSON.stringify(s.properties ?? {}).includes(physicalId)
+    );
+    if (!writes) continue;
+    for (const key of written) if (!hasOwnKey(properties ?? {}, key)) keys.add(key);
+  }
+  return [...keys].sort();
+}
+
+/**
  * Per resource type, the undeclared top-level keys drift DOES compare even when
  * the observed baseline captured them empty (`{}`, `[]`, `null`) — the reverse
  * of {@link UNDECLARED_UNCOMPARED_KEYS} (go-to-k/cdkd#6651).

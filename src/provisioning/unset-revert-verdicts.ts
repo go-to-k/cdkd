@@ -154,6 +154,19 @@ const ECS_SERVICE_EMPTY_LIST: UnsetRevertVerdict = {
   value: [],
 };
 
+/**
+ * go-to-k/cdkd#8568 review: Object Lock, once enabled on a bucket, has no
+ * call that turns it off. Measured us-east-1 on a throwaway versioned bucket:
+ * `PutObjectLockConfiguration` `ObjectLockEnabled=Enabled` succeeded, a Put of
+ * `{}` was refused (MalformedXML), and the read stayed `Enabled`.
+ */
+const S3_OBJECT_LOCK: UnsetRevertVerdict = {
+  measuredOn: '2026-12-18',
+  evidence: '#8568',
+  verdict: 'irreversible',
+  reason: 'S3 cannot turn Object Lock off once it has been enabled on a bucket',
+};
+
 /** The measured rows, by route, then type, then top-level key. */
 export const UNSET_REVERT_VERDICTS: Readonly<
   Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
@@ -162,7 +175,10 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ['AWS::S3::Bucket', { VersioningConfiguration: S3_VERSIONING }],
   ]),
   sdk: new Map<string, Readonly<Record<string, UnsetRevertVerdict>>>([
-    ['AWS::S3::Bucket', { VersioningConfiguration: S3_VERSIONING }],
+    [
+      'AWS::S3::Bucket',
+      { VersioningConfiguration: S3_VERSIONING, ObjectLockConfiguration: S3_OBJECT_LOCK },
+    ],
     [
       'AWS::KinesisFirehose::DeliveryStream',
       {
