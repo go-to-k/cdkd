@@ -1918,6 +1918,8 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
         'Port',
         'Protocol',
         'ProtocolVersion',
+        'QuicCidEncryption',
+        'QuicCidEncryptionEnabled',
         'Tags',
         'TargetControlPort',
         'TargetGroupAttributes',

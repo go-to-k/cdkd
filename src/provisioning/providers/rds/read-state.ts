@@ -11,7 +11,7 @@ import { dbInstanceAttributes } from './instance-attributes.js';
 import { dbClusterAttributes } from './cluster-attributes.js';
 import { associatedRolesNamed, associatedRolesReadback } from '../db-associated-roles.js';
 import type { RDSProvider } from '../rds-provider.js';
-import { replicatedBackupRetention } from './calls.js';
+import { replicatedBackup } from './calls.js';
 import { liveLogExports, liveProcessorFeatures } from './instance-members.js';
 import { readAdditionalStorageVolumes } from './additional-storage-volumes.js';
 import { isDbIdentifier } from './shared.js';
@@ -289,13 +289,14 @@ export async function readCurrentStateDBInstance(
   // `MasterUserSecret` round-trips as `{ KmsKeyId }` (the only create-shape
   // member). Emit only when AWS reports a KmsKeyId so a non-managed-secret
   // instance (state has no such key) does not get a false-positive drift.
-  // `ManageMasterUserPassword` itself is NOT a Describe field — its
-  // create-time value is reflected only by the presence of MasterUserSecret,
-  // so it is intentionally not read back (would be a phantom drift on every
-  // read, like MasterUserPassword).
   if (inst.MasterUserSecret?.KmsKeyId !== undefined) {
     result['MasterUserSecret'] = { KmsKeyId: inst.MasterUserSecret.KmsKeyId };
   }
+  // go-to-k/cdkd#8535: no Describe member of its own, but RDS holds a
+  // `MasterUserSecret` exactly while it manages the master password, as
+  // CloudFormation's read handler maps it (`masterUserSecret() != null`).
+  // Compared only where the template declares it (`getDriftUnknownPaths`).
+  result['ManageMasterUserPassword'] = inst.MasterUserSecret !== undefined;
   // go-to-k/cdkd#2762: same names on the Describe shape, except
   // `PerformanceInsightsEnabled` and the option group membership.
   const sameName = [
@@ -366,16 +367,20 @@ export async function readCurrentStateDBInstance(
   // go-to-k/cdkd#5640: the replication's destination region, off its
   // automated backup's ARN, and that backup's retention, read there, as
   // CloudFormation's read handler reads both (one more call, only for an
-  // instance that replicates). The KMS key is write-only in the registry
-  // schema, so it is not read back.
+  // instance that replicates). go-to-k/cdkd#8510: and its KMS key, from the
+  // same response (write-only in the registry schema, but RDS returns it);
+  // compared only where the template declares one (`getDriftUnknownPaths`).
   const replicationArn =
     inst.DBInstanceAutomatedBackupsReplications?.[0]?.DBInstanceAutomatedBackupsArn;
   const replicationRegion = replicationArn?.split(':')[3];
   if (replicationArn !== undefined && replicationRegion !== undefined && replicationRegion !== '') {
     result['AutomaticBackupReplicationRegion'] = replicationRegion;
-    const retention = await replicatedBackupRetention.call(this, replicationArn);
-    if (retention !== undefined) {
-      result['AutomaticBackupReplicationRetentionPeriod'] = retention;
+    const backup = await replicatedBackup.call(this, replicationArn);
+    if (backup.retention !== undefined) {
+      result['AutomaticBackupReplicationRetentionPeriod'] = backup.retention;
+    }
+    if (backup.kmsKeyId !== undefined) {
+      result['AutomaticBackupReplicationKmsKeyId'] = backup.kmsKeyId;
     }
   }
   // go-to-k/cdkd#5640: same names on the Describe shape. The zone only for a
@@ -492,12 +497,12 @@ export async function readCurrentStateDBCluster(
     result['PubliclyAccessible'] = cluster.PubliclyAccessible;
   }
   // `MasterUserSecret` round-trips as `{ KmsKeyId }`. Emit only when AWS
-  // reports a KmsKeyId. `ManageMasterUserPassword` is not a Describe field
-  // (its create-time value is reflected only by MasterUserSecret presence),
-  // so it is intentionally not read back — like MasterUserPassword.
+  // reports a KmsKeyId.
   if (cluster.MasterUserSecret?.KmsKeyId !== undefined) {
     result['MasterUserSecret'] = { KmsKeyId: cluster.MasterUserSecret.KmsKeyId };
   }
+  // go-to-k/cdkd#8535: as for a DB instance, the secret's presence.
+  result['ManageMasterUserPassword'] = cluster.MasterUserSecret !== undefined;
   // Class 1 — ServerlessV2ScalingConfiguration is only valid for Aurora
   // Serverless v2 clusters. Emit only when AWS actually returns one or
   // more of the discriminator fields (MinCapacity / MaxCapacity); on a
@@ -600,7 +605,8 @@ export async function readCurrentStateDBCluster(
   // go-to-k/cdkd#8448: `ClusterScalabilityType` when RDS reports it, which it
   // does not on a cluster created with `standard` declared (measured); drift
   // reads that absence as `standard` (`canonicalizeDriftPair`). A limitless
-  // cluster's read is unmeasured.
+  // cluster's read is unmeasured: the SDK model's member carries the same
+  // `limitless` enum the create takes, compared as declared.
   if (cluster.ClusterScalabilityType !== undefined) {
     result['ClusterScalabilityType'] = cluster.ClusterScalabilityType;
   }

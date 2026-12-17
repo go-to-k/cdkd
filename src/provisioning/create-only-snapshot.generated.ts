@@ -652,7 +652,6 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     ],
   ],
   ['AWS::Cassandra::Type', [['Fields'], ['KeyspaceName'], ['TypeName']]],
-  ['AWS::CDK::Metadata', []],
   [
     'AWS::CE::AnomalyMonitor',
     [['MonitorDimension'], ['MonitorSpecification'], ['MonitorType'], ['ResourceTags']],
@@ -2313,6 +2312,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['Port'],
       ['Protocol'],
       ['ProtocolVersion'],
+      ['QuicCidEncryptionEnabled'],
       ['TargetType'],
       ['VpcId'],
     ],
@@ -2808,6 +2808,22 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::IAM::UserPolicy', [['PolicyName'], ['UserName']]],
   ['AWS::IAM::UserToGroupAddition', []],
   ['AWS::IAM::VirtualMFADevice', [['Base32StringSeed'], ['Path'], ['VirtualMfaDeviceName']]],
+  [
+    'AWS::IAM::WorkloadIdentityProvider',
+    [['Description'], ['ProviderName'], ['ResourceScope'], ['Scheme'], ['WorkloadIdentityDomain']],
+  ],
+  [
+    'AWS::IAM::WorkloadIdentityTemplate',
+    [
+      ['Description'],
+      ['Name'],
+      ['PathPattern'],
+      ['PathPrefix'],
+      ['ResourceScope'],
+      ['TemplateDefinition'],
+      ['WorkloadIdentityProviderArn'],
+    ],
+  ],
   ['AWS::IdentityStore::Group', [['IdentityStoreId']]],
   ['AWS::IdentityStore::GroupMembership', [['GroupId'], ['IdentityStoreId'], ['MemberId']]],
   [

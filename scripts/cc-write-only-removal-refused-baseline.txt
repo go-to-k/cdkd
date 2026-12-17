@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 462
+# Ceiling: 463
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -130,6 +130,7 @@ AWS::GuardDuty::Member DisableEmailNotification Message
 AWS::GuardDuty::ThreatEntitySet Activate
 AWS::GuardDuty::ThreatIntelSet Activate
 AWS::GuardDuty::TrustedEntitySet Activate
+AWS::IAM::WorkloadIdentityProvider OutboundSigners
 AWS::ImageBuilder::Image ImagePipelineExecutionSettings
 AWS::InspectorV2::CodeSecurityIntegration UpdateIntegrationDetails
 AWS::Interconnect::Connection RemoteOwnerAccount

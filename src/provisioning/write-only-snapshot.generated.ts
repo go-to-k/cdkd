@@ -488,7 +488,6 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ],
   ['AWS::Cassandra::Table', [['AutoScalingSpecifications'], ['ReplicaSpecifications']]],
   ['AWS::Cassandra::Type', []],
-  ['AWS::CDK::Metadata', [['Analytics'], ['IsCanary'], ['Modules']]],
   ['AWS::CE::AnomalyMonitor', []],
   ['AWS::CE::AnomalySubscription', []],
   ['AWS::CE::CostCategory', []],
@@ -1473,7 +1472,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     [['Actions', '*', 'AuthenticateOidcConfig', 'ClientSecret'], ['ListenerArn']],
   ],
   ['AWS::ElasticLoadBalancingV2::LoadBalancer', [['EnableCapacityReservationProvisionStabilize']]],
-  ['AWS::ElasticLoadBalancingV2::TargetGroup', []],
+  ['AWS::ElasticLoadBalancingV2::TargetGroup', [['QuicCidEncryptionEnabled']]],
   [
     'AWS::ElasticLoadBalancingV2::TrustStore',
     [
@@ -1836,6 +1835,11 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::IAM::UserPolicy', []],
   ['AWS::IAM::UserToGroupAddition', []],
   ['AWS::IAM::VirtualMFADevice', []],
+  [
+    'AWS::IAM::WorkloadIdentityProvider',
+    [['OutboundSigners', 'X509', 'Signers', '*', 'SigningDelayInHours']],
+  ],
+  ['AWS::IAM::WorkloadIdentityTemplate', [['TemplateDefinition']]],
   ['AWS::IdentityStore::Group', []],
   ['AWS::IdentityStore::GroupMembership', []],
   ['AWS::IdentityStore::User', []],
@@ -3824,6 +3828,7 @@ export const UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ],
   ['AWS::ElasticBeanstalk::ConfigurationTemplate', [['EnvironmentId'], ['SourceConfiguration']]],
   ['AWS::ElasticLoadBalancingV2::ListenerRule', [['ListenerArn']]],
+  ['AWS::ElasticLoadBalancingV2::TargetGroup', [['QuicCidEncryptionEnabled']]],
   ['AWS::ElasticLoadBalancingV2::TrustStoreRevocation', [['RevocationContents']]],
   [
     'AWS::EMR::Cluster',
@@ -3885,6 +3890,7 @@ export const UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::IAM::SAMLProvider', [['AddPrivateKey'], ['RemovePrivateKey']]],
   ['AWS::IAM::ServerCertificate', [['CertificateBody'], ['CertificateChain'], ['PrivateKey']]],
   ['AWS::IAM::ServiceLinkedRole', [['AWSServiceName'], ['CustomSuffix']]],
+  ['AWS::IAM::WorkloadIdentityTemplate', [['TemplateDefinition']]],
   ['AWS::ImageBuilder::Component', [['Data'], ['Uri']]],
   [
     'AWS::ImageBuilder::ContainerRecipe',
