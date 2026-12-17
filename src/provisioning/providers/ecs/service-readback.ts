@@ -1,0 +1,274 @@
+/**
+ * `AWS::ECS::Service` drift read-back of the members `DescribeServices`
+ * returns only per deployment, or only on the service revision
+ * (go-to-k/cdkd#8510).
+ *
+ * MEASURED (us-east-1, 2026-12-17, one Fargate service at `desiredCount: 0`
+ * with Service Connect on an HTTP namespace and a managed EBS volume):
+ *
+ * - The PRIMARY deployment carries `serviceConnectConfiguration` and
+ *   `volumeConfigurations` (and, per the SDK model, `vpcLatticeConfigurations`)
+ *   as the last `CreateService` / `UpdateService` set them. A Service Connect
+ *   disabled by `{enabled: false}` reads ABSENT there. ECS fills an omitted
+ *   `services[].discoveryName` (the port name), `clientAliases[].dnsName`
+ *   (`<discoveryName>.<namespace name>`), `namespace` (the cluster default's
+ *   ARN) and `managedEBSVolume.filesystemType` (`xfs`); a declared namespace
+ *   name or ARN reads back as sent.
+ * - Only the service REVISION (`DescribeServiceRevisions`) carries
+ *   `monitoring` (`{metricConfigurations: []}` once cleared) and
+ *   `gatewayConnectors` (echoed as sent, the `ecs-service-gateway-connectors`
+ *   integ). The PRIMARY deployment `ecs-svc/<n>` is revision `.../<n>` among
+ *   `currentServiceRevisions`, which lists two during a rollout.
+ * - `roleArn` holds the AWSServiceRoleForECS ARN when no role was set.
+ */
+import { isDeepStrictEqual } from 'node:util';
+import { DescribeServiceRevisionsCommand } from '@aws-sdk/client-ecs';
+import type { ECSProvider } from '../ecs-provider.js';
+import { camelToPascalCaseKeys } from '../agentcore-case-convert.js';
+import { projectDeclaredDriftPair, type FilledDefault } from '../../drift-declared-projection.js';
+import { isPermissionDenial } from '../../identity-read-denied.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+
+type Bag = Record<string, unknown>;
+
+const isBag = (value: unknown): value is Bag =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Read from the PRIMARY deployment whenever there is one (no extra call). */
+export const SERVICE_DEPLOYMENT_KEYS: readonly string[] = [
+  'ServiceConnectConfiguration',
+  'VolumeConfigurations',
+  'VpcLatticeConfigurations',
+];
+
+/** Read from the service revision, and only when the template declares them. */
+export const SERVICE_REVISION_KEYS: readonly string[] = ['Monitoring', 'GatewayConnectors'];
+
+/** Compared only where the template declares them (`getDriftUnknownPaths` skips the rest). */
+export const SERVICE_DECLARED_ONLY_KEYS: readonly string[] = [...SERVICE_REVISION_KEYS, 'Role'];
+
+/** The members drift projects onto the template's declaration. */
+const SERVICE_PROJECTED_KEYS: readonly string[] = [
+  ...SERVICE_DEPLOYMENT_KEYS,
+  ...SERVICE_DECLARED_ONLY_KEYS,
+];
+
+/** `LogConfiguration.Options` is a free-form driver option map, copied verbatim. */
+const SC_PRESERVE_KEYS_CAMEL: ReadonlySet<string> = new Set(['options']);
+
+const NAMESPACE_ARN = /^arn:aws[a-z-]*:servicediscovery:[^:]*:[^:]*:namespace\/\S+$/;
+
+/**
+ * The members ECS fills where the template omits them (measured): a managed
+ * EBS volume's file system type, and a Service Connect namespace taken from
+ * the cluster default (always an ARN). `DiscoveryName` / `DnsName` depend on
+ * a sibling, so {@link withoutServiceConnectFills} drops them.
+ */
+const SERVICE_FILLED_DEFAULTS: FilledDefault = (key, value) =>
+  (key === 'FilesystemType' && (value === 'xfs' || value === 'ntfs')) ||
+  (key === 'Namespace' && typeof value === 'string' && NAMESPACE_ARN.test(value));
+
+interface DeploymentLike {
+  id?: string | undefined;
+  status?: string | undefined;
+  serviceConnectConfiguration?: unknown;
+  volumeConfigurations?: unknown[] | undefined;
+  vpcLatticeConfigurations?: unknown[] | undefined;
+}
+
+/** The service's one PRIMARY deployment, or `undefined` (none, as under a CODE_DEPLOY or EXTERNAL controller). */
+export function primaryDeploymentOf(
+  deployments: readonly DeploymentLike[] | undefined
+): DeploymentLike | undefined {
+  const primaries = (deployments ?? []).filter((d) => d.status === 'PRIMARY');
+  return primaries.length === 1 ? primaries[0] : undefined;
+}
+
+/**
+ * The PRIMARY deployment's Service Connect, volume and VPC Lattice
+ * configurations in CFn shape. Each reads as cleared when the deployment
+ * holds none (a disabled Service Connect reads absent, measured).
+ */
+export function deploymentConfigsToCfn(primary: DeploymentLike): Bag {
+  return {
+    ServiceConnectConfiguration:
+      primary.serviceConnectConfiguration != null
+        ? camelToPascalCaseKeys(primary.serviceConnectConfiguration, SC_PRESERVE_KEYS_CAMEL)
+        : { Enabled: false },
+    VolumeConfigurations: camelToPascalCaseKeys(primary.volumeConfigurations ?? []),
+    VpcLatticeConfigurations: camelToPascalCaseKeys(primary.vpcLatticeConfigurations ?? []),
+  };
+}
+
+/** Whether `properties` declares `key` (`[]` / `{}` included: a declared clear is compared). */
+export function declaresKey(properties: Bag | undefined, key: string): boolean {
+  return properties?.[key] != null;
+}
+
+/**
+ * The declared `Monitoring` / `GatewayConnectors` as the PRIMARY deployment's
+ * service revision holds them, read with one `DescribeServiceRevisions` call
+ * only when the template declares either (no call otherwise). A revision that
+ * cannot be found or read leaves both out, with a warning naming the cause:
+ * `canonicalizeDriftPair` then leaves them uncompared on that read.
+ */
+export async function readDeclaredRevisionConfigs(
+  this: ECSProvider,
+  serviceName: string,
+  primary: DeploymentLike | undefined,
+  currentRevisions: ReadonlyArray<{ arn?: string | undefined }> | undefined,
+  properties: Bag | undefined
+): Promise<Bag> {
+  const keys = SERVICE_REVISION_KEYS.filter((key) => declaresKey(properties, key));
+  if (keys.length === 0) return {};
+  const notRead = (cause: string): Bag => {
+    this.logger.warn(safeMsg`ECS service ${serviceName}: ${keys.join(', ')} not read (${cause}).`);
+    return {};
+  };
+  const deploymentId = primary?.id?.split('/').pop();
+  const revisionArn = deploymentId
+    ? currentRevisions?.find((r) => r.arn?.split('/').pop() === deploymentId)?.arn
+    : undefined;
+  if (revisionArn === undefined) {
+    return notRead('no current service revision matches the primary deployment');
+  }
+  let revision: { monitoring?: unknown; gatewayConnectors?: unknown[] | undefined } | undefined;
+  try {
+    const resp = await this.getClient().send(
+      new DescribeServiceRevisionsCommand({ serviceRevisionArns: [revisionArn] })
+    );
+    revision = resp.serviceRevisions?.find((r) => r.serviceRevisionArn === revisionArn);
+  } catch (err) {
+    const name = (err as { name?: unknown } | null)?.name;
+    const errorClass =
+      typeof name === 'string' && /^[A-Za-z0-9]{1,64}$/.test(name) ? name : 'an error';
+    const hint = isPermissionDenial(err) ? '; allow ecs:DescribeServiceRevisions' : '';
+    return notRead(`${errorClass}${hint}`);
+  }
+  if (revision === undefined) return notRead('DescribeServiceRevisions returned no revision');
+  const out: Bag = {};
+  if (keys.includes('Monitoring')) {
+    out['Monitoring'] =
+      revision.monitoring != null
+        ? camelToPascalCaseKeys(revision.monitoring)
+        : { MetricConfigurations: [] };
+  }
+  if (keys.includes('GatewayConnectors')) {
+    out['GatewayConnectors'] = camelToPascalCaseKeys(revision.gatewayConnectors ?? []);
+  }
+  return out;
+}
+
+/**
+ * Whether two `Role` values name one IAM role: equal, or a role name (with or
+ * without its path) and an ARN ending in it. IAM role names are unique in an
+ * account whatever the path, so the last segment identifies the role.
+ */
+export function sameServiceRole(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return isDeepStrictEqual(a, b);
+  if (a === b) return true;
+  const aArn = a.startsWith('arn:');
+  const bArn = b.startsWith('arn:');
+  if (aArn && bArn) return false;
+  if ((aArn && !a.includes(':role/')) || (bArn && !b.includes(':role/'))) return false;
+  const last = (v: string): string => v.slice(v.lastIndexOf('/') + 1);
+  return last(a) !== '' && last(a) === last(b);
+}
+
+/**
+ * The read `Role` for a template that declares one: the declared spelling
+ * when `roleArn` names the same role, else the ARN, so a different role is
+ * reported. `undefined` (not read) when nothing is declared.
+ */
+export function roleReadback(roleArn: string | undefined, declared: unknown): string | undefined {
+  if (typeof declared !== 'string' || declared === '' || roleArn === undefined) return undefined;
+  return sameServiceRole(roleArn, declared) ? declared : roleArn;
+}
+
+/**
+ * `value` (a `ServiceConnectConfiguration`) without the `Services[].DiscoveryName`
+ * and `ClientAliases[].DnsName` ECS filled where `declared` omits them: a
+ * discovery name equal to the port name, and a DNS name of
+ * `<discovery name>.<namespace name>` (any namespace when it is declared as an
+ * ARN or not at all, whose name the read does not give). Lists pair by
+ * position, as the projection does. Returns `value` itself when nothing is
+ * dropped.
+ */
+export function withoutServiceConnectFills(value: unknown, declared: unknown): unknown {
+  if (!isBag(value) || !isBag(declared)) return value;
+  const services = value['Services'];
+  const declaredServices = declared['Services'];
+  if (!Array.isArray(services) || !Array.isArray(declaredServices)) return value;
+  const declaredNs = declared['Namespace'];
+  const nsName =
+    typeof declaredNs === 'string' && !declaredNs.startsWith('arn:') ? declaredNs : undefined;
+  let changed = false;
+  const next = services.map((service, i) => {
+    const want = declaredServices[i];
+    if (!isBag(service) || !isBag(want)) return service;
+    let out = service;
+    const portName = service['PortName'];
+    const discovery =
+      typeof service['DiscoveryName'] === 'string' ? service['DiscoveryName'] : portName;
+    if (!Object.hasOwn(want, 'DiscoveryName') && service['DiscoveryName'] === portName) {
+      out = { ...out };
+      delete out['DiscoveryName'];
+    }
+    const aliases = service['ClientAliases'];
+    const declaredAliases = want['ClientAliases'];
+    if (typeof discovery === 'string' && Array.isArray(aliases) && Array.isArray(declaredAliases)) {
+      let aliasChanged = false;
+      const nextAliases = aliases.map((alias, j) => {
+        const wantAlias = declaredAliases[j];
+        if (!isBag(alias) || !isBag(wantAlias) || Object.hasOwn(wantAlias, 'DnsName')) return alias;
+        const dns = alias['DnsName'];
+        const filled =
+          typeof dns === 'string' &&
+          (nsName !== undefined
+            ? dns === `${discovery}.${nsName}`
+            : dns.startsWith(`${discovery}.`) && dns.length > discovery.length + 1);
+        if (!filled) return alias;
+        aliasChanged = true;
+        const { DnsName: _dropped, ...rest } = alias;
+        return rest;
+      });
+      if (aliasChanged) out = { ...out, ClientAliases: nextAliases };
+    }
+    if (out !== service) changed = true;
+    return out;
+  });
+  return changed ? { ...value, Services: next } : value;
+}
+
+/**
+ * The `AWS::ECS::Service` drift pair with each member above the template
+ * declares projected onto that declaration (`projectDeclaredDriftPair`): the
+ * members ECS fills are dropped where the template omits them, a baseline
+ * captured before this read returned them takes the declared value, and a
+ * member this read could not answer (no PRIMARY deployment, a failed revision
+ * read) is not compared on that read.
+ */
+export function canonicalizeServiceDriftPair(
+  baseline: Bag,
+  aws: Bag,
+  properties: Bag | undefined
+): { baseline: Bag; aws: Bag } {
+  const pair = projectDeclaredDriftPair(
+    SERVICE_PROJECTED_KEYS,
+    baseline,
+    aws,
+    properties,
+    SERVICE_FILLED_DEFAULTS,
+    true
+  );
+  const declared = properties?.['ServiceConnectConfiguration'];
+  if (!isBag(declared)) return pair;
+  const strip = (bag: Bag): Bag => {
+    if (!Object.hasOwn(bag, 'ServiceConnectConfiguration')) return bag;
+    const sc = withoutServiceConnectFills(bag['ServiceConnectConfiguration'], declared);
+    return sc === bag['ServiceConnectConfiguration']
+      ? bag
+      : { ...bag, ServiceConnectConfiguration: sc };
+  };
+  return { baseline: strip(pair.baseline), aws: strip(pair.aws) };
+}

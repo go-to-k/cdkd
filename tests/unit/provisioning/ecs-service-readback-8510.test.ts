@@ -1,0 +1,248 @@
+import { describe, expect, it, vi, beforeEach } from 'vite-plus/test';
+
+// go-to-k/cdkd#8510: the AWS::ECS::Service read-back helpers
+// (`src/provisioning/providers/ecs/service-readback.ts`) and the Role
+// revert refusal, on the shapes measured in us-east-1 (2026-12-17).
+
+const mockSend = vi.fn();
+vi.mock('@aws-sdk/client-ecs', async (importOriginal) => {
+  const orig = (await importOriginal()) as Record<string, unknown>;
+  return {
+    ...orig,
+    ECSClient: vi.fn(() => ({
+      send: mockSend,
+      config: { region: () => Promise.resolve('us-east-1') },
+    })),
+  };
+});
+const warned = vi.hoisted(() => [] as string[]);
+vi.mock('../../../src/utils/logger.js', () => {
+  const childLogger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: (msg: string) => warned.push(msg),
+    error: vi.fn(),
+    child: vi.fn(function (this: unknown) {
+      return this;
+    }),
+  };
+  return {
+    getLogger: () => ({ child: () => childLogger, debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  };
+});
+
+import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
+import {
+  canonicalizeServiceDriftPair,
+  deploymentConfigsToCfn,
+  primaryDeploymentOf,
+  roleReadback,
+  sameServiceRole,
+  withoutServiceConnectFills,
+} from '../../../src/provisioning/providers/ecs/service-readback.js';
+import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
+
+const TYPE = 'AWS::ECS::Service';
+const NS_ARN = 'arn:aws:servicediscovery:us-east-1:123456789012:namespace/ns-abc';
+const CLUSTER = 'arn:aws:ecs:us-east-1:123456789012:cluster/c1';
+
+beforeEach(() => {
+  mockSend.mockReset();
+  warned.length = 0;
+});
+
+describe('primaryDeploymentOf / deploymentConfigsToCfn', () => {
+  it('takes the one PRIMARY deployment, and none without exactly one', () => {
+    const primary = { id: 'ecs-svc/2', status: 'PRIMARY' };
+    expect(primaryDeploymentOf([{ id: 'ecs-svc/1', status: 'ACTIVE' }, primary])).toBe(primary);
+    expect(primaryDeploymentOf([])).toBeUndefined();
+    expect(primaryDeploymentOf(undefined)).toBeUndefined();
+    expect(primaryDeploymentOf([{ status: 'ACTIVE' }])).toBeUndefined();
+  });
+
+  it('maps to CFn shape, keeps LogConfiguration.Options verbatim, and reads a missing block as cleared', () => {
+    expect(
+      deploymentConfigsToCfn({
+        status: 'PRIMARY',
+        serviceConnectConfiguration: {
+          enabled: true,
+          logConfiguration: { logDriver: 'awslogs', options: { 'awslogs-group': 'g' } },
+        },
+        vpcLatticeConfigurations: [{ roleArn: 'r', targetGroupArn: 't', portName: 'web' }],
+      })
+    ).toEqual({
+      ServiceConnectConfiguration: {
+        Enabled: true,
+        LogConfiguration: { LogDriver: 'awslogs', Options: { 'awslogs-group': 'g' } },
+      },
+      VolumeConfigurations: [],
+      VpcLatticeConfigurations: [{ RoleArn: 'r', TargetGroupArn: 't', PortName: 'web' }],
+    });
+    // Measured: `{enabled: false}` reads absent on the deployment.
+    expect(deploymentConfigsToCfn({ status: 'PRIMARY' })['ServiceConnectConfiguration']).toEqual({
+      Enabled: false,
+    });
+  });
+});
+
+describe('sameServiceRole / roleReadback', () => {
+  const ARN = 'arn:aws:iam::123456789012:role/team/svc-role';
+  it('a role name, with or without its path, names the ARN ending in it', () => {
+    expect(sameServiceRole(ARN, 'svc-role')).toBe(true);
+    expect(sameServiceRole('team/svc-role', ARN)).toBe(true);
+    expect(sameServiceRole(ARN, ARN)).toBe(true);
+    expect(sameServiceRole(ARN, 'other')).toBe(false);
+    expect(sameServiceRole(ARN, 'arn:aws:iam::123456789012:role/svc-role')).toBe(false);
+    expect(sameServiceRole('arn:aws:iam::123456789012:user/svc-role', 'svc-role')).toBe(false);
+  });
+  it('reads the declared spelling for the same role, the ARN for another, nothing when undeclared', () => {
+    expect(roleReadback(ARN, 'svc-role')).toBe('svc-role');
+    expect(roleReadback(ARN, 'other')).toBe(ARN);
+    expect(roleReadback(ARN, undefined)).toBeUndefined();
+    expect(roleReadback(undefined, 'svc-role')).toBeUndefined();
+  });
+});
+
+describe('withoutServiceConnectFills', () => {
+  const read = (dns: string) => ({
+    Enabled: true,
+    Namespace: NS_ARN,
+    Services: [{ PortName: 'web', DiscoveryName: 'web', ClientAliases: [{ Port: 80, DnsName: dns }] }],
+  });
+  it('drops the discovery and DNS names ECS fills, whatever namespace name an ARN hides', () => {
+    expect(
+      withoutServiceConnectFills(read('web.ns.local'), {
+        Enabled: true,
+        Namespace: NS_ARN,
+        Services: [{ PortName: 'web', ClientAliases: [{ Port: 80 }] }],
+      })
+    ).toEqual({ Enabled: true, Namespace: NS_ARN, Services: [{ PortName: 'web', ClientAliases: [{ Port: 80 }] }] });
+  });
+  it('keeps a DNS name that is not the fill for a declared namespace name, and every declared member', () => {
+    const declared = {
+      Enabled: true,
+      Namespace: 'ns.local',
+      Services: [{ PortName: 'web', ClientAliases: [{ Port: 80 }] }],
+    };
+    const value = { ...read('api.other'), Namespace: 'ns.local' };
+    expect(
+      (withoutServiceConnectFills(value, declared) as { Services: unknown[] }).Services
+    ).toEqual([{ PortName: 'web', ClientAliases: [{ Port: 80, DnsName: 'api.other' }] }]);
+    const declaresAll = {
+      ...declared,
+      Services: [{ PortName: 'web', DiscoveryName: 'web', ClientAliases: [{ Port: 80, DnsName: 'web.ns.local' }] }],
+    };
+    const full = { ...read('web.ns.local'), Namespace: 'ns.local' };
+    expect(withoutServiceConnectFills(full, declaresAll)).toBe(full);
+  });
+});
+
+describe('canonicalizeServiceDriftPair', () => {
+  const declared = {
+    ServiceConnectConfiguration: { Enabled: true, Services: [{ PortName: 'web', ClientAliases: [{ Port: 80 }] }] },
+    VolumeConfigurations: [{ Name: 'ebs', ManagedEBSVolume: { RoleArn: 'r', SizeInGiB: 1 } }],
+    Monitoring: { MetricConfigurations: [] },
+  };
+  const aws = {
+    ServiceConnectConfiguration: {
+      Enabled: true,
+      Namespace: NS_ARN,
+      Services: [{ PortName: 'web', DiscoveryName: 'web', ClientAliases: [{ Port: 80, DnsName: 'web.x' }] }],
+    },
+    VolumeConfigurations: [{ Name: 'ebs', ManagedEBSVolume: { RoleArn: 'r', SizeInGiB: 1, FilesystemType: 'xfs' } }],
+  };
+  it('completes a legacy baseline from the template and drops the fills on both sides', () => {
+    const pair = canonicalizeServiceDriftPair({}, aws, declared);
+    expect(pair.aws['ServiceConnectConfiguration']).toEqual(declared.ServiceConnectConfiguration);
+    expect(pair.aws['VolumeConfigurations']).toEqual(declared.VolumeConfigurations);
+    expect(pair.baseline['ServiceConnectConfiguration']).toEqual(declared.ServiceConnectConfiguration);
+    // Monitoring was not read (a failed revision read): not compared on this read.
+    expect(pair.aws['Monitoring']).toEqual(pair.baseline['Monitoring']);
+  });
+  it('keeps an undeclared member that is not a fill, so an out-of-band addition is reported', () => {
+    const added = {
+      ...aws,
+      VolumeConfigurations: [
+        { Name: 'ebs', ManagedEBSVolume: { RoleArn: 'r', SizeInGiB: 1, FilesystemType: 'ext4' } },
+      ],
+    };
+    expect(canonicalizeServiceDriftPair({}, added, declared).aws['VolumeConfigurations']).toEqual(
+      added.VolumeConfigurations
+    );
+  });
+});
+
+describe('ECSProvider service readback calls (go-to-k/cdkd#8510)', () => {
+  const service = (extra: Record<string, unknown>) => ({
+    services: [{ serviceName: 'svc', status: 'ACTIVE', clusterArn: CLUSTER, ...extra }],
+  });
+
+  it('reads nothing from deployments a service without a PRIMARY one has (CODE_DEPLOY task sets)', async () => {
+    mockSend.mockResolvedValueOnce(service({ deployments: [] }));
+    const read = (await new ECSProvider().readCurrentState(`${CLUSTER}|svc`, 'Svc', TYPE, {
+      ServiceConnectConfiguration: { Enabled: true },
+    })) as Record<string, unknown>;
+    expect(read).not.toHaveProperty('ServiceConnectConfiguration');
+    expect(read).not.toHaveProperty('VolumeConfigurations');
+  });
+
+  it('leaves the revision members out, with a warning, when no current revision matches the PRIMARY deployment', async () => {
+    mockSend.mockResolvedValueOnce(
+      service({
+        deployments: [{ id: 'ecs-svc/9', status: 'PRIMARY' }],
+        currentServiceRevisions: [{ arn: 'arn:aws:ecs:us-east-1:1:service-revision/c1/svc/8' }],
+      })
+    );
+    const read = (await new ECSProvider().readCurrentState(`${CLUSTER}|svc`, 'Svc', TYPE, {
+      GatewayConnectors: [],
+    })) as Record<string, unknown>;
+    expect(read).not.toHaveProperty('GatewayConnectors');
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(warned.join('\n')).toMatch(/GatewayConnectors not read \(no current service revision/);
+  });
+
+  it('reads a declared GatewayConnectors, and a revision without one as cleared', async () => {
+    const rev = 'arn:aws:ecs:us-east-1:1:service-revision/c1/svc/9';
+    mockSend
+      .mockResolvedValueOnce(
+        service({ deployments: [{ id: 'ecs-svc/9', status: 'PRIMARY' }], currentServiceRevisions: [{ arn: rev }] })
+      )
+      .mockResolvedValueOnce({
+        serviceRevisions: [
+          {
+            serviceRevisionArn: rev,
+            gatewayConnectors: [
+              { portName: 'web', filters: { accessTypes: ['PUBLIC'] }, healthCheck: { healthCheckPath: '/h' } },
+            ],
+          },
+        ],
+      });
+    const props = { GatewayConnectors: [{ PortName: 'web' }], Monitoring: { MetricConfigurations: [] } };
+    const read = (await new ECSProvider().readCurrentState(`${CLUSTER}|svc`, 'Svc', TYPE, props)) as Record<
+      string,
+      unknown
+    >;
+    expect(read['GatewayConnectors']).toEqual([
+      { PortName: 'web', Filters: { AccessTypes: ['PUBLIC'] }, HealthCheck: { HealthCheckPath: '/h' } },
+    ]);
+    expect(read['Monitoring']).toEqual({ MetricConfigurations: [] });
+  });
+});
+
+describe('Role on drift --revert (go-to-k/cdkd#8510)', () => {
+  const props = (role: string) => ({ Cluster: CLUSTER, ServiceName: 'svc', Role: role });
+  it('refuses another role before any call; the same role under another spelling passes', async () => {
+    const provider = new ECSProvider();
+    await expect(
+      provider.update('Svc', `${CLUSTER}|svc`, TYPE, props('svc-role'), props('arn:aws:iam::1:role/other'), {
+        desiredFromAwsReadback: true,
+      })
+    ).rejects.toBeInstanceOf(ResourceUpdateNotSupportedError);
+    expect(mockSend).not.toHaveBeenCalled();
+
+    mockSend.mockResolvedValue({ service: { deployments: [] } });
+    await provider.update('Svc', `${CLUSTER}|svc`, TYPE, props('svc-role'), props('arn:aws:iam::1:role/svc-role'), {
+      desiredFromAwsReadback: true,
+    });
+  });
+});
