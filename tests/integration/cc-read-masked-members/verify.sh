@@ -15,7 +15,14 @@
 #      Assert the deploy succeeds, the tag reached AWS, and the provider is the
 #      same one (in place). A pre-fix run fails this phase at its deploy, and
 #      the FAIL line names #8504.
-#   3. Destroy; assert the provider and the state file are gone.
+#   3. Change the description out of band (go-to-k/cdkd#8506). `cdkd drift`
+#      reports the description and nothing under OidcOptions;
+#      `cdkd drift --revert` must restore it (a pre-fix revert sent the
+#      read model's REDACTED secret and failed, and its FAIL line names
+#      #8506), and the next `cdkd drift` reports nothing. 3b: with the
+#      observed baseline dropped, `cdkd drift` against the template must be
+#      clean (a pre-fix run reported the secret against REDACTED).
+#   4. Destroy; assert the provider and the state file are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -65,6 +72,10 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 POLICY_REFERENCE_NAME="cdkdreadmasked"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 UPDATE_LOG="${TMPDIR:-/tmp}/cdkd-8504-update.$$.log"
+DRIFT_LOG="${TMPDIR:-/tmp}/cdkd-8506-drift.$$.log"
+REVERT_LOG="${TMPDIR:-/tmp}/cdkd-8506-revert.$$.log"
+# The description the stack declares (lib/cc-read-masked-members-stack.ts).
+DECLARED_DESCRIPTION="cdkd integ cc-read-masked-members"
 
 CLEANED_UP=0
 
@@ -82,7 +93,7 @@ cleanup() {
   CLEANED_UP=1
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  rm -f "${UPDATE_LOG}"
+  rm -f "${UPDATE_LOG}" "${DRIFT_LOG}" "${REVERT_LOG}"
   # Accepting arm first: the name is a literal, but the guard keeps an edit
   # that empties it from sweeping every trust provider in the account.
   case "${POLICY_REFERENCE_NAME}" in
@@ -191,12 +202,98 @@ if [ "${P2_TAG}" != "update" ]; then
 fi
 echo "    the Tags-only update applied in place: Phase=update on ${PROVIDER_ID}"
 
-# --- Phase 3: destroy --------------------------------------------------------
-echo "==> Phase 3: destroy"
+# --- Phase 3: drift --revert of an out-of-band change (go-to-k/cdkd#8506) ---
+description_of() { # usage: description_of <id>
+  aws ec2 describe-verified-access-trust-providers --region "${REGION}" \
+    --verified-access-trust-provider-ids "$1" \
+    --query "VerifiedAccessTrustProviders[0].Description" --output text
+}
+echo "==> Phase 3: change the description out of band, then drift and drift --revert"
+aws ec2 modify-verified-access-trust-provider --region "${REGION}" \
+  --verified-access-trust-provider-id "${PROVIDER_ID}" --description "cdkd integ out of band" >/dev/null
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DRIFT_LOG}" 2>&1
+DRIFT_EXIT=$?
+set -e
+cat "${DRIFT_LOG}"
+# The change row's AWS side (`+ <path>: <value>`), not any line naming the key.
+if [ "${DRIFT_EXIT}" -ne 1 ] || ! grep -qF '+ Description: cdkd integ out of band' "${DRIFT_LOG}"; then
+  echo "FAIL: cdkd drift did not report the out-of-band description (exit ${DRIFT_EXIT})" >&2
+  exit 1
+fi
+# Regression net only: the observed baseline holds REDACTED as well (Phase 3b proves the rule).
+if grep -q 'ClientSecret\|OidcOptions' "${DRIFT_LOG}"; then
+  echo "FAIL (issue #8506): cdkd drift reported the masked OidcOptions client secret, which AWS never shows" >&2
+  exit 1
+fi
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${REVERT_LOG}" 2>&1
+REVERT_EXIT=$?
+set -e
+cat "${REVERT_LOG}"
+if [ "${REVERT_EXIT}" -ne 0 ]; then
+  if grep -q 'can not be REDACTED' "${REVERT_LOG}"; then
+    echo "FAIL (issue #8506): drift --revert sent the read model's REDACTED client secret; it must send the template's OidcOptions" >&2
+  else
+    echo "FAIL: drift --revert failed (exit ${REVERT_EXIT})" >&2
+  fi
+  exit 1
+fi
+P3_DESCRIPTION=""
+for _ in $(seq 1 12); do
+  P3_DESCRIPTION="$(description_of "${PROVIDER_ID}")"
+  [ "${P3_DESCRIPTION}" = "${DECLARED_DESCRIPTION}" ] && break
+  sleep 5
+done
+if [ "${P3_DESCRIPTION}" != "${DECLARED_DESCRIPTION}" ]; then
+  echo "FAIL (issue #8506): description is '${P3_DESCRIPTION}' after drift --revert, expected '${DECLARED_DESCRIPTION}'" >&2
+  exit 1
+fi
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DRIFT_LOG}" 2>&1
+DRIFT_EXIT=$?
+set -e
+if [ "${DRIFT_EXIT}" -ne 0 ]; then
+  cat "${DRIFT_LOG}"
+  echo "FAIL (issue #8506): cdkd drift still reports drift after the revert (exit ${DRIFT_EXIT})" >&2
+  exit 1
+fi
+echo "    drift --revert restored the description; drift is clean"
+
+# The deploy's observed baseline captured REDACTED too, so the checks above
+# compare REDACTED with REDACTED. Against the TEMPLATE baseline (a record with
+# no observed baseline) a pre-fix drift compared the declared secret with
+# REDACTED and reported it on every run.
+echo "==> Phase 3b: drift against the template baseline (observedProperties dropped)"
+STRIPPED_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+  | jq '(.resources[] | select(.resourceType == "AWS::EC2::VerifiedAccessTrustProvider")) |= del(.observedProperties)')"
+if [ "$(jq '[.resources[] | select(.resourceType == "AWS::EC2::VerifiedAccessTrustProvider" and (has("observedProperties") | not))] | length' <<<"${STRIPPED_STATE}")" != "1" ]; then
+  echo "FAIL: could not drop the trust provider's observed baseline (the Phase 3b check would be vacuous)" >&2
+  exit 1
+fi
+aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" <<<"${STRIPPED_STATE}" >/dev/null
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DRIFT_LOG}" 2>&1
+DRIFT_EXIT=$?
+set -e
+if [ "${DRIFT_EXIT}" -ne 0 ]; then
+  cat "${DRIFT_LOG}"
+  if grep -q 'ClientSecret' "${DRIFT_LOG}"; then
+    echo "FAIL (issue #8506): cdkd drift compared the template's client secret with the read model's REDACTED" >&2
+  else
+    echo "FAIL: cdkd drift against the template baseline reported drift (exit ${DRIFT_EXIT})" >&2
+  fi
+  exit 1
+fi
+echo "    drift against the template baseline is clean"
+
+# --- Phase 4: destroy --------------------------------------------------------
+echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "trust provider ${PROVIDER_ID} still exists after destroy" \
   aws ec2 describe-verified-access-trust-providers --region "${REGION}" --verified-access-trust-provider-ids "${PROVIDER_ID}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
-echo "[verify] PASS — a Cloud Control trust provider with OidcOptions updated in place on a Tags-only deploy (#8504) and was destroyed"
+echo "[verify] PASS — a Cloud Control trust provider with OidcOptions updated in place on a Tags-only deploy (#8504), drift --revert restored an out-of-band change (#8506), and it was destroyed"

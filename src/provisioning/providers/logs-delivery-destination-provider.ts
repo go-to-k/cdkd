@@ -587,8 +587,14 @@ function destinationAttributes(
   });
 }
 
-/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+/**
+ * go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set.
+ * `DeliveryDestinationPolicy` is schema write-only, but
+ * `GetDeliveryDestinationPolicy` returns it exactly while one is set
+ * (go-to-k/cdkd#8448, measured).
+ */
 const DELIVERY_DESTINATION_READBACK_KEYS = [
+  'DeliveryDestinationPolicy',
   'DeliveryDestinationType',
   'DestinationResourceArn',
   'Name',

@@ -108,6 +108,7 @@ import {
 } from './cloud-control/codedeploy-alias-update.js';
 import { importImpl, maskUncertifiedModelValues } from './cloud-control/import.js';
 import { readParentSlot } from './cloud-control/parent-slot.js';
+import { maskedMemberPaths } from './cloud-control/read-masked-members.js';
 
 export {
   s3RedirectRegion,
@@ -771,6 +772,15 @@ export class CloudControlProvider implements ResourceProvider {
    */
   getDriftUnorderedPaths(resourceType: string): string[] {
     return [...registryDriftUnorderedPaths(resourceType)];
+  }
+
+  /**
+   * go-to-k/cdkd#8506: members the type's read handler returns as a
+   * placeholder (`read-masked-members.ts`): AWS never shows their value, so
+   * they are not compared, as a write-only member is not.
+   */
+  getDriftUnknownPaths(resourceType: string): string[] {
+    return maskedMemberPaths(resourceType).map((path) => path.join('.'));
   }
 
   /**
