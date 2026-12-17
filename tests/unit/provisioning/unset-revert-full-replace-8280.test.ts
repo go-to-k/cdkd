@@ -54,6 +54,39 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     kind: 'partial',
     why: 'irreversible: nothing is sent',
   },
+  'AWS::EMR::Cluster.Configurations': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.KerberosAttributes': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.MonitoringConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.PlacementGroupConfigs': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.SessionEnabled': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::ECS::Cluster.ServiceConnectDefaults': {
+    kind: 'partial',
+    why: 'UpdateCluster sends only the members that changed',
+  },
+  'AWS::KMS::Key.RotationPeriodInDays': { kind: 'partial', why: 'DisableKeyRotation' },
+  'AWS::ApiGatewayV2::Route.RequestParameters': {
+    kind: 'partial',
+    why: 'DeleteRouteRequestParameter, one key per call',
+  },
+  'AWS::Logs::DeliveryDestination.DeliveryDestinationPolicy': {
+    kind: 'partial',
+    why: 'DeleteDeliveryDestinationPolicy',
+  },
   'AWS::KinesisFirehose::DeliveryStream.ElasticsearchDestinationConfiguration': {
     kind: 'partial',
     why: 'irreversible: nothing is sent',

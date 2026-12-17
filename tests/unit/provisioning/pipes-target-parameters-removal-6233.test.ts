@@ -180,6 +180,20 @@ describe('an unsettled TargetParameters (its recorded value replaced by a read t
     expect(mockWarn).not.toHaveBeenCalled();
   });
 
+  it('reports no live member as removed from the template when the read returned the block (go-to-k/cdkd#8448)', async () => {
+    // Since #8448 the convergence puts the live read on the previous side.
+    await provider().update(
+      'P',
+      'p',
+      TYPE,
+      { ...BASE },
+      { ...BASE, TargetParameters: { SqsQueueParameters: { MessageGroupId: 'g' } } },
+      { unsettledProperties: new Set(['TargetParameters']) }
+    );
+    expect(updateInput()['TargetParameters']).toEqual({ InputTemplate: '' });
+    expect(mockWarn).not.toHaveBeenCalled();
+  });
+
   it('sends a declared InputTemplate as declared, and clears it beside a kept sibling', async () => {
     const unsettled = { unsettledProperties: new Set(['TargetParameters']) };
     await provider().update(

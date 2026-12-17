@@ -1656,7 +1656,10 @@ diffing it against the record or a read that may lag, then confirms it: the
 handler's own read lags too and may write nothing, so the update reads until
 AWS has held the sent value for 60 s, re-sending after the earlier write
 lands; at its bound a rollback revert fails and a deploy warns and keeps the
-names (`late-apply-settle.ts`). The rollback plan reverts a record naming one even
+names (`late-apply-settle.ts`). An unsettled name the update removes is
+confirmed the same way, held once the read shows it absent, empty or at its
+schema default (or, on a revert, the restored value), except a removal AWS
+keeps by design ([#8464](https://github.com/go-to-k/cdkd/issues/8464)). The rollback plan reverts a record naming one even
 when its properties equal the restored record's.
 
 The next deploy reads the field through `unsettledPropertiesOf`

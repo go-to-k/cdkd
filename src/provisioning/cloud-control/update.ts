@@ -89,7 +89,8 @@ import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
-import { keysCarryingNoWriteOnlyValue } from './nested-write-only-keys.js';
+import { keysCarryingNoWriteOnlyValue, writeOnlyKeysSent } from './nested-write-only-keys.js';
+import { withMaskedReadMembersResent } from './read-masked-members.js';
 import {
   applyClearedSiblings,
   clearedSiblingBudgetOf,
@@ -107,9 +108,7 @@ export {
   readApiGatewayV2DefinitionObject,
 } from './update-apigwv2-reimport.js';
 
-/**
- * Update a resource using Cloud Control API
- */
+/** Update a resource using Cloud Control API */
 export async function update(
   this: CloudControlProvider,
   logicalId: string,
@@ -279,7 +278,6 @@ export async function applyUpdateInIdLogScope(
     let patch = gen(cleanPreviousProperties);
 
     if (patch.length === 0) {
-      // No changes detected
       this.logger.debug(`No property changes detected for ${logicalId}, skipping update`);
       return {
         physicalId,
@@ -358,7 +356,7 @@ export async function applyUpdateInIdLogScope(
         resourceType,
         cleanProperties,
         cleanPreviousProperties,
-        writeOnlyProperties
+        writeOnlyKeysSent(writeOnlyProperties, readable, cleanProperties, cleanPreviousProperties)
       );
       const previousWithoutWriteOnly = { ...cleanPreviousProperties };
       // go-to-k/cdkd#6824: such a key held as a secret reference never
@@ -641,6 +639,8 @@ export async function applyUpdateInIdLogScope(
       }
     }
 
+    // go-to-k/cdkd#8504: a member the read model returns masked is sent whole; see the helper.
+    patch = withMaskedReadMembersResent(resourceType, patch, cleanProperties);
     // Log the patch OPERATIONS + PATHS only, never the values (GHSA fix): a
     // patch value can be a resolved secret (a Cloud-Control-routed
     // `{{resolve:secretsmanager:...}}` property, e.g. Cognito
@@ -923,7 +923,7 @@ export async function applyUpdateInIdLogScope(
           ),
         carried: absentKeyBudgetOf(idLog).learned,
         send: async (ops) => {
-          await submit(ops);
+          await submit(withMaskedReadMembersResent(resourceType, ops, cleanProperties));
           return updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog).read();
         },
         warn: (message) => idLog.warn(message),

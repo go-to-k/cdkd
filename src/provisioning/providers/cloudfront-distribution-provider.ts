@@ -30,7 +30,8 @@ import {
 } from './cloudfront-distribution/delete.js';
 import {
   readCurrentState,
-  getDriftUnknownPaths,
+  canonicalizeDriftProperties,
+  canonicalizeUnsettledProperties,
   getDriftUnorderedPaths,
   getAttribute,
   importImpl,
@@ -153,8 +154,18 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, _properties);
   }
 
-  getDriftUnknownPaths(resourceType: string): string[] {
-    return getDriftUnknownPaths.call(this, resourceType);
+  canonicalizeDriftProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return canonicalizeDriftProperties.call(this, resourceType, properties);
+  }
+
+  canonicalizeUnsettledProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return canonicalizeUnsettledProperties.call(this, resourceType, properties);
   }
 
   getDriftUnorderedPaths(resourceType: string): string[] {

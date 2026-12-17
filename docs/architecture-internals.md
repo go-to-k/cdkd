@@ -486,7 +486,11 @@ a nested member (`AWS::S3::Bucket.LifecycleConfiguration`, through a rule's
 carries nothing the read model lacks, so it is left out once the snapshot
 read after the previous deploy shows the read model returns it, and the
 handler sees its own value on both sides (issue #8485). A value setting such
-a member is still re-sent.
+a member is still re-sent, unless that type's handler was measured to keep it
+omitted and act on the re-send (a multi-region keyspace's `RegionList`, whose
+re-send fails every update; a backup vault's `ChangeableForDays`, whose
+re-send restarts the lock's grace window): such a key stays out while the
+update changes nothing but the tags (or a sibling measured beside it).
 A password passed as a `{{resolve:...}}` reference is left out too, but only
 when the secret version this deploy resolved is the one the state record
 attests was last sent (issue #6824). Before any update sends another version,

@@ -452,13 +452,28 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
   it.each([
     ['AWS::AmazonMQ::Broker', ['Configuration', 'EngineVersion', 'Users']],
     ['AWS::AppFabric::AppAuthorization', ['Credential']],
-    ['AWS::Batch::ComputeEnvironment', ['ReplaceComputeEnvironment', 'UpdatePolicy']],
+    ['AWS::Backup::BackupVault', ['LockConfiguration']],
+    ['AWS::Batch::ComputeEnvironment', ['ComputeResources', 'ReplaceComputeEnvironment', 'UpdatePolicy']],
     ['AWS::BedrockAgentCore::ApiKeyCredentialProvider', ['ApiKey']],
     ['AWS::BedrockAgentCore::OAuth2CredentialProvider', ['Oauth2ProviderConfigInput']],
     ['AWS::Bedrock::Flow', ['DefinitionString']],
     ['AWS::CloudFront::KeyValueStore', ['ImportSource']],
     ['AWS::Connect::User', ['Password']],
-    ['AWS::DMS::Endpoint', ['Password']],
+    ['AWS::Cassandra::Keyspace', ['ReplicationSpecification']],
+    [
+      'AWS::DMS::Endpoint',
+      [
+        'DocDbSettings',
+        'GcpMySQLSettings',
+        'KafkaSettings',
+        'MicrosoftSqlServerSettings',
+        'MongoDbSettings',
+        'OracleSettings',
+        'Password',
+        'RedisSettings',
+        'S3Settings',
+      ],
+    ],
     ['AWS::DataSync::LocationAzureBlob', ['AzureBlobSasConfiguration']],
     ['AWS::DocDBElastic::Cluster', ['AdminUserPassword']],
     ['AWS::EC2::VPNConnection', ['VpnTunnelOptionsSpecifications']],
@@ -468,9 +483,12 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
     ['AWS::FSx::StorageVirtualMachine', ['SvmAdminPassword']],
     ['AWS::KinesisAnalyticsV2::Application', ['ApplicationConfiguration', 'RunConfiguration']],
     ['AWS::MemoryDB::User', ['AccessString', 'AuthenticationMode']],
+    ['AWS::OpenSearchService::Domain', ['AdvancedSecurityOptions']],
     ['AWS::Redshift::Cluster', ['MasterUserPassword']],
     ['AWS::RedshiftServerless::Namespace', ['AdminUserPassword']],
     ['AWS::Route53Resolver::FirewallDomainList', ['Domains']],
+    ['AWS::S3::Bucket', ['LifecycleConfiguration']],
+    ['AWS::SES::EmailIdentity', ['DkimSigningAttributes']],
     ['AWS::StepFunctions::StateMachineAlias', ['DeploymentPreference']],
     ['AWS::Synthetics::Canary', ['Code']],
   ])('names %s %j while no sibling it travels with changed', (type, keys) => {
@@ -542,13 +560,17 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
     const writeOnly = new Set(['ComputeResources', 'ReplaceComputeEnvironment', 'UpdatePolicy']);
     const fargate = { ComputeResources: { Type: 'FARGATE', MaxvCpus: 1 } };
     const fargateNext = { ComputeResources: { Type: 'FARGATE', MaxvCpus: 2 } };
+    // ComputeResources (a row key since #8485) follows its own rule, not the
+    // Fargate one: here it is the changed key, still sent by the caller.
     expect([...getWriteOnlyKeysKeptWhenOmitted(type, fargateNext, fargate, writeOnly)].sort()).toEqual([
+      'ComputeResources',
       'ReplaceComputeEnvironment',
       'UpdatePolicy',
     ]);
     const ec2 = { ComputeResources: { Type: 'EC2', MaxvCpus: 1 } };
-    expect([...getWriteOnlyKeysKeptWhenOmitted(type, fargateNext, ec2, writeOnly)]).toEqual([]);
-    expect([...getWriteOnlyKeysKeptWhenOmitted(type, ec2, fargate, writeOnly)]).toEqual([]);
+    // Only the (changed, so still sent) ComputeResources: its siblings re-add.
+    expect([...getWriteOnlyKeysKeptWhenOmitted(type, fargateNext, ec2, writeOnly)]).toEqual(['ComputeResources']);
+    expect([...getWriteOnlyKeysKeptWhenOmitted(type, ec2, fargate, writeOnly)]).toEqual(['ComputeResources']);
   });
 
   it('names nothing for a measured row that is not in the table', () => {

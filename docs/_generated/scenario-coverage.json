@@ -774,6 +774,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-read-masked-members",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-readback-omitted-removal",
       "annotated": false,
       "scenarios": []
@@ -4958,6 +4963,7 @@
     "cc-patch-read-back-paths",
     "cc-rds-omissions",
     "cc-read-back-empty-lists",
+    "cc-read-masked-members",
     "cc-readback-omitted-removal",
     "cc-required-name-generation",
     "cc-scheduled-action-rhp-revert",

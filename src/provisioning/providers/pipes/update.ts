@@ -26,6 +26,8 @@ import {
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
+import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
+import { createOnlySourceChanges } from './readback-params.js';
 import {
   desiredTagMap,
   parameterMembersLeftInPlace,
@@ -79,6 +81,24 @@ async function updatePipe(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8448: drift reports a create-only SourceParameters member
+  // (the read returns it), but `toUpdateSourceParameters` drops it from the
+  // update, so a revert of one refuses before any AWS call. A deploy's diff
+  // replaces the pipe for such a change before this is called, and a
+  // rollback replay is no revert.
+  if (isDriftRevert(context)) {
+    const createOnly = createOnlySourceChanges(
+      properties['SourceParameters'],
+      previousProperties['SourceParameters']
+    );
+    if (createOnly.length > 0) {
+      throw revertReplacementRefusal(
+        resourceType,
+        logicalId,
+        `${createOnly.join(', ')} ${createOnly.length === 1 ? 'is' : 'are'} create-only on a pipe`
+      );
+    }
+  }
   const mask = maskerOrIdentity(context?.maskSecrets);
   assertRegionMatch(
     await this.getClient().config.region(),
@@ -145,10 +165,10 @@ async function updatePipe(
   this.logger.debug(mask(`Updating Pipe ${logicalId}: ${physicalId}`));
 
   // go-to-k/cdkd#6233: an unsettled TargetParameters reaches here with its
-  // recorded value replaced by the live read, which never returns this
-  // write-only block, so what AWS holds is unknown: re-send it, clearing any
-  // InputTemplate the template does not declare (a '' sent to a pipe holding
-  // none was measured accepted and inert).
+  // recorded value replaced by the live read, which omits it for a pipe at
+  // rest in a failed state (`readUnsettled`), so what AWS holds may be
+  // unknown: re-send it, clearing any InputTemplate the template does not
+  // declare (a '' sent to a pipe holding none was measured accepted and inert).
   const targetUnknown = context?.unsettledProperties?.has('TargetParameters') === true;
   let settled: DescribePipeCommandOutput | undefined;
   try {
@@ -165,8 +185,15 @@ async function updatePipe(
         targetUnknown ? { InputTemplate: '' } : previousProperties['TargetParameters'],
         toSdkTargetParameters
       );
+      // go-to-k/cdkd#8448: an unsettled TargetParameters' previous side is the
+      // live read (AWS's own members included), not a block any template
+      // declared, so none of it was "removed from the template".
       const leftInPlace = (['EnrichmentParameters', 'TargetParameters'] as const).flatMap((block) =>
-        parameterMembersLeftInPlace(block, desired[block], previousProperties[block])
+        parameterMembersLeftInPlace(
+          block,
+          desired[block],
+          block === 'TargetParameters' && targetUnknown ? undefined : previousProperties[block]
+        )
       );
       if (leftInPlace.length > 0) {
         this.logger.warn(

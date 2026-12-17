@@ -50,6 +50,9 @@ export class EventbridgePipesStack extends cdk.Stack {
       source: activeSource.queueArn,
       target: target.topicArn,
       sourceParameters: { sqsQueueParameters: { batchSize } },
+      // go-to-k/cdkd#8448: a declared TargetParameters member, which
+      // verify.sh changes out of band for `cdkd drift` to report.
+      targetParameters: { inputTemplate: '{"m": <$.body>}' },
     });
   }
 }

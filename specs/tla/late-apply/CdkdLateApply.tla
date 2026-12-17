@@ -30,13 +30,13 @@
    CODE MAP (main):
      Update  one Cloud Control `update()` of R, desired d, from the record r:
        - the engine's convergence step (settleUnsettledPrevious,
-         unsettled-convergence.ts:128; update-in-place.ts:324,
+         unsettled-convergence.ts:129; update-in-place.ts:324,
          replay-retry.ts:90): an unsettled P's previous side becomes what a
-         read of AWS returns (unsettled-convergence.ts:190).
+         read of AWS returns (unsettled-convergence.ts:191).
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
          patch gets an add of it (resender, unapplied-update.ts:209,
-         update.ts:259).  The previous side itself is left as it is.
+         update.ts:258).  The previous side itself is left as it is.
        - the read-back right after the call (update.ts:795) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
@@ -45,7 +45,7 @@
          names P (`leftUnsettled`, update.ts:894), and the record marks it
          (update-in-place.ts:700, :903; replay-retry.ts:571).
        - an already-unsettled P stays unsettled unless a read after the
-         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:327;
+         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:346;
          update-in-place.ts:687; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
@@ -98,6 +98,12 @@
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
          unapplied member (update.ts:884) instead of keeping it.
+     A6  DetectRemoval = TRUE in LA.cfg is ASSUMED, not main: #7099's
+         detector leaves a removal out, as CloudFormation keeps some removed
+         values by design.  With it FALSE (LA-detect-removal-prefix.cfg) a
+         forward removal whose read-back lags is recorded applied, the
+         rollback's re-add is a handler no-op, and the removal lands after it
+         -- RollbackRestores; tracked in #8493.
 
    REMOVAL ON AN SDK ROUTE (#8453).  The same proof runs after an SDK
    provider's update (S3: `DeleteBucketLifecycle`, an empty notification Put),
@@ -109,7 +115,7 @@
    route), re-sender or confirmation (`MarkUnsettled`, `Resend`, `Confirm`
    FALSE).  `ProveRemoval` = TRUE (main): a removed
    unsettled P stays unsettled unless the read shows it gone (the provider's
-   removal verdict, unsettled-convergence.ts:428); FALSE: main before the fix,
+   removal verdict, unsettled-convergence.ts:466); FALSE: main before the fix,
    which skipped a name the template omits.
      SettledShown  right after a deploy's update of an unsettled P (`fresh`;
                    the proof runs only then), a record naming P settled
@@ -117,11 +123,23 @@
                    rollback's revert is RollbackRestores' business.
      SR.cfg holds it; SR-prefix.cfg (ProveRemoval FALSE) violates it: P
      unsettled, the template removes it, the read still shows the old value,
-     and the record says P is removed and settled. *)
+     and the record says P is removed and settled.
+
+   REMOVAL ON THE CLOUD CONTROL ROUTE (#8464).  The Cloud Control provider
+   gives no removal verdict (ProveRemoval FALSE there), its detector and
+   re-sender leave a removal out, and #8098's confirmation skipped it too, so a
+   removed unsettled P was proven by the call.  ConfirmRemoval = TRUE (main)
+   confirms it like any other unsettled name.
+     LA.cfg holds with it; LA-removal-prefix.cfg (ConfirmRemoval FALSE)
+     violates RecordTruthful: a forward write of P is pending while the read
+     already shows P gone (Removed), the template removes P, the patch is
+     empty (the record and the read agree), the record says P removed and
+     settled, and the pending write lands. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
-          Detect, Removed, InitUnsettled, ProveRemoval
+          Detect, Removed, InitUnsettled, ProveRemoval, ConfirmRemoval,
+          DetectRemoval
 
 None == "none"
 Rec(v, u) == [val |-> v, uns |-> u]
@@ -137,28 +155,35 @@ vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh>>
 \* pending write too) and writes only when that changes something.
 Update(d, r, u, lagged, vis, pend) ==
   LET settled == IF u THEN vis ELSE r.val                \* the convergence read
-      sends == (Resend /\ u) \/ settled # d
+      \* The re-sender adds only a name the desired side declares: a removal
+      \* is sent only as the generator's `remove` (unapplied-update.ts:209).
+      sends == (Resend /\ u /\ d # Removed) \/ settled # d
       writes == sends /\ vis # d                          \* the handler's no-op
       vis1 == IF writes /\ ~lagged THEN d ELSE vis
       pend1 == IF writes /\ lagged THEN d ELSE IF writes THEN None ELSE pend
       read == vis1                                       \* the read-back
-      flagged == Detect /\ sends /\ read = settled /\ read # d
+      \* Main's detector leaves a removal out (unapplied-update.ts:24);
+      \* DetectRemoval = TRUE is assumption A6.
+      flagged == Detect /\ (DetectRemoval \/ d # Removed) /\ sends /\ read = settled /\ read # d
       val1 == IF flagged THEN settled ELSE d
       \* #8453: before the fix a removed name was proven by the call.
       uns1 == (MarkUnsettled /\ flagged) \/ (u /\ read # d /\ (ProveRemoval \/ d # Removed))
   IN <<vis1, pend1, Rec(val1, uns1)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:110;
-\* update.ts:137): reads until P has shown d for a window longer than any
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:201;
+\* update.ts:136): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps
 \* P unsettled; a deploy warns and records P unsettled (a value AWS never
-\* applies must not fail every later deploy).
+\* applies must not fail every later deploy).  A removal (d = Removed) is
+\* confirmed only with ConfirmRemoval = TRUE (main, #8464): held once the read
+\* shows it gone; before, the confirmation skipped every name the desired side
+\* omits (late-apply-settle.ts, confirmableRemovals).
 \* <<visible', pending', record', succeeded>>.
 CUpdate(d, r, u, lagged, ok, revert, vis, pend) ==
   LET up == Update(d, r, u, lagged, vis, pend) IN
-  IF ~(Confirm /\ Resend /\ u) THEN <<up[1], up[2], up[3], TRUE>>
+  IF ~(Confirm /\ Resend /\ u /\ (d # Removed \/ ConfirmRemoval)) THEN <<up[1], up[2], up[3], TRUE>>
   ELSE IF ok THEN <<d, None, Rec(d, FALSE), TRUE>>
   ELSE IF revert THEN <<up[1], up[2], [r EXCEPT !.uns = TRUE], FALSE>>
   ELSE <<up[1], up[2], [up[3] EXCEPT !.uns = TRUE], TRUE>>

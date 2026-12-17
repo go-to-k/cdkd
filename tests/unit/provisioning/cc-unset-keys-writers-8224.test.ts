@@ -44,6 +44,8 @@ const LEAVES: Readonly<Record<string, string>> = {
   'src/deployment/secret-redaction/stored-reference-positions.ts':
     'redacts the same bag; keys unchanged',
   'src/deployment/ssm-slashed-name-heal.ts': 'respells one value of the same bag',
+  'src/deployment/unsettled-convergence.ts':
+    'a revert proof copying one restored snapshot member for a removal it kept unsettled; never on a Cloud Control record, which the proof skips (go-to-k/cdkd#8464)',
   'src/deployment/stack-records-scope.ts':
     'drops sibling-owned members; a dropped key the list names stays unset to this record',
   'src/deployment/rollback-executor/revision-readers.ts':

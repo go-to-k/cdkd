@@ -823,11 +823,8 @@ describe('S3 Tables configuration properties (go-to-k/cdkd#2762)', () => {
     });
 
     it('declares the create-only properties it does not read back as drift-unknown', () => {
-      expect(provider.getDriftUnknownPaths(TABLE)).toEqual([
-        'IcebergMetadata',
-        'StorageClassConfiguration',
-        'WithoutMetadata',
-      ]);
+      // go-to-k/cdkd#8448: the storage class is read back (GetTableStorageClass).
+      expect(provider.getDriftUnknownPaths(TABLE)).toEqual(['IcebergMetadata', 'WithoutMetadata']);
       expect(provider.getDriftUnknownPaths(BUCKET)).toEqual([]);
     });
   });
@@ -924,14 +921,18 @@ describe('S3 Tables configuration properties (go-to-k/cdkd#2762)', () => {
           },
         },
       });
+      // go-to-k/cdkd#8448: GetTableStorageClass, after the maintenance read.
+      mockSend.mockResolvedValueOnce({
+        storageClassConfiguration: { storageClass: 'INTELLIGENT_TIERING' },
+      });
 
       const result = await provider.readCurrentState(TABLE_ID, 'T', TABLE);
 
       expect(result).toMatchObject({
         Compaction: { Status: 'disabled', TargetFileSizeMB: 256 },
         SnapshotManagement: { Status: 'enabled', MinSnapshotsToKeep: 2, MaxSnapshotAgeHours: 200 },
+        StorageClassConfiguration: { StorageClass: 'INTELLIGENT_TIERING' },
       });
-      expect(result).not.toHaveProperty('StorageClassConfiguration');
     });
 
     it('rejects the read when the Table maintenance read fails for another reason', async () => {
