@@ -262,6 +262,71 @@ type RemoveProtectionSdkDeleteFamily =
 export type SdkDeleteFamily = 'rds' | 'elasticache' | RemoveProtectionSdkDeleteFamily;
 
 /**
+ * go-to-k/cdkd#8549: every branch of `CloudControlProvider.delete` that hands
+ * the delete to an SDK provider, as the types it covers and the delete
+ * context it requires. Each branch in `cloud-control/delete.ts` opens through
+ * {@link ccDeleteHandsOff}; a branch may add property checks of its own, so
+ * {@link ccDeleteMayHandOff} is a superset of the real hand-off. The destroy
+ * runner reads it to give a Cloud Control-routed delete its delegate's
+ * deadline floor (`getMinResourceTimeoutMs`).
+ */
+export const CC_DELETE_HAND_OFFS = {
+  // #798
+  asg: {
+    types: new Set(['AWS::AutoScaling::AutoScalingGroup']),
+    when: (c: DeleteContext | undefined) => c?.removeProtection === true,
+  },
+  // #6975
+  emr: {
+    types: new Set(['AWS::EMR::Cluster']),
+    when: (c: DeleteContext | undefined) => c?.removeProtection === true,
+  },
+  // go-to-k/cdkd#7915, #8543
+  'final-snapshot': {
+    types: new Set(SNAPSHOT_SDK_DELETE_FAMILIES.keys()),
+    when: (c: DeleteContext | undefined) => c?.finalSnapshotIdentifier !== undefined,
+  },
+  // #3993, #4029, go-to-k/cdkd#7906
+  'no-snapshot': {
+    types: new Set(SDK_DELETE_FAMILIES.keys()),
+    when: (c: DeleteContext | undefined) =>
+      c?.deletionPolicy === 'Delete' ||
+      c?.skipFinalSnapshot === true ||
+      c?.finalSnapshotIdentifier !== undefined,
+  },
+  // go-to-k/cdkd#8543, #8549
+  'remove-protection': {
+    types: new Set(REMOVE_PROTECTION_SDK_DELETE_FAMILIES.keys()),
+    when: (c: DeleteContext | undefined) => c?.removeProtection === true,
+  },
+} as const satisfies Record<
+  string,
+  { types: ReadonlySet<string>; when: (c: DeleteContext | undefined) => boolean }
+>;
+
+export type CcDeleteHandOff = keyof typeof CC_DELETE_HAND_OFFS;
+
+/** Whether `branch` of the Cloud Control delete takes this type under this context. */
+export function ccDeleteHandsOff(
+  branch: CcDeleteHandOff,
+  resourceType: string,
+  context: DeleteContext | undefined
+): boolean {
+  const entry = CC_DELETE_HAND_OFFS[branch];
+  return entry.types.has(resourceType) && entry.when(context);
+}
+
+/** Whether any {@link CC_DELETE_HAND_OFFS} branch may take this delete. */
+export function ccDeleteMayHandOff(
+  resourceType: string,
+  context: DeleteContext | undefined
+): boolean {
+  return (Object.keys(CC_DELETE_HAND_OFFS) as CcDeleteHandOff[]).some((branch) =>
+    ccDeleteHandsOff(branch, resourceType, context)
+  );
+}
+
+/**
  * {@link SDK_DELETE_FAMILIES}, then {@link SNAPSHOT_SDK_DELETE_FAMILIES}, then
  * {@link REMOVE_PROTECTION_SDK_DELETE_FAMILIES}.
  */

@@ -48,10 +48,7 @@ import {
   deleteThroughCloudControl,
   ec2ClientInCcRegion,
 } from './cloud-control/delete.js';
-import {
-  ccDeleteMinTimeoutMs,
-  sdkDeleteDelegateInCcRegion,
-} from './cloud-control/sdk-delete-delegate.js';
+import { sdkDeleteDelegateInCcRegion } from './cloud-control/sdk-delete-delegate.js';
 import { unsubscribeBeforeCcTopicDelete } from './cloud-control/sns-topic-subscriptions.js';
 import {
   captureDeleteCompanions,
@@ -524,14 +521,6 @@ export class CloudControlProvider implements ResourceProvider {
     string,
     { capture: CompanionCapture; failedAt: number }
   >();
-
-  /**
-   * go-to-k/cdkd#8549: a delete this provider may hand to an SDK delegate
-   * gets that delegate's deadline floor (see `ccDeleteMinTimeoutMs`).
-   */
-  getMinResourceTimeoutMs(resourceType?: string, context?: DeleteContext): number {
-    return ccDeleteMinTimeoutMs(resourceType, context);
-  }
 
   sdkDeleteDelegateInCcRegion(
     resourceType: string,

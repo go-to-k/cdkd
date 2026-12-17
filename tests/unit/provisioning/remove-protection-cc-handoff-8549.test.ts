@@ -98,13 +98,6 @@ import {
   deleteTableRetryDelays as globalTableRetryDelays,
 } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { LogsLogGroupProvider } from '../../../src/provisioning/providers/logs-loggroup-provider.js';
-import {
-  REMOVE_PROTECTION_SDK_DELETE_FAMILIES,
-  SDK_DELETE_FAMILIES,
-  SNAPSHOT_SDK_DELETE_FAMILIES,
-} from '../../../src/provisioning/cloud-control/delete-guards.js';
-import { DYNAMODB_DELETE_MIN_RESOURCE_TIMEOUT_MS } from '../../../src/provisioning/providers/dynamodb-delete-budget.js';
-import type { DeleteContext } from '../../../src/provisioning/region-check.js';
 
 const NAME = 'orders-8549';
 
@@ -363,37 +356,5 @@ describe('go-to-k/cdkd#8549: a Cloud Control-routed global table with a replica 
     expect(new Set(scaling.map((s) => s.region))).toEqual(new Set([REPLICA_REGION, CC_REGION]));
     // Nothing reached a third region.
     expect(new Set(h.sends.map((s) => s.region))).toEqual(new Set([REPLICA_REGION, CC_REGION]));
-  });
-});
-
-describe('go-to-k/cdkd#8549: the Cloud Control provider reports a hand-off delegate\'s deadline floor', () => {
-  // Every type some hand-off table names, with the context that hands it off.
-  const HANDED_OFF: ReadonlyArray<[string, DeleteContext]> = [
-    ...[...SDK_DELETE_FAMILIES.keys()].map((t): [string, DeleteContext] => [t, { deletionPolicy: 'Delete' }]),
-    ...[...SNAPSHOT_SDK_DELETE_FAMILIES.keys()].map((t): [string, DeleteContext] => [
-      t,
-      { deletionPolicy: 'Snapshot', finalSnapshotIdentifier: 'snap-1' },
-    ]),
-    ...[...REMOVE_PROTECTION_SDK_DELETE_FAMILIES.keys()].map((t): [string, DeleteContext] => [
-      t,
-      { deletionPolicy: 'Delete', removeProtection: true },
-    ]),
-  ];
-
-  it.each(HANDED_OFF)("%s: the floor is the built delegate's own", async (type, context) => {
-    const cc = new CloudControlProvider();
-    const delegate = await cc.sdkDeleteDelegateInCcRegion(type, 'R', 'r-1');
-    expect(cc.getMinResourceTimeoutMs(type, context)).toBe(delegate.getMinResourceTimeoutMs?.() ?? 0);
-  });
-
-  it('a DynamoDB table keeps its 30-minute floor under --remove-protection, and only when handed off', () => {
-    const cc = new CloudControlProvider();
-    for (const type of ['AWS::DynamoDB::Table', 'AWS::DynamoDB::GlobalTable']) {
-      expect(cc.getMinResourceTimeoutMs(type, { deletionPolicy: 'Delete', removeProtection: true })).toBe(
-        DYNAMODB_DELETE_MIN_RESOURCE_TIMEOUT_MS
-      );
-      expect(cc.getMinResourceTimeoutMs(type, { deletionPolicy: 'Delete' })).toBe(0);
-    }
-    expect(cc.getMinResourceTimeoutMs()).toBe(0);
   });
 });

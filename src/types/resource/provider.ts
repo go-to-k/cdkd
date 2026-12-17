@@ -155,7 +155,8 @@ export interface ResourceProvider {
    * order to complete `create` / `update` / `delete` against AWS in the
    * worst case.
    *
-   * When set, the effective per-resource timeout is
+   * When set, the deploy engine resolves the effective per-resource
+   * timeout as:
    *   `perTypeCliOverride ?? max(getMinResourceTimeoutMs(), globalCliDefault)`
    *
    * This lets long-running providers (Custom Resources poll for up to
@@ -163,10 +164,9 @@ export interface ResourceProvider {
    * for their resources without forcing every user to remember
    * `--resource-timeout 1h`. A user-supplied per-type override always
    * wins over the self-report (`--resource-timeout AWS::CloudFormation::CustomResource=5m`
-   * is the explicit escape hatch). The destroy runner passes the type and the
-   * delete's context (the Cloud Control SDK hand-offs, go-to-k/cdkd#8549).
+   * is the explicit escape hatch).
    */
-  getMinResourceTimeoutMs?(resourceType?: string, context?: DeleteContext): number;
+  getMinResourceTimeoutMs?(): number;
   /**
    * Optional: Pre-process properties before CC API fallback.
    * Called when the safety net falls back to CC API for create/update, allowing
