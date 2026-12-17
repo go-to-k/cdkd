@@ -8515,6 +8515,7 @@
         "ec2-instance-fanout",
         "ecs-bluegreen",
         "ecs-gateway-role-propagation",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "eks-service-omissions",
         "elastic-beanstalk-environment-stack-failure",
@@ -8802,6 +8803,9 @@
         "ecs-gateway-role-propagation": [
           "l2",
           "literal"
+        ],
+        "ecs-service-default-desired-count": [
+          "l2"
         ],
         "ecs-service-gateway-connectors": [
           "l2"
