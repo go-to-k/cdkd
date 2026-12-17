@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-ec2-sg-ipv6-default-egress",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd integ: a security group declaring egress in an IPv6 VPC holds exactly the declared rules",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}
