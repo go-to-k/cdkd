@@ -38,7 +38,8 @@ the read left out (`ccUnsetKeysAtCapture`), and drift compares them.
 6. Keys a read recorded EMPTY rather than leaving out (#8568): a bare S3
    bucket's `WebsiteConfiguration` and `Tags`, the queue's `Tags` and
    `RedrivePolicy` (to a second queue), the function's and the key's `Tags`.
-   Each is set out of band; `cdkd drift` reports them (exit 1), and
+   `cdkd state refresh-observed --yes` first records the bucket's baseline,
+   which its create-time capture can miss (#8569). Each is set out of band; `cdkd drift` reports them (exit 1), and
    `cdkd drift --revert --yes` writes each recorded empty value back with no
    resource refused: no website, no out-of-band tag, no redrive policy.
    `cdkd drift` is then clean.

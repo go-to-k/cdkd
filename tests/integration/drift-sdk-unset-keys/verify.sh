@@ -250,6 +250,9 @@ o = r.get('observedProperties') or {}
 v = o.get(sys.argv[2], 'MISSING') if sys.argv[2] in o else 'MISSING'
 print(r['physicalId'], 'missing' if v == 'MISSING' else ('empty' if v in (None, [], {}) else 'set'))" "$1" "$2"
 }
+# A bucket's capture right after its create can record no baseline at all
+# (go-to-k/cdkd#8569); refresh-observed records the read every key is in.
+expect_exit 0 ${CLI} state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --yes
 read -r BUCKET B_WEB <<<"$(read_empty Bucket WebsiteConfiguration)"
 read -r _ B_TAGS <<<"$(read_empty Bucket Tags)"
 read -r _ Q_TAGS <<<"$(read_empty Queue Tags)"
