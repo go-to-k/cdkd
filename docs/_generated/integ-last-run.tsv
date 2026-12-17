@@ -222,7 +222,7 @@ dynamodb-tableclass-switch	2026-12-15T14:33:26Z	PASS	201	verify.sh	us-east-1; de
 dynamodb-ttl-attr-change	2026-12-15T14:21:15Z	PASS	1964	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 ec2-association-replace	2026-12-05T07:10:15Z	PASS	291	verify.sh	rc ok, orph clean; own state bucket, rollback-replay fixes 77e8e64b1
 ec2-eip-instance-association	2026-11-29T11:33:56Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-instance	2026-12-17T08:49:35Z	FAIL	270	verify.sh	#8510 NI arm premise: SG egress drift on both SGs (not #8510); deploy+SSM ok; destroy 0 err, orph clean
+ec2-instance	2026-12-17T09:14:30Z	PASS	1096	verify.sh	rc ok, orph clean (#8510 NetworkInterfaces + IPv6 arms)
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance-volume-attachment-drift	2026-12-17T01:38:15Z	PASS	1920	verify.sh	rc ok, orph clean
 ec2-route-targets	2026-12-13T20:23:32Z	PASS	743	verify.sh	rc ok, orph clean
