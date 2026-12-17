@@ -407,9 +407,11 @@ export async function updateSecurityGroup(
 
     // go-to-k/cdkd#8533: the update that first declares egress replaces
     // AWS's default rules with the declared list, as CloudFormation does.
-    const nextEgress = properties['SecurityGroupEgress'];
-    if (Array.isArray(nextEgress) && !Array.isArray(previousProperties['SecurityGroupEgress'])) {
-      await this.revokeDefaultEgressFirstDeclared(physicalId, nextEgress);
+    if (
+      Array.isArray(properties['SecurityGroupEgress']) &&
+      !Array.isArray(previousProperties['SecurityGroupEgress'])
+    ) {
+      await this.revokeDefaultEgressFirstDeclared(physicalId);
     }
 
     // Diff and apply egress rule changes

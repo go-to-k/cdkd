@@ -115,18 +115,16 @@ export async function revokeDefaultEgress(
 }
 
 /**
- * The update that first declares `SecurityGroupEgress` on a group: revoke the
- * default rules the declared list replaces, before the rule diff authorizes
- * it, as CloudFormation does (measured). The IPv4 default stays when the list
- * is exactly that rule; the IPv6 one always goes, as the list never keeps it
- * (a declared `::/0` rule is authorized again by the diff).
+ * The update that first declares `SecurityGroupEgress` on a group: revoke
+ * both default rules before the rule diff authorizes the declared list, as
+ * CloudFormation does (measured). A declared rule equal to a default is
+ * authorized again by the diff.
  */
 export async function revokeDefaultEgressFirstDeclared(
   this: EC2Provider,
-  groupId: string,
-  declared: ReadonlyArray<Record<string, unknown>>
+  groupId: string
 ): Promise<void> {
-  if (!keepsIpv4DefaultEgress(declared)) await this.revokeDefaultEgress(groupId, 'ipv4');
+  await this.revokeDefaultEgress(groupId, 'ipv4');
   await this.revokeDefaultEgress(groupId, 'ipv6');
 }
 
