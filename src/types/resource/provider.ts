@@ -836,7 +836,7 @@ export interface ResourceProvider {
    */
   getDriftReadbackKeys?(
     resourceType: string,
-    observed?: Record<string, unknown>
+    observed?: Readonly<Record<string, unknown>>
   ): readonly string[];
 
   /**

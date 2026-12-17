@@ -33,7 +33,10 @@ import {
   siblingWrittenKeys,
   stampCcUnsetKeysAtCapture,
 } from '../../../src/provisioning/cc-unset-at-capture.js';
-import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
+import {
+  TOP_LEVEL_PROPERTIES,
+  TOP_LEVEL_REQUIRED,
+} from '../../../src/provisioning/top-level-required.generated.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -168,23 +171,33 @@ describe('a declared key unset at capture and set out of band is drift on the SD
       // go-to-k/cdkd#5399: compared on their absence by their own rule.
       ...driftAbsentMeansDefaultKeys(provider, type, {}),
     ]);
+    // The captured read: empty, unless the provider withholds keys from an
+    // empty read (one that could not have seen them, go-to-k/cdkd#8527); then
+    // a read holding every required member, which every full read returns.
+    const all = [...new Set(declared(provider, type))].sort();
+    const full = Object.fromEntries(
+      (TOP_LEVEL_REQUIRED.get(type) ?? []).map((key) => [key, `${SENTINEL}-required`])
+    );
+    const listsAll = (observed: Record<string, unknown>) =>
+      [...new Set(provider.getDriftReadbackKeys!(type, observed))].sort().join() === all.join();
+    const observed = listsAll({}) ? {} : full;
+    expect(listsAll(observed), `${type}: no captured read lists every declared key`).toBe(true);
     const record: ResourceState = {
       physicalId: 'id-8234',
       resourceType: type,
       properties: {},
-      observedProperties: {},
+      observedProperties: observed,
       provisionedBy: 'sdk',
     };
     stampCcUnsetKeysAtCapture(record, provider);
-    // The keys a capture of this (empty) read lists: a provider may withhold
-    // keys the read could not have seen (go-to-k/cdkd#8527).
-    const listed = provider.getDriftReadbackKeys!(type, record.observedProperties);
-    expect(record.ccUnsetKeysAtCapture).toEqual([...new Set(listed)].sort());
+    const listed = all.filter((key) => !Object.hasOwn(observed, key));
+    expect(record.ccUnsetKeysAtCapture).toEqual(listed);
     // A provider whose pair canonicalizer reads AWS (GlobalTable's replica
     // reads) cannot run offline: it is compared without that one hook, and
     // only the types named here may need it, so a new throw fails loudly.
     let threw = false;
-    const compare = async (aws: Record<string, unknown>): Promise<string[]> => {
+    const compare = async (changed: Record<string, unknown>): Promise<string[]> => {
+      const aws = { ...observed, ...changed };
       const run = (p: ResourceProvider) =>
         computeDriftChanges({
           resource: record,
@@ -212,9 +225,11 @@ describe('a declared key unset at capture and set out of band is drift on the SD
       if (!paths.includes(key)) missed.push(key);
       expect(await compare({ [key]: [] }), `${type}.${key} read back empty`).toEqual([]);
     }
-    // A key the provider does NOT declare is never compared on its absence.
+    // A key the provider does NOT declare is never compared on its absence
+    // (one the captured read holds is compared as recorded).
     const undeclared = (TOP_LEVEL_PROPERTIES.get(type) ?? []).filter(
-      (key) => !declared(provider, type).includes(key) && !exempt.has(key)
+      (key) =>
+        !declared(provider, type).includes(key) && !exempt.has(key) && !Object.hasOwn(observed, key)
     );
     for (const key of undeclared) {
       expect(await compare({ [key]: SENTINEL }), `${type}.${key} undeclared`).not.toContain(key);

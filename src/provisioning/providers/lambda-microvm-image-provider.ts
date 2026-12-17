@@ -566,7 +566,10 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   }
 
   /** go-to-k/cdkd#8234 / #8527: see `microvmReadbackKeys`. */
-  getDriftReadbackKeys(_type: string, observed?: Record<string, unknown>): readonly string[] {
+  getDriftReadbackKeys(
+    _type: string,
+    observed?: Readonly<Record<string, unknown>>
+  ): readonly string[] {
     return microvmReadbackKeys(observed);
   }
 
