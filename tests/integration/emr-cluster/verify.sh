@@ -137,6 +137,10 @@ SESSION_LOG_GROUP="/cdkd-integ/emr-cluster/session"
 # so a reworded warning fails loudly instead of reading as "not fired".
 REMOVAL_NEEDLE="(AWS::EMR::Cluster): property StepConcurrencyLevel was removed from the template and keeps its current AWS value, as CloudFormation leaves it"
 REMOVAL_SENTINEL="ModifyCluster keeps a setting it is not sent"
+# Phase 3 (issue #8214): the import's report that it recorded AWS's values for
+# the properties the template changes. A `${}`-free fragment of the literal in
+# src/cli/commands/import/pending-changes.ts, so `grep -rlF` finds it there.
+IMPORT_RECORDED_NEEDLE="State records AWS's values for those properties"
 # The shared caller's line for a removal no provider handles. It claims a
 # CloudFormation reset, which CloudFormation does not do for this property
 # (CFn A/B on issue #1160), so it must not name the cluster.
@@ -145,6 +149,8 @@ SHARED_REMOVAL_CLAIM="(CloudFormation would reset it to its default)"
 # cleanup on every exit path.
 PHASE2_LOG=""
 PHASE2B_LOG=""
+# Phase 3: the re-adopting import's log, grepped for IMPORT_RECORDED_NEEDLE.
+IMPORT_LOG=""
 # Phase 3b (issue #4606): the rollback journal, the deploy log the phase greps,
 # and the role its injection deploy runs as: this run's own, deleted by name;
 # the stale sweep finds any run's by the literal prefix.
@@ -306,6 +312,7 @@ cleanup() {
   [ -n "${PHASE2_LOG:-}" ] && rm -f "${PHASE2_LOG}"
   [ -n "${PHASE2B_LOG:-}" ] && rm -f "${PHASE2B_LOG}"
   [ -n "${PHASE2C_LOG:-}" ] && rm -f "${PHASE2C_LOG}"
+  [ -n "${IMPORT_LOG:-}" ] && rm -f "${IMPORT_LOG}"
   [ -n "${FF_LOG:-}" ] && rm -f "${FF_LOG}"
   [ -n "${P3C_LOG:-}" ] && rm -f "${P3C_LOG}"
   [ -n "${P3D_LOG:-}" ] && rm -f "${P3D_LOG}"
@@ -913,8 +920,7 @@ echo "    sibling witness: ${VPC_LID} -> ${VPC_PHYS_PRE}"
 # seeded `observedProperties` from the template instead of from AWS would
 # produce the template's values and FAIL. Under CDKD_TEST_UPDATE=true the two
 # are byte-identical and the assertions would pass either way — i.e. they
-# would not test anything. The `properties` assertions below pin this
-# divergence explicitly so re-adding CDKD_TEST_UPDATE here breaks loudly
+# would not test anything. STEP 1 below pins this divergence explicitly so re-adding CDKD_TEST_UPDATE here breaks loudly
 # rather than silently hollowing out the phase.
 #
 # FLAG NOTE: `orphan` accepts TWO different region flags. `--stack-region`
@@ -961,9 +967,17 @@ echo "    re-adopting via cdkd import --resource ${CLUSTER_LID}=${CID_P2}"
 # subcommands), so the region reaches import via AWS_REGION. Set it
 # explicitly here so the binding does not depend on how verify.sh itself was
 # invoked.
+IMPORT_LOG="$(mktemp)"
+set +e
 AWS_REGION="${REGION}" env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" import "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
-  --resource "${CLUSTER_LID}=${CID_P2}" --yes
+  --resource "${CLUSTER_LID}=${CID_P2}" --yes 2>&1 | tee "${IMPORT_LOG}"
+IMPORT_RC=${PIPESTATUS[0]}
+set -e
+if [ "${IMPORT_RC}" -ne 0 ]; then
+  echo "FAIL [phase 3]: import exited ${IMPORT_RC}" >&2
+  exit 1
+fi
 
 # --- re-adoption assertions ---
 CID_IMPORTED="$(state_query 'st.resources["'"${CLUSTER_LID}"'"]?.physicalId')"
@@ -1029,29 +1043,59 @@ echo "    unlisted sibling rows preserved (${RES_COUNT_POST} rows; ${VPC_LID} id
 # Phase 2 UPDATE values rather than the baseline template's — see the SYNTH
 # MODE note above.
 #
-# STEP 1 — pin the divergence. Assert `properties` (straight from the
-# BASELINE template) really does hold the pre-update values. Without this the
-# observed-vs-template distinction rests on a comment, and re-adding
-# CDKD_TEST_UPDATE to the import above would silently collapse the two into
-# the same values, leaving the assertions below passing while testing nothing.
-# This makes that regression fail loudly instead.
-PROP_STEP="$(state_query 'st.resources["'"${CLUSTER_LID}"'"]?.properties?.StepConcurrencyLevel')"
-if [ "${PROP_STEP}" != "1" ]; then
-  echo "FAIL: properties.StepConcurrencyLevel is '${PROP_STEP}', expected 1 from the BASELINE template." >&2
+# STEP 1 — pin the divergence. Without it the observed-vs-template
+# distinction rests on a comment, and re-adding CDKD_TEST_UPDATE to the import
+# above would silently collapse the two into the same values, leaving the
+# assertions below passing while testing nothing. Since #8214 an import
+# records AWS's value in `properties` for each property the template changes,
+# so `properties` no longer carries the template's value; the divergence is
+# pinned on what #8214 guarantees instead:
+#   (a) the template the import synthesized still says 1 / env=test,
+#   (b) the import reported those properties as differing from the template,
+#   (c) `properties` holds AWS's values (5 / changed), not the template's.
+IMPORT_TEMPLATE="cdk.out/${STACK}.template.json"
+TMPL_STEP="$(jq -r --arg id "${CLUSTER_LID}" '.Resources[$id].Properties.StepConcurrencyLevel // empty' "${IMPORT_TEMPLATE}")"
+if [ "${TMPL_STEP}" != "1" ]; then
+  echo "FAIL: the import's template has StepConcurrencyLevel '${TMPL_STEP}', expected 1 (BASELINE)." >&2
   echo "      The import must synth WITHOUT CDKD_TEST_UPDATE, otherwise template and AWS" >&2
   echo "      agree and the observedProperties assertions below stop discriminating." >&2
   exit 1
 fi
-PROP_ENV_TAG="$(state_query '(st.resources["'"${CLUSTER_LID}"'"]?.properties?.Tags ?? []).find((t) => t.Key === "env")?.Value')"
-if [ "${PROP_ENV_TAG}" != "test" ]; then
-  echo "FAIL: properties Tags env is '${PROP_ENV_TAG}', expected 'test' from the BASELINE template" >&2
+TMPL_ENV_TAG="$(jq -r --arg id "${CLUSTER_LID}" '(.Resources[$id].Properties.Tags // [])[] | select(.Key == "env") | .Value' "${IMPORT_TEMPLATE}")"
+if [ "${TMPL_ENV_TAG}" != "test" ]; then
+  echo "FAIL: the import's template has Tags env '${TMPL_ENV_TAG}', expected 'test' (BASELINE)" >&2
   exit 1
 fi
-echo "    template divergence pinned (properties: StepConcurrencyLevel=1, env=test)"
+IMPORT_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${IMPORT_LOG}")"
+IMPORT_RECORDED_LINE="$(grep -F "${IMPORT_RECORDED_NEEDLE}" <<<"${IMPORT_PLAIN}" || true)"
+if [ -z "${IMPORT_RECORDED_LINE}" ]; then
+  echo "FAIL: the import did not report recording AWS's values (needle: ${IMPORT_RECORDED_NEEDLE})" >&2
+  exit 1
+fi
+for key in StepConcurrencyLevel Tags; do
+  if ! grep -qF "${CLUSTER_LID} (" <<<"${IMPORT_RECORDED_LINE}" || ! grep -qF "${key}" <<<"${IMPORT_RECORDED_LINE}"; then
+    echo "FAIL: the import's recorded-values line does not name ${CLUSTER_LID} / ${key}:" >&2
+    echo "      ${IMPORT_RECORDED_LINE}" >&2
+    exit 1
+  fi
+done
+PROP_STEP="$(state_query 'st.resources["'"${CLUSTER_LID}"'"]?.properties?.StepConcurrencyLevel')"
+if [ "${PROP_STEP}" != "5" ]; then
+  echo "FAIL: properties.StepConcurrencyLevel is '${PROP_STEP}', expected AWS's 5 (#8214 records AWS's value" >&2
+  echo "      for a property the template changes; the template says 1)" >&2
+  exit 1
+fi
+PROP_ENV_TAG="$(state_query '(st.resources["'"${CLUSTER_LID}"'"]?.properties?.Tags ?? []).find((t) => t.Key === "env")?.Value')"
+if [ "${PROP_ENV_TAG}" != "changed" ]; then
+  echo "FAIL: properties Tags env is '${PROP_ENV_TAG}', expected AWS's 'changed' (#8214; the template says 'test')" >&2
+  exit 1
+fi
+echo "    template divergence pinned (template: StepConcurrencyLevel=1, env=test;"
+echo "      import reported them; properties: StepConcurrencyLevel=5, env=changed per #8214)"
 
 # STEP 2 — the DISCRIMINATING assertions. Each expected value differs from
-# what `properties` holds, so a readCurrentState that echoed the template
-# would fail here.
+# what the import's template holds, so a readCurrentState that echoed the
+# template would fail here.
 OBS_STEP="$(state_query 'st.resources["'"${CLUSTER_LID}"'"]?.observedProperties?.StepConcurrencyLevel')"
 if [ "${OBS_STEP}" != "5" ]; then
   echo "FAIL: observedProperties.StepConcurrencyLevel is '${OBS_STEP}', expected 5 from the live cluster" >&2
