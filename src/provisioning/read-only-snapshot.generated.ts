@@ -1145,7 +1145,6 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['MaxNestingDepth'],
     ],
   ],
-  ['AWS::CDK::Metadata', [['Id']]],
   [
     'AWS::CE::AnomalyMonitor',
     [
@@ -3077,7 +3076,14 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ],
   [
     'AWS::ElasticLoadBalancingV2::TargetGroup',
-    [['LoadBalancerArns'], ['TargetGroupArn'], ['TargetGroupFullName'], ['TargetGroupName']],
+    [
+      ['LoadBalancerArns'],
+      ['QuicCidEncryption', 'SecretArn'],
+      ['QuicCidEncryption', 'SecretStatus'],
+      ['TargetGroupArn'],
+      ['TargetGroupFullName'],
+      ['TargetGroupName'],
+    ],
   ],
   [
     'AWS::ElasticLoadBalancingV2::TrustStore',
@@ -3390,12 +3396,6 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['CatalogProperties', 'DataLakeAccessProperties', 'ManagedWorkgroupName'],
       ['CatalogProperties', 'DataLakeAccessProperties', 'ManagedWorkgroupStatus'],
       ['CatalogProperties', 'DataLakeAccessProperties', 'RedshiftDatabaseName'],
-      ['CreateDatabaseDefaultPermissions', '*', 'Permissions'],
-      ['CreateDatabaseDefaultPermissions', '*', 'Principal'],
-      ['CreateDatabaseDefaultPermissions', '*', 'Principal', 'DataLakePrincipalIdentifier'],
-      ['CreateTableDefaultPermissions', '*', 'Permissions'],
-      ['CreateTableDefaultPermissions', '*', 'Principal'],
-      ['CreateTableDefaultPermissions', '*', 'Principal', 'DataLakePrincipalIdentifier'],
       ['CreateTime'],
       ['FederatedCatalog', 'SyncConfiguration', 'AssetsSyncConfiguration', 'ManagedCrawlerDetails'],
       [
@@ -3610,6 +3610,20 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::IAM::UserPolicy', []],
   ['AWS::IAM::UserToGroupAddition', [['Id']]],
   ['AWS::IAM::VirtualMFADevice', [['SerialNumber']]],
+  [
+    'AWS::IAM::WorkloadIdentityProvider',
+    [
+      ['Arn'],
+      ['OutboundSigners', 'X509', 'Signers', '*', 'KeyAlgorithm'],
+      ['ProviderId'],
+      ['Verifiers'],
+      ['Verifiers', 'JWT', 'JwksUri'],
+      ['Verifiers', 'JWT', 'OidcDiscoveryUri'],
+      ['Verifiers', 'JWT', 'OidcIssuerUri'],
+      ['Verifiers', 'X509', 'BundleEndpointUrl'],
+    ],
+  ],
+  ['AWS::IAM::WorkloadIdentityTemplate', [['Arn']]],
   ['AWS::IdentityStore::Group', [['GroupId']]],
   ['AWS::IdentityStore::GroupMembership', [['MembershipId']]],
   [

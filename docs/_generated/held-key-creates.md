@@ -942,7 +942,7 @@ the create itself makes.
 | `AWS::Wisdom::MessageTemplate` | own-object | DeleteMessageTemplateAttachment act on the MessageTemplate its own create makes (inferred) | wisdom:DeleteMessageTemplateAttachment |
 | `AWS::WorkSpacesWeb::Portal` | own-object | AssociateBrowserSettings, AssociateDataProtectionSettings, AssociateIpAccessSettings, AssociateNetworkSettings, AssociateSessionLogger, AssociateTrustStore, AssociateUserAccessLoggingSettings, AssociateUserSettings act on the Portal its own create makes (inferred) | workspaces-web:AssociateBrowserSettings, workspaces-web:AssociateDataProtectionSettings, workspaces-web:AssociateIpAccessSettings, workspaces-web:AssociateNetworkSettings, workspaces-web:AssociateSessionLogger, workspaces-web:AssociateTrustStore, workspaces-web:AssociateUserAccessLoggingSettings, workspaces-web:AssociateUserSettings |
 
-Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which only shrinks): 222 types.
+Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which only shrinks): 224 types.
 
 - `AWS::APS::Scraper`
 - `AWS::APS::Workspace`
@@ -1066,6 +1066,8 @@ Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which on
 - `AWS::IAM::ManagedPolicy`
 - `AWS::IAM::Role`
 - `AWS::IAM::User`
+- `AWS::IAM::WorkloadIdentityProvider`
+- `AWS::IAM::WorkloadIdentityTemplate`
 - `AWS::IVS::StorageConfiguration`
 - `AWS::IVSChat::LoggingConfiguration`
 - `AWS::IoTManagedIntegrations::AccountAssociation`

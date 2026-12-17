@@ -495,7 +495,7 @@ AWS::ElasticBeanstalk::Environment Tier
 AWS::ElasticLoadBalancingProxy::Proxy Attributes CustomerKmsKeyArn Tags
 AWS::ElasticLoadBalancingV2::Listener AlpnPolicy Certificates ListenerAttributes MutualAuthentication Port Protocol SslPolicy Tags
 AWS::ElasticLoadBalancingV2::LoadBalancer EnablePrefixForIpv6SourceNat EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic IpAddressType Ipv4IpamPoolId LoadBalancerAttributes MinimumLoadBalancerCapacity SecurityGroups SubnetMappings Subnets Tags
-AWS::ElasticLoadBalancingV2::TargetGroup HealthCheckEnabled TargetControlPort Targets
+AWS::ElasticLoadBalancingV2::TargetGroup HealthCheckEnabled QuicCidEncryption TargetControlPort Targets
 AWS::Elasticsearch::Domain AccessPolicies AdvancedOptions CognitoOptions DomainEndpointOptions EBSOptions ElasticsearchClusterConfig ElasticsearchVersion EncryptionAtRestOptions LogPublishingOptions NodeToNodeEncryptionOptions SnapshotOptions Tags VPCOptions
 AWS::ElementalInference::Dictionary Tags
 AWS::ElementalInference::Feed AccessRoleArn Tags
@@ -588,6 +588,8 @@ AWS::IAM::SAMLProvider IdentityCenterInstanceArn PrivateKeyList
 AWS::IAM::User Groups ManagedPolicyArns Path PermissionsBoundary Policies Tags
 AWS::IAM::UserPolicy PolicyDocument
 AWS::IAM::VirtualMFADevice Tags
+AWS::IAM::WorkloadIdentityProvider PolicyDocument Tags
+AWS::IAM::WorkloadIdentityTemplate AttestationPolicy Tags
 AWS::IVS::AdConfiguration Name PostRollConfiguration Tags
 AWS::IVS::Channel InsecureIngest MultitrackInputConfiguration RecordingConfigurationArn
 AWS::IVS::IngestConfiguration StageArn Tags

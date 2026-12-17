@@ -47,14 +47,13 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { markRedactedCause, relayedNameCollision } from '../../deployment/retryable-errors.js';
 import { refuseUnreadableMicrovmImageShape } from './lambda-microvm-image-shape.js';
 import {
+  microvmReadbackKeys,
   microvmBuildConfigFromVersion,
   canonicalizeMicrovmDriftPair,
 } from './lambda-microvm-image-read.js';
 import { coerceCfnBoolean } from '../config-shape.js';
 import { readUnlessReported } from '../reported-mode.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
-
-const READBACK_KEYS: readonly string[] = ['Name', 'Tags'];
 
 /**
  * AWS Lambda MicroVM Image Provider
@@ -566,9 +565,12 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
-  getDriftReadbackKeys(_resourceType: string): readonly string[] {
-    return READBACK_KEYS;
+  /** go-to-k/cdkd#8234 / #8527: see `microvmReadbackKeys`. */
+  getDriftReadbackKeys(
+    _type: string,
+    observed?: Readonly<Record<string, unknown>>
+  ): readonly string[] {
+    return microvmReadbackKeys(observed);
   }
 
   /**
@@ -578,7 +580,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
    * image with no active version or one mid-build), and `Tags`
    * from `ListTags` (the authoritative tag source; the `tags` field of the
    * Get responses is not guaranteed populated). `properties` (the template)
-   * scopes the members AWS fills in (`lambda-microvm-image-read.ts`).
+   * shapes a declared member AWS fills in (`lambda-microvm-image-read.ts`).
    *
    * Returns `RESOURCE_NOT_FOUND` when the image is gone.
    */

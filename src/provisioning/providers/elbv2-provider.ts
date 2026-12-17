@@ -234,6 +234,11 @@ export class ELBv2Provider implements ResourceProvider {
         'TargetControlPort',
         'TargetGroupAttributes',
         'Targets',
+        // Sent by CreateTargetGroup; create-only (no modify API).
+        'QuicCidEncryptionEnabled',
+        // Every member is read-only (the secret ELB creates when
+        // QuicCidEncryptionEnabled is true): there is nothing to send.
+        'QuicCidEncryption',
       ]),
     ],
     [
@@ -302,6 +307,9 @@ export class ELBv2Provider implements ResourceProvider {
         'Name',
         'IpAddressType',
         'TargetControlPort',
+        'QuicCidEncryptionEnabled',
+        // Read-only members only: a removal has nothing to undo.
+        'QuicCidEncryption',
         // Reset (HealthCheckPort -> traffic-port) or diffed (Register /
         // DeregisterTargets, AddTags / RemoveTags).
         'HealthCheckPort',

@@ -152,18 +152,11 @@ export const READ_ONLY_ELEMENT_PATHS: ReadonlyMap<
   ],
   ['AWS::GameLift::ContainerFleet', [['Locations', '*', 'PlayerGatewayStatus']]],
   ['AWS::GameLift::Fleet', [['Locations', '*', 'PlayerGatewayStatus']]],
-  [
-    'AWS::Glue::Catalog',
-    [
-      ['CreateDatabaseDefaultPermissions', '*', 'Permissions'],
-      ['CreateDatabaseDefaultPermissions', '*', 'Principal'],
-      ['CreateDatabaseDefaultPermissions', '*', 'Principal', 'DataLakePrincipalIdentifier'],
-      ['CreateTableDefaultPermissions', '*', 'Permissions'],
-      ['CreateTableDefaultPermissions', '*', 'Principal'],
-      ['CreateTableDefaultPermissions', '*', 'Principal', 'DataLakePrincipalIdentifier'],
-    ],
-  ],
   ['AWS::Glue::UserDefinedFunction', [['ResourceUris', '*', 'LastModified']]],
+  [
+    'AWS::IAM::WorkloadIdentityProvider',
+    [['OutboundSigners', 'X509', 'Signers', '*', 'KeyAlgorithm']],
+  ],
   [
     'AWS::IoTSiteWise::Asset',
     [

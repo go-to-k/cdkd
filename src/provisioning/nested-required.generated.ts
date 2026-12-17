@@ -647,6 +647,10 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
       ['DefaultActions.JwtValidationConfig', ['Issuer', 'JwksEndpoint']],
       ['DefaultActions.JwtValidationConfig.AdditionalClaims', ['Format', 'Name', 'Values']],
       ['DefaultActions.RedirectConfig', ['StatusCode']],
+      [
+        'MutualAuthentication.ClientCertificateIdentityFilters',
+        ['Action', 'Field', 'MatchType', 'Value'],
+      ],
       ['Tags', ['Key', 'Value']],
     ]),
   ],
@@ -3102,7 +3106,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::Connect::Rule',
-    '{"Actions":{"AssignSlaActions":{"$":["CaseSlaConfiguration","SlaAssignmentType"],"CaseSlaConfiguration":{"$":["Name","TargetSlaMinutes","Type"]}},"CreateCaseActions":{"$":["Fields","TemplateId"],"Fields":{"$":["Id","Value"]}},"EventBridgeActions":{"$":["Name"]},"SendInAppNotificationActions":{"$":["Content","Recipient"]},"SendNotificationActions":{"$":["Content","ContentType","DeliveryMethod","Recipient"]},"SubmitAutoEvaluationActions":{"$":["EvaluationFormArn"]},"TaskActions":{"$":["ContactFlowArn","Name"]},"UpdateCaseActions":{"$":["Fields"],"Fields":{"$":["Id","Value"]}}},"PreEvaluationFilters":{"AndConditions":{"$":["FilterKey","FilterType","FilterValue","Operator","ResourceType"]}},"Tags":{"$":["Key","Value"]},"TriggerEventSource":{"$":["EventSourceName"]}}',
+    '{"Actions":{"AssignSlaActions":{"$":["CaseSlaConfiguration","SlaAssignmentType"],"CaseSlaConfiguration":{"$":["Name","TargetSlaMinutes","Type"]}},"CreateCaseActions":{"$":["Fields","TemplateId"],"Fields":{"$":["Id","Value"]}},"EventBridgeActions":{"$":["Name"]},"SendInAppNotificationActions":{"$":["Content","Recipient"]},"SendNotificationActions":{"$":["Content","ContentType","DeliveryMethod","Recipient"]},"SubmitAutoEvaluationActions":{"$":["EvaluationFormArn"],"ParticipantSelection":{"$":["ParticipantType","SelectionMode"]}},"TaskActions":{"$":["ContactFlowArn","Name"]},"UpdateCaseActions":{"$":["Fields"],"Fields":{"$":["Id","Value"]}}},"PreEvaluationFilters":{"AndConditions":{"$":["FilterKey","FilterType","FilterValue","Operator","ResourceType"]}},"Tags":{"$":["Key","Value"]},"TriggerEventSource":{"$":["EventSourceName"]}}',
   ],
   [
     'AWS::Connect::SecurityProfile',

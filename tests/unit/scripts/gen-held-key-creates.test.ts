@@ -600,7 +600,7 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
     const population = createWritePopulation(disk(CREATE_ACTIONS_FILE), disk(DELETE_ACTIONS_FILE), slotPopulation, ccRouted);
     const baseline = baselineTypes(disk(UNREVIEWED_BASELINE_FILE));
     // The ceiling only goes down: classify a type, delete its line, lower this number.
-    expect(baseline.length).toBe(222);
+    expect(baseline.length).toBe(224);
     expect([...Object.keys(CREATE_WRITE_SLOTS), ...baseline].sort()).toEqual([...population.keys()].sort());
     expect(population.size).toBeGreaterThanOrEqual(400);
     // A region-limited type has no capture and is taken; an SDK type that can route through Cloud Control is in.

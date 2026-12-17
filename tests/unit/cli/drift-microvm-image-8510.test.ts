@@ -423,7 +423,7 @@ describe("a MicroVM image's build configuration on drift (go-to-k/cdkd#8510)", (
     }
   });
 
-  it('an image declaring only the required members is clean on every baseline', async () => {
+  it('an image declaring only the required members is clean on every baseline (#8527: AWS-filled read too)', async () => {
     const bare = { Name: 'img', BaseImageArn: BASE, BuildRoleArn: ROLE, CodeArtifact: { Uri: URI } };
     live.config = built({ baseImageArn: BASE, buildRoleArn: ROLE, codeArtifact: { uri: URI } });
     live.tags = {};
@@ -435,5 +435,183 @@ describe("a MicroVM image's build configuration on drift (go-to-k/cdkd#8510)", (
       mockGetState.mockResolvedValue(stack(resource));
       expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
     }
+  });
+});
+
+// go-to-k/cdkd#8527: a member the template does not declare. The five AWS
+// leaves unset are read-back keys (a capture lists each one unset, and drift
+// compares it once AWS holds one); the ones AWS fills in are read whether
+// declared or not, so an observed baseline records and compares them. A
+// template baseline, and one captured before, compare neither
+// (declared-only, as CloudFormation).
+describe("a MicroVM image's undeclared build members on drift (go-to-k/cdkd#8527)", () => {
+  const bare = (): Bag => ({
+    Name: 'img',
+    BaseImageArn: BASE,
+    BuildRoleArn: ROLE,
+    CodeArtifact: { Uri: URI },
+    Tags: [{ Key: 'env', Value: 'dev' }],
+  });
+  /** An out-of-band rebuild: the live configuration as a request, with `changes`. */
+  const rebuild = (changes: Bag): void => {
+    live.config = built({ ...live.config, baseImageVersion: '4', ...changes });
+    live.version++;
+  };
+  const WRITE_ONLY_ADDED: Bag = {
+    description: 'set out of band',
+    additionalOsCapabilities: ['ALL'],
+    hooks: { port: 8080, microvmImageHooks: { ready: 'ENABLED' } },
+    environmentVariables: { OOB: 'v' },
+    kmsKeyIdentifier: KEY,
+  };
+  const AWS_FILLED_CHANGED: Bag = {
+    baseImageVersion: '5',
+    logging: { disabled: {} },
+    cpuConfigurations: [{ architecture: 'X86_64' }],
+    resources: [{ minimumMemoryInMiB: 8192 }],
+  };
+  /** A record #8510's read captured: declared members only, no unset-key list. */
+  const capturedBefore = async (t: Bag): Promise<ResourceState> => {
+    const resource = await captured(t);
+    for (const key of ['BaseImageVersion', 'Logging', 'EgressNetworkConnectors', 'CpuConfigurations', 'Resources']) {
+      delete resource.observedProperties![key];
+    }
+    delete resource.ccUnsetKeysAtCapture;
+    return resource;
+  };
+  const uncompared = {
+    'a template baseline': async (t: Bag) => templateRecord(t),
+    'a baseline captured before #8510': async (t: Bag) => legacyRecord(t),
+    'a baseline captured before #8527': capturedBefore,
+  } as const;
+  const topLevel = (paths: string[]): string[] => [...new Set(paths.map((p) => p.split('.')[0]!))];
+
+  beforeEach(() => {
+    live.config = built({ baseImageArn: BASE, buildRoleArn: ROLE, codeArtifact: { uri: URI } });
+  });
+
+  it('an observed baseline reports each member AWS leaves unset, added out of band', async () => {
+    const resource = await captured(bare());
+    expect(resource.ccUnsetKeysAtCapture).toEqual(
+      expect.arrayContaining(['AdditionalOsCapabilities', 'Description', 'EnvironmentVariables', 'Hooks', 'KmsKeyIdentifier'])
+    );
+    rebuild(WRITE_ONLY_ADDED);
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([
+      'AdditionalOsCapabilities',
+      'Description',
+      'EnvironmentVariables',
+      'Hooks',
+      'KmsKeyIdentifier',
+    ]);
+  });
+
+  it('an observed baseline reports each AWS-filled member changed out of band', async () => {
+    const resource = await captured(bare());
+    expect(resource.observedProperties).toMatchObject({
+      BaseImageVersion: '4',
+      Logging: { CloudWatch: { LogGroup: '/aws/lambda-microvms/img' } },
+      EgressNetworkConnectors: [EGRESS],
+      CpuConfigurations: [{ Architecture: 'ARM_64' }],
+      Resources: [{ MinimumMemoryInMiB: 2048 }],
+    });
+    rebuild(AWS_FILLED_CHANGED);
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(topLevel(driftedPaths(await runDrift(['--json'])))).toEqual([
+      'BaseImageVersion',
+      'CpuConfigurations',
+      'Logging',
+      'Resources',
+    ]);
+  });
+
+  it('an observed baseline reports the egress connectors emptied out of band, and the revert puts them back', async () => {
+    const resource = await captured(bare());
+    rebuild({ egressNetworkConnectors: [] });
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['EgressNetworkConnectors']);
+    await runDrift(['--revert', '--yes']);
+    expect(sent('UpdateMicrovmImageCommand')[0]).toMatchObject({ egressNetworkConnectors: [EGRESS] });
+  });
+
+  for (const [label, record] of Object.entries(uncompared)) {
+    it(`${label} compares no undeclared member`, async () => {
+      const resource = await record(bare());
+      rebuild({ ...WRITE_ONLY_ADDED, ...AWS_FILLED_CHANGED });
+      mockGetState.mockResolvedValue(stack(resource));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+  }
+
+  it('the revert rebuilds without the members added, keeping every member it did not report', async () => {
+    const resource = await captured(bare());
+    rebuild({ ...WRITE_ONLY_ADDED, resources: [{ minimumMemoryInMiB: 4096 }] });
+    resource.observedProperties!['Resources'] = [{ MinimumMemoryInMiB: 4096 }];
+    mockGetState.mockResolvedValue(stack(resource));
+    // Detected first, so a broken read fails here rather than in the revert.
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([
+      'AdditionalOsCapabilities',
+      'Description',
+      'EnvironmentVariables',
+      'Hooks',
+      'KmsKeyIdentifier',
+    ]);
+    await runDrift(['--revert', '--yes']);
+    const [update] = sent('UpdateMicrovmImageCommand');
+    expect(update).toEqual({
+      imageIdentifier: ARN,
+      baseImageArn: BASE,
+      baseImageVersion: '4',
+      buildRoleArn: ROLE,
+      codeArtifact: { uri: URI },
+      logging: { cloudWatch: { logGroup: '/aws/lambda-microvms/img' } },
+      egressNetworkConnectors: [EGRESS],
+      cpuConfigurations: [{ architecture: 'ARM_64' }],
+      resources: [{ minimumMemoryInMiB: 4096 }],
+      environmentVariables: {},
+    });
+    for (const key of Object.keys(WRITE_ONLY_ADDED)) expect(live.config).not.toHaveProperty(key);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  it('the revert puts back the AWS-filled members the observed baseline recorded', async () => {
+    const resource = await captured(bare());
+    rebuild(AWS_FILLED_CHANGED);
+    mockGetState.mockResolvedValue(stack(resource));
+    await runDrift(['--revert', '--yes']);
+    const [update] = sent('UpdateMicrovmImageCommand');
+    expect(update).toMatchObject({
+      baseImageVersion: '4',
+      logging: { cloudWatch: { logGroup: '/aws/lambda-microvms/img' } },
+      cpuConfigurations: [{ architecture: 'ARM_64' }],
+      resources: [{ minimumMemoryInMiB: 2048 }],
+    });
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  for (const state of ['CREATING', 'UPDATING']) {
+    it(`a capture of an image ${state} lists no build key unset and compares none`, async () => {
+      // An out-of-band rebuild running while the capture reads (state
+      // refresh-observed, import, drift --accept): the read sees no version.
+      rebuild(WRITE_ONLY_ADDED);
+      live.state = state;
+      const resource = await captured(bare());
+      expect(resource.observedProperties).toEqual({ Name: 'img', Tags: [{ Key: 'env', Value: 'dev' }] });
+      expect(resource.ccUnsetKeysAtCapture ?? []).toEqual([]);
+      live.state = 'UPDATED';
+      mockGetState.mockResolvedValue(stack(resource));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+  }
+
+  it('a capture that read a version lists each build key the image does not hold', async () => {
+    const resource = await captured(bare());
+    expect(resource.ccUnsetKeysAtCapture).toEqual([
+      'AdditionalOsCapabilities',
+      'Description',
+      'EnvironmentVariables',
+      'Hooks',
+      'KmsKeyIdentifier',
+    ]);
   });
 });
