@@ -8,6 +8,7 @@ import {
   GetBucketTaggingCommand,
   GetBucketReplicationCommand,
   GetObjectLockConfigurationCommand,
+  GetBucketLocationCommand,
   NoSuchBucket,
 } from '@aws-sdk/client-s3';
 
@@ -171,11 +172,33 @@ describe('S3BucketProvider.readCurrentState', () => {
     const notFound = () =>
       Object.assign(new Error('NotFound'), { name: 'NotFound', $metadata: { httpStatusCode: 404 } });
 
+    /**
+     * HEADs answer from `heads` in order (then 200); `GetBucketLocation`
+     * answers from `locations` in order (then 200). Every other call: `{}`.
+     */
+    const scripted = (heads: unknown[], locations: unknown[]) =>
+      mockSend.mockImplementation((command: unknown) => {
+        const queue =
+          command instanceof HeadBucketCommand
+            ? heads
+            : command instanceof GetBucketLocationCommand
+              ? locations
+              : [];
+        const next = queue.shift();
+        return next === undefined ? Promise.resolve({}) : Promise.reject(next);
+      });
+    const sent = (ctor: new (...args: never[]) => unknown) =>
+      mockSend.mock.calls.filter(([c]) => c instanceof ctor);
+    const noSuchBucket = () =>
+      Object.assign(new Error('NoSuchBucket'), {
+        name: 'NoSuchBucket',
+        $metadata: { httpStatusCode: 404 },
+      });
+
     it('retries a lagging HeadBucket 404 and returns the readback', async () => {
       vi.useFakeTimers();
       try {
-        mockSend.mockRejectedValueOnce(notFound());
-        mockSend.mockRejectedValueOnce(notFound());
+        scripted([notFound(), notFound()], [noSuchBucket(), noSuchBucket()]);
 
         const pending = provider.readCurrentState('b', 'Logical', 'AWS::S3::Bucket', {}, {
           afterOwnWrite: true,
@@ -185,8 +208,7 @@ describe('S3BucketProvider.readCurrentState', () => {
 
         expect(result).not.toBe(RESOURCE_NOT_FOUND);
         expect(result).toMatchObject({ BucketName: 'b' });
-        const heads = mockSend.mock.calls.filter(([c]) => c instanceof HeadBucketCommand);
-        expect(heads).toHaveLength(3);
+        expect(sent(HeadBucketCommand)).toHaveLength(3);
       } finally {
         vi.useRealTimers();
       }
@@ -195,7 +217,10 @@ describe('S3BucketProvider.readCurrentState', () => {
     it('still reports RESOURCE_NOT_FOUND once every attempt answers 404', async () => {
       vi.useFakeTimers();
       try {
-        for (let i = 0; i < 5; i++) mockSend.mockRejectedValueOnce(notFound());
+        scripted(
+          Array.from({ length: 5 }, notFound),
+          Array.from({ length: 5 }, noSuchBucket)
+        );
 
         const pending = provider.readCurrentState('b', 'Logical', 'AWS::S3::Bucket', {}, {
           afterOwnWrite: true,
@@ -203,14 +228,71 @@ describe('S3BucketProvider.readCurrentState', () => {
         await vi.runAllTimersAsync();
 
         expect(await pending).toBe(RESOURCE_NOT_FOUND);
-        const heads = mockSend.mock.calls.filter(([c]) => c instanceof HeadBucketCommand);
-        expect(heads).toHaveLength(5);
+        expect(sent(HeadBucketCommand)).toHaveLength(5);
         expect(providerDebug()).toHaveBeenCalledWith(
           expect.stringContaining('HeadBucket still answered 404 after 5 attempts')
         );
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    // go-to-k/cdkd#8569: the pre-flight's 404 leaves the client's kept-alive
+    // connection answering HEAD with 404 for the whole window while a GET
+    // answers for the bucket (measured in us-east-1).
+    it('takes the readback when HEAD keeps answering 404 but GetBucketLocation answers', async () => {
+      vi.useFakeTimers();
+      try {
+        scripted(Array.from({ length: 5 }, notFound), []);
+
+        const pending = provider.readCurrentState('b', 'Logical', 'AWS::S3::Bucket', {}, {
+          afterOwnWrite: true,
+        });
+        await vi.runAllTimersAsync();
+        const result = await pending;
+
+        expect(result).not.toBe(RESOURCE_NOT_FOUND);
+        expect(result).toMatchObject({ BucketName: 'b' });
+        // No wait: the first GET settles it.
+        expect(sent(HeadBucketCommand)).toHaveLength(1);
+        expect(sent(GetBucketLocationCommand)).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps the HEAD retry when GetBucketLocation is denied', async () => {
+      vi.useFakeTimers();
+      try {
+        const denied = () => Object.assign(new Error('AccessDenied'), { name: 'AccessDenied' });
+        scripted([notFound(), notFound()], [denied(), denied()]);
+
+        const pending = provider.readCurrentState('b', 'Logical', 'AWS::S3::Bucket', {}, {
+          afterOwnWrite: true,
+        });
+        await vi.runAllTimersAsync();
+
+        expect(await pending).toMatchObject({ BucketName: 'b' });
+        expect(sent(HeadBucketCommand)).toHaveLength(3);
+        // Each 404 HEAD asked the GET, and its denial is named (by error name).
+        expect(sent(GetBucketLocationCommand)).toHaveLength(2);
+        expect(providerDebug()).toHaveBeenCalledWith(
+          expect.stringContaining('GetBucketLocation could not confirm')
+        );
+        expect(providerDebug()).toHaveBeenCalledWith(expect.stringContaining('(AccessDenied)'));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends no GetBucketLocation when HEAD answers at once', async () => {
+      scripted([], []);
+
+      await provider.readCurrentState('b', 'Logical', 'AWS::S3::Bucket', {}, {
+        afterOwnWrite: true,
+      });
+
+      expect(sent(GetBucketLocationCommand)).toHaveLength(0);
     });
 
     it('does not retry a 404 on a plain drift read', async () => {
@@ -221,6 +303,9 @@ describe('S3BucketProvider.readCurrentState', () => {
       expect(result).toBe(RESOURCE_NOT_FOUND);
       const heads = mockSend.mock.calls.filter(([c]) => c instanceof HeadBucketCommand);
       expect(heads).toHaveLength(1);
+      expect(
+        mockSend.mock.calls.filter(([c]) => c instanceof GetBucketLocationCommand)
+      ).toHaveLength(0);
       expect(providerDebug()).not.toHaveBeenCalledWith(
         expect.stringContaining('HeadBucket still answered 404')
       );

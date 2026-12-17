@@ -46,6 +46,9 @@ BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
+# capture-baseline/CdkdCaptureBaseline.tla (#8569).
+CI_CONFIGS="$CI_CONFIGS capture-baseline/B"
+BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined"
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/E"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/E-prefix:ObserveBoundedCreate"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/T-prefix:KeepRequest"
@@ -154,6 +157,7 @@ module_for() {
     run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;
     wiring-lifetime) echo CdkdWiringLifetime.tla ;;
     arming-identity) echo CdkdArmingIdentity.tla ;;
+    capture-baseline) echo CdkdCaptureBaseline.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

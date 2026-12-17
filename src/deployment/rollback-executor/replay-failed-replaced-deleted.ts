@@ -295,6 +295,7 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     // go-to-k/cdkd#8255: the other writers' keys that baseline's capture named.
     undeclaredWrittenKeys: _staleWrittenKeys,
+    observedCaptureMissed: _staleCaptureMissed, // #8569: the deleted copy's missed read
     ...prevRecord
   } = prev;
   const restoredProperties =

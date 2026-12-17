@@ -37,6 +37,7 @@ entry has a `cause` field holding one of the names below.
 | [`unreadableMap`](#unreadablerecord-and-unreadablemap-damaged-state) | Nothing | Yes |
 | [`refused`](#refused-a-secret-reference-with-no-region) | Part | Yes |
 | [`uncertifiedBaseline`](#uncertifiedbaseline-a-masked-secret-position) | Part | Yes |
+| [`captureMissed`](#capturemissed-the-read-after-a-deploy-failed) | Part | Yes |
 | [`unresolvedToken`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
 | [`noEchoParameter`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
 | [`maskedEcho`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
@@ -119,6 +120,17 @@ the resource is.
 
 Run `cdkd deploy` for the stack. The cause and the fix are explained under
 [A masked position cdkd could not certify](cli-drift-secrets.md#a-masked-position-cdkd-could-not-certify).
+
+### `captureMissed`: the read after a deploy failed
+
+Right after cdkd created or updated the resource (or a rollback re-created
+it), the read that records its drift baseline found it missing or failed, so
+state holds no baseline for it. Drift compared only the properties the
+template sets: a change made outside cdkd to any other property is not seen.
+`cdkd deploy` prints a warning naming the resource when this happens.
+
+Run `cdkd state refresh-observed` for the stack, or deploy it again, to record
+the baseline.
 
 ### `baselineRefused`: an import recorded no snapshot
 

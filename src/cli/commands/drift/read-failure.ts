@@ -3,6 +3,7 @@
  * Split out of `../drift.ts`, which re-exports the public names.
  */
 import { refusedBaselineRemedy } from '../refused-baseline-remedy.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { ResourceState } from '../../../types/state.js';
 import type { NotComparedCause } from './outcome.js';
 import { derivedSecretPathsClause, maskedEchoPathsClause, noEchoPathsClause } from './redaction.js';
@@ -62,6 +63,12 @@ export function notComparedReason(cause: NotComparedCause, record?: ResourceStat
       'its recorded baseline holds the redaction mask at a position cdkd could not pair ' +
       'with the secret reference there, so that position was not compared — every other ' +
       'property was (deploy a change to this resource to re-capture the baseline)',
+    captureMissed:
+      'the read right after cdkd created or updated it found it missing or failed, so it has ' +
+      'no observed baseline and only the properties its template sets were compared — an ' +
+      'out-of-band change to any other property is not seen (run ' +
+      `${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} for this stack, or deploy it ` +
+      'again, to capture the baseline)',
   };
   return REASONS[cause];
 }

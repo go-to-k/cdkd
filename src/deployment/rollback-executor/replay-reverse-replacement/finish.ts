@@ -217,6 +217,7 @@ export async function finishReverseReplacement(
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     // go-to-k/cdkd#8255: the other writers' keys that baseline's capture named.
     undeclaredWrittenKeys: _staleWrittenKeys,
+    observedCaptureMissed: _staleCaptureMissed, // #8569: the deleted copy's missed read
     ...prevRecord
   } = prev;
   // go-to-k/cdkd#6731: the adopted resource is what AWS holds, so state keeps

@@ -157,7 +157,16 @@ export type NotComparedCause =
    * record. A consumer detecting that keys on this cause, never on the name.
    * Exit 2, like every cause but `unresolvedToken`.
    */
-  | 'unreadableMap';
+  | 'unreadableMap'
+  /**
+   * The record has no observed baseline because the read right after cdkd's
+   * own create / update found the resource missing or failed
+   * (`ResourceState.observedCaptureMissed`, go-to-k/cdkd#8569), so only the
+   * template's properties were compared and an out-of-band change to any key
+   * the template does not set went unseen. Exit 2: clearable by
+   * `cdkd state refresh-observed` or the stack's next deploy.
+   */
+  | 'captureMissed';
 
 /**
  * The schema version at which `ResourceState.observedBaselineRefused` arrived.

@@ -123,6 +123,13 @@ snapshot without redeploying:
 cdkd state refresh-observed MyStack
 ```
 
+When the read right after a deploy created or updated a resource failed, so
+it got no snapshot, the deploy warns and drift reports the resource as not
+compared
+([`captureMissed`](cli-drift-not-compared.md#capturemissed-the-read-after-a-deploy-failed))
+instead of clean, until `cdkd state refresh-observed` or the next deploy takes
+one.
+
 CloudWatch Logs returns a resource policy's lists in a different order from
 one read to the next: `PolicyDocument` on `AWS::Logs::ResourcePolicy` (a JSON
 string) and `ResourcePolicyDocument` on `AWS::Logs::LogGroup`. Drift compares

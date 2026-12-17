@@ -1,4 +1,5 @@
 import { withDriftOnlyKeysCarried } from '../../provisioning/drift-only-read-keys.js';
+import { stampObservedCaptureMissed } from '../observed-capture-missed.js';
 import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../../types/resource.js';
 import { stampCcUnsetKeysAtCapture } from '../../provisioning/cc-unset-at-capture.js';
 import {
@@ -161,9 +162,11 @@ export async function withRefreshedObservedBaseline(
     refresh.logger.debug(
       safeMsg`Rollback: observedProperties refresh for ${refresh.mask(refresh.op.logicalId)} (${refresh.mask(refresh.op.resourceType)}) failed: ${asIsMessage(refresh.mask(describeAwsFailure(err).detail))}; ${refresh.recreated === true || isReplacedByRevert(record) ? 'the re-created record has no drift baseline until a deploy captures one' : 'the restored record keeps its previous drift baseline'}.`
     );
-    return unread(record, refresh);
+    return unread(record, refresh, true);
   }
-  if (observed === undefined || observed === RESOURCE_NOT_FOUND) return unread(record, refresh);
+  if (observed === undefined || observed === RESOURCE_NOT_FOUND) {
+    return unread(record, refresh, observed === RESOURCE_NOT_FOUND);
+  }
   // go-to-k/cdkd#8554: a key this read never makes (drift-only) keeps the
   // value the restored record's baseline recorded, unless the revert left a
   // new resource behind (a re-created record, or a replacing revert) or a
@@ -233,7 +236,19 @@ export async function withRefreshedObservedBaseline(
  * without the old baseline, #8255). A kept baseline does not show a key the
  * reverted deploy set and AWS kept, so its position is named all the same.
  */
-function unread(record: ResourceState, refresh: ObservedBaselineRefresh): ResourceState {
+function unread(
+  record: ResourceState,
+  refresh: ObservedBaselineRefresh,
+  /** go-to-k/cdkd#8569: the read after the revert's own write missed. */
+  missed = false
+): ResourceState {
+  if (missed && (refresh.recreated === true || isReplacedByRevert(record))) {
+    // A copy: `unread` may hand back `record` itself. The stamp skips a
+    // record that still holds a baseline.
+    const copy = { ...unread(record, refresh) };
+    stampObservedCaptureMissed(copy, true);
+    return copy;
+  }
   if (refresh.recreated === true) return record;
   return withOffTemplateEchoesMasked(
     withoutReplacedBaseline(record),
@@ -262,6 +277,7 @@ function withoutReplacedBaseline(record: ResourceState): ResourceState {
     // go-to-k/cdkd#8456: the late-read paths of the dropped baseline\'s read.
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     undeclaredWrittenKeys: _staleWrittenKeys,
+    observedCaptureMissed: _staleCaptureMissed, // #8569: the deleted copy's missed read
     ...rest
   } = record;
   return rest as ResourceState;

@@ -1451,6 +1451,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-s3-fresh-bucket-baseline",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-sdk-unset-keys",
       "annotated": false,
       "scenarios": []
@@ -5068,6 +5073,7 @@
     "drift-revert-readback-placeholders",
     "drift-revert-storage-lens",
     "drift-rotation-schedule-revert",
+    "drift-s3-fresh-bucket-baseline",
     "drift-sdk-unset-keys",
     "drift-sg-sibling-rules",
     "drift-sibling-query-logging-archive-rule",
