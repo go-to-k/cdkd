@@ -221,8 +221,9 @@ describe('LambdaMicrovmImageProvider', () => {
       mockSend.mockResolvedValueOnce({ imageArn: ARN, state: 'CREATING' });
       mockSend.mockResolvedValueOnce({ state: 'CREATE_FAILED' });
 
+      // The default build log group, as measured (us-east-1, 2026-12-17).
       await expect(provider.create('MyImage', TYPE, minimalProps())).rejects.toThrow(
-        /CREATE_FAILED/
+        /CREATE_FAILED.*under \/aws\/lambda-microvms\//
       );
     });
 
@@ -448,7 +449,9 @@ describe('LambdaMicrovmImageProvider', () => {
       mockSend.mockResolvedValueOnce({ imageIdentifier: ARN, state: 'DELETING' });
       mockSend.mockResolvedValueOnce({ state: 'DELETE_FAILED' });
 
-      await expect(provider.delete('MyImage', ARN, TYPE)).rejects.toThrow(/DELETE_FAILED/);
+      await expect(provider.delete('MyImage', ARN, TYPE)).rejects.toThrow(
+        /DELETE_FAILED.*under \/aws\/lambda-microvms\//
+      );
     });
 
     it('refuses to treat NotFound as success when the client region does not match', async () => {
@@ -553,7 +556,7 @@ describe('LambdaMicrovmImageProvider', () => {
   });
 
   describe('readCurrentState (drift)', () => {
-    it('reads Name + Tags (the only readable managed properties)', async () => {
+    it('reads Name + Tags of an image with no active version', async () => {
       mockSend.mockResolvedValueOnce({ imageArn: ARN, name: 'my-image', state: 'CREATED' }); // Get
       mockSend.mockResolvedValueOnce({ Tags: { env: 'prod', team: 'infra' } }); // ListTags
 
@@ -604,17 +607,8 @@ describe('LambdaMicrovmImageProvider', () => {
       expect(state).toEqual({ Tags: [{ Key: 'env', Value: 'dev' }] });
     });
 
-    it('declares every writeOnly build property as drift-unknown (not Name/Tags)', () => {
-      const paths = provider.getDriftUnknownPaths(TYPE);
-      expect(paths).toContain('BaseImageArn');
-      expect(paths).toContain('CodeArtifact');
-      expect(paths).toContain('Logging');
-      expect(paths).toContain('EnvironmentVariables');
-      // Write-only in the CloudFormation schema (go-to-k/cdkd#5825).
-      expect(paths).toContain('KmsKeyIdentifier');
-      // Name + Tags ARE read back, so they must NOT be declared unknown.
-      expect(paths).not.toContain('Name');
-      expect(paths).not.toContain('Tags');
+    it('declares nothing drift-unknown: GetMicrovmImageVersion returns the build config (#8510)', () => {
+      expect(provider.getDriftUnknownPaths(TYPE)).toEqual([]);
     });
   });
 
