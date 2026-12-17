@@ -100,7 +100,9 @@ export function microvmBuildConfigFromVersion(
 
 /**
  * AWS resolves a declared major version (`4`) to the minor it built on
- * (`4.3`), and keeps it until the next build: that is the declared value.
+ * (`4.3`), and keeps it until the next build: that is the declared value. A
+ * declared major means "any minor of it", so a rebuild on another minor of the
+ * same major is not reported.
  */
 function baseImageVersionRead(live: string | undefined, declared: Bag): string | undefined {
   if (live === undefined) return undefined;
@@ -216,17 +218,40 @@ function upperFirstKeysDeep(value: unknown): unknown {
  * baseline) reads back as the key ARN it names (measured us-east-1,
  * 2026-12-17), so it is resolved with a read-only `kms:DescribeKey` when the
  * readback holds a key ARN; a failed lookup keeps the alias, so the
- * difference stays visible. Returns `baseline` by identity when nothing
- * applies; never mutates it.
+ * difference stays visible.
+ *
+ * A readback without `BaseImageArn` (a required member every version read
+ * returns) read no version: the image was mid-build, had no active version,
+ * or its version vanished. Each build member the baseline holds is then given
+ * to the readback too, so nothing is compared on that read and no revert
+ * rebuilds an image still building. Returns both inputs by identity when
+ * nothing applies; never mutates either.
  */
-export async function withMicrovmBuildBaseline(
+export async function canonicalizeMicrovmDriftPair(
   owner: object,
   resourceType: string,
   baseline: Bag,
   aws: Bag,
   properties: Bag | undefined
+): Promise<{ baseline: Bag; aws: Bag }> {
+  if (resourceType !== 'AWS::Lambda::MicrovmImage') return { baseline, aws };
+  const out = await withMicrovmBuildBaseline(owner, baseline, aws, properties ?? {});
+  if (declares(aws, 'BaseImageArn')) return { baseline: out, aws };
+  let unread = aws;
+  for (const key of MICROVM_BUILD_CFN_KEYS) {
+    if (!declares(out, key) || Object.hasOwn(aws, key)) continue;
+    if (unread === aws) unread = { ...aws };
+    unread[key] = structuredClone(out[key]);
+  }
+  return { baseline: out, aws: unread };
+}
+
+async function withMicrovmBuildBaseline(
+  owner: object,
+  baseline: Bag,
+  aws: Bag,
+  properties: Bag
 ): Promise<Bag> {
-  if (resourceType !== 'AWS::Lambda::MicrovmImage' || properties === undefined) return baseline;
   let out = projectDeclaredDriftPair(MICROVM_BUILD_CFN_KEYS, baseline, aws, properties).baseline;
   const recorded = out['KmsKeyIdentifier'];
   const live = aws['KmsKeyIdentifier'];

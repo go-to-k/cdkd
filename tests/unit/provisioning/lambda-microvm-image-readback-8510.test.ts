@@ -198,8 +198,17 @@ describe('MicroVM image build configuration read-back (#8510)', () => {
     }
   });
 
-  it('returns RESOURCE_NOT_FOUND when the image vanishes before the version read', async () => {
+  it('reads no build configuration when only the active version is gone', async () => {
     answer(image(), new ResourceNotFoundException({ message: 'gone', $metadata: {} }));
+    expect(await read(required())).toEqual({ Name: 'probe', Tags: [] });
+  });
+
+  it('returns RESOURCE_NOT_FOUND when the image vanishes after GetMicrovmImage', async () => {
+    const gone = new ResourceNotFoundException({ message: 'gone', $metadata: {} });
+    mockSend.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof GetMicrovmImageCommand) return image();
+      throw gone;
+    });
     expect(await provider.readCurrentState(ARN, 'Image', TYPE, required())).toBe(
       RESOURCE_NOT_FOUND
     );
@@ -250,6 +259,30 @@ describe('a baseline captured before the read returned the build configuration (
     const { baseline } = await provider.canonicalizeDriftPair(TYPE, legacy(), aws, declared);
     expect(baseline['KmsKeyIdentifier']).toBe(KEY);
     expect(baseline['EnvironmentVariables']).toEqual([{ Key: 'T', Value: 'plain' }]);
+  });
+
+  it('compares no build member on a read that read no version (mid-build)', async () => {
+    const declared = { ...required(), Description: 'd' };
+    const unread = { Name: 'probe', Tags: [] };
+    for (const base of [legacy(), { ...declared, Tags: [] }, { ...declared, Extra: 1, Tags: [] }]) {
+      const pair = await provider.canonicalizeDriftPair(TYPE, base, unread, declared);
+      for (const key of ['BaseImageArn', 'BuildRoleArn', 'CodeArtifact', 'Description']) {
+        expect(pair.aws[key]).toEqual(pair.baseline[key]);
+      }
+      expect(pair.aws).not.toHaveProperty('Extra');
+    }
+  });
+
+  it('still reports a member a read version lacks (a Description cleared out of band)', async () => {
+    const declared = { ...required(), Description: 'd' };
+    const { baseline, aws } = await provider.canonicalizeDriftPair(
+      TYPE,
+      { ...declared, Tags: [] },
+      { ...required(), Tags: [] },
+      declared
+    );
+    expect(baseline['Description']).toBe('d');
+    expect(aws).not.toHaveProperty('Description');
   });
 
   it('resolves a declared alias ARN to the key ARN the readback spells', async () => {

@@ -127,6 +127,7 @@ const ALIAS = 'arn:aws:kms:us-east-1:000000000000:alias/img';
 const live = vi.hoisted(() => ({
   config: {} as Record<string, unknown>,
   version: 1,
+  state: 'UPDATED',
   tags: {} as Record<string, string>,
 }));
 
@@ -267,6 +268,7 @@ beforeEach(() => {
   logged.lines.length = 0;
   live.config = built(createRequest());
   live.version = 1;
+  live.state = 'UPDATED';
   live.tags = { env: 'dev' };
   clearWriteOnlyDriftPathsCache();
   process.env['CDKD_MICROVM_IMAGE_POLL_INTERVAL_MS'] = '1';
@@ -279,7 +281,7 @@ beforeEach(() => {
         return {
           imageArn: ARN,
           name: 'img',
-          state: 'UPDATED',
+          state: live.state,
           latestActiveImageVersion: `${live.version}.0`,
         };
       case 'GetMicrovmImageVersionCommand':
@@ -341,6 +343,17 @@ describe("a MicroVM image's build configuration on drift (go-to-k/cdkd#8510)", (
         'Logging.Disabled',
         'Resources',
       ]);
+    });
+
+    it(`${label}: an image mid-build compares no build member, and a tags revert does not rebuild`, async () => {
+      const resource = await record(template());
+      live.state = 'UPDATING';
+      live.tags = { env: 'changed' };
+      mockGetState.mockResolvedValue(stack(resource));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['Tags']);
+      await runDrift(['--revert', '--yes']);
+      expect(sent('UpdateMicrovmImageCommand')).toEqual([]);
+      expect(sent('TagResourceCommand')).toEqual([{ Resource: ARN, Tags: { env: 'dev' } }]);
     });
 
     it(`${label}: the revert rebuilds from the recorded configuration`, async () => {

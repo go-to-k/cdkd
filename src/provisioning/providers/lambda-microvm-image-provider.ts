@@ -48,7 +48,7 @@ import { markRedactedCause, relayedNameCollision } from '../../deployment/retrya
 import { refuseUnreadableMicrovmImageShape } from './lambda-microvm-image-shape.js';
 import {
   microvmBuildConfigFromVersion,
-  withMicrovmBuildBaseline,
+  canonicalizeMicrovmDriftPair,
 } from './lambda-microvm-image-read.js';
 import { coerceCfnBoolean } from '../config-shape.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
@@ -595,16 +595,22 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       // is the one being replaced, so no build configuration is reported.
       const building = resp.state === 'CREATING' || resp.state === 'UPDATING';
       const version = building ? undefined : resp.latestActiveImageVersion;
-      // The image can vanish between the calls: a not-found below is that.
+      // A version gone alone (DeleteMicrovmImageVersion) is read as no version;
+      // the image gone between the calls makes ListTags not-found too.
       const [build, tagsResp] = await Promise.all([
         version === undefined
           ? undefined
-          : this.client.send(
-              new GetMicrovmImageVersionCommand({
-                imageIdentifier: physicalId,
-                imageVersion: version,
-              })
-            ),
+          : this.client
+              .send(
+                new GetMicrovmImageVersionCommand({
+                  imageIdentifier: physicalId,
+                  imageVersion: version,
+                })
+              )
+              .catch((e: unknown) => {
+                if (e instanceof ResourceNotFoundException) return undefined;
+                throw e;
+              }),
         this.client.send(new ListTagsCommand({ Resource: physicalId })),
       ]);
       const result: Record<string, unknown> = {};
@@ -627,8 +633,8 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
 
   /**
    * go-to-k/cdkd#8510: a baseline captured before the read returned the build
-   * configuration is completed with the template's values
-   * (`withMicrovmBuildBaseline`); the readback is never touched.
+   * configuration is completed with the template's values, and a read that
+   * read no version compares no build member (`canonicalizeMicrovmDriftPair`).
    */
   async canonicalizeDriftPair(
     resourceType: string,
@@ -636,10 +642,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     aws: Record<string, unknown>,
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-    return {
-      baseline: await withMicrovmBuildBaseline(this, resourceType, baseline, aws, properties),
-      aws,
-    };
+    return canonicalizeMicrovmDriftPair(this, resourceType, baseline, aws, properties);
   }
 
   // -- helpers -------------------------------------------------------------
