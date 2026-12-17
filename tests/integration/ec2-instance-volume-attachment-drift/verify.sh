@@ -793,11 +793,14 @@ if [ "${REGION}" = us-east-1 ]; then
     || { echo "FAIL: #8484: the DeleteOnTermination-only deploy did not set Armed's /dev/sdb to true" >&2; exit 1; }
   [ "$(armed_dot /dev/xvda)" = "False" ] \
     || { echo "FAIL: #8484: the DeleteOnTermination-only deploy re-armed Armed's cleared root" >&2; exit 1; }
-  # The template declares the root true: set it back (same volume) so it goes with the instance.
+  # Each deploy records what AWS holds after it (the cleared root), so the
+  # stack reads clean once Cloud Control catches up.
+  wait_cc_flags false true
+  drift_clean "Phase 7b"
+  # The template declares the root true: set it back (same volume) so it goes
+  # with the instance. That is an out-of-band change, so no drift check follows.
   arm_if_same "${ARMED}" /dev/xvda "${ARMED_ROOT_VOL}" \
     || { echo "FAIL: Armed's root is no longer ${ARMED_ROOT_VOL}; not arming another volume" >&2; exit 1; }
-  wait_cc_flags true true
-  drift_clean "Phase 7b"
   echo "    a Tags-only deploy kept the cleared root; a DeleteOnTermination-only deploy set /dev/sdb in place without re-arming it"
 
   # /dev/sdb is armed: confirm it is still the volume launched there, so only it goes with the instance.
