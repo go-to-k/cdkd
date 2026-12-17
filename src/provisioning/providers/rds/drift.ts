@@ -313,15 +313,11 @@ export async function canonicalizeDriftPair(
  * go-to-k/cdkd#8535: `ManageMasterUserPassword` on the baseline side (which a
  * `drift --revert` sends), completed from the template's declared value:
  *
- * - a baseline captured before the read mapped it lacks the key, and drift
- *   compares no top-level key the baseline lacks, so it takes the declared
- *   value (as go-to-k/cdkd#8492 completes the S3 Tables storage class);
- * - a revert's desired bag is the live read overlaid with the baseline, so on
- *   such a baseline it carries the live `false` beside the recorded
- *   `MasterUserSecret` once the managed password was turned off out of band.
- *   A declared `true` beside that recorded secret restores management, the
- *   only call RDS takes the secret's KMS key on.
- *
+ * a baseline captured before the read mapped it lacks the key, and drift
+ * compares no top-level key the baseline lacks, so it takes the declared value
+ * (as go-to-k/cdkd#8492 completes the S3 Tables storage class). A revert of
+ * such a baseline then sends the declared `true` beside its recorded
+ * `MasterUserSecret`, the only call RDS takes the secret's KMS key on.
  * Nothing is completed where the template declares no value.
  */
 function withDeclaredManagedPassword(
@@ -330,13 +326,9 @@ function withDeclaredManagedPassword(
 ): Record<string, unknown> {
   const declared = coerceCfnBoolean(properties?.['ManageMasterUserPassword']);
   if (declared === undefined) return baseline;
-  const recorded = baseline['ManageMasterUserPassword'];
-  if (recorded === undefined) return { ...baseline, ManageMasterUserPassword: declared };
-  const secret = baseline['MasterUserSecret'];
-  if (declared && recorded !== true && secret !== null && typeof secret === 'object') {
-    return { ...baseline, ManageMasterUserPassword: true };
-  }
-  return baseline;
+  return baseline['ManageMasterUserPassword'] === undefined
+    ? { ...baseline, ManageMasterUserPassword: declared }
+    : baseline;
 }
 
 /**
