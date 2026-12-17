@@ -271,7 +271,9 @@ an `AwsCustomResource` that turns on a bucket's website or tags a queue. While
 a custom resource of the stack depends on a resource, a drifted property of it
 that your template does not declare and that cdkd recorded unset or empty is
 not reverted either: the custom resource may own the value. Drift still
-reports it.
+reports it. CDK's helper custom resources that write no property of the
+resource (`autoDeleteObjects`, `autoDeleteImages`, `BucketDeployment`,
+`logRetention`, bucket notifications) do not count.
 
 The plan marks a conflicting change `NOT reverted`. A conflict that only
 appears while building the final update also stops that resource. Other

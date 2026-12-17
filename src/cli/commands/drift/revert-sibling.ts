@@ -67,6 +67,25 @@ export function siblingRevertRefusal(
  * of the stack depends on the resource: it may own the value. Detection still
  * reports it. Only generated names and the record's own keys enter the message.
  */
+/**
+ * CDK's helper custom resources that write no property of a resource they
+ * depend on, so they never own an undeclared key there:
+ * `Custom::S3AutoDeleteObjects` / `Custom::ECRAutoDeleteImages` delete
+ * contents on stack deletion, `Custom::CDKBucketDeployment` writes objects,
+ * `Custom::LogRetention` sets the retention of a log group the template does
+ * not hold, and `Custom::S3BucketNotifications` writes only the bucket's
+ * `NotificationConfiguration`, which drift never compares undeclared
+ * (`UNDECLARED_UNCOMPARED_KEYS`). Any other custom resource is presumed a
+ * possible writer.
+ */
+const NON_WRITING_CUSTOM_RESOURCES: ReadonlySet<string> = new Set([
+  'Custom::S3AutoDeleteObjects',
+  'Custom::ECRAutoDeleteImages',
+  'Custom::CDKBucketDeployment',
+  'Custom::LogRetention',
+  'Custom::S3BucketNotifications',
+]);
+
 export function customWriterRevertRefusal(
   outcome: Pick<DriftedOutcome, 'logicalId' | 'changes'>,
   report: Pick<StackDriftReport, 'state'>
@@ -86,6 +105,7 @@ export function customWriterRevertRefusal(
     (r) =>
       (r.resourceType.startsWith('Custom::') ||
         r.resourceType === 'AWS::CloudFormation::CustomResource') &&
+      !NON_WRITING_CUSTOM_RESOURCES.has(r.resourceType) &&
       Array.isArray(r.dependencies) &&
       r.dependencies.includes(outcome.logicalId)
   );

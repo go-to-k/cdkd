@@ -360,6 +360,23 @@ describe('a custom resource that depends on the resource may own an undeclared k
     }
   );
 
+  it.each([
+    'Custom::S3AutoDeleteObjects',
+    'Custom::ECRAutoDeleteImages',
+    'Custom::CDKBucketDeployment',
+    'Custom::LogRetention',
+    'Custom::S3BucketNotifications',
+  ])('a CDK helper that writes no property (%s) does not block the revert', (resourceType) => {
+    const r = report({}, { Cr: { resourceType, dependencies: ['Bucket'] } });
+    expect(customWriterRevertRefusal(drifted('Tags'), r)).toBeUndefined();
+    // ...but another custom resource beside it still does.
+    const both = report({}, {
+      Cr: { resourceType, dependencies: ['Bucket'] },
+      Other: { resourceType: 'Custom::AWS', dependencies: ['Bucket'] },
+    });
+    expect(customWriterRevertRefusal(drifted('Tags'), both)).toContain('Custom::AWS');
+  });
+
   it('leaves a recorded value, a declared key, and a stack whose custom resources do not depend on it', () => {
     const r = report({}, { Cr: { dependencies: ['Other'] } });
     expect(customWriterRevertRefusal(drifted('Tags'), r)).toBeUndefined();
