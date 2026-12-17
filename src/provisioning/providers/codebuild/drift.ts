@@ -4,7 +4,9 @@ const TYPE = 'AWS::CodeBuild::Project';
 
 /**
  * The project's pair canonicalizer: {@link withoutUnsentBatchReportMode}
- * (go-to-k/cdkd#7729), then the `EncryptionDisabled` rule below.
+ * (go-to-k/cdkd#7729), {@link withSecondaryAuthFromTemplate} and
+ * {@link withoutUnmanagedTriggers} (go-to-k/cdkd#8510), then the
+ * `EncryptionDisabled` rule below.
  *
  * Compare a project's `LogsConfig.S3Logs.EncryptionDisabled` with an ABSENT
  * value as `false`, the documented default (go-to-k/cdkd#6659).
@@ -26,10 +28,169 @@ const TYPE = 'AWS::CodeBuild::Project';
 export function canonicalizeDriftPair(
   resourceType: string,
   baseline: Record<string, unknown>,
-  aws: Record<string, unknown>
+  aws: Record<string, unknown>,
+  properties: Record<string, unknown> = {}
 ): { baseline: Record<string, unknown>; aws: Record<string, unknown> } {
   if (resourceType !== TYPE) return { baseline, aws };
-  return canonicalizeS3LogsEncryption(withoutUnsentBatchReportMode(baseline), aws);
+  const triggers = withoutUnmanagedTriggers(
+    withSecondaryAuthFromTemplate(withoutUnsentBatchReportMode(baseline), properties),
+    aws
+  );
+  return canonicalizeS3LogsEncryption(triggers.baseline, triggers.aws);
+}
+
+/**
+ * go-to-k/cdkd#8510: complete each `SecondarySources` element of a baseline
+ * captured before the read returned `Auth` (an element with no `Auth`) from
+ * the template's element of the same `SourceIdentifier`. AWS echoes a sent
+ * auth verbatim (measured), so a capture by the current read never lacks one
+ * the template declares; and a list element cannot be named by
+ * `getDriftLateReadPaths`. The template's value, not the live one, so a
+ * change made before this baseline's capture is still reported. Returns the
+ * input by identity when nothing applies.
+ */
+function withSecondaryAuthFromTemplate(
+  bag: Record<string, unknown>,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  const recorded = bag['SecondarySources'];
+  const declared = properties['SecondarySources'];
+  if (!Array.isArray(recorded) || !Array.isArray(declared)) return bag;
+  let changed = false;
+  const completed = recorded.map((element: unknown) => {
+    if (!isPlainObject(element) || 'Auth' in element) return element;
+    const id = element['SourceIdentifier'];
+    const match = declared.find(
+      (d: unknown) => isPlainObject(d) && id !== undefined && d['SourceIdentifier'] === id
+    ) as Record<string, unknown> | undefined;
+    if (match === undefined || !isPlainObject(match['Auth'])) return element;
+    changed = true;
+    return { ...element, Auth: structuredClone(match['Auth']) };
+  });
+  return changed ? { ...bag, SecondarySources: completed } : bag;
+}
+
+/**
+ * go-to-k/cdkd#8510: a `Triggers` naming no `Webhook` leaves the webhook
+ * unmanaged (`readTriggers`: no webhook call runs, as CloudFormation), so a
+ * baseline holding one (a template baseline: the read always names
+ * `Webhook`) compares neither side's `Triggers`.
+ */
+function withoutUnmanagedTriggers(
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): { baseline: Record<string, unknown>; aws: Record<string, unknown> } {
+  const recorded = baseline['Triggers'];
+  if (!isPlainObject(recorded) || recorded['Webhook'] != null) return { baseline, aws };
+  const { Triggers: _b, ...baselineRest } = baseline;
+  const { Triggers: _a, ...awsRest } = aws;
+  return { baseline: baselineRest, aws: 'Triggers' in aws ? awsRest : aws };
+}
+
+/**
+ * go-to-k/cdkd#8510: one side's spellings that mean the same to CodeBuild,
+ * applied to both sides (`canonicalizeDriftProperties`):
+ *
+ * - `Triggers`: a filter's `ExcludeMatchedPattern: false` (CreateWebhook fills
+ *   it), `BuildType: BUILD` (the default CloudFormation's own UpdateWebhook
+ *   sends for an undeclared one, while CreateWebhook leaves it unset) and an
+ *   empty `FilterGroups` (what UpdateWebhook sends for none, while
+ *   CreateWebhook leaves it unset) are dropped; a string `Webhook` /
+ *   `ExcludeMatchedPattern` is compared as the boolean.
+ * - An `OAUTH` source auth (`Source`, each `SecondarySources` element) is
+ *   compared on its `Type` only: its read is unmeasured (an account-level
+ *   OAuth connection), and a `Resource` there is no ARN, so it is never
+ *   printed.
+ *
+ * Returns the input by identity when nothing applies.
+ */
+export function canonicalizeDriftProperties(
+  resourceType: string,
+  bag: Record<string, unknown>
+): Record<string, unknown> {
+  if (resourceType !== TYPE) return bag;
+  let out = bag;
+  const triggers = canonicalizeTriggers(bag['Triggers']);
+  if (triggers !== bag['Triggers']) out = { ...out, Triggers: triggers };
+  const source = withoutOAuthResource(bag['Source']);
+  if (source !== bag['Source']) out = { ...out, Source: source };
+  const secondary = bag['SecondarySources'];
+  if (Array.isArray(secondary)) {
+    const mapped = secondary.map((element: unknown) =>
+      withoutSecondaryDefaults(withoutOAuthResource(element))
+    );
+    if (mapped.some((element, i) => element !== secondary[i])) {
+      out = { ...out, SecondarySources: mapped };
+    }
+  }
+  return out;
+}
+
+/**
+ * A secondary source's `ReportBuildStatus` / `InsecureSsl` at `false`, which
+ * `BatchGetProjects` fills on a GITHUB secondary source declaring neither
+ * (measured): a list element compares whole, so a template baseline's element
+ * would differ from every read.
+ */
+function withoutSecondaryDefaults(source: unknown): unknown {
+  if (!isPlainObject(source)) return source;
+  let out = source;
+  for (const key of ['ReportBuildStatus', 'InsecureSsl'] as const) {
+    if (key in out && coerceCfnBoolean(out[key]) === false) {
+      const { [key]: _dropped, ...rest } = out;
+      out = rest;
+    }
+  }
+  return out;
+}
+
+function withoutOAuthResource(source: unknown): unknown {
+  if (!isPlainObject(source)) return source;
+  const auth = source['Auth'];
+  if (!isPlainObject(auth) || auth['Type'] !== 'OAUTH' || !('Resource' in auth)) return source;
+  const { Resource: _dropped, ...rest } = auth;
+  return { ...source, Auth: rest };
+}
+
+function canonicalizeTriggers(triggers: unknown): unknown {
+  if (!isPlainObject(triggers)) return triggers;
+  let out = triggers;
+  const webhook = coerceCfnBoolean(triggers['Webhook']);
+  if (webhook !== undefined && webhook !== triggers['Webhook']) out = { ...out, Webhook: webhook };
+  if (out['BuildType'] === 'BUILD') {
+    const { BuildType: _dropped, ...rest } = out;
+    out = rest;
+  }
+  const groups = out['FilterGroups'];
+  if (Array.isArray(groups)) {
+    if (groups.length === 0) {
+      const { FilterGroups: _dropped, ...rest } = out;
+      out = rest;
+    } else {
+      let changed = false;
+      const mapped = groups.map((group: unknown) => {
+        if (!Array.isArray(group)) return group;
+        const filters = group.map((filter: unknown) => {
+          if (!isPlainObject(filter) || !('ExcludeMatchedPattern' in filter)) return filter;
+          const excluded = coerceCfnBoolean(filter['ExcludeMatchedPattern']);
+          if (excluded === false) {
+            const { ExcludeMatchedPattern: _dropped, ...rest } = filter;
+            return rest;
+          }
+          return excluded === true && filter['ExcludeMatchedPattern'] !== true
+            ? { ...filter, ExcludeMatchedPattern: true }
+            : filter;
+        });
+        if (filters.some((f, i) => f !== group[i])) {
+          changed = true;
+          return filters;
+        }
+        return group;
+      });
+      if (changed) out = { ...out, FilterGroups: mapped };
+    }
+  }
+  return out;
 }
 
 /**

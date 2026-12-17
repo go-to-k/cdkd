@@ -109,7 +109,6 @@ describe('CodeBuild LogsConfig.S3Logs.EncryptionDisabled drift (go-to-k/cdkd#665
   ): Promise<string[]> {
     const paired = await provider.canonicalizeDriftPair(TYPE, baseline, aws);
     return calculateResourceDrift(paired.baseline, paired.aws, {
-      ignorePaths: provider.getDriftUnknownPaths(),
       unionWalkObjects: useObserved,
     }).map((d) => d.path);
   }

@@ -43,7 +43,7 @@ import {
 import { reconcileWebhook, applyVisibility, update } from './codebuild/update.js';
 import { deleteImpl } from './codebuild/delete.js';
 import { readCurrentState, importImpl, readResourceAbsence } from './codebuild/read-state.js';
-import { canonicalizeDriftPair } from './codebuild/drift.js';
+import { canonicalizeDriftPair, canonicalizeDriftProperties } from './codebuild/drift.js';
 
 const PROJECT_READBACK_KEYS = [
   'Artifacts',
@@ -71,6 +71,9 @@ const PROJECT_READBACK_KEYS = [
   'Visibility',
   'VpcConfig',
 ] as const;
+
+/** go-to-k/cdkd#8510: see {@link CodeBuildProvider.getDriftLateReadPaths}. */
+const LATE_READ_PATHS: readonly string[] = ['Source.Auth', 'Environment.RegistryCredential'];
 
 /**
  * SDK Provider for AWS CodeBuild resources
@@ -332,27 +335,32 @@ export class CodeBuildProvider implements ResourceProvider {
   canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
-    aws: Record<string, unknown>
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-    return Promise.resolve(canonicalizeDriftPair(resourceType, baseline, aws));
+    return Promise.resolve(canonicalizeDriftPair(resourceType, baseline, aws, properties));
   }
 
-  getDriftUnknownPaths(): string[] {
-    return [
-      // `readCurrentState` deliberately does NOT reverse-map `Source.Auth`:
-      // BatchGetProjects echoes the source-credential block back only
-      // partially, so emitting a partial shape would fire phantom drift on
-      // every project that sets it (issue #1386). Declaring it here is the
-      // repo's mechanism for "state key the provider can never read back" —
-      // without it, a baseline that falls back to `properties` (an imported
-      // project, or a failed observed capture) reports permanent drift on it.
-      'Source.Auth',
-      // Write-only in the CloudFormation schema. `project.webhook` is readable
-      // but not in the declared shape: AWS fills in `excludeMatchedPattern`,
-      // `buildType` and a default `pullRequestBuildPolicy`, and a removed
-      // `Triggers` keeps the webhook (go-to-k/cdkd#5627).
-      'Triggers',
-    ];
+  /** go-to-k/cdkd#8510: `Triggers` defaults and an OAuth `Resource`, see `codebuild/drift.ts`. */
+  canonicalizeDriftProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return canonicalizeDriftProperties(resourceType, properties);
+  }
+
+  /**
+   * go-to-k/cdkd#8510: blocks the read returns since then. A baseline captured
+   * before compares each with the live one (`late-read-paths.ts`); a
+   * secondary source's `Auth`, in a list, is completed in `canonicalizeDriftPair`.
+   */
+  getDriftLateReadPaths(_resourceType: string): readonly string[] {
+    return LATE_READ_PATHS;
+  }
+
+  /** go-to-k/cdkd#8510: approver roles are a set; AWS lists them as sent. */
+  getDriftUnorderedPaths(_resourceType: string): string[] {
+    return ['Triggers.PullRequestBuildPolicy.ApproverRoles'];
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
