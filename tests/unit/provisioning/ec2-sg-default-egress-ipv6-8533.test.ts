@@ -365,3 +365,32 @@ describe('drift of a group in an IPv6 VPC (go-to-k/cdkd#8533)', () => {
     }
   );
 });
+
+describe('a group an earlier cdkd left holding the ::/0 default (go-to-k/cdkd#8533)', () => {
+  it.each(
+    SHAPE_NAMES.filter(
+      (s) => SHAPES[s] !== undefined && !SHAPES[s].some((r) => r['CidrIpv6'] !== undefined)
+    )
+  )('%s: the drift revert (previous = the readback) revokes it', async (shape) => {
+    use(true, 'answers');
+    const properties = bag(shape);
+    const { physicalId } = await provider.create('Sg', TYPE, properties);
+    fake.groups.get(physicalId)!.push({ ...IPV6_DEFAULT });
+    const readback = (await provider.readCurrentState(physicalId, 'Sg', TYPE, properties)) as Record<
+      string,
+      unknown
+    >;
+    await provider.update('Sg', physicalId, TYPE, properties, readback, {
+      desiredFromAwsReadback: true,
+    } as never);
+    expect(live(physicalId)).toEqual(expected(shape, true));
+  });
+
+  it('a deploy that changes another member leaves it, as CloudFormation does (measured)', async () => {
+    use(true, 'answers');
+    const { physicalId } = await provider.create('Sg', TYPE, bag('cdkNoTraffic'));
+    fake.groups.get(physicalId)!.push({ ...IPV6_DEFAULT });
+    await provider.update('Sg', physicalId, TYPE, bag('httpsOnly'), bag('cdkNoTraffic'));
+    expect(live(physicalId)).toEqual([...expected('httpsOnly', true), render(IPV6_DEFAULT)].sort());
+  });
+});

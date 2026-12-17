@@ -28,7 +28,11 @@ const DEFAULT_EGRESS: Readonly<
     DefaultEgress,
     {
       rule: Record<string, unknown>;
-      permission: { IpProtocol: string; IpRanges?: [{ CidrIp: string }]; Ipv6Ranges?: [{ CidrIpv6: string }] };
+      permission: {
+        IpProtocol: string;
+        IpRanges?: [{ CidrIp: string }];
+        Ipv6Ranges?: [{ CidrIpv6: string }];
+      };
     }
   >
 > = {
@@ -72,7 +76,9 @@ export function keepsIpv4DefaultEgress(rules: ReadonlyArray<Record<string, unkno
  * `undefined` when the answer carries no egress list (a failed or empty
  * describe), which the caller treats as "may".
  */
-export function holdsIpv6DefaultEgress(group: SecurityGroup | undefined | null): boolean | undefined {
+export function holdsIpv6DefaultEgress(
+  group: SecurityGroup | undefined | null
+): boolean | undefined {
   const egress = group?.IpPermissionsEgress;
   if (!Array.isArray(egress)) return undefined;
   return egress.some(
