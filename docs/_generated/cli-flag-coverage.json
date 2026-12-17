@@ -4791,6 +4791,7 @@
     "--wait-timeout",
     "--watch",
     "--web-authn-configuration",
+    "--website-configuration",
     "--window-id",
     "--window-task-id",
     "--work-group",

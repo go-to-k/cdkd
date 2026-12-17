@@ -91,15 +91,32 @@ export function unsetKeyRevertSplit(
   const drifted = new Set(changes.map((change) => change.path.split('.', 1)[0]));
   // go-to-k/cdkd#6627's IAM grant keys revert member-wise under their own rule.
   const grants = undeclaredGrantDriftKeys(resourceType, record.properties);
-  const keys = unsetKeysForRead(resourceType, record, awsProperties, {
+  // go-to-k/cdkd#8568: a key the baseline recorded EMPTY is put back by
+  // sending that recorded value, as any recorded key is, and the post-revert
+  // re-read checks it; only a key the read left out is sent absent, which
+  // this split gates. A measured `irreversible` row still refuses either kind
+  // here, before any call, rather than failing at AWS.
+  const baseline = record.observedProperties ?? {};
+  const measuredRoute: UnsetRevertRoute = route.ccRead ? 'cc-api' : 'sdk';
+  const candidates = unsetKeysForRead(resourceType, record, awsProperties, {
     ccRead: route.ccRead,
     ...(!route.ccRead && { provider: route.provider }),
   }).filter((key) => drifted.has(key) && !grants.includes(key));
-  if (keys.length === 0) return { reset: [], refused: [] };
+  const emptyIrreversible: Record<string, string> = {};
+  for (const key of candidates.filter((k) => hasOwnKey(baseline, k))) {
+    const verdict = measuredUnsetRevertVerdict(measuredRoute, resourceType, key);
+    if (verdict?.verdict === 'irreversible') emptyIrreversible[key] = verdict.reason;
+  }
+  const keys = candidates.filter((key) => !hasOwnKey(baseline, key));
+  if (keys.length === 0) {
+    const refusedEmpty = Object.keys(emptyIrreversible).sort();
+    return refusedEmpty.length === 0
+      ? { reset: [], refused: [] }
+      : { reset: [], refused: refusedEmpty, irreversible: emptyIrreversible };
+  }
   // go-to-k/cdkd#8280: a measured row decides first.
-  const measuredRoute: UnsetRevertRoute = route.ccRead ? 'cc-api' : 'sdk';
   const resetByValue: Record<string, unknown> = {};
-  const irreversible: Record<string, string> = {};
+  const irreversible: Record<string, string> = { ...emptyIrreversible };
   const unmeasured: string[] = [];
   const measuredReset: string[] = [];
   for (const key of keys) {

@@ -186,9 +186,29 @@ export function listAcceptedRemovals(
 }
 
 /**
- * The top-level keys drift compares although the observed baseline lacks
- * them: each key `record.ccUnsetKeysAtCapture` names that the baseline still
- * lacks, `record.properties` does not declare, and `aws` holds a value for
+ * A captured value that records nothing: `null`, `undefined`, `[]` or `{}`.
+ * The ONE spelling of "captured empty" the drift skip (`drift-calculator.ts`),
+ * the re-capture rule (`undeclared-unset-recapture.ts`) and
+ * {@link unsetAtCaptureDriftKeys} share.
+ */
+export function isCapturedEmpty(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    (Array.isArray(value) && value.length === 0) ||
+    (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0)
+  );
+}
+
+/**
+ * The top-level keys drift compares although the observed baseline holds no
+ * value for them: each key `record.ccUnsetKeysAtCapture` names that the
+ * baseline still lacks, and each key the baseline recorded EMPTY
+ * ({@link isCapturedEmpty}: the read returned it, so it was known to the read
+ * and needs no list, go-to-k/cdkd#8568) that no later re-capture found set by
+ * another writer (`undeclaredWrittenKeys`, #8255) and that `emptyUniverse`
+ * holds when given (the keys the read reports whenever set). Either kind must
+ * be undeclared by `record.properties`, and `aws` must hold a value for it
  * that still reads as SET once the parts no configuration owns are taken out.
  * A key is never compared here when:
  *
@@ -202,21 +222,41 @@ export function listAcceptedRemovals(
  * - the record names a masked position under it (`observedMaskedLeaves`): a
  *   secret once echoed there stays uncompared, as before this list existed.
  *
- * Empty for a record with no observed baseline or no list. Sorted. Pure.
+ * The #1498 skip of an undeclared key recorded empty is this same exclusion
+ * set: a key no other resource writes and AWS still holds empty is not
+ * reported, so only a value set outside cdkd is.
+ *
+ * Empty for a record with no observed baseline. Sorted. Pure.
  */
 export function unsetAtCaptureDriftKeys(
   resourceType: string,
   record: Pick<
     ResourceState,
-    'observedProperties' | 'properties' | 'ccUnsetKeysAtCapture' | 'observedMaskedLeaves'
+    | 'observedProperties'
+    | 'properties'
+    | 'ccUnsetKeysAtCapture'
+    | 'observedMaskedLeaves'
+    | 'undeclaredWrittenKeys'
   >,
   aws: Readonly<Record<string, unknown>>,
-  readOnlyPaths: readonly string[] = []
+  readOnlyPaths: readonly string[] = [],
+  emptyUniverse?: readonly string[]
 ): string[] {
   const baseline = record.observedProperties;
-  const listed = record.ccUnsetKeysAtCapture;
-  if (baseline === undefined || !Array.isArray(listed)) return [];
+  if (baseline === undefined) return [];
   const declared = record.properties ?? {};
+  const written = Array.isArray(record.undeclaredWrittenKeys) ? record.undeclaredWrittenKeys : [];
+  const listed = [
+    ...(Array.isArray(record.ccUnsetKeysAtCapture) ? record.ccUnsetKeysAtCapture : []).filter(
+      (key) => typeof key === 'string' && !hasOwnKey(baseline, key)
+    ),
+    ...Object.keys(baseline).filter(
+      (key) =>
+        isCapturedEmpty(ownValue(baseline as Record<string, unknown>, key)) &&
+        !written.includes(key) &&
+        (emptyUniverse === undefined || emptyUniverse.includes(key))
+    ),
+  ];
   const defaults = TOP_LEVEL_DEFAULTS.get(resourceType);
   const siblingWritten = siblingWrittenKeys().get(resourceType);
   const masked = new Set(
@@ -229,9 +269,7 @@ export function unsetAtCaptureDriftKeys(
     ...new Set(
       listed.filter((key): key is string => {
         if (typeof key !== 'string') return false;
-        if (hasOwnKey(baseline, key) || hasOwnKey(declared, key) || !hasOwnKey(aws, key)) {
-          return false;
-        }
+        if (hasOwnKey(declared, key) || !hasOwnKey(aws, key)) return false;
         if (siblingWritten?.has(key) === true || masked.has(key)) return false;
         const value = withoutReadOnlyMembers(resourceType, ownValue(live, key), key, readOnlyPaths);
         if (isUnsetSpelling(value) || (isTagKey(key) && onlyServiceTags(value))) return false;
@@ -266,9 +304,17 @@ export function unsetKeysForRead(
 ): string[] {
   const routeKeys = read.ccRead ? undefined : readbackKeysOf(read.provider, resourceType);
   if (!read.ccRead && routeKeys === undefined) return [];
-  return unsetAtCaptureDriftKeys(resourceType, record, aws, read.readOnlyPaths ?? []).filter(
-    (key) => routeKeys === undefined || routeKeys.includes(key)
-  );
+  // A key recorded empty is compared within the same universe the list is
+  // drawn from: the registry snapshot on Cloud Control, the declared readback
+  // keys on an SDK provider (go-to-k/cdkd#8568).
+  const emptyUniverse = routeKeys ?? TOP_LEVEL_PROPERTIES.get(resourceType) ?? [];
+  return unsetAtCaptureDriftKeys(
+    resourceType,
+    record,
+    aws,
+    read.readOnlyPaths ?? [],
+    emptyUniverse
+  ).filter((key) => routeKeys === undefined || routeKeys.includes(key));
 }
 
 let siblingWrittenCache: ReadonlyMap<string, ReadonlySet<string>> | undefined;

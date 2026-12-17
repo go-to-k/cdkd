@@ -11578,6 +11578,7 @@
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
         "drift-revert-storage-lens",
+        "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
         "drift-verbatim-readback",
         "event-driven",
@@ -11745,6 +11746,10 @@
         ],
         "drift-revert-storage-lens": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
+          "literal"
         ],
         "drift-sibling-query-logging-archive-rule": [
           "literal"

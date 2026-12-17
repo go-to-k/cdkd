@@ -104,6 +104,7 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     why: 'UpdateRestApi patch operations',
   },
   'AWS::S3::Bucket.VersioningConfiguration': { kind: 'partial', why: 'irreversible: nothing is sent' },
+  'AWS::S3::Bucket.ObjectLockConfiguration': { kind: 'partial', why: 'irreversible: nothing is sent' },
   'AWS::KinesisFirehose::DeliveryStream.SnowflakeDestinationConfiguration': {
     kind: 'partial',
     why: 'irreversible: nothing is sent',

@@ -6,6 +6,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
@@ -25,6 +26,9 @@ import type { Construct } from 'constructs';
  *   (`AWS::KMS::Key`) `RotationPeriodInDays`, `WsRoute`
  *   (`AWS::ApiGatewayV2::Route`) `RequestParameters`, `Dest`
  *   (`AWS::Logs::DeliveryDestination`) `DeliveryDestinationPolicy`.
+ * - go-to-k/cdkd#8568, keys each read recorded EMPTY rather than leaving out:
+ *   `Bucket` (`AWS::S3::Bucket`) `WebsiteConfiguration` and `Tags`, `Dlq`
+ *   `Tags` and `RedrivePolicy` (to `Queue`), `Fn` and `Key` `Tags`.
  */
 export class DriftSdkUnsetKeysStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -40,6 +44,11 @@ export class DriftSdkUnsetKeysStack extends cdk.Stack {
       statistic: 'Average',
     });
     const queue = new sqs.CfnQueue(this, 'Queue', {});
+    // The queue `verify.sh` attaches `Queue` to as a dead-letter queue out of
+    // band (#8568); no subscription targets it, so no sibling may write it.
+    new sqs.CfnQueue(this, 'Dlq', {});
+    const bucket = new s3.CfnBucket(this, 'Bucket', {});
+    bucket.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     const topic = new sns.CfnTopic(this, 'Topic', {});
     new sns.CfnSubscription(this, 'Sub', {
       topicArn: topic.ref,

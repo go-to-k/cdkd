@@ -35,9 +35,17 @@ the read left out (`ccUnsetKeysAtCapture`), and drift compares them.
    concurrency, no user tag; no default namespace, rotation off, no route
    parameter, no destination policy); `cdkd drift` is then clean. The Cloud
    Map namespace ECS created is deleted by `verify.sh`.
-6. The queue's `RedriveAllowPolicy` is set again; `cdkd drift --accept --yes`
+6. Keys a read recorded EMPTY rather than leaving out (#8568): a bare S3
+   bucket's `WebsiteConfiguration` and `Tags`, a second queue's `Tags` and
+   `RedrivePolicy` (to the first), the function's and the key's `Tags`.
+   `cdkd state refresh-observed --yes` first records the bucket's baseline,
+   which its create-time capture can miss (#8569). Each is set out of band; `cdkd drift` reports them (exit 1), and
+   `cdkd drift --revert --yes` writes each recorded empty value back with no
+   resource refused: no website, no out-of-band tag, no redrive policy.
+   `cdkd drift` is then clean.
+7. The queue's `RedriveAllowPolicy` is set again; `cdkd drift --accept --yes`
    records it and `cdkd drift` is clean.
-7. `cdkd destroy`; every resource and `state.json` are gone.
+8. `cdkd destroy`; every resource and `state.json` are gone.
 
 ## Run
 

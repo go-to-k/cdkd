@@ -38,21 +38,9 @@
  */
 import type { ResourceState } from '../types/state.js';
 import { hasOwnKey, ownValue } from '../utils/own-keys.js';
-import { siblingWrittenKeys } from './cc-unset-at-capture.js';
+import { isCapturedEmpty, siblingWrittenKeys } from './cc-unset-at-capture.js';
 
-/**
- * A captured value that records nothing: `null`, `undefined`, `[]` or `{}`.
- * The ONE spelling of "captured empty" the drift skip (`drift-calculator.ts`)
- * and the re-capture rule share.
- */
-export function isCapturedEmpty(value: unknown): boolean {
-  return (
-    value === null ||
-    value === undefined ||
-    (Array.isArray(value) && value.length === 0) ||
-    (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0)
-  );
-}
+export { isCapturedEmpty };
 
 /** The earlier record of the resource a capture replaces the baseline of. */
 export type PreviousCapture = Pick<

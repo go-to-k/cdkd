@@ -11,6 +11,10 @@ import {
   DeleteBucketEncryptionCommand,
   PutBucketOwnershipControlsCommand,
   DeleteBucketOwnershipControlsCommand,
+  PutBucketWebsiteCommand,
+  DeleteBucketWebsiteCommand,
+  PutBucketReplicationCommand,
+  DeleteBucketReplicationCommand,
 } from '@aws-sdk/client-s3';
 
 /**
@@ -613,6 +617,47 @@ describe('#1713 UPDATE: an empty BucketEncryption / OwnershipControls collection
     // Nothing retained, so the out-of-band rules cannot be laundered clean.
     expect(result.effectiveProperties?.['LifecycleConfiguration']).toBeUndefined();
     expect(result.effectiveProperties?.['CorsConfiguration']).toBeUndefined();
+  });
+
+  it('drift --revert removes an out-of-band WEBSITE / REPLICATION recorded as {} (#8568)', async () => {
+    // `readWebsite` / the replication read spell "unset" as `{}`. drift now
+    // reports a website set out of band on a bucket recorded that way, and the
+    // revert sends the recorded `{}`; a Put of it is refused (InvalidArgument,
+    // measured), so on a readback-derived bag it means Delete.
+    mockSend.mockImplementation(sendAnsweringNoBucket);
+    await provider.update(
+      'B',
+      BUCKET,
+      RESOURCE_TYPE,
+      { BucketName: BUCKET, WebsiteConfiguration: {}, ReplicationConfiguration: {} },
+      {
+        BucketName: BUCKET,
+        WebsiteConfiguration: { IndexDocument: 'index.html' },
+        ReplicationConfiguration: {
+          Role: 'arn:aws:iam::123456789012:role/r',
+          Rules: [{ Status: 'Enabled', Destination: { Bucket: 'arn:aws:s3:::dest' } }],
+        },
+      },
+      { desiredFromAwsReadback: true }
+    );
+    expect(sentCommands(DeleteBucketWebsiteCommand)).toHaveLength(1);
+    expect(sentCommands(DeleteBucketReplicationCommand)).toHaveLength(1);
+    expect(sentCommands(PutBucketWebsiteCommand)).toHaveLength(0);
+    expect(sentCommands(PutBucketReplicationCommand)).toHaveLength(0);
+  });
+
+  it('control: a template-path {} website is not turned into a Delete (#8568)', async () => {
+    mockSend.mockImplementation(sendAnsweringNoBucket);
+    await provider
+      .update(
+        'B',
+        BUCKET,
+        RESOURCE_TYPE,
+        { BucketName: BUCKET, WebsiteConfiguration: {} },
+        { BucketName: BUCKET, WebsiteConfiguration: { IndexDocument: 'index.html' } }
+      )
+      .catch(() => undefined);
+    expect(sentCommands(DeleteBucketWebsiteCommand)).toHaveLength(0);
   });
 
   it('control: REMOVING the property entirely still Deletes both configurations', async () => {

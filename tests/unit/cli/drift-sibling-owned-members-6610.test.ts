@@ -431,6 +431,43 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
     expect(update).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['with', ['Queue'], 2],
+    ['without', [], 0],
+  ] as const)(
+    'refuses an undeclared tag recorded empty %s a custom resource depending on the queue (#8568)',
+    async (_label, dependencies, exit) => {
+      const observed = { QueueName: 'q', Tags: [] };
+      let liveTags: unknown[] = [{ Key: 'oob', Value: 'v' }];
+      const update = vi.fn(async () => {
+        liveTags = [];
+        return {};
+      });
+      mockRegistryGetProvider.mockImplementation(() => ({
+        readCurrentState: async () => ({ QueueName: 'q', Tags: liveTags }),
+        getDriftReadbackKeys: () => ['QueueName', 'Tags'],
+        update,
+      }));
+      mockGetState.mockResolvedValue(stack({
+        Queue: {
+          resourceType: 'AWS::SQS::Queue', physicalId: 'q-url', provisionedBy: 'sdk',
+          properties: {}, observedProperties: observed,
+        },
+        Cr: {
+          resourceType: 'Custom::Writer', physicalId: 'cr', properties: {}, dependencies: [...dependencies],
+        },
+      }));
+      const refusal = 'custom resource Custom::Writer in this stack depends on this resource and may manage Tags';
+      expect(await runDrift([])).toBe(1);
+      expect((await runDrift(['--revert', '--dry-run'])) ?? 0).toBe(0);
+      if (exit === 2) expect(stdout).toContain(`NOT reverted — ${refusal}`);
+      else expect(stdout).toContain('provider.update on Queue');
+      expect((await runDrift(['--revert', '--yes'])) ?? 0).toBe(exit);
+      if (exit === 2) expect(update).not.toHaveBeenCalled();
+      else expect(update).toHaveBeenCalled();
+    }
+  );
+
   describe('ECS cluster <- ClusterCapacityProviderAssociations', () => {
     const possibleWriter: ResourceState = {
       resourceType: 'AWS::ECS::CapacityProvider',

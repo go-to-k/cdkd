@@ -239,7 +239,7 @@ value out of band, reverting, and reading it back.
   to an empty value, which API Gateway reads back as unset.
 - When AWS cannot represent the unset state, the revert refuses the resource
   and says why. S3 cannot turn versioning off once it has been enabled; it can
-  only be suspended.
+  only be suspended. Nor can it turn Object Lock off once a bucket has it.
 - If you changed an EBS volume from gp2 to gp3 outside cdkd, Cloud Control
   restores gp2 and drops the gp3-only `Throughput` in the same update.
   Removing `Throughput` alone would keep its value on gp3.
@@ -265,6 +265,15 @@ whose list of providers has changed. If cdkd cannot tell which resource owns
 the list, it reports drift and skips the cluster update. The warning names
 `AWS::ECS::CapacityProvider` even if the provider targets another cluster.
 Changing only an unrelated cluster setting can still be reverted.
+
+A custom resource can write any property of a resource it depends on, such as
+an `AwsCustomResource` that turns on a bucket's website or tags a queue. While
+a custom resource of the stack depends on a resource, a drifted property of it
+that your template does not declare and that cdkd recorded unset or empty is
+not reverted either: the custom resource may own the value. Drift still
+reports it. CDK's helper custom resources that write no property of the
+resource (`autoDeleteObjects`, `autoDeleteImages`, `BucketDeployment`,
+`logRetention`, bucket notifications) do not count.
 
 The plan marks a conflicting change `NOT reverted`. A conflict that only
 appears while building the final update also stops that resource. Other
