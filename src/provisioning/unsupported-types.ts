@@ -52,7 +52,6 @@ export const SDK_PROVIDER_NON_PROVISIONABLE_TYPES: ReadonlySet<string> = new Set
   'AWS::CloudFormation::WaitCondition',
   'AWS::CloudFormation::WaitConditionHandle',
   'AWS::CloudWatch::AnomalyDetector',
-  'AWS::DocDB::DBCluster',
   'AWS::EC2::NetworkAclEntry',
   'AWS::EC2::VPNGatewayRoutePropagation',
   'AWS::ElasticLoadBalancingV2::ListenerCertificate',

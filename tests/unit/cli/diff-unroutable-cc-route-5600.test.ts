@@ -1,7 +1,7 @@
 /**
  * `cdkd diff` on a type with no Cloud Control route (issue
  * [#5600](https://github.com/go-to-k/cdkd/issues/5600)): a type like
- * `AWS::DocDB::DBCluster` with an SDK-unwired property printed `[via CC API: ...]`,
+ * `AWS::DocDB::DBCluster` (before AWS gave it handlers) with an SDK-unwired property printed `[via CC API: ...]`,
  * and `--json` carried the same claim in `ccApi`, while the deploy refuses the
  * resource pre-flight. (`AWS::CodeBuild::Project` `Triggers` was the report; #5627
  * wired it.)
@@ -12,9 +12,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 // go-to-k/cdkd#5628 wired the last SDK-unwired properties of `AWS::DocDB::DBCluster`, and
-// no other type without a Cloud Control route has a drop this case can use. The
-// guard still serves the next drop a schema refresh adds, so the cluster's
-// coverage is held at what it read before #5628: the restore keys as drops.
+// go-to-k/cdkd#8543 opened its Cloud Control route once AWS gave it handlers. No
+// type without a Cloud Control route has a drop this case can use, and the guard
+// still serves the next one a schema refresh adds, so the cluster is held at what
+// it was before both: the restore keys as drops, and no Cloud Control handlers.
+vi.mock('../../../src/provisioning/unsupported-types.js', async (importOriginal) => {
+  const orig = (await importOriginal()) as typeof import('../../../src/provisioning/unsupported-types.js');
+  const closed = new Set([...orig.SDK_PROVIDER_NON_PROVISIONABLE_TYPES, 'AWS::DocDB::DBCluster']);
+  return {
+    ...orig,
+    SDK_PROVIDER_NON_PROVISIONABLE_TYPES: closed,
+    hasNoCloudControlHandlers: (type: string) =>
+      orig.isNonProvisionable(type) || closed.has(type),
+  };
+});
 vi.mock('../../../src/provisioning/property-coverage.generated.js', async (importOriginal) => {
   const orig = (await importOriginal()) as {
     PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, Record<string, unknown>>;
@@ -35,6 +46,7 @@ vi.mock('../../../src/provisioning/property-coverage.generated.js', async (impor
     ),
     sdkUnwired: new Map(restoreKeys.map((key) => [key, 'not yet implemented by cdkd'])),
     createOnlyDrops: new Set(['SnapshotIdentifier', 'SourceDBClusterIdentifier']),
+    ccRouteUnavailable: true,
   });
   return { ...orig, PROPERTY_COVERAGE_BY_TYPE: coverage };
 });

@@ -12,8 +12,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **343**
-- clean: **260**
+- Types: **344**
+- clean: **261**
 - refuses: **32**
 - no-mutable-property: **43**
 - not-measured: **0**
@@ -23,8 +23,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1860**
-- Measured: **335**
+- Population: **1861**
+- Measured: **336**
 - Excluded from measurement (see each row for the missing prerequisite): **8**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
@@ -510,6 +510,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::DSQL::Cluster | clean | DeletionProtectionEnabled (UpdateCluster); PolicyDocument (PutClusterPolicy) |  | #6676 | 2026-11-20 |  |
 | AWS::DataSync::LocationS3 | clean | S3StorageClass (UpdateLocationS3) |  | #6676 | 2026-11-20 |  |
 | AWS::DataSync::Task | refuses | Options.VerifyMode (UpdateTask) | `cc-read-back-empty-keys` | #6676 | 2026-11-20 | Read-back `Schedule: {}` is sent as a null schedule.scheduleExpression and refused; an unnamed task reads back `Name: ""`, refused by Cloud Control model validation (minLength 1) |
+| AWS::DocDB::DBCluster | clean | BackupRetentionPeriod (ModifyDBCluster) |  | #8543 | 2026-12-17 | Cloud Control UpdateResource in the shape cdkd sends, on a cluster created with ManageMasterUserPassword: the read model holds MasterUserSecretKmsKeyId but never the write-only ManageMasterUserPassword, so a patch of BackupRetentionPeriod alone is refused ("A ManageMasterUserPassword value is required when MasterUserSecretKmsKeyId is specified"); with the declared write-only key re-added (#809) the update 3 -> 5 and the revert 5 -> 3 succeed and the managed secret is unchanged |
 | AWS::DocDB::DBClusterParameterGroup | clean | Parameters.audit_logs (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::DocDB::DBInstance | clean | PreferredMaintenanceWindow (ModifyDBInstance) |  | #8310 | 2026-12-15 |  |
 | AWS::DocDB::DBSubnetGroup | clean | DBSubnetGroupDescription (ModifyDBSubnetGroup) |  | #8310 | 2026-12-15 |  |

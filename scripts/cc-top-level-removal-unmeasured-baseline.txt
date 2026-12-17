@@ -384,6 +384,7 @@ AWS::DirectConnect::ResiliencyGroup ConnectionArns Tags
 AWS::DirectConnect::TransitVirtualInterface EnableSiteLink Mtu RateLimit Tags
 AWS::DirectoryService::MicrosoftAD EnableSso
 AWS::DirectoryService::SimpleAD EnableSso Tags
+AWS::DocDB::DBCluster GlobalClusterIdentifier MasterUserSecretKmsKeyId NetworkType
 AWS::DocDB::DBInstance AutoMinorVersionUpgrade CACertificateIdentifier EnablePerformanceInsights PreferredMaintenanceWindow Tags
 AWS::DocDB::DBSubnetGroup Tags
 AWS::DocDBElastic::Cluster BackupRetentionPeriod PreferredBackupWindow PreferredMaintenanceWindow ShardInstanceCount SubnetIds Tags VpcSecurityGroupIds

@@ -41,6 +41,14 @@ function requiredWebAclKey(property: 'DefaultAction' | 'VisibilityConfig'): CcRe
   };
 }
 
+// PR #8543: one DocumentDB cluster per side, created with every property
+// below declared and non-default, then updated without them (two groups of
+// removals). CloudFormation and Cloud Control left the same values: Port went
+// back to 27017 and the tags were removed; every other value stayed.
+const DOCDB_8543 = { measuredOn: '2026-12-17', evidence: '#8543' } as const;
+const DOCDB_RESET: CcRemovalMeasurement = { ...DOCDB_8543, verdict: 'reset' };
+const DOCDB_KEPT: CcRemovalMeasurement = { ...DOCDB_8543, verdict: 'kept-cfn-parity' };
+
 export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
 > = [
@@ -105,6 +113,24 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
     },
   ],
   ['AWS::Bedrock::RetrievalInstruction', { Description: RESET_9 }],
+  [
+    'AWS::DocDB::DBCluster',
+    {
+      BackupRetentionPeriod: DOCDB_KEPT,
+      CopyTagsToSnapshot: DOCDB_KEPT,
+      DBClusterParameterGroupName: DOCDB_KEPT,
+      DeletionProtection: DOCDB_KEPT,
+      EnableCloudwatchLogsExports: DOCDB_KEPT,
+      EngineVersion: DOCDB_KEPT,
+      Port: DOCDB_RESET,
+      PreferredBackupWindow: DOCDB_KEPT,
+      PreferredMaintenanceWindow: DOCDB_KEPT,
+      ServerlessV2ScalingConfiguration: DOCDB_KEPT,
+      StorageType: DOCDB_KEPT,
+      Tags: DOCDB_RESET,
+      VpcSecurityGroupIds: DOCDB_KEPT,
+    },
+  ],
   [
     'AWS::DynamoDB::Table',
     {

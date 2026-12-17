@@ -735,12 +735,15 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
     }
   );
 
-  it('cc-api-routed atomic type with no SDK hand-off (DocDB): per-resource refusal, no delete, state preserved', async () => {
+  // go-to-k/cdkd#8543: no snapshot-capable type lacks a hand-off any more (DocDB
+  // gained one), so the refusal is the record-dependent one.
+  it('cc-api-routed atomic record with no SDK hand-off (a Neptune cluster in a global cluster): per-resource refusal, no delete, state preserved', async () => {
     const state = makeState({
       Db: res({
-        resourceType: 'AWS::DocDB::DBCluster',
+        resourceType: 'AWS::Neptune::DBCluster',
         deletionPolicy: 'Snapshot',
         provisionedBy: 'cc-api',
+        properties: { GlobalClusterIdentifier: 'g1' },
       }),
     });
     const record = vi.fn();

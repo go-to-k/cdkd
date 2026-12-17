@@ -62,8 +62,10 @@ detached from it, as CloudFormation does. The `AWS::ElastiCache::CacheCluster`
 handler takes no such snapshot, so under `Delete` that cluster stays on Cloud
 Control; under `Snapshot` it is deleted with ElastiCache `DeleteCacheCluster`
 and cdkd's `FinalSnapshotIdentifier`, since `DeleteResource` cannot ask for
-one. Cloud Control cannot manage an `AWS::DocDB::DBCluster`, so cdkd never
-routes one there.
+one. An `AWS::DocDB::DBCluster` is handled the same way: its handler deletes
+with `SkipFinalSnapshot: true`, so under `Delete` it stays on Cloud Control,
+and under `Snapshot` it is deleted with DocumentDB `DeleteDBCluster` and
+cdkd's `FinalDBSnapshotIdentifier`.
 
 | Delete | Governing policy |
 | --- | --- |

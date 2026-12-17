@@ -40,6 +40,11 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
     'calls CloudFormation sends; afterwards DescribeType by name answers TypeNotFoundException ' +
     '(by ARN it keeps answering the type as DEPRECATED); a CloudFormation stack delete sent the same DeactivateType(arn). No integ covers it: ' +
     'cc-model-dependent-deletes activates its hook out of band until go-to-k/cdkd#8179 is fixed',
+  'AWS::DocDB::DBCluster':
+    'measured 2026-12-17 (CloudTrail, us-east-1, #8543): a bare DeleteResource by the cluster ' +
+    'identifier sent DeleteDBCluster(identifier, SkipFinalSnapshot true) and nothing else; a ' +
+    'CloudFormation stack delete (DeletionPolicy Delete) sent the same call. Both clusters had ' +
+    'no member instance',
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');

@@ -1018,6 +1018,14 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     note: 'Read-back `Schedule: {}` is sent as a null schedule.scheduleExpression and refused; an unnamed task reads back `Name: ""`, refused by Cloud Control model validation (minLength 1)',
   },
   {
+    type: 'AWS::DocDB::DBCluster',
+    probe: 'BackupRetentionPeriod (ModifyDBCluster)',
+    result: 'clean',
+    issue: 8543,
+    measured: '2026-12-17',
+    note: 'Cloud Control UpdateResource in the shape cdkd sends, on a cluster created with ManageMasterUserPassword: the read model holds MasterUserSecretKmsKeyId but never the write-only ManageMasterUserPassword, so a patch of BackupRetentionPeriod alone is refused ("A ManageMasterUserPassword value is required when MasterUserSecretKmsKeyId is specified"); with the declared write-only key re-added (#809) the update 3 -> 5 and the revert 5 -> 3 succeed and the managed secret is unchanged',
+  },
+  {
     type: 'AWS::DocDB::DBClusterParameterGroup',
     probe: 'Parameters.audit_logs (ModifyDBClusterParameterGroup)',
     result: 'clean',
