@@ -920,8 +920,9 @@ echo "    sibling witness: ${VPC_LID} -> ${VPC_PHYS_PRE}"
 # seeded `observedProperties` from the template instead of from AWS would
 # produce the template's values and FAIL. Under CDKD_TEST_UPDATE=true the two
 # are byte-identical and the assertions would pass either way — i.e. they
-# would not test anything. STEP 1 below pins this divergence explicitly so re-adding CDKD_TEST_UPDATE here breaks loudly
-# rather than silently hollowing out the phase.
+# would not test anything. STEP 1 below pins this divergence explicitly so
+# re-adding CDKD_TEST_UPDATE here breaks loudly rather than silently hollowing
+# out the phase.
 #
 # FLAG NOTE: `orphan` accepts TWO different region flags. `--stack-region`
 # selects the STATE RECORD to operate on; `--region` is the general
@@ -1072,8 +1073,14 @@ if [ -z "${IMPORT_RECORDED_LINE}" ]; then
   echo "FAIL: the import did not report recording AWS's values (needle: ${IMPORT_RECORDED_NEEDLE})" >&2
   exit 1
 fi
+# The keys inside the cluster's own parenthesised list, not anywhere in the line.
+IMPORT_RECORDED_KEYS="${IMPORT_RECORDED_LINE#*"${CLUSTER_LID} ("}"
+if [ "${IMPORT_RECORDED_KEYS}" = "${IMPORT_RECORDED_LINE}" ]; then
+  IMPORT_RECORDED_KEYS=""
+fi
+IMPORT_RECORDED_KEYS="${IMPORT_RECORDED_KEYS%%)*}"
 for key in StepConcurrencyLevel Tags; do
-  if ! grep -qF "${CLUSTER_LID} (" <<<"${IMPORT_RECORDED_LINE}" || ! grep -qF "${key}" <<<"${IMPORT_RECORDED_LINE}"; then
+  if ! grep -qwF "${key}" <<<"${IMPORT_RECORDED_KEYS}"; then
     echo "FAIL: the import's recorded-values line does not name ${CLUSTER_LID} / ${key}:" >&2
     echo "      ${IMPORT_RECORDED_LINE}" >&2
     exit 1
@@ -1155,8 +1162,12 @@ echo "      shape:          ReleaseLabel=emr-7.9.0, MasterInstanceGroup.Instance
 # cleared), keeps the new one, exits 0 and drops the journal. Before #4606 it
 # warned, named the earlier one and exited 2.
 #
-# Every deploy here synths BASELINE (no CDKD_TEST_UPDATE), the mode Phase 3's
-# import recorded, so `Cluster` itself diffs NO_CHANGE throughout.
+# Every deploy here synths BASELINE (no CDKD_TEST_UPDATE), the template Phase
+# 3's import synthesized. Since #8214 that import recorded AWS's values for the
+# properties the template changes (StepConcurrencyLevel 5, env=changed,
+# AutoTerminationPolicy), so the first deploy here that reaches `Cluster`
+# UPDATES it back to the template; the plain deploy closing this phase asserts
+# that the update landed.
 
 # The journal's failed operation for a logical id (compact JSON, empty if none).
 journal_op() { # usage: journal_op <logical-id> <when>
@@ -1358,6 +1369,21 @@ if [ "${FF_FINAL_STATE}" != "TERMINATED" ] && [ "${FF_FINAL_STATE}" != "TERMINAT
   echo "FAIL: the fix-forward cluster ${FF_CID} is '${FF_FINAL_STATE}' after the deploy that removed it" >&2
   exit 1
 fi
+# #8214's other half: "the next 'cdkd deploy' applies" the template's change the
+# import recorded as pending. Phase 3's import left the cluster at AWS's 5; the
+# baseline template says 1, so by now a deploy must have sent it.
+CLUSTER_STEP_P3B="$(AWS_PAGER= AWS_CLI_AUTO_PROMPT=off aws emr describe-cluster --cluster-id "${CID_P2}" --region "${REGION}" \
+  --query 'Cluster.StepConcurrencyLevel' --output text)" && STEP_P3B_RC=0 || STEP_P3B_RC=$?
+if [ ${STEP_P3B_RC} -ne 0 ]; then
+  echo "FAIL: could not read cluster ${CID_P2}'s StepConcurrencyLevel after Phase 3b's deploys (DescribeCluster exited ${STEP_P3B_RC})" >&2
+  exit 1
+fi
+if [ "${CLUSTER_STEP_P3B}" != "1" ]; then
+  echo "FAIL: cluster ${CID_P2} has StepConcurrencyLevel '${CLUSTER_STEP_P3B}' after Phase 3b's baseline deploys, expected 1:" >&2
+  echo "      the import recorded AWS's 5 as pending (#8214), so the next deploy must apply the template's 1" >&2
+  exit 1
+fi
+echo "    OK: the deploy after the import applied the template's StepConcurrencyLevel 1 to ${CID_P2} (#8214)"
 rm -f "${FF_LOG}"
 echo "    OK: Phase 3b passed"
 
