@@ -3,8 +3,8 @@
     "types": 153,
     "noReadback": 1,
     "properties": 1627,
-    "read": 1478,
-    "unknown": 125,
+    "read": 1479,
+    "unknown": 124,
     "baseline": 24,
     "gap": 0,
     "outsideSchema": 12
@@ -1692,7 +1692,7 @@
         },
         {
           "property": "Triggers",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Visibility",

@@ -14047,6 +14047,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "cc-write-only-kept-beside",
         "cc-write-only-secret-version",
+        "codebuild-project",
         "composite-stack",
         "cross-stack-secret-import",
         "drift-revert-events-connection-basic",
@@ -14110,6 +14111,9 @@
         "cc-write-only-secret-version": [
           "l2",
           "literal"
+        ],
+        "codebuild-project": [
+          "l2"
         ],
         "composite-stack": [
           "l2",

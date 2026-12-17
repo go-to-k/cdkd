@@ -2,7 +2,7 @@
   "summary": {
     "targetCount": 28,
     "nestedKeyCount": 1538,
-    "wholeDeliveredPathCount": 772,
+    "wholeDeliveredPathCount": 786,
     "shapeClean": 182,
     "shapeHandled": 50,
     "shapeAllowListed": 8,
@@ -544,7 +544,22 @@
       "sdkClientPackage": "@aws-sdk/client-codebuild",
       "keyStyle": "lower-first",
       "nestedKeyCount": 112,
-      "wholeDeliveredPaths": [],
+      "wholeDeliveredPaths": [
+        "Source.Auth",
+        "Source.Auth.Resource",
+        "Source.Auth.Type",
+        "Source.BuildStatusConfig",
+        "Source.BuildStatusConfig.Context",
+        "Source.BuildStatusConfig.TargetUrl",
+        "Source.GitCloneDepth",
+        "Source.GitSubmodulesConfig",
+        "Source.GitSubmodulesConfig.FetchSubmodules",
+        "Source.InsecureSsl",
+        "Source.Location",
+        "Source.ReportBuildStatus",
+        "Source.SourceIdentifier",
+        "Source.Type"
+      ],
       "shapeEntries": [],
       "shapeCleanCount": 13,
       "unmatchedDefinitions": [
