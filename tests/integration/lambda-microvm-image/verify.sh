@@ -20,6 +20,9 @@
 #      an out-of-band rebuild changing Description and the memory is reported
 #      (the build configuration is read from GetMicrovmImageVersion), and
 #      `cdkd drift --revert` rebuilds the image from the recorded configuration.
+#      Issue #8527: an out-of-band rebuild adding an undeclared variable and
+#      disabling the undeclared (AWS-filled) logging is reported, and the
+#      revert rebuilds without the variable and with the default log group.
 #   1d. Issue #5825: phases 1-1c run with MICROVM_KMS=with, so the image is
 #      created with a customer managed KmsKeyIdentifier on the SDK route, and
 #      GetMicrovmImageVersion reports that key on the built version. This
@@ -373,6 +376,75 @@ node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region 
 [ "${drift_rc}" -eq 0 ] || { echo "FAIL: expected zero drift after the reverting rebuild, drift exited ${drift_rc} (#8510)" >&2; exit 1; }
 echo "    revert rebuilt version ${REVERTED_8510} from the recorded configuration; drift clean"
 
+# --- Phase 1c'': undeclared members changed out of band are drift (#8527) --
+# The template declares no EnvironmentVariables (a member AWS leaves unset)
+# and no Logging (one AWS fills in with the default log group). Before #8527
+# drift compared only declared build members, so this rebuild was clean.
+echo "==> Phase 1c'': out-of-band rebuild adding EnvironmentVariables and disabling Logging, expect drift (#8527)"
+ACTIVE_8527="$(aws lambda-microvms get-microvm-image --image-identifier "${IMAGE_ARN}" \
+  --region "${REGION}" --query 'latestActiveImageVersion' --output text)"
+UPDATE_8527_JSON="$(mktemp)"
+aws lambda-microvms get-microvm-image-version --image-identifier "${IMAGE_ARN}" \
+  --image-version "${ACTIVE_8527}" --region "${REGION}" --output json | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+keys = ["baseImageArn", "baseImageVersion", "buildRoleArn", "description", "codeArtifact",
+        "egressNetworkConnectors", "cpuConfigurations", "resources", "additionalOsCapabilities",
+        "hooks", "kmsKeyIdentifier"]
+req = {k: v[k] for k in keys if v.get(k) is not None}
+req["imageIdentifier"] = v["imageArn"]
+if "baseImageVersion" in req:
+    req["baseImageVersion"] = req["baseImageVersion"].split(".")[0]
+if v.get("environmentVariables"):
+    sys.exit("the active version already holds environment variables: %s" % sorted(v["environmentVariables"]))
+req["environmentVariables"] = {"DRIFT_8527": "set-out-of-band"}
+req["logging"] = {"disabled": {}}
+print(json.dumps(req))
+' > "${UPDATE_8527_JSON}" || { echo "FAIL: could not build the out-of-band request (#8527)" >&2; exit 1; }
+aws lambda-microvms update-microvm-image --cli-input-json "file://${UPDATE_8527_JSON}" \
+  --region "${REGION}" >/dev/null
+rm -f "${UPDATE_8527_JSON}"
+wait_built_8510 "out-of-band rebuild (#8527)" || { echo "FAIL: reading the image state failed during the out-of-band rebuild (#8527)" >&2; exit 1; }
+set +e
+DRIFT_8527_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>/dev/null)"
+DRIFT_8527_RC=$?
+set -e
+DRIFT_8527_KEYS="$(printf '%s' "${DRIFT_8527_OUT}" | python3 -c '
+import json, sys
+print(" ".join(sorted({c["path"].split(".")[0] for r in json.load(sys.stdin) for d in r.get("drifted", []) for c in d["changes"]})))
+' 2>/dev/null || true)"
+[ "${DRIFT_8527_RC}" -eq 1 ] && [ "${DRIFT_8527_KEYS}" = "EnvironmentVariables Logging" ] || {
+  echo "FAIL: cdkd drift exited ${DRIFT_8527_RC} with keys '${DRIFT_8527_KEYS}' after an out-of-band rebuild of undeclared members, expected 1 with 'EnvironmentVariables Logging' (#8527)" >&2
+  printf '%s\n' "${DRIFT_8527_OUT}" >&2
+  exit 1
+}
+echo "    undeclared members changed out of band reported: ${DRIFT_8527_KEYS}"
+
+echo "==> Phase 1c'': drift --revert rebuilds without the variable and with the default log group (#8527)"
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+wait_built_8510 "reverting rebuild (#8527)" || { echo "FAIL: reading the image state failed during the reverting rebuild (#8527)" >&2; exit 1; }
+REVERTED_8527="$(aws lambda-microvms get-microvm-image --image-identifier "${IMAGE_ARN}" \
+  --region "${REGION}" --query 'latestActiveImageVersion' --output text)"
+[ "${REVERTED_8527}" != "${ACTIVE_8527}" ] || { echo "FAIL: drift --revert did not rebuild the image (active version still ${REVERTED_8527}) (#8527)" >&2; exit 1; }
+REVERTED_8527_CFG="$(aws lambda-microvms get-microvm-image-version --image-identifier "${IMAGE_ARN}" \
+  --image-version "${REVERTED_8527}" --region "${REGION}" --output json | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+print(json.dumps([v.get("environmentVariables"), v.get("logging")], sort_keys=True))
+')"
+EXPECTED_8527_CFG="$(python3 -c '
+import json, sys
+print(json.dumps([None, {"cloudWatch": {"logGroup": "/aws/lambda-microvms/" + sys.argv[1]}}], sort_keys=True))
+' "${IMAGE_NAME}")"
+[ "${REVERTED_8527_CFG}" = "${EXPECTED_8527_CFG}" ] || {
+  echo "FAIL: after drift --revert the active version ${REVERTED_8527} holds ${REVERTED_8527_CFG}, expected ${EXPECTED_8527_CFG} (#8527)" >&2
+  exit 1
+}
+drift_rc=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || drift_rc=$?
+[ "${drift_rc}" -eq 0 ] || { echo "FAIL: expected zero drift after the reverting rebuild, drift exited ${drift_rc} (#8527)" >&2; exit 1; }
+echo "    revert rebuilt version ${REVERTED_8527} with no variable and the default log group; drift clean"
+
 # --- Phase 1d: removing KmsKeyIdentifier rebuilds on an AWS owned key (#5825)
 # UpdateMicrovmImage builds a NEW version from the request alone, so an omitted
 # key means an AWS owned one (measured: the rebuilt version reports no
@@ -603,4 +675,4 @@ trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"
 
-echo "[verify] PASS -- MicroVM image async create (CREATING -> CREATED), ARN physicalId + Ref-attr parity, KmsKeyIdentifier on the SDK route + its removal rebuild (#5825), tags-only update no-rebuild, tag drift detect/revert, --no-wait returns at CREATING, clean async destroy, secret-derived Name updated in place (#4275)"
+echo "[verify] PASS -- MicroVM image async create (CREATING -> CREATED), ARN physicalId + Ref-attr parity, KmsKeyIdentifier on the SDK route + its removal rebuild (#5825), tags-only update no-rebuild, tag drift detect/revert, undeclared build members drift detect/revert (#8527), --no-wait returns at CREATING, clean async destroy, secret-derived Name updated in place (#4275)"

@@ -198,7 +198,7 @@ drift-revert-readback-placeholders	2026-12-12T20:33:08Z	PASS	245	verify.sh	PR #8
 drift-revert-storage-lens	2026-12-12T20:33:08Z	PASS	90	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 drift-revert-vpc	2026-12-16T20:21:26Z	PASS	386	verify.sh	PR8472 6ae157522 us-east-1 rc ok, orph clean own state bucket
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-sdk-unset-keys	2026-12-17T07:19:12Z	PASS	356	verify.sh	rc ok, orph clean
+drift-sdk-unset-keys	2026-12-17T12:43:18Z	PASS	351	verify.sh	rc ok, orph clean; #8544 capture-time unset keys
 drift-sg-sibling-rules	2026-12-11T06:16:55Z	PASS	361	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
 drift-sibling-query-logging-archive-rule	2026-12-13T21:27:56Z	PASS	171	verify.sh	rc ok, orph clean; #8255 PR #8272
 drift-sibling-recapture-subnet-ipv6	2026-12-13T21:27:56Z	PASS	166	verify.sh	rc ok, orph clean; #8255 PR #8272
@@ -374,7 +374,7 @@ lambda-event-invoke-config-update	2026-12-02T05:09:11Z	PASS	205	verify.sh	rc ok,
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-layer-version-update	2026-11-30T08:33:54Z	PASS	350	verify.sh	rc ok, orph clean; #7362 phase 1.6 revert refusal
 lambda-log-retention	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-lambda-microvm-image	2026-12-17T10:12:07Z	PASS	1407	verify.sh	rc ok, orph clean; #8524 run4
+lambda-microvm-image	2026-12-17T12:43:18Z	PASS	1773	verify.sh	rc ok, orph clean; #8544 (#8527 readback keys)
 lambda-network-connector	2026-11-29T09:06:09Z	PASS	1240	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-reserved-concurrency	2026-11-29T12:58:08Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-runtime-config	2026-12-03T19:15:51Z	PASS	146	verify.sh	#7538 batch 11: 2b RuntimeConfig kept under custom; RED probe at 2b; destroy 0 errors, 0 orphans
