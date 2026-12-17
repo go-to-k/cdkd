@@ -1828,6 +1828,7 @@
         }
       ],
       "files": [
+        "src/provisioning/providers/ec2/security-group-default-egress.ts",
         "src/provisioning/providers/ec2/security-group.ts"
       ],
       "units": [

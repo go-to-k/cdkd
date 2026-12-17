@@ -388,25 +388,32 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // cyclic / non-comparable bag) must not be caught by the outer
     // handler and re-reported as `AWS update failed`, flipping a
     // succeeded revert to exit 2.
+    // go-to-k/cdkd#8533: the drifted baseline keys the provider's pair
+    // canonicalizer rewrote in the bag this revert sent (`revert-outcome.ts`);
+    // recorded only once the revert landed whole, redacted and written with a
+    // narrowing below.
+    const pairDelta: Record<string, unknown> =
+      revertPartial === undefined ? (args.pairRewritten ?? {}) : {};
     try {
-      if (updateResult?.effectiveProperties) {
+      if (updateResult?.effectiveProperties || Object.keys(pairDelta).length > 0) {
         // go-to-k/cdkd#8427: a filled write-only member is one the read never
         // returns, so it never enters a baseline from a provider's echo.
-        const effective = args.writeOnlyGaps
-          ? withoutUnreadWriteOnlyLeaves(
-              updateResult.effectiveProperties,
-              {},
-              args.writeOnlyGaps.paths
+        const reported = updateResult?.effectiveProperties;
+        const effective =
+          reported && args.writeOnlyGaps
+            ? withoutUnreadWriteOnlyLeaves(reported, {}, args.writeOnlyGaps.paths)
+            : reported;
+        const narrowed = effective
+          ? collectNarrowedTopLevelKeys(
+              args.writeOnlyGaps
+                ? withoutUnreadWriteOnlyLeaves(newProperties, {}, args.writeOnlyGaps.paths)
+                : newProperties,
+              effective
             )
-          : updateResult.effectiveProperties;
-        const delta = collectNarrowedTopLevelKeys(
-          args.writeOnlyGaps
-            ? withoutUnreadWriteOnlyLeaves(newProperties, {}, args.writeOnlyGaps.paths)
-            : newProperties,
-          effective
-        );
-        narrowedKeys = Object.keys(delta);
-        if (narrowedKeys.length > 0) {
+          : {};
+        narrowedKeys = Object.keys(narrowed);
+        const delta = { ...pairDelta, ...narrowed };
+        if (Object.keys(delta).length > 0) {
           // Issue #1914: the delta is the provider's echo of a bag we
           // just resolved secrets INTO, and it is persisted below — so
           // this is a state-write surface, and fixing the revert without

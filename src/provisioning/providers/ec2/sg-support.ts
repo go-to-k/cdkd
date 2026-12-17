@@ -859,12 +859,13 @@ export function reconcileSgRules(
 }
 
 /**
- * Detect AWS's auto-attached "allow-all egress" rule that is created with
- * every SecurityGroup. Intentionally narrow — only the exact AWS-default
- * tuple (`-1` protocol, `0.0.0.0/0` CIDR, no description, no per-rule
- * ports). `applyInlineEgress` uses it to skip a revoke + re-authorize of a
- * templated egress list that is exactly that rule. The drift readback no
- * longer filters it out (go-to-k/cdkd#6761).
+ * Detect AWS's auto-attached IPv4 "allow-all egress" rule that is created
+ * with every SecurityGroup (a VPC with an IPv6 block adds a `::/0` twin,
+ * `security-group-default-egress.ts`). Intentionally narrow — only the exact
+ * AWS-default tuple (`-1` protocol, `0.0.0.0/0` CIDR, no description, no
+ * per-rule ports). `keepsIpv4DefaultEgress` uses it to skip a revoke +
+ * re-authorize of a templated egress list that is exactly that rule. The
+ * drift readback no longer filters it out (go-to-k/cdkd#6761).
  */
 export function isDefaultEgressRule(rule: CfnSgRule): boolean {
   if (rule['IpProtocol'] !== '-1') return false;
