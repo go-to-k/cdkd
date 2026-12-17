@@ -148,7 +148,7 @@ export function isRolePermissionCreateFailure(error: unknown): boolean {
  * `VirtualHost`, `TopicName`, `ConsumerGroupID`, `AdditionalBootstrapServers`),
  * and a change to one is a replacement the diff decides before `update()`.
  */
-const UPDATABLE_SOURCE_MEMBERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+export const UPDATABLE_SOURCE_MEMBERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   [
     'KinesisStreamParameters',
     new Set([
