@@ -18,6 +18,7 @@ import {
   type ResourceImportResult,
   type ResourceNotFound,
   type ResourceIdentityVerdict,
+  type ReadCurrentStateContext,
   RESOURCE_NOT_FOUND,
 } from '../../../types/resource.js';
 import { TERMINAL_STATES, CLUSTER_ID_PATTERN } from './shared.js';
@@ -214,8 +215,9 @@ export async function describeClusterOrUndefined(
  * `PlacementGroupConfigs`, `Applications`, and the top-level scalar fields
  * `DescribeCluster` returns directly. `AutoTerminationPolicy` and
  * `ManagedScalingPolicy` (go-to-k/cdkd#6854) are read with their own `Get*`
- * call, each only when the template declares it (the comparison skips an
- * undeclared one), alongside the instance list read. What no read returns
+ * call, alongside the instance list read: when the template declares it, and
+ * on a read against a recorded drift baseline even when it does not
+ * ({@link readsUndeclaredPolicies}, go-to-k/cdkd#8554). What no read returns
  * (`AdditionalInfo`, `Instances.HadoopVersion`, the Kerberos passwords) is
  * declared in `getDriftUnknownPaths`. The declared `Steps` and
  * `BootstrapActions` are read with `ListSteps` / `ListBootstrapActions`, each
@@ -234,7 +236,8 @@ export async function readCurrentState(
   physicalId: string,
   _logicalId: string,
   _resourceType: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const cluster = await this.describeClusterOrUndefined(physicalId);
   if (!cluster) return undefined;
@@ -245,6 +248,7 @@ export async function readCurrentState(
   let instanceGroups: InstanceGroup[] = [];
   let instanceFleets: InstanceFleet[] = [];
   const declares = (key: string): boolean => properties?.[key] != null;
+  const undeclared = readsUndeclaredPolicies(context);
   let policies: Record<string, unknown>;
   let lists: Record<string, unknown>;
   try {
@@ -257,8 +261,8 @@ export async function readCurrentState(
             instanceGroups = groups;
           }),
       readDeclaredPolicies.call(this, physicalId, {
-        autoTermination: declares('AutoTerminationPolicy'),
-        managedScaling: declares('ManagedScalingPolicy'),
+        autoTermination: declares('AutoTerminationPolicy') ? 'declared' : undeclared,
+        managedScaling: declares('ManagedScalingPolicy') ? 'declared' : undeclared,
       }),
       // go-to-k/cdkd#8510: ListSteps / ListBootstrapActions, each only when declared.
       readDeclaredLists.call(this, physicalId, properties, cluster.Status?.Timeline?.ReadyDateTime),
@@ -330,6 +334,27 @@ export async function readCurrentState(
 
 const POLICY_KEYS = ['AutoTerminationPolicy', 'ManagedScalingPolicy'] as const;
 
+/** How one policy is read: not at all, as the template declares it, or undeclared. */
+type PolicyRead = false | 'declared' | 'undeclared';
+
+/**
+ * go-to-k/cdkd#8554: whether this read also reads a policy the template does
+ * not declare. Only a read against a recorded drift baseline does
+ * (`context.driftBaseline`, which `buildReadCurrentStateContext` sets for
+ * `cdkd drift`, its `--revert`, `state refresh-observed` and `import`), never
+ * one right after cdkd's own write (`afterOwnWrite`: the deploy's capture and
+ * the rollback replay's refresh) nor any other deploy-time read, which pass
+ * no drift baseline. So `deploy` makes no extra call: its capture records no
+ * undeclared policy, which `getDriftAbsentMeansDefaultKeys` compares as unset.
+ */
+export function readsUndeclaredPolicies(
+  context: ReadCurrentStateContext | undefined
+): 'undeclared' | false {
+  return context?.driftBaseline !== undefined && context.afterOwnWrite !== true
+    ? 'undeclared'
+    : false;
+}
+
 /**
  * The unsettled-update read (go-to-k/cdkd#6854): `readCurrentState` with each
  * unsettled policy read whether or not the record declares it, its removed
@@ -378,22 +403,27 @@ export async function readUnsettled(
  * `elasticmapreduce:Get*Policy`, a throttle) leaves only that key out, with a
  * warning naming the error class: the rest of the readback stands, and
  * `canonicalizeDriftPair` leaves the key uncompared on that read.
+ *
+ * go-to-k/cdkd#8554: an `'undeclared'` read answers the same way, except that
+ * an `InvalidRequestException` also leaves only that key out: the template
+ * never asked for the policy, so its read never fails the cluster's.
  */
 async function readDeclaredPolicies(
   this: EMRClusterProvider,
   clusterId: string,
-  wanted: { autoTermination: boolean; managedScaling: boolean }
+  wanted: { autoTermination: PolicyRead; managedScaling: PolicyRead }
 ): Promise<Record<string, unknown>> {
   const readOne = <T extends object>(
     key: string,
     action: string,
+    mode: PolicyRead,
     send: () => Promise<T | undefined>
   ): Promise<{ value: T | undefined } | undefined> =>
     send().then(
       (value) => ({ value }),
       (err: unknown) => {
         // The cluster left between the Describe and this read: fail the read.
-        if (err instanceof InvalidRequestException) throw err;
+        if (err instanceof InvalidRequestException && mode === 'declared') throw err;
         const name = (err as { name?: unknown } | null)?.name;
         const errorClass =
           typeof name === 'string' && /^[A-Za-z0-9]{1,64}$/.test(name) ? name : 'an error';
@@ -406,14 +436,14 @@ async function readDeclaredPolicies(
     );
   const [autoTermination, managedScaling] = await Promise.all([
     wanted.autoTermination
-      ? readOne('AutoTerminationPolicy', 'GetAutoTerminationPolicy', () =>
+      ? readOne('AutoTerminationPolicy', 'GetAutoTerminationPolicy', wanted.autoTermination, () =>
           this.getClient()
             .send(new GetAutoTerminationPolicyCommand({ ClusterId: clusterId }))
             .then((resp) => resp.AutoTerminationPolicy)
         )
       : Promise.resolve(undefined),
     wanted.managedScaling
-      ? readOne('ManagedScalingPolicy', 'GetManagedScalingPolicy', () =>
+      ? readOne('ManagedScalingPolicy', 'GetManagedScalingPolicy', wanted.managedScaling, () =>
           this.getClient()
             .send(new GetManagedScalingPolicyCommand({ ClusterId: clusterId }))
             .then((resp) => resp.ManagedScalingPolicy)
