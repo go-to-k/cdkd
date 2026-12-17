@@ -38,6 +38,7 @@ import { gatewayAttachmentMethods } from './ec2/gateway-attachment.js';
 import { natGatewayMethods } from './ec2/nat-gateway.js';
 import { routeMethods } from './ec2/route.js';
 import { securityGroupMethods } from './ec2/security-group.js';
+import { securityGroupDefaultEgressMethods } from './ec2/security-group-default-egress.js';
 import { sgIngressCreateMethods } from './ec2/sg-ingress-create.js';
 import { sgIngressUpdateMethods } from './ec2/sg-ingress-update.js';
 import { instanceCreateMethods } from './ec2/instance-create.js';
@@ -100,6 +101,7 @@ type EC2ProviderMixins = typeof orphansMethods &
   typeof natGatewayMethods &
   typeof routeMethods &
   typeof securityGroupMethods &
+  typeof securityGroupDefaultEgressMethods &
   typeof sgIngressCreateMethods &
   typeof sgIngressUpdateMethods &
   typeof instanceCreateMethods &
@@ -851,6 +853,7 @@ for (const methods of [
   natGatewayMethods,
   routeMethods,
   securityGroupMethods,
+  securityGroupDefaultEgressMethods,
   sgIngressCreateMethods,
   sgIngressUpdateMethods,
   instanceCreateMethods,

@@ -4199,6 +4199,7 @@
         "drift-sg-sibling-rules",
         "ec2-instance",
         "ec2-instance-fanout",
+        "ec2-sg-ipv6-default-egress",
         "ec2-sg-source-group-name",
         "ec2-vpc",
         "ec2-vpc-endpoint",
@@ -4325,6 +4326,11 @@
         ],
         "ec2-instance-fanout": [
           "l2"
+        ],
+        "ec2-sg-ipv6-default-egress": [
+          "l1",
+          "l2",
+          "literal"
         ],
         "ec2-sg-source-group-name": [
           "l1",
@@ -5675,6 +5681,7 @@
         "ec2-instance-fanout",
         "ec2-instance-volume-attachment-drift",
         "ec2-route-targets",
+        "ec2-sg-ipv6-default-egress",
         "ec2-subnet-dns64",
         "ec2-vpc",
         "ec2-vpc-endpoint",
@@ -5937,6 +5944,10 @@
         ],
         "ec2-route-targets": [
           "l1"
+        ],
+        "ec2-sg-ipv6-default-egress": [
+          "l1",
+          "literal"
         ],
         "ec2-subnet-dns64": [
           "l1"

@@ -1597,6 +1597,11 @@
       "scenarios": []
     },
     {
+      "name": "ec2-sg-ipv6-default-egress",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ec2-sg-source-group-name",
       "annotated": false,
       "scenarios": []
@@ -5076,6 +5081,7 @@
     "ec2-instance-fanout",
     "ec2-instance-volume-attachment-drift",
     "ec2-route-targets",
+    "ec2-sg-ipv6-default-egress",
     "ec2-sg-source-group-name",
     "ec2-subnet-dns64",
     "ec2-vpc-endpoint",

@@ -117,6 +117,12 @@ export const CALL_ROOTS: Record<string, CallRoots> = {
       AssociateNatGatewayAddressCommand: PER_ITEM('AvailabilityZoneAddresses', 'address'),
     },
   },
+  'AWS::EC2::SecurityGroup': {
+    repeated: {
+      RevokeSecurityGroupEgressCommand:
+        "one revoke per AWS default egress rule (IPv4, then IPv6 `::/0`), each sending only that fixed default, never a template value: one revoke naming both fails whole (InvalidPermission.NotFound) in a VPC without an IPv6 block, measured (go-to-k/cdkd#8533)",
+    },
+  },
   'AWS::EC2::Subnet': {
     repeated: {
       ModifySubnetAttributeCommand:
