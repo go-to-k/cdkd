@@ -44,10 +44,33 @@ export const EMR_DECLARED_LIST_KEYS: readonly string[] = ['Steps', 'BootstrapAct
  * them, so a declared value stays compared.
  */
 export const EMR_LIST_FILLED_DEFAULTS = filledDefaultsFrom({
-  ActionOnFailure: ['TERMINATE_CLUSTER'],
+  ActionOnFailure: ['TERMINATE_CLUSTER', 'TERMINATE_JOB_FLOW'],
   Args: [[]],
   StepProperties: [[]],
 });
+
+/** `TERMINATE_JOB_FLOW` is the legacy name of `TERMINATE_CLUSTER`: EMR and the CFn schema accept both. */
+const TERMINATE_ALIASES: ReadonlySet<unknown> = new Set([
+  'TERMINATE_CLUSTER',
+  'TERMINATE_JOB_FLOW',
+]);
+
+/**
+ * The read `ActionOnFailure` in `declared`'s spelling when the two name one
+ * action (`TERMINATE_JOB_FLOW` / `TERMINATE_CLUSTER`), so a declared legacy
+ * name EMR answers under the current one compares equal on every baseline.
+ */
+function actionOnFailureOf(read: string, declared: unknown): string {
+  return TERMINATE_ALIASES.has(read) && TERMINATE_ALIASES.has(declared)
+    ? (declared as string)
+    : read;
+}
+
+/** Whether `properties` declares `key` as a non-empty list's worth of entries (`[]` declares none). */
+export function declaresList(properties: Bag | undefined, key: string): boolean {
+  const value = properties?.[key];
+  return value != null && !(Array.isArray(value) && value.length === 0);
+}
 
 /** One `ListSteps` summary as the CFn `StepConfig`, its properties in `declared`'s order. */
 export function stepConfigOf(step: StepSummary, declared: unknown): Bag {
@@ -64,7 +87,12 @@ export function stepConfigOf(step: StepSummary, declared: unknown): Bag {
   );
   const out: Bag = {};
   if (step.Name !== undefined) out['Name'] = step.Name;
-  if (step.ActionOnFailure !== undefined) out['ActionOnFailure'] = step.ActionOnFailure;
+  if (step.ActionOnFailure !== undefined) {
+    out['ActionOnFailure'] = actionOnFailureOf(
+      step.ActionOnFailure,
+      isBag(declared) ? declared['ActionOnFailure'] : undefined
+    );
+  }
   out['HadoopJarStep'] = jar;
   return out;
 }
@@ -140,7 +168,7 @@ export async function readDeclaredLists(
       }
     );
   const [steps, actions] = await Promise.all([
-    declaredSteps != null
+    declaresList(properties, 'Steps')
       ? readOne('Steps', 'ListSteps', async () => {
           const summaries = await listAll<StepSummary>(async (marker) => {
             const resp = await this.getClient().send(
@@ -156,7 +184,7 @@ export async function readDeclaredLists(
             )
           ) {
             this.logger.warn(
-              safeMsg`EMR cluster ${clusterId}: Steps not compared (ListSteps no longer lists the steps the cluster was created with).`
+              safeMsg`EMR cluster ${clusterId}: Steps not compared — ListSteps lists fewer steps from the cluster's creation than the template declares (they aged out of EMR's step history, or the cluster was not created with these steps).`
             );
             return undefined;
           }
@@ -167,7 +195,7 @@ export async function readDeclaredLists(
           );
         })
       : Promise.resolve(undefined),
-    declaredActions != null
+    declaresList(properties, 'BootstrapActions')
       ? readOne('BootstrapActions', 'ListBootstrapActions', async () => {
           const commands = await listAll<Command>(async (marker) => {
             const resp = await this.getClient().send(

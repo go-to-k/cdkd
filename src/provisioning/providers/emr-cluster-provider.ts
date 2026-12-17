@@ -93,7 +93,11 @@ import {
   withScalerOwnedSizes,
   withScalingPoliciesAsSent,
 } from './emr-cluster/drift-pair.js';
-import { EMR_DECLARED_LIST_KEYS, EMR_LIST_FILLED_DEFAULTS } from './emr-cluster/steps-readback.js';
+import {
+  declaresList,
+  EMR_DECLARED_LIST_KEYS,
+  EMR_LIST_FILLED_DEFAULTS,
+} from './emr-cluster/steps-readback.js';
 export {
   resetEMRClusterCreateRetryStateForTests,
   emrClusterProtectionSite,
@@ -593,7 +597,10 @@ export class EMRClusterProvider implements ResourceProvider {
       ...KERBEROS_UNREAD_PATHS,
       // go-to-k/cdkd#8510: read (`ListSteps` / `ListBootstrapActions`) and
       // compared when the template declares them.
-      ...undeclaredDriftKeys(EMR_DECLARED_LIST_KEYS, properties),
+      // A declared `[]` declares none (no call, nothing compared).
+      ...(properties === undefined || Object.keys(properties).length === 0
+        ? EMR_DECLARED_LIST_KEYS
+        : EMR_DECLARED_LIST_KEYS.filter((key) => !declaresList(properties, key))),
     ];
   }
 

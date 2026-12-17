@@ -158,6 +158,7 @@ beforeEach(() => {
 const provider = () => new EMRClusterProvider();
 const read = async (properties?: Record<string, unknown>) =>
   (await provider().readCurrentState(ID, 'C', TYPE, properties)) as Record<string, unknown>;
+const read_ = (properties?: Record<string, unknown>) => read(properties);
 const sent = (name: string) =>
   mockSend.mock.calls.filter(([c]) => (c as object).constructor.name === name).length;
 
@@ -210,6 +211,19 @@ describe('AWS::EMR::Cluster Steps / BootstrapActions read (go-to-k/cdkd#8510)', 
     expect('BootstrapActions' in state).toBe(false);
     await read(undefined);
     expect(sent('ListStepsCommand') + sent('ListBootstrapActionsCommand')).toBe(0);
+  });
+
+  it('treats a declared empty list as none: no call, no warning, not compared', async () => {
+    const p = provider();
+    const warn = vi.spyOn(p.logger, 'warn');
+    const properties = { ...template(), Steps: [], BootstrapActions: [] };
+    const state = (await p.readCurrentState(ID, 'C', TYPE, properties)) as Record<string, unknown>;
+    expect(sent('ListStepsCommand') + sent('ListBootstrapActionsCommand')).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+    expect('Steps' in state).toBe(false);
+    expect(p.getDriftUnknownPaths(TYPE, properties)).toEqual(
+      expect.arrayContaining(['Steps', 'BootstrapActions'])
+    );
   });
 
   it('makes only the call for the list the template declares', async () => {
@@ -291,7 +305,7 @@ describe('AWS::EMR::Cluster Steps / BootstrapActions read (go-to-k/cdkd#8510)', 
     const warn = vi.spyOn(p.logger, 'warn');
     const state = (await p.readCurrentState(ID, 'C', TYPE, template())) as Record<string, unknown>;
     expect('Steps' in state).toBe(false);
-    expect(warn.mock.calls.map(String).join('\n')).toContain('Steps not compared (ListSteps no longer lists the steps the cluster was created with)');
+    expect(warn.mock.calls.map(String).join('\n')).toContain('Steps not compared — ListSteps lists fewer steps from the cluster\'s creation than the template declares (they aged out of EMR\'s step history, or the cluster was not created with these steps)');
     const observed = { ...template(), Steps: [] };
     const pairCut = await p.canonicalizeDriftPair(TYPE, observed, state, template());
     expect(pairCut.aws['Steps']).toEqual(pairCut.baseline['Steps']);
@@ -328,6 +342,24 @@ describe('AWS::EMR::Cluster Steps / BootstrapActions drift pair (go-to-k/cdkd#85
     expect(aws['Steps']).toEqual(baseline['Steps']);
     expect(aws['BootstrapActions']).toEqual(baseline['BootstrapActions']);
   });
+
+  for (const [declared, read] of [
+    ['TERMINATE_JOB_FLOW', 'TERMINATE_CLUSTER'],
+    ['TERMINATE_CLUSTER', 'TERMINATE_JOB_FLOW'],
+  ] as const) {
+    it(`a declared ActionOnFailure ${declared} EMR reads back as ${read} (one action, two names) is clean on every baseline`, async () => {
+      routes.steps = [
+        { items: measuredSteps().map((s) => (s.Name === 's1' ? { ...s, ActionOnFailure: read } : s)) },
+      ];
+      const properties = template();
+      (properties['Steps'] as Array<Record<string, unknown>>)[0]!['ActionOnFailure'] = declared;
+      const observed = await read_(properties);
+      for (const baseline of [properties, observed, { Name: 'cdkd-probe-8510h8' }]) {
+        const { baseline: b, aws } = await pair(baseline, properties);
+        expect(aws['Steps']).toEqual(b['Steps']);
+      }
+    });
+  }
 
   it('a template baseline declaring a non-default ActionOnFailure EMR does not hold is drift', async () => {
     const properties = template();
