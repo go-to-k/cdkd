@@ -1530,6 +1530,7 @@
       "resourceType": "AWS::CodeBuild::Project",
       "integs": [
         "ci-cd",
+        "codebuild-drift-readback",
         "codebuild-project",
         "codebuild-webhook",
         "force-delete-options",
@@ -1538,6 +1539,10 @@
       "signals": {
         "ci-cd": [
           "l1",
+          "l2",
+          "literal"
+        ],
+        "codebuild-drift-readback": [
           "l2",
           "literal"
         ],
@@ -8319,6 +8324,7 @@
         "asg-update-policy",
         "asset-migration",
         "cdk-cross-account-lookup-role",
+        "codebuild-drift-readback",
         "codebuild-webhook",
         "cross-stack-replace-consumer-rollback",
         "custom-resource-provider",
@@ -8349,6 +8355,9 @@
         "cdk-cross-account-lookup-role": [
           "l1",
           "literal"
+        ],
+        "codebuild-drift-readback": [
+          "l2"
         ],
         "codebuild-webhook": [
           "l2"
@@ -14047,6 +14056,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "cc-write-only-kept-beside",
         "cc-write-only-secret-version",
+        "codebuild-drift-readback",
         "codebuild-project",
         "composite-stack",
         "cross-stack-secret-import",
@@ -14111,6 +14121,9 @@
         "cc-write-only-secret-version": [
           "l2",
           "literal"
+        ],
+        "codebuild-drift-readback": [
+          "l2"
         ],
         "codebuild-project": [
           "l2"
