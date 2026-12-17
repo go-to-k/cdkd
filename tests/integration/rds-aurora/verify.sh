@@ -1311,14 +1311,22 @@ member_forwarding() {
   printf '%s' "${out}" | tr '\t' ' ' | tr '[:upper:]' '[:lower:]'
 }
 # usage: wait_member_forwarding <want "true available" / "false available">
+# Two matching reads 20 s apart: right after ModifyDBCluster, RDS reports the
+# new request while the cluster still reads `available`, then goes `modifying`
+# (measured), and a ModifyDBCluster then is refused (InvalidDBClusterStateFault).
 wait_member_forwarding() {
-  local got="" i
+  local got="" i hits=0
   for i in $(seq 1 60); do
     got=$(member_forwarding) || return 1
-    [ "${got}" = "$1" ] && return 0
-    sleep 10
+    if [ "${got}" = "$1" ]; then
+      hits=$((hits + 1))
+      [ "${hits}" -ge 2 ] && return 0
+    else
+      hits=0
+    fi
+    sleep 20
   done
-  echo "FAIL: #8448: GlobalMemberCluster [GlobalWriteForwardingRequested, Status] is '${got}', want '$1' after 10 min" >&2
+  echo "FAIL: #8448: GlobalMemberCluster [GlobalWriteForwardingRequested, Status] is '${got}', want '$1' after 20 min" >&2
   return 1
 }
 # usage: member_drift_row -> the GlobalMemberCluster's drift JSON section(s), as sec_drift_row
