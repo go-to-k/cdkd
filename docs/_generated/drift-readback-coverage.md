@@ -14,8 +14,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 - SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
 - Handled properties classified: **1627**
-- Named on the readback path: **1487**
-- Declared unreadable by `getDriftUnknownPaths`: **116**
+- Named on the readback path: **1489**
+- Declared unreadable by `getDriftUnknownPaths`: **114**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
 - **Gaps (blocks CI): 0**
@@ -83,7 +83,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::BedrockAgentCore::Evaluator` | `AgentCoreEvaluatorProvider` | Description, EvaluatorConfig, EvaluatorName, KmsKeyArn, Level, Tags |  |
 | `AWS::BedrockAgentCore::Runtime` | `AgentCoreRuntimeProvider` | AgentRuntimeArtifact, AgentRuntimeName, AuthorizerConfiguration, CapacityProviderConfiguration, CpuConfigurations, Description, EnvironmentVariables, FilesystemConfigurations, HooksConfiguration, LifecycleConfiguration, NetworkConfiguration, PlatformVersion, ProtocolConfiguration, RequestHeaderConfiguration, ResourceConfigurations, RoleArn, Tags, WorkloadIdentityTemplateArn |  |
 | `AWS::Budgets::Budget` | `BudgetsBudgetProvider` | Budget, NotificationsWithSubscribers, ResourceTags |  |
-| `AWS::CertificateManager::Certificate` | `ACMCertificateProvider` | CertificateAuthorityArn, CertificateExport, CertificateTransparencyLoggingPreference, CertificateUsage, DomainName, KeyAlgorithm, RootHierarchyType, SubjectAlternativeNames, Tags | DomainValidationOptions, ValidationMethod |
+| `AWS::CertificateManager::Certificate` | `ACMCertificateProvider` | CertificateAuthorityArn, CertificateExport, CertificateTransparencyLoggingPreference, CertificateUsage, DomainName, DomainValidationOptions, KeyAlgorithm, RootHierarchyType, SubjectAlternativeNames, Tags, ValidationMethod |  |
 | `AWS::CloudFormation::WaitCondition` | `WaitConditionProvider` |  |  |
 | `AWS::CloudFormation::WaitConditionHandle` | `WaitConditionHandleProvider` |  |  |
 | `AWS::CloudFront::CloudFrontOriginAccessIdentity` | `CloudFrontOAIProvider` | CloudFrontOriginAccessIdentityConfig |  |
