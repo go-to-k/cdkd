@@ -172,11 +172,12 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   and the post-rebase push leaves `git status --porcelain` empty, arm
   `gh pr merge <n> --squash --delete-branch --auto --match-head-commit <sha>`
   (`<sha>` = the pushed `HEAD`) AT ONCE to land before the next peer merge
-  (#4966). A later push sinks that pin, so before any
-  push or body edit run `--disable-auto` in its OWN call, only when `gh pr view <n> --json
-  autoMergeRequest` is non-null: `integ-destroy-gate` refuses it on a
-  deletion-touching PR's stale marker, sinking a chained push (#5744). Re-run that suite before re-arming;
-  the turn holds to `MERGED`.
+  (#4966). The pin binds only at ARMING: a later push lands on green CI, integ
+  unrun (#5424, #8537). Before any push, body edit or hand-back to a lane, while
+  `gh pr view <n> --json autoMergeRequest` is non-null, disarm in its OWN call by
+  GraphQL `disablePullRequestAutoMerge` (`integ-destroy-gate` refuses `--disable-auto`
+  on a stale marker, #5744). Re-arm only once that suite passes AND
+  `markgate status integ-destroy` reads `match` at the pushed head; the turn holds to `MERGED`.
 
 ### Merge
 
