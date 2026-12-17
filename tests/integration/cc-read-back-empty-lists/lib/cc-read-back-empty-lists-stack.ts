@@ -190,6 +190,26 @@ export class CcReadBackEmptyListsStack extends cdk.Stack {
     const keyspace = new cassandra.CfnKeyspace(this, 'Ks', {
       tags: [{ key: 'cdkd-integ', value: this.stackName }],
     });
+    // go-to-k/cdkd#8485 (Phase 3d): a multi-region keyspace, then a tags-only
+    // redeploy (CDKD_TEST_KS_TAG). Re-sending the unchanged RegionList (a
+    // write-only member) made Keyspaces refuse every update ("No new
+    // replication region provided."). Two regions, no tables. Declared only
+    // from Phase 3d on (the last deploys), so the stack-wide drift phases
+    // before it never read it.
+    const ksTag = process.env.CDKD_TEST_KS_TAG;
+    if (ksTag !== undefined) {
+      const home = process.env.CDK_DEFAULT_REGION ?? process.env.AWS_REGION ?? 'us-east-1';
+      new cassandra.CfnKeyspace(this, 'MrKs', {
+        replicationSpecification: {
+          replicationStrategy: 'MULTI_REGION',
+          regionList: [home, home === 'us-west-2' ? 'us-east-1' : 'us-west-2'],
+        },
+        tags: [
+          { key: 'cdkd-integ', value: this.stackName },
+          { key: 'cdkd-8485', value: ksTag },
+        ],
+      });
+    }
     const table = new cassandra.CfnTable(this, 'Tbl', {
       keyspaceName: keyspace.ref,
       partitionKeyColumns: [{ columnName: 'pk', columnType: 'text' }],

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { UpdateContext } from '../../types/resource.js';
 import {
   getSettledWriteOnlyPropertyPaths,
@@ -43,11 +44,31 @@ export function keysCarryingNoWriteOnlyValue(
   for (const key of new Set(paths.map((path) => path[0]!))) {
     if (properties[key] === undefined || observedBefore[key] === undefined) continue;
     // #6788 / #8085 measured these re-sent beside the row's omitted keys.
-    if (table?.row.has(key) === true || table?.measuredBeside.has(key) === true) continue;
+    // A key travelling with every sibling (#8485's rows) keeps this rule too:
+    // a value holding no write-only member loses nothing when left out.
+    const listRow = table?.row.has(key) === true && !table.travelsWithEveryKey.has(key);
+    if (listRow || table?.measuredBeside.has(key) === true) continue;
     if (context?.readModelOmittedKeys?.includes(key) === true) continue;
     // A top-level write-only path is held by any value, so such a key never passes.
     if (paths.some((path) => path[0] === key && holdsValueAt(properties, path))) continue;
     result.add(key);
   }
   return result;
+}
+
+/**
+ * The write-only keys an update re-sends: all but a `readable` one
+ * ({@link keysCarryingNoWriteOnlyValue}) left out unchanged. Only these cancel
+ * or re-add a kept-when-omitted row key (go-to-k/cdkd#8485): a key the update
+ * leaves out sends nothing beside it.
+ */
+export function writeOnlyKeysSent(
+  writeOnly: ReadonlySet<string>,
+  readable: ReadonlySet<string>,
+  desired: Readonly<Record<string, unknown>>,
+  previous: Readonly<Record<string, unknown>>
+): ReadonlySet<string> {
+  return new Set(
+    [...writeOnly].filter((k) => !readable.has(k) || !isDeepStrictEqual(desired[k], previous[k]))
+  );
 }

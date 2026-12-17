@@ -89,9 +89,11 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
   it('counts each class exactly', () => {
     const count = (kind: Pair['kind']): number => PAIRS.filter((p) => p.kind === kind).length;
     // Literals: a snapshot refresh or a row change that moves one shows here.
-    expect(count('measured')).toBe(14);
-    expect(count('held')).toBe(10);
-    expect(count('unmeasured')).toBe(37);
+    expect({ measured: count('measured'), held: count('held'), unmeasured: count('unmeasured') }).toEqual({
+      measured: 13,
+      held: 12,
+      unmeasured: 34,
+    });
   });
 
   it.each(PAIRS.map((p) => [p.type, p.key, p.kind] as const))(
@@ -111,9 +113,14 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
         expect(revert).toEqual([]);
       } else {
         expect(baseline.length).toBeGreaterThan(0);
-        // The row keeps exactly what it kept without the pair's key.
-        expect(deploy.sort()).toEqual([...baseline].sort());
-        expect(revert.sort()).toEqual([...baseline].sort());
+        // The row keeps exactly what it kept without the pair's key, but for a
+        // key travelling with every sibling (#8485): a re-sent one re-adds it,
+        // and a re-added one re-adds every other key of the row (never measured
+        // beside it).
+        const { travelsWithEveryKey } = TABLE.get(type)!;
+        const expected = kind === 'measured' && travelsWithEveryKey.size > 0 ? [] : baseline;
+        expect(deploy.sort()).toEqual([...expected].sort());
+        expect(revert.sort()).toEqual([...expected].sort());
       }
     }
   );
@@ -129,8 +136,7 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
   );
 
   it('counts the row pairs measured apart exactly', () => {
-    expect(ROW_PAIRS.length).toBe(12);
-    expect(ROW_PAIRS.filter((p) => p[3]).length).toBe(1);
+    expect([ROW_PAIRS.length, ROW_PAIRS.filter((p) => p[3]).length]).toEqual([88, 1]);
   });
 
   it.each(ROW_PAIRS)(
