@@ -47,7 +47,14 @@
 #      restore starts (the removal landing late). The revert must confirm the
 #      re-add and send it again: 'mw base' now and 60 s later. A pre-#8493
 #      binary's re-add is a handler no-op and returns at once.
-#   7. destroy — the window, and the state file, are gone.
+#   7. deploy-readd (go-to-k/cdkd#8509): the record is seeded as after a
+#      removal whose read-back lagged (Description gone from its properties,
+#      still in its Cloud Control snapshot) while AWS still shows it; a deploy
+#      of the base template re-adds it, and the description is cleared out of
+#      band a few seconds into the window's update (the removal landing late).
+#      The deploy must confirm the re-add and send it again: 'mw base' now and
+#      60 s later. A pre-#8509 binary's re-add is a handler no-op.
+#   8. destroy — the window, and the state file, are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -407,8 +414,52 @@ assert_eq "arm 6: record description after the rollback" "mw base" \
   "$(state_json | jq -r '.resources.Mw.properties.Description // ""')"
 echo "    OK: the rollback re-added the description over the late removal"
 
-# --- Arm 7: destroy ------------------------------------------------------
-echo "==> Arm 7: destroy"
+# --- Arm 7: deploy-readd ---------------------------------------------------
+echo "==> Arm 7 (deploy-readd): record as after a lagging removal; a deploy re-adds the description while the removal lands late"
+assert_eq "arm 7: AWS description before the seed (premise)" "mw base" "$(mw_desc)"
+assert_eq "arm 7: the window's record is provisioned through Cloud Control (premise)" "cc-api" \
+  "$(state_json | jq -r '.resources.Mw.provisionedBy // ""')"
+SEEDED="$(state_json | jq '
+  .resources.Mw.properties |= del(.Description)
+  | .resources.Mw.observedProperties.Description = "mw base"
+  | .resources.Mw |= del(.unsettledProperties)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 7: seeded record omits the description (premise)" "" \
+  "$(state_json | jq -r '.resources.Mw.properties.Description // ""')"
+DEPLOY_LOG="$(mktemp)"
+deploy_phase base --verbose >"${DEPLOY_LOG}" 2>&1 &
+DEPLOY_PID=$!
+for _ in $(seq 1 120); do
+  grep -q 'Updating Mw (AWS::SSM::MaintenanceWindow)' "${DEPLOY_LOG}" && break
+  if ! kill -0 "${DEPLOY_PID}" 2>/dev/null; then break; fi
+  sleep 1
+done
+grep -q 'Updating Mw (AWS::SSM::MaintenanceWindow)' "${DEPLOY_LOG}" || {
+  tail -20 "${DEPLOY_LOG}" >&2
+  echo "FAIL: arm 7: the deploy never logged the window's update (premise)" >&2
+  exit 1
+}
+# The pending removal lands after the re-add was sent.
+sleep 3
+mw_clear_desc
+set +e
+wait "${DEPLOY_PID}"
+DEPLOY_RC=$?
+set -e
+if [ "${DEPLOY_RC}" -ne 0 ]; then
+  tail -30 "${DEPLOY_LOG}" >&2
+  echo "FAIL: arm 7: the deploy re-adding the description exited ${DEPLOY_RC}" >&2
+  exit 1
+fi
+rm -f "${DEPLOY_LOG}"
+wait_desc "arm 7: AWS description after the deploy" "mw base"
+sleep 60
+assert_eq "arm 7: AWS description 60 s later" "mw base" "$(mw_desc)"
+echo "    OK: the deploy re-added the description over the late removal"
+
+# --- Arm 8: destroy ------------------------------------------------------
+echo "==> Arm 8: destroy"
 MW_ID="$(mw_id)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" \
@@ -416,4 +467,4 @@ assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
 
-echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 7 arms passed"
+echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 8 arms passed"
