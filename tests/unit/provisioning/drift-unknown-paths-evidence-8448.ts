@@ -19,7 +19,7 @@
  *   or an envelope), the rest must follow member by member. More hits mean
  *   more rows a reviewer reads, never a returned member passing unseen.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -261,6 +261,40 @@ export function readCommands(files: readonly string[]): ReadCommand[] {
   );
 }
 
+/**
+ * Every read command of the client packages `commands` come from, imported or
+ * not: a member only a read cdkd never calls returns is still a member the
+ * read API returns (#8433), and a read in a shared module outside the
+ * provider's own files is reached too.
+ */
+export function packageReadCommands(commands: readonly ReadCommand[]): ReadCommand[] {
+  const out: ReadCommand[] = [];
+  for (const pkg of [...new Set(commands.map((c) => c.pkg))].sort()) {
+    for (const file of readdirSync(join(pkgRoot(pkg), 'dist-types', 'commands')).sort()) {
+      const command = file.replace(/\.d\.ts$/, '');
+      if (file.endsWith('.d.ts') && READ_COMMAND.test(command)) out.push({ pkg, command });
+    }
+  }
+  return out;
+}
+
+/**
+ * A CloudFormation member an SDK read returns under another name, as
+ * `type -> top-level property -> SDK member`. The walk matches names, so a
+ * renamed member is invisible to it without a row here.
+ */
+const SDK_SPELLINGS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'AWS::CodeBuild::Project': { Triggers: 'webhook' },
+  'AWS::EC2::Instance': { LicenseSpecifications: 'Licenses' },
+};
+
+/** The path, plus its SDK spelling when {@link SDK_SPELLINGS} renames its first segment. */
+export function sdkSpellingsOf(type: string, path: string): string[] {
+  const [first, ...rest] = segmentsOf(path) as [string, ...string[]];
+  const renamed = SDK_SPELLINGS[type]?.[first];
+  return renamed === undefined ? [path] : [path, [renamed, ...rest].join('.')];
+}
+
 type Interfaces = Map<string, Map<string, SdkMemberType>>;
 const interfacesCache = new Map<string, Interfaces>();
 
@@ -330,6 +364,34 @@ function walkRest(
   return m === undefined ? undefined : walkRest(ifaces, m[1], tail, `${trail}.${m[0]}`);
 }
 
+const reachCache = new Map<string, readonly string[]>();
+
+/** Every shape reachable from the command's output, the output itself first. */
+function reachableShapes(cmd: ReadCommand): readonly string[] {
+  const key = `${cmd.pkg}:${cmd.command}`;
+  const cached = reachCache.get(key);
+  if (cached !== undefined) return cached;
+  const root = outputRoot(cmd);
+  const ifaces = clientInterfaces(cmd.pkg);
+  const reach: string[] = [];
+  const seen = new Set<string>();
+  const queue = root === undefined ? [] : [root];
+  while (queue.length > 0) {
+    const name = queue.shift()!;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const members = ifaces.get(name);
+    if (members === undefined) continue;
+    reach.push(name);
+    for (const t of members.values()) {
+      if (t.refName !== undefined) queue.push(t.refName);
+      if (t.valueRefName !== undefined) queue.push(t.valueRefName);
+    }
+  }
+  reachCache.set(key, reach);
+  return reach;
+}
+
 /**
  * Every output member the path names, as `Command: Interface.member...`, over
  * every read command; empty when no output declares one. Sorted.
@@ -338,25 +400,8 @@ export function readOutputMembers(path: string, commands: readonly ReadCommand[]
   const segs = segmentsOf(path);
   const hits = new Set<string>();
   for (const cmd of commands) {
-    const root = outputRoot(cmd);
-    if (root === undefined) continue;
+    const reach = reachableShapes(cmd);
     const ifaces = clientInterfaces(cmd.pkg);
-    // Every shape reachable from the output, the output itself first.
-    const reach: string[] = [];
-    const seen = new Set<string>();
-    const queue = [root];
-    while (queue.length > 0) {
-      const name = queue.shift()!;
-      if (seen.has(name)) continue;
-      seen.add(name);
-      const members = ifaces.get(name);
-      if (members === undefined) continue;
-      reach.push(name);
-      for (const t of members.values()) {
-        if (t.refName !== undefined) queue.push(t.refName);
-        if (t.valueRefName !== undefined) queue.push(t.valueRefName);
-      }
-    }
     for (const name of reach) {
       const m = memberOf(ifaces.get(name), segs[0]!);
       if (m === undefined) continue;

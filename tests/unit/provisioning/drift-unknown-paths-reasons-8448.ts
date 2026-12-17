@@ -19,33 +19,52 @@ export const reasonKey = (type: string, path: string): string => `${type}#${path
 
 /**
  * - `NOT_RETURNED_BY_READ` — the read call named does not return it.
- *   `hits` pins every read-output member the offline walk matches; a non-empty
- *   one says in `hitsAre` why those are not this property (another resource's
- *   shape, or a member AWS leaves empty).
+ *   `hits` pins every member the offline walk matches in the outputs of the
+ *   read commands the provider imports. When it, or the walk over every read
+ *   command of the provider's client packages, matches anything, `hitsAre`
+ *   says why those are not this property (another resource's shape, or a
+ *   member AWS leaves empty).
  * - `MASKED_BY_SERVICE` — returned, but as a mask or hidden on request.
  * - `SET_BY_SERVICE` — returned, but AWS rewrites the declared value itself.
+ * - `SECRET_NOT_READ` — a secret value cdkd does not read into a baseline.
  * - `COMPARED_AT_ANOTHER_PATH` — the read returns it, compared under `at`.
  * - `NON_CFN_MEMBER` — not a member of the type's registry schema.
  * - `OPEN_INSTANCE` — a #8448 instance: the read returns it and cdkd's mapper
  *   omits it. `tracking` is the issue or open PR that removes the declaration.
  */
+/** The issue or PR that recorded the fact, or a measurement on AWS. */
+export interface Evidence {
+  readonly issue?: number;
+  readonly measured?: true;
+  readonly note?: string;
+}
+
 export type DriftUnknownReason =
   | {
-      readonly kind: 'NOT_RETURNED_BY_READ' | 'MASKED_BY_SERVICE' | 'SET_BY_SERVICE';
+      readonly kind:
+        | 'NOT_RETURNED_BY_READ'
+        | 'MASKED_BY_SERVICE'
+        | 'SET_BY_SERVICE'
+        | 'SECRET_NOT_READ';
       /** A read command the provider imports, e.g. `DescribeDBClusters`. */
       readonly read: string;
-      /** An issue / PR number (`#1234`) or a measured note. */
-      readonly evidence: string;
+      readonly evidence: Evidence;
       readonly hits?: readonly string[];
       readonly hitsAre?: string;
     }
-  | { readonly kind: 'COMPARED_AT_ANOTHER_PATH'; readonly at: string; readonly evidence: string }
-  | { readonly kind: 'NON_CFN_MEMBER'; readonly evidence: string }
+  | { readonly kind: 'COMPARED_AT_ANOTHER_PATH'; readonly at: string; readonly evidence: Evidence }
+  | { readonly kind: 'NON_CFN_MEMBER'; readonly evidence: Evidence }
   | { readonly kind: 'OPEN_INSTANCE'; readonly tracking: number; readonly note: string };
+
+/** `#<issue>`, with an optional note. */
+const ev = (issue: number, note?: string): Evidence => ({
+  issue,
+  ...(note !== undefined && { note }),
+});
 
 const notReturned = (
   read: string,
-  evidence: string,
+  evidence: Evidence,
   hits: readonly string[] = [],
   hitsAre?: string
 ): DriftUnknownReason => ({
@@ -136,20 +155,27 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
   ...rows('AWS::ApiGateway::RestApi', [
     [
       'Body',
-      notReturned(
-        'GetRestApi',
-        '#6139',
+      notReturned('GetRestApi', ev(6139),
         ['GetObjectCommand: GetObjectOutput.Body'],
         'the BodyS3Location object the create fetches, not the API'
+      ),
+    ],
+  ]),
+  ...rows('AWS::ApiGateway::RestApi', [
+    [
+      'Mode',
+      notReturned(
+        'GetRestApi',
+        ev(6139),
+        [],
+        "the S3 client's object-lock retention modes, not the API's import mode"
       ),
     ],
   ]),
   ...rows('AWS::ApiGatewayV2::Integration', [
     [
       'TlsConfig',
-      notReturned(
-        'GetIntegration',
-        '#1602',
+      notReturned('GetIntegration', ev(1602),
         [
           'GetIntegrationCommand: GetIntegrationResult.TlsConfig',
           'GetIntegrationsCommand: Integration.TlsConfig',
@@ -161,7 +187,7 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
   ...rows('AWS::AppSync::GraphQLSchema', [
     [
       'DefinitionS3Location',
-      notReturned('GetIntrospectionSchema', '#210: the schema SDL is returned, never its S3 source'),
+      notReturned('GetIntrospectionSchema', ev(210, 'the schema SDL is returned, never its S3 source')),
     ],
   ]),
   ...rows('AWS::Budgets::Budget', [
@@ -170,17 +196,17 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
       {
         kind: 'SET_BY_SERVICE',
         read: 'DescribeBudget',
-        evidence:
-          '#5188: declared only beside AutoAdjustData or PlannedBudgetLimits, from which AWS recomputes the limit',
+        evidence: ev(
+          5188,
+          'declared only beside AutoAdjustData or PlannedBudgetLimits, from which AWS recomputes the limit'
+        ),
         hits: ['DescribeBudgetCommand: DescribeBudgetResponse.Budget.BudgetLimit'],
       },
     ],
     ...(['CostTypes', 'CostFilters'] as const).map(
       (m): [string, DriftUnknownReason] => [
         `Budget.${m}`,
-        notReturned(
-          'DescribeBudget',
-          '#5188 (measured live)',
+        notReturned('DescribeBudget', ev(5188, 'measured'),
           [`DescribeBudgetCommand: DescribeBudgetResponse.Budget.${m}`],
           'declared only beside FilterExpression or Metrics, where DescribeBudget leaves the legacy member out'
         ),
@@ -190,60 +216,77 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
   ...rows('AWS::CertificateManager::Certificate', [
     [
       'ValidationMethod',
-      open(8448, 'DescribeCertificate returns DomainValidationOptions[].ValidationMethod (#607 declared it)'),
+      open(8510, 'DescribeCertificate returns DomainValidationOptions[].ValidationMethod (#607 declared it)'),
     ],
     [
       'DomainValidationOptions',
-      open(8448, 'DescribeCertificate returns DomainName / ValidationDomain per domain; HostedZoneId is not returned'),
+      open(8510, 'DescribeCertificate returns DomainName / ValidationDomain per domain; HostedZoneId is not returned'),
     ],
   ]),
   ...rows('AWS::CodeBuild::Project', [
+    ['Triggers', open(8510, 'BatchGetProjects returns them as webhook (filterGroups, buildType)')],
     [
       'Source.Auth',
-      open(8448, 'BatchGetProjects returns source.auth (type, resource); #1386 says partially, unmeasured'),
+      open(8510, 'BatchGetProjects returns source.auth (type, resource); #1386 says partially, unmeasured'),
     ],
   ]),
   ...rows('AWS::DLM::LifecyclePolicy', [
     [
       'DefaultPolicy',
-      open(8448, 'readCurrentState already emits it from GetLifecyclePolicy; declared only as immutable'),
+      open(8510, 'readCurrentState already emits it from GetLifecyclePolicy; declared only as immutable'),
     ],
   ]),
   ...rows('AWS::DocDB::DBCluster', [
     [
       'AvailabilityZones',
-      open(8448, 'DescribeDBClusters returns the zones; compare where declared, as #8498 does for RDS'),
+      open(8510, 'DescribeDBClusters returns the zones; compare where declared, as #8498 does for RDS'),
     ],
     [
       'GlobalClusterIdentifier',
-      open(8448, 'DescribeGlobalClusters names the member cluster (#5628 read DescribeDBClusters only)'),
+      open(8510, 'DescribeGlobalClusters names the member cluster (#5628 read DescribeDBClusters only)'),
     ],
     [
       'MasterUserSecretKmsKeyId',
-      open(8448, 'DescribeDBClusters returns MasterUserSecret.KmsKeyId as a key ARN; an alias or id needs resolving'),
+      open(8510, 'DescribeDBClusters returns MasterUserSecret.KmsKeyId as a key ARN; an alias or id needs resolving'),
     ],
   ]),
   ...rows('AWS::DynamoDB::GlobalTable', [
-    ['TableType', notReturned('DescribeTable', '#2762 (measured): no API member')],
+    ['TableType', notReturned('DescribeTable', ev(2762, 'measured: no API member'))],
     [
       'ReadProvisionedThroughputSettings',
-      notReturned('DescribeTable', '#2762 (measured): on an on-demand table CloudFormation ignores it'),
+      notReturned('DescribeTable', ev(2762, 'measured: on an on-demand table CloudFormation ignores it')),
     ],
   ]),
   ...rows('AWS::EC2::Instance', [
     [
       'NetworkInterfaces',
-      open(8448, 'DescribeInstances returns the interfaces; only AssociatePublicIpAddress is launch-only (#1281)'),
+      open(8510, 'DescribeInstances returns the interfaces; only AssociatePublicIpAddress is launch-only (#1281)'),
     ],
     [
       'Ipv6Addresses',
-      open(8448, 'DescribeInstances returns NetworkInterfaces[].Ipv6Addresses (schema write-only, #5630)'),
+      open(8510, 'DescribeInstances returns NetworkInterfaces[].Ipv6Addresses (schema write-only, #5630)'),
+    ],
+    ...(
+      [
+        ['Ipv6AddressCount', 'launch-template and spot-fleet specifications, not the instance'],
+        ['LaunchTemplate', 'a fast-launch image setting, not the instance'],
+      ] as const
+    ).map(([p, why]): [string, DriftUnknownReason] => [
+      p,
+      notReturned('DescribeInstances', ev(5630), [], why),
+    ]),
+    [
+      'LicenseSpecifications',
+      notReturned(
+        'DescribeInstances',
+        ev(5630, 'measured: Licenses is null on every licensed instance'),
+        ['DescribeInstancesCommand: Instance.Licenses'],
+        'Licenses is modelled but left empty; launch templates and import tasks are other resources'
+      ),
     ],
     [
       'AdditionalInfo',
-      notReturned(
-        'DescribeInstances',
-        '#5630',
+      notReturned('DescribeInstances', ev(5630),
         ['DescribeAssociationCommand: AssociationStatus.AdditionalInfo'],
         "an SSM association's status, not the instance"
       ),
@@ -251,9 +294,7 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
     ...(['NoDevice', 'VirtualName'] as const).map(
       (m): [string, DriftUnknownReason] => [
         `BlockDeviceMappings.*.${m}`,
-        notReturned(
-          'DescribeInstances',
-          '#8428',
+        notReturned('DescribeInstances', ev(8428),
           [`DescribeImagesCommand: Image.BlockDeviceMappings[].${m}`],
           "the AMI's mappings, not the instance's"
         ),
@@ -266,7 +307,7 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
         'Tags',
         {
           kind: 'NON_CFN_MEMBER',
-          evidence: 'no Tags in the schema and no tag-bearing AWS object (ec2/drift.ts)',
+          evidence: ev(212, 'no Tags in the schema and no tag-bearing AWS object (ec2/drift.ts)'),
         },
       ],
     ])
@@ -276,24 +317,36 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
       ['ServiceConnectConfiguration', 'VolumeConfigurations', 'VpcLatticeConfigurations'] as const
     ).map((p): [string, DriftUnknownReason] => [
       p,
-      open(8448, "DescribeServices returns it on the PRIMARY deployment (#609 read the Service shape only)"),
+      open(8510, "DescribeServices returns it on the PRIMARY deployment (#609 read the Service shape only)"),
+    ]),
+    ...(['GatewayConnectors', 'Monitoring'] as const).map((p): [string, DriftUnknownReason] => [
+      p,
+      open(8510, 'DescribeServiceRevisions returns it on the service revision (#5634)'),
     ]),
     [
       'Role',
-      open(8448, 'DescribeServices returns roleArn; compare where declared, a role name as its ARN (#609)'),
+      open(8510, 'DescribeServices returns roleArn; compare where declared, a role name as its ARN (#609)'),
     ],
   ]),
   ...rows('AWS::EMR::Cluster', [
     [
       'AdditionalInfo',
-      notReturned(
-        'DescribeCluster',
-        '#8499',
+      notReturned('DescribeCluster', ev(8499),
         ['DescribeClusterCommand: Application.AdditionalInfo'],
         "an application's info, not the cluster's RunJobFlow input"
       ),
     ],
-    ['Instances.HadoopVersion', notReturned('DescribeCluster', '#8499')],
+    [
+      'Instances.HadoopVersion',
+      notReturned(
+        'DescribeCluster',
+        ev(8499),
+        [],
+        'only the deprecated DescribeJobFlows, which lists recent job flows only, reports it'
+      ),
+    ],
+    ['BootstrapActions', open(8510, 'ListBootstrapActions returns them')],
+    ['Steps', open(8510, 'ListSteps returns them, with every step submitted later')],
     ...EMR_8499.map((p): [string, DriftUnknownReason] => [
       p,
       open(8499, 'compared by go-to-k/cdkd#8499'),
@@ -302,22 +355,18 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
   ...rows('AWS::ElastiCache::CacheCluster', [
     [
       'SnapshotName',
-      notReturned(
-        'DescribeCacheClusters',
-        '#5635',
+      notReturned('DescribeCacheClusters', ev(5635),
         ['DescribeSnapshotsCommand: Snapshot.SnapshotName'],
         'the seed snapshot, not the cluster'
       ),
     ],
-    ['AZMode', notReturned('DescribeCacheClusters', '#6757')],
+    ['AZMode', notReturned('DescribeCacheClusters', ev(6757))],
   ]),
   ...rows('AWS::ElasticLoadBalancingV2::Listener', [
     ...(['ClientSecret', 'UseExistingClientSecret'] as const).map(
       (m): [string, DriftUnknownReason] => [
         `DefaultActions.*.AuthenticateOidcConfig.${m}`,
-        notReturned(
-          'DescribeListeners',
-          '#8427, #8428',
+        notReturned('DescribeListeners', ev(8427, 'also #8428'),
           [`DescribeListenersCommand: Listener.DefaultActions[].AuthenticateOidcConfig.${m}`],
           'modelled, but DescribeListeners leaves it out'
         ),
@@ -325,52 +374,73 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
     ),
   ]),
   ...rows('AWS::FSx::FileSystem', [
-    ['SecurityGroupIds', notReturned('DescribeFileSystems', '#1095: network interface ids only')],
-    ['BackupId', notReturned('DescribeFileSystems', '#1095')],
+    ['SecurityGroupIds', notReturned('DescribeFileSystems', ev(1095, 'network interface ids only'))],
+    ['BackupId', notReturned('DescribeFileSystems', ev(1095), [], "the backup's own id, not the file system's source")],
     [
       'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.Password',
-      notReturned('DescribeFileSystems', '#1095'),
+      notReturned('DescribeFileSystems', ev(1095)),
     ],
     [
       'OntapConfiguration.FsxAdminPassword',
-      notReturned(
-        'DescribeFileSystems',
-        '#1095',
+      notReturned('DescribeFileSystems', ev(1095),
         ['DescribeFileSystemsCommand: FileSystem.OntapConfiguration.FsxAdminPassword'],
         'modelled, but the credential is never echoed'
       ),
     ],
     [
       'OpenZFSConfiguration.RootVolumeConfiguration',
-      open(8448, 'DescribeVolumes on the RootVolumeId returns it (#1095 left it out of scope)'),
+      open(8510, 'DescribeVolumes on the RootVolumeId returns it (#1095 left it out of scope)'),
     ],
-    ['OpenZFSConfiguration.Options', notReturned('DescribeFileSystems', '#5431: a delete option')],
+    ['OpenZFSConfiguration.Options', notReturned('DescribeFileSystems', ev(5431, 'a delete option'))],
   ]),
   ...rows(
     'AWS::Glue::Connection',
     GLUE_CONNECTION_PASSWORDS.map((p): [string, DriftUnknownReason] => [
       `ConnectionInput.ConnectionProperties.${p}`,
-      { kind: 'MASKED_BY_SERVICE', read: 'GetConnection', evidence: '#8490: read with HidePassword' },
+      {
+        kind: 'SECRET_NOT_READ',
+        read: 'GetConnection',
+        evidence: ev(8490, 'read with HidePassword'),
+      },
     ])
   ),
   ...rows('AWS::IAM::AccessKey', [
-    ['Serial', notReturned('ListAccessKeys', '#1328: a replacement trigger with no API counterpart')],
+    ['Serial', notReturned('ListAccessKeys', ev(1328, 'a replacement trigger with no API counterpart'))],
   ]),
   ...rows('AWS::Lambda::LayerVersion', [
     [
       'Content',
-      notReturned(
-        'GetLayerVersionByArn',
-        '#143',
+      notReturned('GetLayerVersionByArn', ev(143),
         ['GetLayerVersionByArnCommand: GetLayerVersionResponse.Content'],
         'a pre-signed download URL and hash, never the S3 bucket and key'
       ),
     ],
   ]),
+  ...rows(
+    'AWS::Lambda::MicrovmImage',
+    [
+      'AdditionalOsCapabilities',
+      'BaseImageArn',
+      'BaseImageVersion',
+      'BuildRoleArn',
+      'CodeArtifact',
+      'CpuConfigurations',
+      'Description',
+      'EgressNetworkConnectors',
+      'EnvironmentVariables',
+      'Hooks',
+      'KmsKeyIdentifier',
+      'Logging',
+      'Resources',
+    ].map((p): [string, DriftUnknownReason] => [
+      p,
+      open(8510, 'GetMicrovmImageVersion returns it for the latest version; the read calls GetMicrovmImage only'),
+    ])
+  ),
   ...rows('AWS::Neptune::DBCluster', [
     [
       'AvailabilityZones',
-      open(8448, 'DescribeDBClusters returns the zones; compare where declared, as #8498 does for RDS'),
+      open(8510, 'DescribeDBClusters returns the zones; compare where declared, as #8498 does for RDS'),
     ],
   ]),
   ...rows('AWS::RDS::DBCluster', [
@@ -380,9 +450,7 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
     ]),
     [
       'SourceRegion',
-      notReturned(
-        'DescribeDBClusters',
-        '#5639: RDS never receives it',
+      notReturned('DescribeDBClusters', ev(5639, 'RDS never receives it'),
         ['DescribeDBSnapshotsCommand: DBSnapshot.SourceRegion'],
         RDS_SNAPSHOT_SHAPE
       ),
@@ -391,34 +459,38 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
   ...rows('AWS::RDS::DBInstance', [
     [
       'SourceRegion',
-      notReturned(
-        'DescribeDBInstances',
-        '#5640',
+      notReturned('DescribeDBInstances', ev(5640),
         ['DescribeDBSnapshotsCommand: DBSnapshot.SourceRegion'],
         RDS_SNAPSHOT_SHAPE
       ),
     ],
     [
       'DBSnapshotIdentifier',
-      notReturned(
-        'DescribeDBInstances',
-        '#5640',
+      notReturned('DescribeDBInstances', ev(5640),
         ['DescribeDBSnapshotsCommand: DBSnapshot.DBSnapshotIdentifier'],
         RDS_SNAPSHOT_SHAPE
       ),
     ],
     [
       'DBClusterSnapshotIdentifier',
-      notReturned(
-        'DescribeDBInstances',
-        '#5640',
+      notReturned('DescribeDBInstances', ev(5640),
         ['DescribeDBClusterSnapshotsCommand: DBClusterSnapshot.DBClusterSnapshotIdentifier'],
         RDS_SNAPSHOT_SHAPE
       ),
     ],
     [
       'SourceDBClusterIdentifier',
-      notReturned('DescribeDBInstances', '#5640: a point-in-time restore source RDS keeps no record of'),
+      notReturned('DescribeDBInstances', ev(5640, 'a point-in-time restore source RDS keeps no record of')),
+    ],
+  ]),
+  ...rows('AWS::SecretsManager::Secret', [
+    [
+      'SecretString',
+      {
+        kind: 'SECRET_NOT_READ',
+        read: 'DescribeSecret',
+        evidence: ev(143, 'GetSecretValue would put the secret into a baseline'),
+      },
     ],
   ]),
   ...rows('AWS::S3::Bucket', [
@@ -427,7 +499,7 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
       {
         kind: 'COMPARED_AT_ANOTHER_PATH',
         at: 'ObjectLockConfiguration.ObjectLockEnabled',
-        evidence: '#6664',
+        evidence: ev(6664),
       },
     ],
   ]),

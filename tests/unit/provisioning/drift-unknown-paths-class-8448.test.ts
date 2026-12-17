@@ -16,15 +16,19 @@
  *   declared only for bags missing the path itself, an ancestor or a member
  *   beneath it.
  * - `WRITE_ONLY_NOT_RETURNED` (derived): write-only in the registry schema,
- *   and no output shape of any read command the provider imports declares a
- *   member at the path (`drift-unknown-paths-evidence-8448.ts`).
+ *   and no output shape of any read command of the provider's client
+ *   packages (imported or not: a read cdkd never calls still returns what it
+ *   returns) declares a member at the path, under its own name or a renamed
+ *   SDK spelling (`drift-unknown-paths-evidence-8448.ts`).
  * - a row of `drift-unknown-paths-reasons-8448.ts`, checked against the same
  *   evidence: its read call is one the provider imports, the read-output
  *   members the walk matches are pinned, and a row whose path is no longer
  *   declared, or that a derived reason now covers, fails.
  *
  * Bound: a path a provider declares only for one specific VALUE of another
- * member (not its absence) is seen only when the bags reach it.
+ * member (not its absence) is seen only when the bags reach it, and a member
+ * an SDK returns under another name is matched only through the evidence
+ * module's rename table.
  */
 import { describe, it, expect } from 'vite-plus/test';
 
@@ -39,10 +43,12 @@ import {
   declaredBag,
   omitPath,
   onOneLine,
+  packageReadCommands,
   providerFiles,
   readCommands,
   readOutputMembers,
   schemaFacts,
+  sdkSpellingsOf,
 } from './drift-unknown-paths-evidence-8448.js';
 import type { ReadCommand } from './drift-unknown-paths-evidence-8448.js';
 import { DRIFT_UNKNOWN_REASONS, reasonKey } from './drift-unknown-paths-reasons-8448.js';
@@ -99,12 +105,30 @@ type Verdict =
   | { readonly kind: 'ROW' }
   | { readonly kind: 'UNCLASSIFIED'; readonly why: string };
 
-const hitsOf = (d: Declared): string[] => readOutputMembers(d.path, COMMANDS.get(d.type) ?? []);
+const WIDE_COMMANDS = new Map<string, ReadCommand[]>(
+  [...COMMANDS].map(([type, commands]) => [type, packageReadCommands(commands)])
+);
+
+const walk = (type: string, path: string, commands: readonly ReadCommand[]): string[] =>
+  [...new Set(sdkSpellingsOf(type, path).flatMap((p) => readOutputMembers(p, commands)))].sort();
+
+/** Members matched in the outputs of the read commands the provider imports. */
+const hitsOf = (d: { type: string; path: string }): string[] =>
+  walk(d.type, d.path, COMMANDS.get(d.type) ?? []);
+
+/** Members matched in the outputs of every read command of the provider's client packages. */
+const wideHitsOf = (d: { type: string; path: string }): string[] =>
+  walk(d.type, d.path, WIDE_COMMANDS.get(d.type) ?? []);
 
 function derived(d: Declared): Verdict | undefined {
   if (!d.declaredWhenDeclared && d.declaredBySibling.length === 0) return { kind: 'DECLARED_ONLY' };
   const facts = schemaFacts(d.type, d.path);
-  if (d.declaredWhenDeclared && facts.writeOnly && facts.member !== false && hitsOf(d).length === 0) {
+  if (
+    d.declaredWhenDeclared &&
+    facts.writeOnly &&
+    facts.member !== false &&
+    wideHitsOf(d).length === 0
+  ) {
     return { kind: 'WRITE_ONLY_NOT_RETURNED' };
   }
   return undefined;
@@ -114,7 +138,7 @@ function verdict(d: Declared): Verdict {
   const auto = derived(d);
   if (auto !== undefined) return auto;
   if (DRIFT_UNKNOWN_REASONS.has(reasonKey(d.type, d.path))) return { kind: 'ROW' };
-  const hits = hitsOf(d);
+  const hits = wideHitsOf(d);
   return {
     kind: 'UNCLASSIFIED',
     why:
@@ -179,12 +203,13 @@ describe('every declared drift-unknown path has a reason (go-to-k/cdkd#8448)', (
       switch (row.kind) {
         case 'NOT_RETURNED_BY_READ':
         case 'MASKED_BY_SERVICE':
-        case 'SET_BY_SERVICE': {
+        case 'SET_BY_SERVICE':
+        case 'SECRET_NOT_READ': {
           const commands = (COMMANDS.get(d.type) ?? []).map((c) => c.command);
           if (!commands.includes(`${row.read}Command`)) {
             wrong.push(`${at}: the provider imports no ${row.read}Command`);
           }
-          if (!/#\d+|measured/.test(row.evidence)) {
+          if (row.evidence.issue === undefined && row.evidence.measured !== true) {
             wrong.push(`${at}: evidence names no issue, PR or measurement`);
           }
           if (facts.member === false) wrong.push(`${at}: no schema member: NON_CFN_MEMBER`);
@@ -194,8 +219,10 @@ describe('every declared drift-unknown path has a reason (go-to-k/cdkd#8448)', (
               wrong.push(`${at}: the read outputs now match ${JSON.stringify(hits)}`);
             }
           }
-          if (row.kind === 'NOT_RETURNED_BY_READ' && hits.length > 0 && !row.hitsAre) {
-            wrong.push(`${at}: say in hitsAre why the matched members are not this property`);
+          if (row.kind === 'NOT_RETURNED_BY_READ' && wideHitsOf(d).length > 0 && !row.hitsAre) {
+            wrong.push(
+              `${at}: say in hitsAre why these are not this property: ${wideHitsOf(d).join(' | ')}`
+            );
           }
           break;
         }
@@ -204,6 +231,12 @@ describe('every declared drift-unknown path has a reason (go-to-k/cdkd#8448)', (
           if (peer !== undefined) wrong.push(`${at}: ${row.at} is declared too (${peer.path})`);
           if (schemaFacts(d.type, row.at).member !== true) {
             wrong.push(`${at}: ${row.at} is no schema member`);
+          }
+          if (hitsOf({ type: d.type, path: row.at }).length === 0) {
+            wrong.push(`${at}: no read the provider imports returns ${row.at}`);
+          }
+          if (row.evidence.issue === undefined && row.evidence.measured !== true) {
+            wrong.push(`${at}: evidence names no issue, PR or measurement`);
           }
           break;
         }
