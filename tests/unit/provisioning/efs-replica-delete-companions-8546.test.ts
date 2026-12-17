@@ -303,12 +303,10 @@ describe('SDK delete of an EFS file system that deletes its replication names th
 
   it('a warning that cannot be built never fails a finished delete', async () => {
     efs(1);
-    const provider = new EFSProvider();
-    const client = provider.getClient() as unknown as { config: { region: () => never } };
-    client.config.region = () => {
-      throw new Error('no region');
-    };
-    await expect(provider.delete('Src', SOURCE, EFS, {})).resolves.toBeUndefined();
+    warnSpy.mockImplementationOnce(() => {
+      throw new Error('the sink failed');
+    });
+    await expect(new EFSProvider().delete('Src', SOURCE, EFS, {})).resolves.toBeUndefined();
     expect(calls.filter((c) => c === 'DeleteFileSystemCommand')).toHaveLength(2);
   });
 
