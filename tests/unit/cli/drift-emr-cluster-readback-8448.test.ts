@@ -10,6 +10,12 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 // out-of-band SetKeepJobFlowAliveWhenNoSteps(false) reading back as
 // AutoTerminate: true. The task group's auto-scaling rule carries EMR's
 // documented defaults (no core or task group was measured).
+//
+// go-to-k/cdkd#8510: the template also declares `Steps` and
+// `BootstrapActions`, answered by ListSteps / ListBootstrapActions as EMR did
+// for a throwaway emr-7.14.0 cluster (us-east-1, 2026-12-17): newest first,
+// an omitted ActionOnFailure as TERMINATE_CLUSTER, omitted Args / Properties
+// as [] / {}, and every step submitted later listed too.
 
 const logged = vi.hoisted(() => ({ lines: [] as string[] }));
 vi.mock('../../../src/utils/logger.js', () => {
@@ -112,7 +118,12 @@ const ID = 'j-02802469TMHB9W5NLFR';
 const KDC_PASSWORD = 'kdc-admin-password-8448';
 
 /** The live cluster, as the measured DescribeCluster answered it. */
-const live = vi.hoisted(() => ({ cluster: {} as Record<string, unknown>, groups: [] as unknown[] }));
+const live = vi.hoisted(() => ({
+  cluster: {} as Record<string, unknown>,
+  groups: [] as unknown[],
+  steps: [] as Array<Record<string, unknown>>,
+  actions: [] as Array<Record<string, unknown>>,
+}));
 
 const yarnSite = (value: string) => [
   { Classification: 'yarn-site', Properties: { 'yarn.nodemanager.vmem-check-enabled': value } },
@@ -200,6 +211,24 @@ function measuredLive(): void {
     },
     SessionEnabled: false,
   };
+  // ListSteps answers newest first.
+  live.steps = [
+    {
+      Id: 's-2',
+      Name: 'probe',
+      Config: { Jar: 'command-runner.jar', Properties: { a0: 'v0', k1: 'v1' }, Args: ['false'] },
+      ActionOnFailure: 'CONTINUE',
+      Status: { State: 'FAILED' },
+    },
+    {
+      Id: 's-1',
+      Name: 'setup',
+      Config: { Jar: 'command-runner.jar', Properties: {}, Args: ['echo', 'setup'] },
+      ActionOnFailure: 'TERMINATE_CLUSTER',
+      Status: { State: 'COMPLETED' },
+    },
+  ];
+  live.actions = [{ Name: 'bootstrap', ScriptPath: 's3://emr-probe/ba.sh', Args: [] }];
   live.groups = [
     {
       Id: 'ig-master',
@@ -260,6 +289,22 @@ const template = (): Record<string, unknown> => ({
     },
   ],
   MonitoringConfiguration: { CloudWatchLogConfiguration: { Enabled: true, LogGroupName: '/emr' } },
+  Steps: [
+    { Name: 'setup', HadoopJarStep: { Jar: 'command-runner.jar', Args: ['echo', 'setup'] } },
+    {
+      Name: 'probe',
+      ActionOnFailure: 'CONTINUE',
+      HadoopJarStep: {
+        Jar: 'command-runner.jar',
+        Args: ['false'],
+        StepProperties: [
+          { Key: 'k1', Value: 'v1' },
+          { Key: 'a0', Value: 'v0' },
+        ],
+      },
+    },
+  ],
+  BootstrapActions: [{ Name: 'bootstrap', ScriptBootstrapAction: { Path: 's3://emr-probe/ba.sh' } }],
   Instances: {
     KeepJobFlowAliveWhenNoSteps: true,
     TerminationProtected: false,
@@ -426,6 +471,10 @@ beforeEach(() => {
           return { Cluster: structuredClone(live.cluster) };
         case 'ListInstanceGroupsCommand':
           return { InstanceGroups: structuredClone(live.groups) };
+        case 'ListStepsCommand':
+          return { Steps: structuredClone(live.steps) };
+        case 'ListBootstrapActionsCommand':
+          return { BootstrapActions: structuredClone(live.actions) };
         case 'SetTerminationProtectionCommand':
           live.cluster['TerminationProtected'] = cmd.input['TerminationProtected'];
           return {};
@@ -662,6 +711,78 @@ describe('AWS::EMR::Cluster drift compares what the reads return (go-to-k/cdkd#8
       };
       mockGetState.mockResolvedValue(withProps(props));
       expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+  });
+  describe('Steps / BootstrapActions (go-to-k/cdkd#8510)', () => {
+    const laterStep = (name: string, state: string) => ({
+      Id: `s-${name}`,
+      Name: name,
+      Config: { Jar: 'command-runner.jar', Properties: {}, Args: ['echo', 'oob'] },
+      ActionOnFailure: 'CONTINUE',
+      Status: { State: state },
+    });
+
+    for (const [label, extra] of [
+      ['a template baseline', async () => ({})],
+      ['an observed baseline', async () => ({ observedProperties: await capture() })],
+      ['a baseline captured before the read', async () => ({ observedProperties: legacyObserved() })],
+    ] as const) {
+      it(`${label}: steps submitted after creation (one under a declared name, one cancelled) are no drift`, async () => {
+        const extraState = await extra();
+        live.steps.unshift(laterStep('later', 'CANCELLED'), laterStep('setup', 'COMPLETED'));
+        mockGetState.mockResolvedValue(stack(extraState));
+        expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+      });
+
+      it(`${label}: a declared step the read lacks is drift, and the revert is refused before any write`, async () => {
+        const extraState = await extra();
+        live.steps = live.steps.filter((s) => s['Name'] !== 'setup');
+        mockGetState.mockResolvedValue(stack(extraState));
+        expect(driftedPaths(await runDrift(['--json'])).every((p) => p.startsWith('Steps'))).toBe(true);
+        expect(driftedPaths(await runDrift(['--json']))).not.toEqual([]);
+        exitSpy.mockClear();
+        await runDrift(['--revert', '--yes']);
+        expect(writes()).toEqual([]);
+        expect(logged.lines.join('\n')).toContain('Steps');
+        expect(exitCode()).not.toBe(0);
+      });
+
+      it(`${label}: a declared bootstrap action EMR holds differently is drift, and the revert is refused before any write`, async () => {
+        const extraState = await extra();
+        live.actions[0]!['Args'] = ['changed'];
+        mockGetState.mockResolvedValue(stack(extraState));
+        expect(driftedPaths(await runDrift(['--json'])).every((p) => p.startsWith('BootstrapActions'))).toBe(true);
+        expect(driftedPaths(await runDrift(['--json']))).not.toEqual([]);
+        exitSpy.mockClear();
+        await runDrift(['--revert', '--yes']);
+        expect(writes()).toEqual([]);
+        expect(exitCode()).not.toBe(0);
+      });
+    }
+
+    it('a TerminationProtected revert beside declared steps sends only SetTerminationProtection', async () => {
+      const observedProperties = await capture();
+      live.steps.unshift(laterStep('later', 'COMPLETED'));
+      live.cluster['TerminationProtected'] = true;
+      mockGetState.mockResolvedValue(stack({ observedProperties }));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['Instances.TerminationProtected']);
+      exitSpy.mockClear();
+      await runDrift(['--revert', '--yes']);
+      expect(writes().map((c) => c.constructor.name)).toEqual(['SetTerminationProtectionCommand']);
+      expect(exitCode()).toBe(0);
+    });
+
+    it('a template declaring neither makes neither list call', async () => {
+      const state = stack();
+      const props = template();
+      delete props['Steps'];
+      delete props['BootstrapActions'];
+      state.state.resources['C']!.properties = props;
+      mockGetState.mockResolvedValue(state);
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+      const names = emrSend.mock.calls.map(([c]) => (c as object).constructor.name);
+      expect(names).not.toContain('ListStepsCommand');
+      expect(names).not.toContain('ListBootstrapActionsCommand');
     });
   });
 });

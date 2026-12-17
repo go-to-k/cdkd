@@ -30,6 +30,7 @@ import {
   kerberosAttributesOf,
   placementGroupConfigsOf,
 } from './readback.js';
+import { readDeclaredLists } from './steps-readback.js';
 
 export function buildAttributes(
   this: EMRClusterProvider,
@@ -215,9 +216,11 @@ export async function describeClusterOrUndefined(
  * `ManagedScalingPolicy` (go-to-k/cdkd#6854) are read with their own `Get*`
  * call, each only when the template declares it (the comparison skips an
  * undeclared one), alongside the instance list read. What no read returns
- * (`AdditionalInfo`, `Instances.HadoopVersion`, the Kerberos passwords) and
- * what is not read (`BootstrapActions`, `Steps`) is declared in
- * `getDriftUnknownPaths`. A member EMR fills, or one a baseline captured
+ * (`AdditionalInfo`, `Instances.HadoopVersion`, the Kerberos passwords) is
+ * declared in `getDriftUnknownPaths`. The declared `Steps` and
+ * `BootstrapActions` are read with `ListSteps` / `ListBootstrapActions`, each
+ * only when the template declares it (`./steps-readback.ts`,
+ * go-to-k/cdkd#8510). A member EMR fills, or one a baseline captured
  * before this read lacks, is completed from the read by the provider's
  * `canonicalizeDriftPair` (`completeEmrDriftBaseline`).
  *
@@ -243,8 +246,9 @@ export async function readCurrentState(
   let instanceFleets: InstanceFleet[] = [];
   const declares = (key: string): boolean => properties?.[key] != null;
   let policies: Record<string, unknown>;
+  let lists: Record<string, unknown>;
   try {
-    [, policies] = await Promise.all([
+    [, policies, lists] = await Promise.all([
       cluster.InstanceCollectionType === 'INSTANCE_FLEET'
         ? this.listInstanceFleets(physicalId).then((fleets) => {
             instanceFleets = fleets;
@@ -256,6 +260,8 @@ export async function readCurrentState(
         autoTermination: declares('AutoTerminationPolicy'),
         managedScaling: declares('ManagedScalingPolicy'),
       }),
+      // go-to-k/cdkd#8510: ListSteps / ListBootstrapActions, each only when declared.
+      readDeclaredLists.call(this, physicalId, properties),
     ]);
   } catch (err) {
     // The cluster left between the Describe and these reads: the same
@@ -293,6 +299,7 @@ export async function readCurrentState(
       properties?.['Instances']
     ),
     ...policies,
+    ...lists,
   };
   const configurations = configurationsOf(cluster.Configurations);
   if (configurations !== undefined) out['Configurations'] = configurations;

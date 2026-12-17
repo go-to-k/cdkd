@@ -93,6 +93,7 @@ import {
   withScalerOwnedSizes,
   withScalingPoliciesAsSent,
 } from './emr-cluster/drift-pair.js';
+import { EMR_DECLARED_LIST_KEYS, EMR_LIST_FILLED_DEFAULTS } from './emr-cluster/steps-readback.js';
 export {
   resetEMRClusterCreateRetryStateForTests,
   emrClusterProtectionSite,
@@ -531,6 +532,12 @@ export class EMRClusterProvider implements ResourceProvider {
    * (`completeEmrDriftBaseline`); and a group auto-scaling rule's
    * `Action.Market`, which EMR keeps none of, is compared as sent (dropped,
    * go-to-k/cdkd#7912).
+   *
+   * go-to-k/cdkd#8510: a declared `Steps` / `BootstrapActions` is projected
+   * the same way, the members EMR fills where the template omits them
+   * dropped (`EMR_LIST_FILLED_DEFAULTS`); a baseline captured before the read
+   * returned them takes the declared list, which is what `RunJobFlow` sent
+   * (both are create-only).
    */
   canonicalizeDriftPair(
     _resourceType: string,
@@ -543,14 +550,23 @@ export class EMRClusterProvider implements ResourceProvider {
     );
     const read = withEbsFolded(withoutUnnamedApplications(aws, base));
     const completed = withScalerOwnedSizes(completeEmrDriftBaseline(base, read), read, properties);
+    // A removed policy reads as `{}`, and a list the read could not list is
+    // left out, so a missing key is an unread one.
+    const policies = projectDeclaredDriftPair(
+      EMR_DECLARED_POLICY_KEYS,
+      completed,
+      read,
+      properties,
+      undefined,
+      true
+    );
     return Promise.resolve(
-      // A removed policy reads as `{}`, so a missing key is an unread one.
       projectDeclaredDriftPair(
-        EMR_DECLARED_POLICY_KEYS,
-        completed,
-        read,
+        EMR_DECLARED_LIST_KEYS,
+        policies.baseline,
+        policies.aws,
         properties,
-        undefined,
+        EMR_LIST_FILLED_DEFAULTS,
         true
       )
     );
@@ -575,9 +591,9 @@ export class EMRClusterProvider implements ResourceProvider {
       // (measured), and a credential is never read into a baseline; the
       // schema makes the join user write-only.
       ...KERBEROS_UNREAD_PATHS,
-      // Not read: ListBootstrapActions / ListSteps (go-to-k/cdkd#8448).
-      'BootstrapActions',
-      'Steps',
+      // go-to-k/cdkd#8510: read (`ListSteps` / `ListBootstrapActions`) and
+      // compared when the template declares them.
+      ...undeclaredDriftKeys(EMR_DECLARED_LIST_KEYS, properties),
     ];
   }
 
