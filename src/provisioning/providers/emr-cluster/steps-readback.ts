@@ -110,15 +110,21 @@ export function matchByName<T extends { Name?: string | undefined }>(
  * throttle) leaves only that key out, with a warning naming the error class:
  * `canonicalizeDriftPair` then leaves it uncompared on that read. An
  * `InvalidRequestException` (the cluster left) is rethrown.
+ *
+ * `Steps` is also left out, with a warning, when the listing no longer holds
+ * the steps the cluster was created with ({@link stepHistoryCut}): a declared
+ * step is then missing because EMR dropped its record, not because it
+ * changed, and a later step of its name would stand in for it.
  */
 export async function readDeclaredLists(
   this: EMRClusterProvider,
   clusterId: string,
-  properties: Bag | undefined
+  properties: Bag | undefined,
+  clusterReadyAt?: Date
 ): Promise<Bag> {
   const declaredSteps = properties?.['Steps'];
   const declaredActions = properties?.['BootstrapActions'];
-  const readOne = (key: string, action: string, read: () => Promise<Bag[]>) =>
+  const readOne = (key: string, action: string, read: () => Promise<Bag[] | undefined>) =>
     read().then(
       (value) => ({ value }),
       (err: unknown) => {
@@ -142,6 +148,12 @@ export async function readDeclaredLists(
             );
             return { items: resp.Steps, marker: resp.Marker };
           });
+          if (stepHistoryCut(summaries, clusterReadyAt)) {
+            this.logger.warn(
+              safeMsg`EMR cluster ${clusterId}: Steps not compared (ListSteps no longer lists the steps the cluster was created with).`
+            );
+            return undefined;
+          }
           // Newest first on the wire: oldest first, so a declared step matches
           // the one RunJobFlow submitted.
           return matchByName(summaries.reverse(), declaredSteps).map((m) =>
@@ -160,14 +172,30 @@ export async function readDeclaredLists(
             );
             return { items: resp.BootstrapActions, marker: resp.Marker };
           });
+          // Listed in the order sent (measured).
           return matchByName(commands, declaredActions).map((m) => bootstrapActionConfigOf(m.read));
         })
       : Promise.resolve(undefined),
   ]);
   const out: Bag = {};
-  if (steps !== undefined) out['Steps'] = steps.value;
-  if (actions !== undefined) out['BootstrapActions'] = actions.value;
+  if (steps?.value !== undefined) out['Steps'] = steps.value;
+  if (actions?.value !== undefined) out['BootstrapActions'] = actions.value;
   return out;
+}
+
+/**
+ * Whether `steps` (newest first) has lost the steps `RunJobFlow` submitted:
+ * none is listed, or the oldest listed one was created after the cluster
+ * became ready. `RunJobFlow`'s steps are created with the cluster, minutes
+ * before it is ready (measured: 0.2 s after its creation, ready 4 min later),
+ * and EMR keeps a capped step history, dropping the oldest records. Unknown
+ * times (a cluster not ready yet) prove no cut.
+ */
+export function stepHistoryCut(steps: readonly StepSummary[], clusterReadyAt?: Date): boolean {
+  if (steps.length === 0) return true;
+  const oldest = steps[steps.length - 1]?.Status?.Timeline?.CreationDateTime;
+  if (!(oldest instanceof Date) || !(clusterReadyAt instanceof Date)) return false;
+  return oldest.getTime() > clusterReadyAt.getTime();
 }
 
 async function listAll<T>(

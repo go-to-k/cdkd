@@ -33,7 +33,15 @@ const BUCKET = 's3://cdkd-probe-8510h8';
 const cluster = {
   Id: ID,
   Name: 'cdkd-probe-8510h8',
-  Status: { State: 'WAITING' },
+  // Measured: RunJobFlow's steps are created 0.2 s after the cluster, which is
+  // ready about 4 min later.
+  Status: {
+    State: 'WAITING',
+    Timeline: {
+      CreationDateTime: new Date('2026-12-17T06:28:56.551Z'),
+      ReadyDateTime: new Date('2026-12-17T06:33:10.642Z'),
+    },
+  },
   Ec2InstanceAttributes: { IamInstanceProfile: 'EMR_EC2_DefaultRole' },
   InstanceCollectionType: 'INSTANCE_GROUP',
   ReleaseLabel: 'emr-7.14.0',
@@ -42,6 +50,9 @@ const cluster = {
 };
 
 /** The three declared steps as measured, newest first, plus `extra` newer ones. */
+const CREATED = new Date('2026-12-17T06:28:56.738Z');
+const LATER = new Date('2026-12-17T06:34:57.655Z');
+const status = (state: string, at = CREATED) => ({ State: state, Timeline: { CreationDateTime: at } });
 const measuredSteps = (extra: Record<string, unknown>[] = [], states: Record<string, string> = {}) => [
   ...extra,
   {
@@ -49,7 +60,7 @@ const measuredSteps = (extra: Record<string, unknown>[] = [], states: Record<str
     Name: 's3',
     Config: { Jar: 'command-runner.jar', Properties: {}, Args: [] },
     ActionOnFailure: 'CONTINUE',
-    Status: { State: states['s3'] ?? 'COMPLETED' },
+    Status: status(states['s3'] ?? 'COMPLETED'),
   },
   {
     Id: 's-2',
@@ -61,14 +72,14 @@ const measuredSteps = (extra: Record<string, unknown>[] = [], states: Record<str
       Args: ['false'],
     },
     ActionOnFailure: 'CONTINUE',
-    Status: { State: states['s2'] ?? 'FAILED' },
+    Status: status(states['s2'] ?? 'FAILED'),
   },
   {
     Id: 's-1',
     Name: 's1',
     Config: { Jar: 'command-runner.jar', Properties: {}, Args: ['echo', 's1'] },
     ActionOnFailure: 'TERMINATE_CLUSTER',
-    Status: { State: states['s1'] ?? 'COMPLETED' },
+    Status: status(states['s1'] ?? 'COMPLETED'),
   },
 ];
 
@@ -228,8 +239,8 @@ describe('AWS::EMR::Cluster Steps / BootstrapActions read (go-to-k/cdkd#8510)', 
     routes.steps = [
       {
         items: measuredSteps([
-          { Id: 's-5', Name: 'later', Config: { Jar: 'command-runner.jar', Properties: {}, Args: ['echo'] }, ActionOnFailure: 'CONTINUE', Status: { State: 'CANCELLED' } },
-          { Id: 's-4', Name: 's1', Config: { Jar: 'command-runner.jar', Properties: {}, Args: ['echo', 'oob'] }, ActionOnFailure: 'CONTINUE', Status: { State: 'COMPLETED' } },
+          { Id: 's-5', Name: 'later', Config: { Jar: 'command-runner.jar', Properties: {}, Args: ['echo'] }, ActionOnFailure: 'CONTINUE', Status: status('CANCELLED', LATER) },
+          { Id: 's-4', Name: 's1', Config: { Jar: 'command-runner.jar', Properties: {}, Args: ['echo', 'oob'] }, ActionOnFailure: 'CONTINUE', Status: status('COMPLETED', LATER) },
         ]),
       },
     ];
@@ -263,6 +274,32 @@ describe('AWS::EMR::Cluster Steps / BootstrapActions read (go-to-k/cdkd#8510)', 
       ListBootstrapActionsCommand: new InvalidRequestException({ message: 'gone', $metadata: {} }),
     };
     expect(await p.readCurrentState(ID, 'C', TYPE, template())).toBeUndefined();
+  });
+
+  it("a step history no longer holding RunJobFlow's steps leaves Steps uncompared, with a warning; one holding them reports a missing step", async () => {
+    const later = (name: string, args: string[]) => ({
+      Id: `s-${name}`,
+      Name: name,
+      Config: { Jar: 'command-runner.jar', Properties: {}, Args: args },
+      ActionOnFailure: 'CONTINUE',
+      Status: status('COMPLETED', LATER),
+    });
+    // EMR dropped the oldest records: only later steps, one under a declared name.
+    routes.steps = [{ items: [later('s1', ['echo', 'oob']), later('x', [])] }];
+    const p = provider();
+    const warn = vi.spyOn(p.logger, 'warn');
+    const state = (await p.readCurrentState(ID, 'C', TYPE, template())) as Record<string, unknown>;
+    expect('Steps' in state).toBe(false);
+    expect(warn.mock.calls.map(String).join('\n')).toContain('Steps not compared (ListSteps no longer lists the steps the cluster was created with)');
+    const observed = { ...template(), Steps: [] };
+    const pairCut = await p.canonicalizeDriftPair(TYPE, observed, state, template());
+    expect(pairCut.aws['Steps']).toEqual(pairCut.baseline['Steps']);
+    // An empty history proves nothing either.
+    routes.steps = [{ items: [] }];
+    expect('Steps' in (await read(template()))).toBe(false);
+    // The creation steps still listed: a declared one missing is reported.
+    routes.steps = [{ items: [later('x', []), ...measuredSteps().filter((s) => s.Name !== 's2')] }];
+    expect(((await read(template()))['Steps'] as Array<{ Name: string }>).map((s) => s.Name)).toEqual(['s1', 's3']);
   });
 
   it('matchByName pairs each declared entry with the OLDEST read entry of its name', () => {

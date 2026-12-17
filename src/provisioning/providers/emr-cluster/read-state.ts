@@ -261,7 +261,7 @@ export async function readCurrentState(
         managedScaling: declares('ManagedScalingPolicy'),
       }),
       // go-to-k/cdkd#8510: ListSteps / ListBootstrapActions, each only when declared.
-      readDeclaredLists.call(this, physicalId, properties),
+      readDeclaredLists.call(this, physicalId, properties, cluster.Status?.Timeline?.ReadyDateTime),
     ]);
   } catch (err) {
     // The cluster left between the Describe and these reads: the same

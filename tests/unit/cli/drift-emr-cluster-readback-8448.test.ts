@@ -760,6 +760,16 @@ describe('AWS::EMR::Cluster drift compares what the reads return (go-to-k/cdkd#8
       });
     }
 
+    it("a step history that dropped RunJobFlow's steps is no drift on an observed baseline", async () => {
+      const observedProperties = await capture();
+      live.cluster['Status'] = { State: 'WAITING', Timeline: { ReadyDateTime: new Date('2026-12-17T06:33:10Z') } };
+      const later = { ...laterStep('setup', 'COMPLETED'), Status: { State: 'COMPLETED', Timeline: { CreationDateTime: new Date('2026-12-18T00:00:00Z') } } };
+      live.steps = [later];
+      mockGetState.mockResolvedValue(stack({ observedProperties }));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+      expect(logged.lines.join('\n')).toContain('Steps not compared');
+    });
+
     it('a TerminationProtected revert beside declared steps sends only SetTerminationProtection', async () => {
       const observedProperties = await capture();
       live.steps.unshift(laterStep('later', 'COMPLETED'));
