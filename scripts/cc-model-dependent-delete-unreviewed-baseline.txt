@@ -167,7 +167,6 @@ AWS::DirectoryService::MicrosoftAD
 AWS::DirectoryService::SimpleAD
 AWS::DocDB::GlobalCluster
 AWS::DocDBElastic::Cluster
-AWS::DynamoDB::GlobalTable
 AWS::EC2::CapacityReservation
 AWS::EC2::CapacityReservationFleet
 AWS::EC2::ClientVpnAuthorizationRule

@@ -19,6 +19,7 @@ import {
 import { deleteEc2VolumeDirect } from '../ec2-volume-delete.js';
 import { directDeleteRegion } from './write-only-delete-parameters.js';
 import { directDeleteFor } from './model-dependent-deletes.js';
+import { globalTableDeleteDelegate } from './global-table-mrsc-delete.js';
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { isMarkedNotGone, markNotGone } from '../not-gone.js';
@@ -250,24 +251,9 @@ export async function deleteInIdLogScope(
   // protection flip or an ASG force-delete against the wrong resource is
   // already damage, not merely a wasted call.
   //
-  // With the PRODUCTION tables that ordering is unobservable: the only
-  // guarded type is `AWS::S3::Bucket`, which has no entry in
-  // `cc-protection-properties.ts` and is neither delegating type, so today
-  // no mutating step actually precedes the probe for any member of the set.
-  // Measured: moving this call below all three `--remove-protection` blocks
-  // left the unit suite fully green UNTIL the injected case described below
-  // was added, so "zero Cloud Control traffic on a refusal" fences a
-  // mutation that SKIPS the guard but not one that MOVES it. That half is
-  // now fenced by
-  // `cloud-control-s3-delete-identity-2283.test.ts`, which injects a
-  // `ccProtectionProperty` entry for the bucket type so the delete has a
-  // real `UpdateResourceCommand` to issue first -- a test-side injection,
-  // with no production routing changed. The SDK delegations below
-  // (`AWS::AutoScaling::AutoScalingGroup`, `AWS::EC2::Instance`, and the
-  // `AWS::RDS::DBCluster` / `AWS::RDS::DBInstance` pair of issue #3993) remain
-  // UNFENCED, and deliberately so: fencing them would mean putting a
-  // delegating type into `CC_DELETE_IDENTITY_CHECKED_TYPES`, which is a
-  // routing change rather than a test.
+  // The ordering is fenced by `cloud-control-s3-delete-identity-2283.test.ts`,
+  // which injects a protection entry for the bucket type; the SDK delegations
+  // below stay unfenced (fencing one would be a routing change).
   // Issue #2301 item 3: a guard that could NOT answer proceeds, but the
   // outcome must survive the run. A provider cannot reach the deployment-event
   // recorder, so the verdict rides out on `ResourceDeleteResult` and the
@@ -382,6 +368,15 @@ export async function deleteInIdLogScope(
     physicalId,
     context
   );
+
+  // go-to-k/cdkd#8541: a strong consistency global table goes to its SDK provider.
+  const globalTable = await globalTableDeleteDelegate.call(this, resourceType, logicalId, physicalId); // prettier-ignore
+  if (globalTable !== undefined) {
+    return withIndeterminateGuard(
+      await globalTable.delete(logicalId, physicalId, resourceType, properties, context),
+      indeterminateGuard
+    );
+  }
 
   // Issue #3993: under an explicit `DeletionPolicy: Delete`, or when the user
   // opted out with `--skip-final-snapshot` (#4029), an RDS cluster or

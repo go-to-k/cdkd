@@ -1,6 +1,7 @@
 import type { Logger } from '../../types/config.js';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { ApplicationAutoScalingClient } from '@aws-sdk/client-application-auto-scaling';
 import { getLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -76,6 +77,10 @@ import {
   restoreReplicaDeletionProtection,
   waitForRegionalCopyReleased,
 } from './dynamodb-globaltable/replica-ops.js';
+import {
+  dropReplicasForDelete,
+  dropAllReplicasAtOnce,
+} from './dynamodb-globaltable/delete-replicas.js';
 import { protectedRegionsBeforeDelete } from './dynamodb-globaltable/protection-preflight.js';
 import {
   update,
@@ -347,9 +352,18 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     ],
   ]);
 
-  constructor() {
+  /**
+   * `options.region` pins the provider to that region (go-to-k/cdkd#8541):
+   * the Cloud Control route hands a multi-Region strong consistency table's
+   * delete to a provider built in the region its recorded-region pre-flight
+   * vetted, as `sdk-delete-delegate.ts` does for RDS.
+   */
+  constructor(options?: { region?: string }) {
     const awsClients = getAwsClients();
-    this.dynamoDBClient = awsClients.dynamoDB;
+    this.dynamoDBClient =
+      options?.region !== undefined
+        ? new DynamoDBClient({ ...ambientClientDefaults(), region: options.region })
+        : awsClients.dynamoDB;
     // A test double may carry no `credentialConfig`: degrade to `{}`, as
     // `ambientCredentialConfig` does.
     this.credentialConfig =
@@ -572,6 +586,14 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
 
   dropReplicaForDelete(...args: Parameters<typeof dropReplicaForDelete>) {
     return dropReplicaForDelete.call(this, ...args);
+  }
+
+  dropReplicasForDelete(...args: Parameters<typeof dropReplicasForDelete>) {
+    return dropReplicasForDelete.call(this, ...args);
+  }
+
+  dropAllReplicasAtOnce(...args: Parameters<typeof dropAllReplicasAtOnce>) {
+    return dropAllReplicasAtOnce.call(this, ...args);
   }
 
   protectedRegionsBeforeDelete(...args: Parameters<typeof protectedRegionsBeforeDelete>) {

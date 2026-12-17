@@ -44,6 +44,7 @@ import {
 } from './capacity.js';
 import { protectedDeleteMessage } from './protection-preflight.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { replicaTeardownPlan } from './delete-replicas.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 /**
@@ -56,7 +57,10 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
  *     (go-to-k/cdkd#6367, `./protection-preflight.ts`). Then drop every
  *     non-local replica via UpdateTable
  *     `ReplicaUpdates: [{ Delete: { RegionName } }]`, one at a time
- *     (AWS rejects multiple replica updates per call). Each delete
+ *     (AWS rejects multiple replica updates per call), except on a
+ *     multi-Region strong consistency table, which refuses a lone
+ *     replica's removal: there every replica and witness goes in ONE call
+ *     (go-to-k/cdkd#8541, `./delete-replicas.ts`). Each delete
  *     polls until the replica disappears from `Replicas[]`.
  *  3. `DeleteTableCommand` on the local region only.
  *  4. Wait for `ResourceNotFoundException` on subsequent DescribeTable.
@@ -479,7 +483,23 @@ export async function deleteGlobalTableResource(
     const tableIndexNames = (describe.Table?.GlobalSecondaryIndexes ?? [])
       .map((gsi) => gsi.IndexName)
       .filter((name): name is string => typeof name === 'string');
-    for (const replica of replicas) {
+    // go-to-k/cdkd#8541: a multi-Region strong consistency table refuses a
+    // lone replica's removal, so every replica and witness goes at once.
+    const plan = replicaTeardownPlan(describe.Table, currentRegion);
+    if (plan.batched) {
+      await this.dropAllReplicasAtOnce({
+        tableName: physicalId,
+        logicalId,
+        plan,
+        tableIndexNames,
+        removeProtection: context?.removeProtection === true,
+        budget,
+        maskSecrets: deleteMask,
+        progress,
+        droppedReplicaRegions,
+      });
+    }
+    for (const replica of plan.batched ? [] : replicas) {
       const region = replica.RegionName;
       if (!region || region === currentRegion) continue;
       try {

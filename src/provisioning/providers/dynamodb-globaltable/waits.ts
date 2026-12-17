@@ -344,7 +344,11 @@ export async function waitForReplicaGone(
         const response = await this.dynamoDBClient.send(
           new DescribeTableCommand({ TableName: tableName })
         );
-        const replica = response.Table?.Replicas?.find((r) => r.RegionName === region);
+        // A witness region too (go-to-k/cdkd#8541): `DeleteTable` waits on it
+        // as on a replica, and no region is both.
+        const replica =
+          response.Table?.Replicas?.find((r) => r.RegionName === region) ??
+          response.Table?.GlobalTableWitnesses?.find((w) => w.RegionName === region);
         if (!replica) return;
         await new Promise((resolve) => setTimeout(resolve, INDEX_SETTLE_POLL_INTERVAL_MS));
       } catch (err) {

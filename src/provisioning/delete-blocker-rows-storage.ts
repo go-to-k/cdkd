@@ -232,6 +232,15 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
         `${T}dynamodb-globaltable-provider-roundtrip.test.ts`,
         'drops non-local replicas via UpdateTable Delete before DeleteTable'
       ),
+      // go-to-k/cdkd#8541: CloudTrail showed the stack delete's ONE call; the
+      // Cloud Control route hands such a table to this provider.
+      handled(
+        'every replica and witness of a MultiRegionConsistency STRONG table, in one UpdateTable',
+        `${P}dynamodb-globaltable/delete-replicas.ts`,
+        'GlobalTableWitnessUpdates',
+        `${T}dynamodb-globaltable-mrsc-delete-8541.test.ts`,
+        'is waited for before DeleteTable, which refuses while it is listed'
+      ),
       handled(
         'application autoscaling targets and policies',
         `${P}dynamodb-globaltable/autoscaling.ts`,

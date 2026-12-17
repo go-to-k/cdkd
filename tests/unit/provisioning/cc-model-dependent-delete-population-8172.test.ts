@@ -7,7 +7,8 @@
  * a verdict:
  *
  * - a `MODEL_DEPENDENT_DELETES` row: measured to need the model, deleted with
- *   CloudFormation's calls;
+ *   CloudFormation's calls (or a `MODEL_DEPENDENT_SDK_DELETES` one, whose
+ *   Cloud Control delete goes to its SDK provider, go-to-k/cdkd#8541);
  * - an `IDENTIFIER_ONLY_DELETES` entry: measured to delete from the
  *   identifier alone;
  * - or a line of `scripts/cc-model-dependent-delete-unreviewed-baseline.txt`,
@@ -28,6 +29,7 @@ import {
 } from '../../../scripts/cc-model-dependent-delete-population.ts';
 import { MODEL_DEPENDENT_DELETES } from '../../../src/provisioning/cloud-control/model-dependent-deletes.js';
 import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
+import { MODEL_DEPENDENT_SDK_DELETES } from '../../../src/provisioning/cloud-control/global-table-mrsc-delete.js';
 
 const root = resolve(__dirname, '../../..');
 const read = (p: string): string => readFileSync(resolve(root, p), 'utf8');
@@ -50,7 +52,8 @@ const population = new Map(
   [...modelDependentDeletePopulation(capture)].filter(([t]) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(t))
 );
 const baseline = parseBaseline(read('scripts/cc-model-dependent-delete-unreviewed-baseline.txt'));
-const rows = new Set(MODEL_DEPENDENT_DELETES.keys());
+// go-to-k/cdkd#8541: a model-dependent delete the SDK provider takes over.
+const rows = new Set([...MODEL_DEPENDENT_DELETES.keys(), ...MODEL_DEPENDENT_SDK_DELETES.keys()]);
 const reviewed = new Set(Object.keys(IDENTIFIER_ONLY_DELETES));
 
 describe('model-dependent delete population (#8172)', () => {
@@ -103,7 +106,7 @@ describe('model-dependent delete population (#8172)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBe(492);
+    expect(baseline.length).toBe(491);
   });
 
   it('every row and reviewed entry names a type of the population (the classifier sees it)', () => {

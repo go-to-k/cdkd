@@ -604,21 +604,9 @@ export async function waitForGlobalTableSettled(
 }
 
 /**
- * `delete()`'s cross-region replica drop. Under `--remove-protection` the
- * replica's own deletion protection (go-to-k/cdkd#5355) is turned off first,
- * the same flag the local table's flip honours; without the flag AWS refuses
- * a protected replica's drop and that refusal propagates, as the local
- * table's `DeleteTable` refusal does.
- *
- * Observe-then-flip like the local flip (issue #1978): only a guard that was
- * ON and that this call turned off is put back, and only when AWS refused
- * the drop (or the wait before it failed) — once the drop is accepted the
- * replica is on its way out.
- * DynamoDB throttles a second deletion-protection change on one table
- * within {@link DELETION_PROTECTION_REFLIP_MS} of the first (measured
- * 2026-10-26: `ThrottlingException: Deletion protection setting for table X
- * modified within the previous 15000 milliseconds`), so the restore waits
- * that window out once before giving up and saying how to restore it.
+ * `delete()`'s cross-region replica drop of ONE replica: the per-replica arm
+ * of `dropReplicasForDelete` (`./delete-replicas.ts`), which owns the
+ * `--remove-protection` flip (go-to-k/cdkd#5355) and its compensation.
  */
 export async function dropReplicaForDelete(
   this: DynamoDBGlobalTableProvider,
@@ -629,82 +617,23 @@ export async function dropReplicaForDelete(
   budget: ElapsedBudget,
   maskSecrets: SecretMasker
 ): Promise<void> {
-  let flippedOff = false;
-  if (removeProtection) {
-    try {
-      const before = await this.getRegionalClient(region).send(
-        new DescribeTableCommand({ TableName: tableName })
-      );
-      if (before.Table?.DeletionProtectionEnabled === true) {
-        await this.sendReplicaDeletionProtection(tableName, region, false, logicalId, maskSecrets, {
-          budget,
-        });
-        flippedOff = true;
-      }
-    } catch (flipError) {
-      // A Ctrl-C in the wait before the write stops the destroy; nothing
-      // was turned off yet, so there is nothing to put back.
-      if (isInterruptedWaitError(flipError)) throw flipError;
-      // Best-effort like the local flip: a guard left on makes the drop
-      // below refuse, and that refusal is what the user sees.
-      this.logger.debug(
-        maskSecrets(
-          `Could not disable DeletionProtectionEnabled on the ${region} replica of ${maskSecrets(tableName)}: ` +
-            describeAwsFailure(flipError).detail
-        )
-      );
-    }
-    if (flippedOff) {
-      // Outside the best-effort catch: the source refuses the drop until
-      // the change settles, and a wait that runs out or is interrupted must
-      // stop the delete — with the guard put back first.
-      try {
-        await this.waitForReplicaProtectionSettled(
-          tableName,
-          region,
-          false,
-          logicalId,
-          maskSecrets,
-          budget
-        );
-      } catch (waitError) {
-        // The throttle wait runs even after a Ctrl-C: a replica left
-        // unprotected costs more than 16 s.
-        await this.restoreReplicaDeletionProtection(
-          tableName,
-          region,
-          logicalId,
-          maskSecrets,
-          isInterruptedWaitError(waitError)
-            ? 'the destroy was interrupted'
-            : 'its deletion-protection change did not settle'
-        );
-        throw waitError;
-      }
-    }
-  }
-  try {
-    await this.dynamoDBClient.send(
-      new UpdateTableCommand({
-        TableName: tableName,
-        ReplicaUpdates: [{ Delete: { RegionName: region } }],
-      })
-    );
-  } catch (dropError) {
-    if (flippedOff) {
-      await this.restoreReplicaDeletionProtection(
-        tableName,
-        region,
-        logicalId,
-        maskSecrets,
-        'it could not be dropped'
-      );
-    }
-    throw dropError;
-  }
+  await this.dropReplicasForDelete(
+    tableName,
+    [region],
+    [],
+    removeProtection,
+    logicalId,
+    budget,
+    maskSecrets
+  );
 }
 
-/** {@link dropReplicaForDelete}'s compensation; never throws. */
+/**
+ * `dropReplicasForDelete`'s compensation for one replica; never throws.
+ * DynamoDB throttles a second deletion-protection change on one table within
+ * {@link DELETION_PROTECTION_REFLIP_MS} of the first (measured 2026-10-26), so
+ * the restore waits that window out once before saying how to restore it.
+ */
 export async function restoreReplicaDeletionProtection(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
