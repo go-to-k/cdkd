@@ -76,9 +76,9 @@ cd "$(dirname "$0")"
 STACK="DynamodbStreamsStack"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# AWS enforces minimums of 12000 read units / 4000 write units per second.
-EXPECTED_READ=12000
-EXPECTED_WRITE=4000
+# The stack declares 6/6 on a provisioned 5/5 table; undeclared, AWS reads back 5/5.
+EXPECTED_READ=6
+EXPECTED_WRITE=6
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -210,8 +210,8 @@ echo "    resolved table name: ${TABLE_NAME}"
 
 # --- Assertion: WarmThroughput reached AWS ----------------------------
 # DescribeTable returns Table.WarmThroughput (ReadUnitsPerSecond /
-# WriteUnitsPerSecond plus an AWS-managed status field) only on tables that
-# set warm throughput. Seeing the templated read/write values proves the
+# WriteUnitsPerSecond plus an AWS-managed status field); undeclared on this
+# provisioned 5/5 table it reads 5/5. Seeing the templated 6/6 proves the
 # silent-drop is closed by the #609 backfill.
 WT=$(aws dynamodb describe-table \
   --table-name "${TABLE_NAME}" --region "${REGION}" \
