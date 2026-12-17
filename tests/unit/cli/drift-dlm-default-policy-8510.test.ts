@@ -289,7 +289,8 @@ describe('AWS::DLM::LifecyclePolicy DefaultPolicy (go-to-k/cdkd#8510)', () => {
     expect(exitCode()).toBe(0);
   });
 
-  it('a legacy observed baseline captured before the read emitted DefaultPolicy is not false drift', async () => {
+  // No-false-drift guard: the legacy baseline's completion is pinned by the other-type case below.
+  it('a legacy observed baseline (no DefaultPolicy) of an untouched policy reports nothing', async () => {
     const legacy = { ...(await observedNow(DEFAULT_TEMPLATE)) };
     delete legacy['DefaultPolicy'];
     mockGetState.mockResolvedValue(stackOf(DEFAULT_TEMPLATE, { observedProperties: legacy }));
