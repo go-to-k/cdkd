@@ -205,6 +205,16 @@ describe('every save keeps a written record baselined or marked (#8575)', () => 
       // The drain installed the baseline and cleared the marker.
       expect(w?.observedCaptureMissed).toBeUndefined();
       expect(w?.observedProperties !== undefined).toBe(capture);
+    } else if (exit === 'rollback') {
+      // The automatic rollback took the write back: a created W is gone, an
+      // updated or replaced one is the pre-deploy record, unmarked.
+      const back = last.resources['W'];
+      if (write === 'create') expect(back).toBeUndefined();
+      else {
+        expect(back?.physicalId).toBe('W-pid');
+        expect(back?.properties).toEqual(write === 'replace' ? OLD_QUEUE : OLD);
+        expect(back?.observedCaptureMissed).toBeUndefined();
+      }
     } else if (exit === 'noRollback') {
       // No drain: the record keeps the marker, which drift reads.
       expect(w).toBeDefined();
@@ -235,15 +245,32 @@ describe('every own-write record site starts the record with the pending marker'
       const path = join(dir, name);
       return statSync(path).isDirectory() ? files(path) : path.endsWith('.ts') ? [path] : [];
     });
-  const sites = files(srcRoot)
-    .map((file) => ({ file: file.slice(srcRoot.length + 1), text: readFileSync(file, 'utf8') }))
-    .filter(({ text }) => /kickOffObservedCapture\([\s\S]*?afterOwnWrite:\s*true/.test(text));
+  /** Each `kickOffObservedCapture(` call's argument text. */
+  const kickoffArgs = (text: string): string[] => {
+    const out: string[] = [];
+    for (let at = text.indexOf('.kickOffObservedCapture('); at !== -1; ) {
+      let depth = 0;
+      let end = at + '.kickOffObservedCapture'.length;
+      for (; end < text.length; end++) {
+        if (text[end] === '(') depth++;
+        else if (text[end] === ')' && --depth === 0) break;
+      }
+      out.push(text.slice(at, end));
+      at = text.indexOf('.kickOffObservedCapture(', end);
+    }
+    return out;
+  };
+  const sites = files(srcRoot).flatMap((file) => {
+    const text = readFileSync(file, 'utf8');
+    const ownWrites = kickoffArgs(text).filter((args) => /afterOwnWrite:\s*true/.test(args)).length;
+    const spreads = (text.match(/\.\.\.baselinePendingField\(/g) ?? []).length;
+    return ownWrites > 0 ? [{ file: file.slice(srcRoot.length + 1), ownWrites, spreads }] : [];
+  });
 
   it('finds the write sites (floor: create, in-place update, replacement)', () => {
-    expect(sites.length).toBeGreaterThanOrEqual(3);
+    expect(sites.reduce((n, s) => n + s.ownWrites, 0)).toBeGreaterThanOrEqual(3);
   });
-  it('each one spreads baselinePendingField into its record', () => {
-    const missing = sites.filter(({ text }) => !text.includes('...baselinePendingField('));
-    expect(missing.map((s) => s.file)).toEqual([]);
+  it('each own-write kickoff has its record spread baselinePendingField', () => {
+    expect(sites.filter((s) => s.spreads < s.ownWrites)).toEqual([]);
   });
 });

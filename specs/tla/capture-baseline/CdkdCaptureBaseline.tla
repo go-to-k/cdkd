@@ -45,7 +45,9 @@
    visible only against a captured baseline. *)
 EXTENDS Naturals
 
-CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark
+\* CanFail: whether a deploy may fail before its drain (FALSE keeps a #8569
+\* witness on its own read-miss counterexample).
+CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail
 
 VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed
 
@@ -85,7 +87,7 @@ GiveUp ==
 \* The deploy fails or is interrupted after the write, before the drain: the
 \* record is saved as built, whatever the read would have answered.
 FailBeforeDrain ==
-  /\ phase = "capture"
+  /\ CanFail /\ phase = "capture"
   /\ phase' = "saved" /\ failed' = TRUE
   /\ UNCHANGED <<staleHead, readFails, tries, baseline, marker, oob, report>>
 

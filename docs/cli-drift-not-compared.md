@@ -129,7 +129,8 @@ the deploy failed or was interrupted before recording that baseline (for
 example a failed `cdkd deploy --no-rollback`), so state holds no baseline for
 it. Drift compared only the properties the
 template sets: a change made outside cdkd to any other property is not seen.
-`cdkd deploy` prints a warning naming the resource when this happens.
+When the read itself missed, `cdkd deploy` prints a warning naming the
+resource; a failed or interrupted deploy prints none beyond its own error.
 
 Run `cdkd state refresh-observed` for the stack, or deploy it again, to record
 the baseline.

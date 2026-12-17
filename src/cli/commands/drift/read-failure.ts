@@ -65,8 +65,9 @@ export function notComparedReason(cause: NotComparedCause, record?: ResourceStat
       'property was (deploy a change to this resource to re-capture the baseline)',
     captureMissed:
       'the read right after cdkd created or updated it found it missing or failed, or the ' +
-      'deploy failed before recording it, so it has no observed baseline and only the properties its template sets were compared — an ' +
-      'out-of-band change to any other property is not seen (run ' +
+      'deploy failed before recording it, so it has no observed baseline and only the ' +
+      'properties its template sets were compared — an out-of-band change to any other ' +
+      'property is not seen (run ' +
       `${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} for this stack, or deploy it ` +
       'again, to capture the baseline)',
   };

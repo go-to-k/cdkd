@@ -139,7 +139,7 @@ export const UNCOMPARED_REASONS: Record<
     kind: 'unknown',
     phrase:
       'only PARTIALLY compared: the read right after cdkd wrote them failed, or the deploy ' +
-      'failed before recording it, so they have no observed baseline and only their template properties were compared',
+      'failed before recording them, so they have no observed baseline and only their template properties were compared',
   },
   unresolvedToken: {
     kind: 'unknown',

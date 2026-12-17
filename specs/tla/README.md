@@ -130,8 +130,8 @@ the model changed so that an invariant that held on main no longer does.
 | `create-settle/S` | `Bound = 2` ticks of propagation, `RecreateBudget = 2` (main: `PIPE_ROLE_PROPAGATION_RECREATES`) | NoPropagationFailureSurfaced, NoCreateOverHeldName, NoUnrecordedPipe, FailLeavesNothing | holds (CI) — #7652 fixed |
 | `create-settle/S-prefix` | as S with `RecreateBudget = 0` (main before #7652: a CREATE_FAILED settle was final) | NoPropagationFailureSurfaced | **violated: #7652**, pre-fix witness |
 | `capture-baseline/B` | `Attempts = 3`, the GET confirm, the missed-read marker and the pending marker on (main since #8569, #8575) | NoSilentClean, StaleHeadBaselined | holds (CI) — #8569 fixed |
-| `capture-baseline/B-prefix` | as B with both off (main before #8569: a missed read left no trace, drift reported clean) | NoSilentClean | **violated: #8569**, pre-fix witness |
-| `capture-baseline/B-confirm-only-prefix` | as B with the marker off: the S3 confirm alone leaves the class open | NoSilentClean | **violated: #8569**, half-fix witness |
+| `capture-baseline/B-prefix` | as B with both off and `CanFail = FALSE` (main before #8569: a missed read left no trace, drift reported clean) | NoSilentClean | **violated: #8569**, pre-fix witness |
+| `capture-baseline/B-confirm-only-prefix` | as B with the marker off and `CanFail = FALSE`: the S3 confirm alone leaves the class open (a read that misses, not a failed deploy) | NoSilentClean | **violated: #8569**, half-fix witness |
 | `capture-baseline/B-mark-only-prefix` | as B with the GET confirm off: the marker alone leaves a stale-HEAD bucket with no baseline | StaleHeadBaselined | **violated: #8569**, half-fix witness |
 | `capture-baseline/B-8575-prefix` | as B with `PendingMark = FALSE` (main before #8575: the record was built with no marker, so a deploy failing before its drain saved it with neither) | NoSilentClean | **violated: #8575**, pre-fix witness |
 | `global-table-capacity/R` | Wait for each regional read override before capture | ReplicaBaseline | holds |
