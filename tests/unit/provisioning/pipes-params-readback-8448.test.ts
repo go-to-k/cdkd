@@ -150,7 +150,7 @@ describe('readCurrentState (go-to-k/cdkd#8448)', () => {
   });
 
   it('declares no unknown path, so a declared member is compared', () => {
-    expect(new PipesPipeProvider().getDriftUnknownPaths).toBeUndefined();
+    expect('getDriftUnknownPaths' in new PipesPipeProvider()).toBe(false);
   });
 
   it('leaves a block out when DescribePipe returns none', async () => {
