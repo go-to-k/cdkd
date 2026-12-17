@@ -1,41 +1,30 @@
 /**
- * Issue #3866: `AWS::DocDB::DBCluster` is `ProvisioningType:
- * NON_PROVISIONABLE` (`AWS::DocDB::DBInstance` was too, until AWS gave it
- * Cloud Control handlers), so a
- * template using one of their SDK providers' SDK-unwired properties must be
- * REFUSED pre-flight rather than auto-routed to Cloud Control, which has no
- * handlers for them. `AWS::DocDB::DBSubnetGroup` is provisionable and must
- * KEEP its Cloud Control route — the reason it has its own provider class.
+ * Issue #3866: a type AWS reports `ProvisioningType: NON_PROVISIONABLE`
+ * (`SDK_PROVIDER_NON_PROVISIONABLE_TYPES`) has no Cloud Control handlers, so a
+ * template using one of its SDK provider's SDK-unwired properties must be
+ * REFUSED pre-flight rather than auto-routed to Cloud Control. The issue's
+ * `AWS::DocDB::DBCluster` and `AWS::DocDB::DBInstance` have since gained
+ * handlers (the cluster in go-to-k/cdkd#8543) and take the auto-route below;
+ * `AWS::DocDB::DBSubnetGroup` always had them and keeps its route.
  *
  * Runs through the REAL registration (`registerAllProviders`), because the
  * defect lived in which provider instance serves which type.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 
-// go-to-k/cdkd#5628 wired the last SDK-unwired properties of `AWS::DocDB::DBCluster`, and
-// no other type without a Cloud Control route has a drop this case can use. The
-// guard still serves the next drop a schema refresh adds, so the cluster's
-// coverage is held at what it read before #5628: the restore keys as drops.
+// No NON_PROVISIONABLE type has an SDK-unwired property today, so the refusal
+// is exercised on `AWS::IAM::Policy` (NON_PROVISIONABLE, and its provider
+// does not opt out of the fallback) with its optional `Groups` held unwired.
 vi.mock('../../../src/provisioning/property-coverage.generated.js', async (importOriginal) => {
   const orig = (await importOriginal()) as {
     PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, Record<string, unknown>>;
   };
-  const restoreKeys = [
-    'RestoreToTime',
-    'RestoreType',
-    'SnapshotIdentifier',
-    'SourceDBClusterIdentifier',
-    'UseLatestRestorableTime',
-  ];
-  const cluster = orig.PROPERTY_COVERAGE_BY_TYPE.get('AWS::DocDB::DBCluster')!;
+  const policy = orig.PROPERTY_COVERAGE_BY_TYPE.get('AWS::IAM::Policy')!;
   const coverage = new Map(orig.PROPERTY_COVERAGE_BY_TYPE);
-  coverage.set('AWS::DocDB::DBCluster', {
-    ...cluster,
-    handled: new Set(
-      [...(cluster['handled'] as Set<string>)].filter((key) => !restoreKeys.includes(key))
-    ),
-    sdkUnwired: new Map(restoreKeys.map((key) => [key, 'not yet implemented by cdkd'])),
-    createOnlyDrops: new Set(['SnapshotIdentifier', 'SourceDBClusterIdentifier']),
+  coverage.set('AWS::IAM::Policy', {
+    ...policy,
+    handled: new Set(['PolicyDocument', 'PolicyName', 'Roles', 'Users']),
+    sdkUnwired: new Map([['Groups', 'not yet implemented by cdkd']]),
   });
   return { ...orig, PROPERTY_COVERAGE_BY_TYPE: coverage };
 });
@@ -59,10 +48,10 @@ const REFUSED: ReadonlyArray<{
   handled: Record<string, unknown>;
 }> = [
   {
-    resourceType: 'AWS::DocDB::DBCluster',
-    property: 'UseLatestRestorableTime',
-    value: true,
-    handled: { MasterUsername: 'admin', StorageEncrypted: true },
+    resourceType: 'AWS::IAM::Policy',
+    property: 'Groups',
+    value: ['g'],
+    handled: { PolicyName: 'p', PolicyDocument: { Version: '2012-10-17', Statement: [] }, Roles: ['r'] },
   },
 ];
 
@@ -184,6 +173,7 @@ describe('AWS::DocDB::DBSubnetGroup keeps its Cloud Control route (#3866)', () =
 describe('SDK types AWS has since made provisionable take the Cloud Control auto-route', () => {
   const OPENED: ReadonlyArray<{ resourceType: string; handled: Record<string, unknown> }> = [
     { resourceType: 'AWS::DocDB::DBInstance', handled: { DBClusterIdentifier: 'c' } },
+    { resourceType: 'AWS::DocDB::DBCluster', handled: { MasterUsername: 'admin' } },
     { resourceType: 'AWS::CodeBuild::Project', handled: { Name: 'p' } },
     { resourceType: 'AWS::EMR::Cluster', handled: { Name: 'c' } },
     { resourceType: 'AWS::Budgets::Budget', handled: { Budget: { BudgetType: 'COST' } } },

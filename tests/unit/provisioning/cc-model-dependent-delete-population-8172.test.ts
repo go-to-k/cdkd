@@ -55,6 +55,11 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
     'measured 2026-12-17 (CloudTrail, us-east-1): with a us-east-2 replication destination, a bare ' +
     'DeleteResource made the handler send DeleteReplicationConfiguration then, once it was gone, ' +
     'DeleteFileSystem, the calls a stack delete sent; both left the destination file system',
+  'AWS::DocDB::DBCluster':
+    'measured 2026-12-17 (CloudTrail, us-east-1, #8543): a bare DeleteResource by the cluster ' +
+    'identifier sent DeleteDBCluster(identifier, SkipFinalSnapshot true) and nothing else; a ' +
+    'CloudFormation stack delete (DeletionPolicy Delete) sent the same call. Both clusters had ' +
+    'no member instance',
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');

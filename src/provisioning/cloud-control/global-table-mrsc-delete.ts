@@ -3,7 +3,6 @@ import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { DynamoDBGlobalTableProvider } from '../providers/dynamodb-globaltable-provider.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { directDeleteRegion } from './write-only-delete-parameters.js';
 
 export const GLOBAL_TABLE_TYPE = 'AWS::DynamoDB::GlobalTable';
 
@@ -23,14 +22,6 @@ export const MODEL_DEPENDENT_SDK_DELETES: ReadonlyMap<string, string> = new Map(
       '(a bare DeleteResource removed it, its replica and every scaling target)',
   ],
 ]);
-
-/**
- * go-to-k/cdkd#8541: the delegate per Cloud Control provider and region. Kept
- * across calls: its delete allowance, `--remove-protection` flips and dropped
- * replica regions are keyed by physical id and must survive the destroy
- * runner re-entering `delete()`, which a provider built per call would forget.
- */
-const delegates = new WeakMap<CloudControlProvider, Map<string, DynamoDBGlobalTableProvider>>();
 
 /**
  * The SDK provider a Cloud Control-routed `AWS::DynamoDB::GlobalTable` delete
@@ -67,24 +58,14 @@ export async function globalTableDeleteDelegate(
   properties?: Record<string, unknown>
 ): Promise<DynamoDBGlobalTableProvider | undefined> {
   if (resourceType !== GLOBAL_TABLE_TYPE) return undefined;
-  const region = await directDeleteRegion(
-    this.cloudControlClient,
+  // The shared region-pinned delegate (`sdk-delete-delegate.ts`): built in the
+  // region the recorded-region pre-flight vetted, and kept across calls, so a
+  // re-entered delete keeps its allowance, protection flips and dropped regions.
+  const delegate = (await this.sdkDeleteDelegateInCcRegion(
     resourceType,
     logicalId,
     physicalId
-  );
-  let perRegion = delegates.get(this);
-  if (perRegion === undefined) {
-    perRegion = new Map();
-    delegates.set(this, perRegion);
-  }
-  let delegate = perRegion.get(region);
-  if (delegate === undefined) {
-    const { DynamoDBGlobalTableProvider } =
-      await import('../providers/dynamodb-globaltable-provider.js');
-    delegate = perRegion.get(region) ?? new DynamoDBGlobalTableProvider({ region });
-    perRegion.set(region, delegate);
-  }
+  )) as DynamoDBGlobalTableProvider;
   let table;
   try {
     table = (

@@ -47,10 +47,10 @@ const DOCDB_SUBNET_GROUP_READBACK_KEYS: readonly string[] = [
  * AWS DocumentDB DB subnet group provider (`AWS::DocDB::DBSubnetGroup`).
  *
  * A class of its own, split from `DocDBProvider` (issue #3866), because the
- * Cloud Control fallback is decided per PROVIDER: the DB cluster and instance
- * are `NON_PROVISIONABLE` and their provider declares `disableCcApiFallback`,
- * while this type has Cloud Control handlers and keeps the #614 auto-route,
- * `--recreate-via-cc-api` and the unrecognized-property route.
+ * Cloud Control fallback was then decided per PROVIDER, and the DB cluster and
+ * instance were `NON_PROVISIONABLE`. This type has always had Cloud Control
+ * handlers and keeps the #614 auto-route, `--recreate-via-cc-api` and the
+ * unrecognized-property route.
  */
 export class DocDBSubnetGroupProvider implements ResourceProvider {
   private docdbClient?: DocDBClient;

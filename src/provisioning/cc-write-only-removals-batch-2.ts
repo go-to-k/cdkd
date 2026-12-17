@@ -48,7 +48,33 @@ export const RDS_INSTANCE_OMISSIONS = {
   ),
 } satisfies Record<string, CcWriteOnlyRemovalMeasurement>;
 
+// go-to-k/cdkd#8543: one DocumentDB cluster per side, each removal beside a
+// tag change. The restore keys were removed from clusters restored from a
+// source cluster; both sides kept the same cluster.
+const DOCDB_8543 = { measuredOn: '2026-12-17', evidence: '#8543' } as const;
+const DOCDB_NO_OP = { ...DOCDB_8543, verdict: 'no-op-cfn-parity' } as const;
+
 export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>][] = [
+  [
+    'AWS::DocDB::DBCluster',
+    {
+      // Both arms end with a managed master user secret.
+      MasterUserPassword: { ...DOCDB_NO_OP, onlyWhileDeclared: ['ManageMasterUserPassword'] },
+      // CloudFormation does not rotate again when the request flag goes away.
+      RotateMasterUserPassword: DOCDB_NO_OP,
+      RestoreToTime: DOCDB_NO_OP,
+      RestoreType: DOCDB_NO_OP,
+      UseLatestRestorableTime: DOCDB_NO_OP,
+      ManageMasterUserPassword: {
+        ...DOCDB_8543,
+        verdict: 'refuse',
+        cause:
+          'CloudFormation keeps the managed password, while Cloud Control refuses every later update of the cluster ("A ManageMasterUserPassword value is required when MasterUserSecretKmsKeyId is specified")',
+        nextStep:
+          'keep ManageMasterUserPassword declared: AWS keeps the managed password either way',
+      },
+    },
+  ],
   [
     'AWS::OpenSearchService::Domain',
     {

@@ -4,6 +4,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as rds from 'aws-cdk-lib/aws-rds';
 import * as neptune from 'aws-cdk-lib/aws-neptune';
 import * as elasticache from 'aws-cdk-lib/aws-elasticache';
+import * as docdb from 'aws-cdk-lib/aws-docdb';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
 /**
@@ -26,6 +27,14 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
  *     Destroy refused it until cdkd handed it to ElastiCache, which takes
  *     cdkd's final snapshot.
  *
+ *   - go-to-k/cdkd#8543: two DocumentDB clusters moved onto Cloud Control the
+ *     same way, each with deletion protection on after the move. `SnapDocDB`
+ *     declares `DeletionPolicy: Snapshot` (UpdateReplacePolicy stays Delete):
+ *     destroy hands it to DocumentDB, which takes cdkd's final snapshot.
+ *     `ProtDocDB` declares `DeletionPolicy: Delete`: destroy with
+ *     `--remove-protection` hands it to the SDK provider, which lifts the
+ *     protection `DeleteResource` cannot, and takes no snapshot.
+ *
  * No DB instances: a cluster needs none to exist, delete or be snapshotted,
  * and each would add ten minutes to every run.
  *
@@ -33,6 +42,8 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
  * covers: AWS::RDS::DBCluster
  * covers: AWS::Neptune::DBCluster
  * covers: AWS::ElastiCache::CacheCluster
+ * covers: AWS::DocDB::DBCluster
+ * covers: AWS::DocDB::DBSubnetGroup
  */
 export class CcFinalSnapshotHandlersStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -149,5 +160,36 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
         : {}),
     });
     snapCache.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.SNAPSHOT;
+
+    // --- DocumentDB (go-to-k/cdkd#8543) ------------------------------------
+    const docdbSubnets = new docdb.CfnDBSubnetGroup(this, 'DocDBSubnets', {
+      dbSubnetGroupName: 'cdkd-ccfs-docdb',
+      dbSubnetGroupDescription: 'cdkd cc-final-snapshot-handlers DocumentDB',
+      subnetIds,
+    });
+    docdbSubnets.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    // Protection goes on only with the move onto Cloud Control
+    // (CDKD_TEST_UPDATE=true): the move deletes the SDK-created copy first,
+    // which protection would block. The master password is managed by
+    // DocumentDB (no credential literal), and its secret goes with the cluster.
+    const docdbProps = (id: string): docdb.CfnDBClusterProps => ({
+      dbClusterIdentifier: id,
+      masterUsername: 'cdkdadmin',
+      manageMasterUserPassword: true,
+      dbSubnetGroupName: docdbSubnets.ref,
+      vpcSecurityGroupIds: [securityGroup.securityGroupId],
+      deletionProtection: process.env.CDKD_TEST_UPDATE === 'true',
+      ...(process.env.CDKD_TEST_UPDATE === 'true'
+        ? { tags: [{ key: 'cdkd-phase', value: 'cloud-control' }] }
+        : {}),
+    });
+
+    // DeletionPolicy Snapshot ONLY, as SnapCache: the move must take no snapshot.
+    const snapDocDB = new docdb.CfnDBCluster(this, 'SnapDocDB', docdbProps('cdkd-ccfs-snapdocdb'));
+    snapDocDB.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.SNAPSHOT;
+
+    const protDocDB = new docdb.CfnDBCluster(this, 'ProtDocDB', docdbProps('cdkd-ccfs-protdocdb'));
+    protDocDB.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
   }
 }

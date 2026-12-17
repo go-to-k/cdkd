@@ -208,23 +208,72 @@ export const SDK_DELETE_FAMILIES: ReadonlyMap<string, 'rds' | 'neptune'> = new M
  * go-to-k/cdkd#7915: the snapshot-capable types handed to their SDK provider
  * ONLY when the delete carries a `finalSnapshotIdentifier`. Their Cloud
  * Control handler takes no snapshot of its own (`AWS::ElastiCache::CacheCluster`,
- * measured by `cc-final-snapshot-handlers`), so a `Delete`-policy delete stays
+ * measured by `cc-final-snapshot-handlers`; `AWS::DocDB::DBCluster`, whose
+ * bare `DeleteResource` sent `SkipFinalSnapshot: true` in CloudTrail,
+ * go-to-k/cdkd#8543), so a `Delete`-policy delete stays
  * on `DeleteResource`; but `DeleteResource` has no final-snapshot parameter,
  * so a `Snapshot`-policy delete goes to the SDK provider, which sends one.
  * Disjoint from {@link SDK_DELETE_FAMILIES}; together they are
  * `CC_ROUTED_SDK_SNAPSHOT_TYPES` (`final-snapshot.ts`), pinned by
  * `cc-routed-final-snapshot-7906.test.ts`.
  */
-export const SNAPSHOT_SDK_DELETE_FAMILIES: ReadonlyMap<string, 'elasticache'> = new Map([
+export const SNAPSHOT_SDK_DELETE_FAMILIES: ReadonlyMap<string, 'elasticache' | 'docdb'> = new Map<
+  string,
+  'elasticache' | 'docdb'
+>([
   ['AWS::ElastiCache::CacheCluster', 'elasticache'],
+  ['AWS::DocDB::DBCluster', 'docdb'],
+]);
+
+/**
+ * go-to-k/cdkd#8543: the types whose `--remove-protection` delete on the Cloud
+ * Control route is handed to their SDK provider. Their protection is a flag
+ * `DeleteResource` cannot lift and the Cloud Control registry
+ * (`cc-protection-properties.ts`) does not flip; the SDK provider owns the flip
+ * and its #2204 compensation, and addresses the resource by the identifier
+ * Cloud Control records. `remove-protection-cc-handoff-8543.test.ts` binds
+ * every `SDK_REMOVE_PROTECTION_TYPES` type to this table or to the branch
+ * that already covers it.
+ */
+export const REMOVE_PROTECTION_SDK_DELETE_FAMILIES: ReadonlyMap<
+  string,
+  'docdb' | 'neptune' | 'cognito' | 'elbv2'
+> = new Map<string, 'docdb' | 'neptune' | 'cognito' | 'elbv2'>([
+  ['AWS::DocDB::DBCluster', 'docdb'],
+  ['AWS::Neptune::DBInstance', 'neptune'],
+  ['AWS::Cognito::UserPool', 'cognito'],
+  ['AWS::ElasticLoadBalancingV2::LoadBalancer', 'elbv2'],
 ]);
 
 /** The SDK provider family a Cloud Control-routed delete is handed to. */
-export type SdkDeleteFamily = 'rds' | 'neptune' | 'elasticache';
+export type SdkDeleteFamily =
+  | 'rds'
+  | 'neptune'
+  | 'elasticache'
+  | 'docdb'
+  | 'cognito'
+  | 'elbv2'
+  | 'dynamodb-globaltable';
 
-/** {@link SDK_DELETE_FAMILIES} then {@link SNAPSHOT_SDK_DELETE_FAMILIES}. */
+/**
+ * go-to-k/cdkd#8541: a strong consistency global table's delete is handed to
+ * its SDK provider (`global-table-mrsc-delete.ts` decides when).
+ */
+export const MRSC_SDK_DELETE_FAMILIES: ReadonlyMap<string, 'dynamodb-globaltable'> = new Map([
+  ['AWS::DynamoDB::GlobalTable', 'dynamodb-globaltable'],
+]);
+
+/**
+ * {@link SDK_DELETE_FAMILIES}, then {@link SNAPSHOT_SDK_DELETE_FAMILIES}, then
+ * {@link REMOVE_PROTECTION_SDK_DELETE_FAMILIES}.
+ */
 export function sdkDeleteFamilyOf(resourceType: string): SdkDeleteFamily | undefined {
-  return SDK_DELETE_FAMILIES.get(resourceType) ?? SNAPSHOT_SDK_DELETE_FAMILIES.get(resourceType);
+  return (
+    SDK_DELETE_FAMILIES.get(resourceType) ??
+    SNAPSHOT_SDK_DELETE_FAMILIES.get(resourceType) ??
+    REMOVE_PROTECTION_SDK_DELETE_FAMILIES.get(resourceType) ??
+    MRSC_SDK_DELETE_FAMILIES.get(resourceType)
+  );
 }
 
 /**

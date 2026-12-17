@@ -1083,7 +1083,7 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
         'ServerlessV2PlatformVersion',
       ]),
       primaryIdentifier: new Set<string>(['DBClusterIdentifier']),
-      ccRouteUnavailable: true,
+      ccRouteUnavailable: false,
     },
   ],
   [

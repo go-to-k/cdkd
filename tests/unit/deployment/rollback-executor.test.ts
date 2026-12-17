@@ -2304,13 +2304,13 @@ describe('replayRollback — DeletionPolicy: Snapshot on a rolled-back CREATE (#
     expect(events.map((e) => e.eventType)).toContain('ROLLBACK_RESOURCE_SUCCEEDED');
   });
 
-  it('atomic type routed via cc-api: REFUSES (no delete, counted as a failure, stays in state)', async () => {
+  it('atomic record routed via cc-api with no hand-off: REFUSES (no delete, counted as a failure, stays in state)', async () => {
     const del = vi.fn().mockResolvedValue(undefined);
     const { ctx, events } = makeCtx({ delete: del });
     ctx.finalSnapshotClients = fakeClients;
-    const state = snapshotState('AWS::DocDB::DBCluster', 'cc-api');
+    const state = snapshotState('AWS::Neptune::DBCluster', 'cc-api');
     const result = await replayRollback(
-      [snapshotOp('AWS::DocDB::DBCluster')],
+      [{ ...snapshotOp('AWS::Neptune::DBCluster'), properties: { GlobalClusterIdentifier: 'g1' } }],
       state,
       'S',
       ctx
@@ -2321,6 +2321,20 @@ describe('replayRollback — DeletionPolicy: Snapshot on a rolled-back CREATE (#
     // can finish the job.
     expect(state['Res']).toBeDefined();
     expect(events.map((e) => e.eventType)).toContain('ROLLBACK_RESOURCE_FAILED');
+  });
+
+  it('go-to-k/cdkd#8543: a DocDB cluster routed via cc-api is deleted with the identifier', async () => {
+    const del = vi.fn().mockResolvedValue(undefined);
+    const { ctx } = makeCtx({ delete: del });
+    ctx.finalSnapshotClients = fakeClients;
+    const state = snapshotState('AWS::DocDB::DBCluster', 'cc-api');
+    const result = await replayRollback([snapshotOp('AWS::DocDB::DBCluster')], state, 'S', ctx);
+    expect(result.failures).toBe(0);
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(del.mock.calls[0]![4]).toMatchObject({
+      finalSnapshotIdentifier: expect.stringMatching(/^phys-res-final-\d{8}-\d{6}$/),
+    });
+    expect(state['Res']).toBeUndefined();
   });
 
   it('go-to-k/cdkd#7906: an RDS instance routed via cc-api is deleted with the identifier', async () => {
@@ -2363,8 +2377,13 @@ describe('replayRollback — DeletionPolicy: Snapshot on a rolled-back CREATE (#
     const { ctx } = makeCtx({ delete: del });
     ctx.finalSnapshotClients = fakeClients;
     const result = await replayRollback(
-      [snapshotOp('AWS::DocDB::DBCluster', 'cc-api')],
-      snapshotState('AWS::DocDB::DBCluster'),
+      [
+        {
+          ...snapshotOp('AWS::Neptune::DBCluster', 'cc-api'),
+          properties: { GlobalClusterIdentifier: 'g1' },
+        },
+      ],
+      snapshotState('AWS::Neptune::DBCluster'),
       'S',
       ctx
     );
@@ -2851,12 +2870,15 @@ describe('replayFailedOperations — DeletionPolicy on a FAILED CREATE (#1362)',
     expect(events.map((e) => e.eventType)).toContain('ROLLBACK_RESOURCE_FAILED');
   });
 
-  it('Snapshot on a cc-api-routed atomic type: REFUSES (Cloud Control cannot snapshot)', async () => {
+  it('Snapshot on a cc-api-routed atomic record with no hand-off: REFUSES (Cloud Control cannot snapshot)', async () => {
     const del = vi.fn().mockResolvedValue(undefined);
     const { ctx } = makeCtx({ delete: del });
     ctx.finalSnapshotClients = fakeClients;
-    const state = stateWithPolicy('AWS::DocDB::DBCluster', 'Snapshot', 'cc-api');
-    const op = failedCreate('AWS::DocDB::DBCluster');
+    const state = stateWithPolicy('AWS::Neptune::DBCluster', 'Snapshot', 'cc-api');
+    const op = {
+      ...failedCreate('AWS::Neptune::DBCluster'),
+      attemptedProperties: { GlobalClusterIdentifier: 'g1' },
+    };
     const result = await replayFailedOperations([op], state, 'S', ctx);
     expect(del).not.toHaveBeenCalled();
     expect(result.failures).toBe(1);
@@ -3155,7 +3177,7 @@ describe('ROLLBACK_RESOURCE_FAILED route reporting (#1366)', () => {
     const state: Record<string, ResourceState> = {
       Res: res({
         physicalId: 'phys-res',
-        resourceType: 'AWS::DocDB::DBCluster',
+        resourceType: 'AWS::Neptune::DBCluster',
         deletionPolicy: 'Snapshot',
         provisionedBy: 'cc-api',
       }),
@@ -3165,9 +3187,10 @@ describe('ROLLBACK_RESOURCE_FAILED route reporting (#1366)', () => {
         {
           logicalId: 'Res',
           changeType: 'CREATE',
-          resourceType: 'AWS::DocDB::DBCluster',
+          resourceType: 'AWS::Neptune::DBCluster',
           physicalId: 'phys-res',
           provisionedBy: 'sdk',
+          properties: { GlobalClusterIdentifier: 'g1' },
         },
       ],
       state,
@@ -3187,7 +3210,7 @@ describe('ROLLBACK_RESOURCE_FAILED route reporting (#1366)', () => {
     const state: Record<string, ResourceState> = {
       Res: res({
         physicalId: 'phys-res',
-        resourceType: 'AWS::DocDB::DBCluster',
+        resourceType: 'AWS::Neptune::DBCluster',
         deletionPolicy: 'Snapshot',
         provisionedBy: 'cc-api',
       }),
@@ -3197,9 +3220,10 @@ describe('ROLLBACK_RESOURCE_FAILED route reporting (#1366)', () => {
         {
           logicalId: 'Res',
           changeType: 'CREATE',
-          resourceType: 'AWS::DocDB::DBCluster',
+          resourceType: 'AWS::Neptune::DBCluster',
           physicalId: 'phys-res',
           provisionedBy: 'sdk',
+          attemptedProperties: { GlobalClusterIdentifier: 'g1' },
         },
       ],
       state,

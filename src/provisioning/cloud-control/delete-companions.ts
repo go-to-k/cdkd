@@ -503,7 +503,15 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
  * Types of the population whose ordinary delete was measured to leave
  * nothing the service created, keyed by type, valued by the evidence.
  */
-export const DELETE_LEAVES_NOTHING: Readonly<Record<string, string>> = {};
+export const DELETE_LEAVES_NOTHING: Readonly<Record<string, string>> = {
+  'AWS::DocDB::DBCluster':
+    '#8543: Cloud Control delete of a cluster created with ManageMasterUserPassword sent ' +
+    'DeleteDBCluster with SkipFinalSnapshot; no snapshot was left and the rds! secret was ' +
+    'deleted outright with the cluster',
+  'AWS::ElasticLoadBalancingV2::TargetGroup':
+    '#8543: Cloud Control delete of a QUIC target group with QuicCidEncryptionEnabled; ' +
+    'Elastic Load Balancing scheduled its elasticloadbalancing-nlb! secret for deletion with it',
+};
 
 interface Logger {
   debug(message: string): void;

@@ -1,11 +1,10 @@
 import type { DagBuilder } from '../../../analyzer/dag-builder.js';
 import {
-  lambdaVpcNames,
   namesRetainedTarget,
-  namesVpcTarget,
   retainedReferences,
   typesDeletedBefore as mustDeleteBefore,
 } from '../../../analyzer/implicit-delete-deps.js';
+import { lambdaVpcNames, namesVpcTarget } from '../../../analyzer/lambda-vpc-deps.js';
 import {
   supersededDeleteDependencies,
   supersededDependentsFirst,

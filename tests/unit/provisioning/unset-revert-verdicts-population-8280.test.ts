@@ -47,9 +47,11 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // DBCluster EnableInternetAccessGateway and EnableVPCNetworking).
 // #8540: +16 IAM WorkloadIdentityProvider / WorkloadIdentityTemplate pairs (us-east-1
 // answers TypeNotFound) and +1 ELBv2 TargetGroup QuicCidEncryption (read-only members only).
-const BASELINE_PAIRS = 12192;
+// #8543: -2 cc-api DocDB cluster Port and Tags, measured to reset on removal when
+// the cluster's Cloud Control route opened.
+const BASELINE_PAIRS = 12190;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '5a6c121e74220b07abc36ea698f9c458fd18ad8fb5e494e5ce82fa2f30c7ed0b';
+const BASELINE_DIGEST = '78d284d4e2573bf3e5205ffd7eaea29dfeffb773bee9d59ead8b47d813c34fe9';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
