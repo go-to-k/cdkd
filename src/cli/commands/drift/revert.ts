@@ -2,6 +2,7 @@
  * `cdkd drift`: `--revert`: the per-stack driver and its summary.
  * Split out of `../drift.ts`, which re-exports the public names.
  */
+import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -42,7 +43,7 @@ import {
   revisionMovesOfReRecords,
 } from '../../../deployment/rollback-executor/revision-readers.js';
 import { shownLogicalId } from '../../../deployment/rollback-executor/messages.js';
-import { revertWriteOnlyResendNames } from './revert-write-only.js';
+import { maskedMemberRevertRefusal, revertWriteOnlyResendNames } from './revert-write-only.js';
 import { sdkRevertFillPaths, sdkRevertWriteOnlyNames } from './write-only-gaps.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
@@ -145,6 +146,8 @@ export async function runRevert(
   // before any update, in the plan and in the run.
   const writeOnlyUnknown = new Set<DriftedOutcome>();
   const siblingRefusals = new Map<DriftedOutcome, string>();
+  // go-to-k/cdkd#8506: a masked member with no value to send; refused in the plan and the run.
+  const maskedRefusals = new Map<DriftedOutcome, string>();
   const typesByReport = new Map(reports.map((report) => [report, stackResourceTypes(report)]));
   const writeOnlyLookups = new Map<string, Map<string, Promise<ReadonlySet<string> | undefined>>>();
   await Promise.all(
@@ -241,6 +244,28 @@ export async function runRevert(
               writeOnlyNames,
               o
             );
+            // go-to-k/cdkd#8506: a declared member the read masks goes back from
+            // the template too; one cdkd has no value for refuses, in the plan.
+            // The keys are sent whole, so one holding a mask or an intrinsic
+            // anywhere has no value to send (the write-only names' own filter).
+            const masked = maskedMemberPaths(o.resourceType);
+            const maskedKeys = new Set(masked.map((path) => path[0]!));
+            const sendable = revertWriteOnlyResendNames(
+              o.resourceType,
+              record.properties,
+              maskedKeys,
+              o
+            );
+            const unsendable = masked
+              .filter(
+                ([key]) => record.properties?.[key!] !== undefined && !sendable.includes(key!)
+              )
+              .map((path) => path.join('.'));
+            if (unsendable.length > 0) {
+              maskedRefusals.set(o, maskedMemberRevertRefusal(unsendable, 'masked'));
+              return;
+            }
+            for (const key of sendable) if (!names.includes(key)) names.push(key);
             if (names.length > 0 && !refuseSiblingWrite(names)) writeOnlyResend.set(o, names);
           }),
         ];
@@ -258,7 +283,13 @@ export async function runRevert(
   await Promise.all(
     reports.flatMap((report) =>
       report.outcomes.flatMap((o) => {
-        if (o.kind !== 'drifted' || writeOnlyUnknown.has(o) || siblingRefusals.has(o)) return [];
+        if (
+          o.kind !== 'drifted' ||
+          writeOnlyUnknown.has(o) ||
+          siblingRefusals.has(o) ||
+          maskedRefusals.has(o)
+        )
+          return [];
         const record = report.state.resources[o.logicalId];
         // Refused before this arm in the plan and the run, so not looked up.
         if (!record || record.observedBaselineRefused === true) return [];
@@ -289,7 +320,8 @@ export async function runRevert(
         o.kind !== 'drifted' ||
         writeOnlyUnknown.has(o) ||
         createOnlyDrift.has(o) ||
-        siblingRefusals.has(o)
+        siblingRefusals.has(o) ||
+        maskedRefusals.has(o)
       )
         continue;
       const record = report.state.resources[o.logicalId];
@@ -328,7 +360,8 @@ export async function runRevert(
     createOnlyDrift,
     unsetKeys,
     siblingRefusals,
-    writeOnlyFilled
+    writeOnlyFilled,
+    maskedRefusals
   );
 
   if (options.dryRun) {
@@ -374,6 +407,14 @@ export async function runRevert(
       matchOutcome<DriftedOutcome[]>(o, {
         drifted: (d) => {
           // No write-ahead attestation change for a refused resource.
+          const masked = maskedRefusals.get(d);
+          if (masked) {
+            tally.totalUnresolvable++;
+            logger.error(
+              safeMsg`  ✗ ${report.stackName}/${d.logicalId} (${d.resourceType}): refused to revert — ${masked}`
+            );
+            return [];
+          }
           const refusal = siblingRefusals.get(d);
           if (!refusal) return [d];
           tally.totalSiblingRefused++;

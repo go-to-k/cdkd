@@ -98,8 +98,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   const useObserved = observedBaseline !== undefined;
   // Providers can declare state property paths they cannot read back
   // from AWS (e.g. Lambda `Code`, Secrets Manager `SecretString`). The
-  // CC-API fallback has no provider-specific intuition here — only the
-  // SDK provider's getDriftUnknownPaths is consulted. The recorded
+  // CC-API fallback declares only the members a read handler returns
+  // masked (go-to-k/cdkd#8506, `read-masked-members.ts`). The recorded
   // properties are passed so a provider can scope a path to the subset
   // of resources it is actually unreadable for (API Gateway V2
   // `TlsConfig` on a non-private integration, issue #1602).
