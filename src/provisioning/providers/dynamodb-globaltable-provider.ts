@@ -17,7 +17,7 @@ import type {
   RefuseCreateAfterReadsContext,
   UpdateContext,
 } from '../../types/resource.js';
-import type { CredentialConfig } from '../../utils/ambient-client-defaults.js';
+import { clientDefaultsFor, type CredentialConfig } from '../../utils/ambient-client-defaults.js';
 import {
   getCreateClient,
   getMinResourceTimeoutMs,
@@ -347,13 +347,27 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     ],
   ]);
 
-  constructor() {
+  /**
+   * `region` pins the local client instead of the shared ambient one: the
+   * Cloud Control `--remove-protection` delete hand-off (go-to-k/cdkd#8549)
+   * passes its OWN client's region, the one its recorded-region pre-flight
+   * vetted. Every local-region client is `dynamoDBClient` or built in its
+   * region (`getCreateClient`, `getLocalAutoScalingClient`); replica clients
+   * name their replica's region.
+   */
+  constructor(options?: { region?: string }) {
     const awsClients = getAwsClients();
-    this.dynamoDBClient = awsClients.dynamoDB;
     // A test double may carry no `credentialConfig`: degrade to `{}`, as
     // `ambientCredentialConfig` does.
     this.credentialConfig =
       (awsClients as { credentialConfig?: CredentialConfig }).credentialConfig ?? {};
+    this.dynamoDBClient =
+      options?.region !== undefined
+        ? new DynamoDBClient({
+            ...clientDefaultsFor(this.credentialConfig),
+            region: options.region,
+          })
+        : awsClients.dynamoDB;
   }
 
   getCreateClient(...args: Parameters<typeof getCreateClient>) {

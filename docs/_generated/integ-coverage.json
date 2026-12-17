@@ -1830,6 +1830,7 @@
     {
       "resourceType": "AWS::DynamoDB::GlobalTable",
       "integs": [
+        "cc-protection-flip",
         "cc-update-read-back-defaults",
         "dynamodb-globaltable",
         "dynamodb-globaltable-implied-stream",
@@ -1846,6 +1847,9 @@
         "tags-propagation"
       ],
       "signals": {
+        "cc-protection-flip": [
+          "literal"
+        ],
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
@@ -1908,6 +1912,7 @@
         "app-autoscaling-recreate",
         "appsync",
         "bench-sdk",
+        "cc-protection-flip",
         "composite-stack",
         "data-pipeline",
         "drift-revert",
@@ -1960,6 +1965,10 @@
         ],
         "bench-sdk": [
           "l2"
+        ],
+        "cc-protection-flip": [
+          "l1",
+          "literal"
         ],
         "composite-stack": [
           "l2",
@@ -10785,6 +10794,7 @@
         "apigw-stage-throttling",
         "cache-streaming",
         "cc-kept-removal-omission",
+        "cc-protection-flip",
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
         "cloudtrail-trail",
@@ -10860,6 +10870,10 @@
           "l2"
         ],
         "cc-kept-removal-omission": [
+          "literal"
+        ],
+        "cc-protection-flip": [
+          "l1",
           "literal"
         ],
         "cc-to-sdk-reroute-common-types-12": [
