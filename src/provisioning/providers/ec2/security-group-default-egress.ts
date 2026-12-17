@@ -81,10 +81,13 @@ function isIpv6DefaultShaped(rule: unknown): boolean {
 
 /**
  * Whether a group's drift baseline holds AWS's `::/0` default although its
- * template declares `SecurityGroupEgress` without a `::/0` all-traffic rule.
- * A group CloudFormation deploys from that template never holds the rule
- * (measured), so such a baseline was captured from a group an earlier cdkd
- * left open to all IPv6 egress (go-to-k/cdkd#8533). Reads only the record.
+ * template declares `SecurityGroupEgress` without a `::/0` all-traffic rule
+ * (go-to-k/cdkd#8533). A group CloudFormation creates from that template does
+ * not hold it (measured); a baseline holding it was captured from a group a
+ * cdkd before #8533 left open, or from one AWS gave it when its VPC got an
+ * IPv6 block later (a group holding an all-traffic `0.0.0.0/0` rule gains it,
+ * measured). Either way the template does not declare it. Reads only the
+ * record.
  */
 export function baselineHoldsLegacyIpv6DefaultEgress(
   properties: Record<string, unknown> | undefined,

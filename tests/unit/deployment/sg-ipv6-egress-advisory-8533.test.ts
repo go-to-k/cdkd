@@ -149,11 +149,12 @@ describe('legacyIpv6EgressGroups (go-to-k/cdkd#8533)', () => {
     expect(legacyIpv6EgressGroups({ resources: { Sg: rec } })).toEqual(named ? ['Sg'] : []);
   });
 
-  it('names the cause and the drift revert remedy, never a rule value', () => {
-    const text = legacyIpv6EgressWarning('Sg');
+  it('names the cause and a drift revert of the stack (top-level for a nested one)', () => {
+    const text = legacyIpv6EgressWarning('Sg', 'Parent~Child');
     expect(text).toContain('SecurityGroup Sg');
     expect(text).toContain('::/0');
-    expect(text).toContain('cdkd drift --revert');
+    expect(text).toContain("'cdkd drift Parent --revert'");
+    expect(text).toContain('every drifted resource of the stack');
   });
 });
 
@@ -167,7 +168,7 @@ describe('a deploy warns, and writes nothing (go-to-k/cdkd#8533)', () => {
     };
     await engine.deploy(STACK, template);
     const warned = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('IPv6'));
-    expect(warned).toEqual(named ? [legacyIpv6EgressWarning('Sg')] : []);
+    expect(warned).toEqual(named ? [legacyIpv6EgressWarning('Sg', STACK)] : []);
     expect(provider.update).not.toHaveBeenCalled();
     expect(provider.create).not.toHaveBeenCalled();
   });

@@ -100,7 +100,7 @@ export async function refuseUnsafePlan(
 ): Promise<{ deferredExports: AffectedExport[] }> {
   // go-to-k/cdkd#8533: a warning only, read from state (no AWS call).
   for (const id of legacyIpv6EgressGroups(currentState)) {
-    engine.logger.warn(legacyIpv6EgressWarning(id));
+    engine.logger.warn(legacyIpv6EgressWarning(id, stackName));
   }
   // go-to-k/cdkd#7079: FIRST, so every check below, the summary and
   // `--require-approval` see each `--replace-resource` target as the
