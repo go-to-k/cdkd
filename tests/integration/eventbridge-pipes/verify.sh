@@ -268,7 +268,7 @@ pipe_drift_paths() { # the drifted member paths of the pipe, sorted, comma-joine
 wait_pipe_settled() {
   local st=""
   for _ in $(seq 1 60); do
-    st=$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query CurrentState --output text)
+    st=$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query CurrentState --output text) || return 1
     case "${st}" in RUNNING|STOPPED) return 0 ;; *_FAILED) echo "FAIL: pipe went ${st}" >&2; exit 1 ;; esac
     sleep 5
   done

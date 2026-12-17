@@ -19,10 +19,21 @@ import { asRecord } from './shared.js';
 
 const TIMESTAMP_PATH = ['SourceParameters', 'KinesisStreamParameters', 'StartingPositionTimestamp'];
 
-/** A JSON copy: the SDK's `Date` becomes its ISO string, an `undefined` member drops. */
+/** A deep copy in JSON's shape: a `Date` becomes its ISO string, an `undefined` member drops. */
+function copied(value: unknown): unknown {
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : copied(item)));
+  if (typeof value !== 'object' || value === null) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, member] of Object.entries(value)) {
+    if (member !== undefined) out[key] = copied(member);
+  }
+  return out;
+}
+
 function plain(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined || value === null) return undefined;
-  return asRecord(JSON.parse(JSON.stringify(value)));
+  return asRecord(copied(value));
 }
 
 /**
