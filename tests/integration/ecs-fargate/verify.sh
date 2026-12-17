@@ -702,6 +702,23 @@ drift_service_paths() {
   jq -r '[.[].drifted[]? | select(.type == "AWS::ECS::Service") | .changes[].path | split(".")[0]] | unique | join(",")' "${out}"
   rm -f "${out}"
 }
+# Every drifted `<logicalId>.<path>` in the stack, comma-joined ("" when clean).
+drift_stack_paths() {
+  local out rc
+  out="$(mktemp)"
+  set +e
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json >"${out}"
+  rc=$?
+  set -e
+  if [ "${rc}" != "0" ] && [ "${rc}" != "1" ]; then
+    echo "FAIL: go-to-k/cdkd#8510 -- cdkd drift --json exited ${rc}" >&2
+    cat "${out}" >&2
+    rm -f "${out}"
+    exit 1
+  fi
+  jq -r '[.[].drifted[]? | .logicalId as $id | .changes[] | "\($id).\(.path)"] | join(",")' "${out}"
+  rm -f "${out}"
+}
 # The PRIMARY deployment's first client alias port, and its revision's resolution.
 live_sc_port_and_resolution() {
   local svc primary rev port resolution
@@ -719,13 +736,14 @@ live_sc_port_and_resolution() {
 }
 
 echo "==> Phase 1d: drift reports and reverts an out-of-band Service Connect / Monitoring change (go-to-k/cdkd#8510)"
-P1D_BEFORE=$(drift_service_paths)
-case ",${P1D_BEFORE}," in
-  *,ServiceConnectConfiguration,* | *,VolumeConfigurations,* | *,Monitoring,*)
-    echo "FAIL: go-to-k/cdkd#8510 -- drift reports '${P1D_BEFORE}' on the untouched Service (phantom drift on a member read back from the deployment or revision)" >&2
-    exit 1
-    ;;
-esac
+# `drift --revert --yes` below reverts the WHOLE stack, so the stack must be
+# drift-clean before the out-of-band change: any drift here (a phantom one on
+# the members read back from the deployment or revision included) fails.
+P1D_BEFORE=$(drift_stack_paths)
+if [ -n "${P1D_BEFORE}" ]; then
+  echo "FAIL: go-to-k/cdkd#8510 -- the stack is not drift-clean before the out-of-band change: ${P1D_BEFORE}" >&2
+  exit 1
+fi
 if [ "$(live_sc_port_and_resolution)" != "80|20" ]; then
   echo "FAIL: go-to-k/cdkd#8510 -- the Service starts at '$(live_sc_port_and_resolution)' (port|resolution), expected '80|20'" >&2
   exit 1
@@ -742,13 +760,15 @@ if [ "$(live_sc_port_and_resolution)" != "8080|60" ]; then
   exit 1
 fi
 P1D_DRIFTED=$(drift_service_paths)
-case ",${P1D_DRIFTED}," in
-  *,ServiceConnectConfiguration,*,Monitoring,* | *,Monitoring,*,ServiceConnectConfiguration,*) ;;
-  *)
-    echo "FAIL: go-to-k/cdkd#8510 -- drift reports '${P1D_DRIFTED}' after the out-of-band change, expected ServiceConnectConfiguration and Monitoring" >&2
-    exit 1
-    ;;
-esac
+for key in ServiceConnectConfiguration Monitoring; do
+  case ",${P1D_DRIFTED}," in
+    *",${key},"*) ;;
+    *)
+      echo "FAIL: go-to-k/cdkd#8510 -- drift reports '${P1D_DRIFTED}' after the out-of-band change, without ${key}" >&2
+      exit 1
+      ;;
+  esac
+done
 case ",${P1D_DRIFTED}," in
   *,VolumeConfigurations,*)
     echo "FAIL: go-to-k/cdkd#8510 -- drift reports VolumeConfigurations ('${P1D_DRIFTED}'), which the out-of-band change did not touch" >&2

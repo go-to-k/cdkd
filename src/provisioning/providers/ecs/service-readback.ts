@@ -108,6 +108,14 @@ export function deploymentConfigsToCfn(primary: DeploymentLike): Bag {
   };
 }
 
+/** The not-read warnings already printed in this process (one per service and cause). */
+const warnedNotRead = new Set<string>();
+
+/** Test hook: forget the not-read warnings printed so far. */
+export function resetNotReadWarnings(): void {
+  warnedNotRead.clear();
+}
+
 /** Whether `properties` declares `key` (`[]` / `{}` included: a declared clear is compared). */
 export function declaresKey(properties: Bag | undefined, key: string): boolean {
   return properties?.[key] != null;
@@ -130,7 +138,15 @@ export async function readDeclaredRevisionConfigs(
   const keys = SERVICE_REVISION_KEYS.filter((key) => declaresKey(properties, key));
   if (keys.length === 0) return {};
   const notRead = (cause: string): Bag => {
-    this.logger.warn(safeMsg`ECS service ${serviceName}: ${keys.join(', ')} not read (${cause}).`);
+    // Once per service and cause in a run: the deploy-time capture and drift
+    // both read it.
+    const once = `${serviceName}\u0000${keys.join(',')}\u0000${cause}`;
+    if (!warnedNotRead.has(once)) {
+      warnedNotRead.add(once);
+      this.logger.warn(
+        safeMsg`ECS service ${serviceName}: ${keys.join(', ')} not read (${cause}).`
+      );
+    }
     return {};
   };
   // The PRIMARY deployment's revision; with none to match (no PRIMARY
@@ -185,8 +201,9 @@ export function sameServiceRole(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   const aArn = a.startsWith('arn:');
   const bArn = b.startsWith('arn:');
-  if (aArn && bArn) return false;
   if ((aArn && !a.includes(':role/')) || (bArn && !b.includes(':role/'))) return false;
+  // Two ARNs: one account (field 4), and one role name whatever the paths.
+  if (aArn && bArn && a.split(':')[4] !== b.split(':')[4]) return false;
   const last = (v: string): string => v.slice(v.lastIndexOf('/') + 1);
   return last(a) !== '' && last(a) === last(b);
 }

@@ -36,6 +36,7 @@ import {
   canonicalizeServiceDriftPair,
   deploymentConfigsToCfn,
   primaryDeploymentOf,
+  resetNotReadWarnings,
   roleReadback,
   sameServiceRole,
   withoutServiceConnectFills,
@@ -49,6 +50,7 @@ const CLUSTER = 'arn:aws:ecs:us-east-1:123456789012:cluster/c1';
 beforeEach(() => {
   mockSend.mockReset();
   warned.length = 0;
+  resetNotReadWarnings();
 });
 
 describe('primaryDeploymentOf / deploymentConfigsToCfn', () => {
@@ -96,7 +98,10 @@ describe('sameServiceRole / roleReadback', () => {
     expect(sameServiceRole('team/svc-role', ARN)).toBe(true);
     expect(sameServiceRole(ARN, ARN)).toBe(true);
     expect(sameServiceRole(ARN, 'other')).toBe(false);
-    expect(sameServiceRole(ARN, 'arn:aws:iam::123456789012:role/svc-role')).toBe(false);
+    // Two ARNs of one account name one role whatever their paths.
+    expect(sameServiceRole(ARN, 'arn:aws:iam::123456789012:role/svc-role')).toBe(true);
+    expect(sameServiceRole(ARN, 'arn:aws:iam::other-account:role/team/svc-role')).toBe(false);
+    expect(sameServiceRole(ARN, 'arn:aws:iam::123456789012:role/team/other')).toBe(false);
     expect(sameServiceRole('arn:aws:iam::123456789012:user/svc-role', 'svc-role')).toBe(false);
   });
   it('reads the declared spelling for the same role, the ARN for another, nothing when undeclared', () => {
@@ -279,6 +284,15 @@ describe('ECSProvider service readback calls (go-to-k/cdkd#8510)', () => {
       MetricConfigurations: [{ MetricNames: ['CPUUtilization'], ResolutionSeconds: 60 }],
     });
     expect(read).not.toHaveProperty('ServiceConnectConfiguration');
+  });
+
+  it('warns once per service and cause in a run', async () => {
+    const answer = service({ deployments: [{ id: 'ecs-svc/9', status: 'PRIMARY' }], currentServiceRevisions: [] });
+    mockSend.mockResolvedValue(answer);
+    for (let i = 0; i < 2; i++) {
+      await new ECSProvider().readCurrentState(`${CLUSTER}|svc`, 'Svc', TYPE, { GatewayConnectors: [] });
+    }
+    expect(warned.filter((w) => w.includes('GatewayConnectors not read'))).toHaveLength(1);
   });
 
   it('reads a declared GatewayConnectors, and a revision without one as cleared', async () => {

@@ -115,6 +115,7 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { clearWriteOnlyDriftPathsCache } from '../../../src/cli/commands/drift/baseline-keys.js';
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
+import { resetNotReadWarnings } from '../../../src/provisioning/providers/ecs/service-readback.js';
 
 const TYPE = 'AWS::ECS::Service';
 const ACCOUNT = '123456789012';
@@ -320,6 +321,7 @@ const stackOf = (properties: Record<string, unknown>, extra: Partial<ResourceSta
 
 beforeEach(() => {
   logged.lines.length = 0;
+  resetNotReadWarnings();
   resetLive();
   clearWriteOnlyDriftPathsCache();
   ecsSend.mockReset().mockImplementation(
