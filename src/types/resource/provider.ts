@@ -433,7 +433,8 @@ export interface ResourceProvider {
    * decides. It must never answer `true` for a sent value AWS does not hold.
    * go-to-k/cdkd#8453: also asked for a name `desired` OMITS: `false` while
    * `live` holds what the removal clears; `undefined` when the removal sends
-   * nothing (proven by the call). `liveProperties` is the whole read.
+   * nothing (proven by the call, but on a revert not while the read shows the
+   * forward value over the restored snapshot, #8464). `liveProperties`: the read.
    */
   unsettledValueSettled?(
     resourceType: string,

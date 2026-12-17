@@ -31,7 +31,15 @@
 #   4. forward-resend (smoke): same seed (AWS B, record A + unsettled); a deploy of the
 #      base values must send A again (exit 0), A after the deploy and 60 s later,
 #      nothing unsettled.
-#   5. destroy — the window, and the state file, are gone.
+#   5. removal-confirm (go-to-k/cdkd#8464): the window's description is cleared
+#      and the record seeded with Description unsettled and absent, as after a
+#      failed update whose write is still pending; a deploy of a template
+#      omitting the description runs while that write lands (an out-of-band
+#      set a few seconds after the update starts). The update must confirm
+#      the removal and send it again: no description now and 60 s later,
+#      nothing unsettled. A pre-#8464 binary's patch is empty, it returns at
+#      once, and the late write stays.
+#   6. destroy — the window, and the state file, are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -273,8 +281,67 @@ assert_eq "arm 4: record values after the deploy" "${VALUES_A}" "$(record_values
 assert_unsettled_cleared_or_lagged "arm 4: record unsettledProperties after the deploy"
 echo "    OK: the deploy re-sent A over the B AWS held"
 
-# --- Arm 5: destroy ------------------------------------------------------
-echo "==> Arm 5: destroy"
+# --- Arm 5: removal-confirm ---------------------------------------------
+echo "==> Arm 5 (removal-confirm): Description unsettled and absent, a late write lands during the deploy removing it"
+mw_desc() { # the window's Description as AWS returns it ("None" when it has none)
+  aws ssm get-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --query 'Description' --output text
+}
+# Clear the description: --replace resets every optional field not given.
+aws ssm update-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --name "${MW_NAME}" \
+  --schedule 'cron(0 2 ? * SAT *)' --duration 2 --cutoff 1 --no-allow-unassociated-targets --replace >/dev/null
+for _ in $(seq 1 45); do
+  [ "$(mw_desc)" = "None" ] && break
+  sleep 2
+done
+assert_eq "arm 5: AWS description after clearing it (premise)" "None" "$(mw_desc)"
+SEEDED="$(state_json | jq '
+  .resources |= with_entries(
+    if .value.resourceType == "AWS::SSM::MaintenanceWindow" then
+      .value.properties |= del(.Description)
+      | (if .value.observedProperties then .value.observedProperties |= del(.Description) else . end)
+      | .value.unsettledProperties = ["Description"]
+    else . end)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 5: seeded record's unsettledProperties" "Description" "$(unsettled_of)"
+DEPLOY_LOG="$(mktemp)"
+deploy_phase nodesc --verbose >"${DEPLOY_LOG}" 2>&1 &
+DEPLOY_PID=$!
+# The late write lands once the window's update has started.
+for _ in $(seq 1 120); do
+  grep -q 'Updating Mw (AWS::SSM::MaintenanceWindow)' "${DEPLOY_LOG}" && break
+  if ! kill -0 "${DEPLOY_PID}" 2>/dev/null; then break; fi
+  sleep 1
+done
+grep -q 'Updating Mw (AWS::SSM::MaintenanceWindow)' "${DEPLOY_LOG}" || {
+  tail -20 "${DEPLOY_LOG}" >&2
+  echo "FAIL: arm 5: the deploy never logged the window's update (premise: --verbose prints it)" >&2
+  exit 1
+}
+sleep 5
+oob_set 'cron(0 2 ? * SAT *)' 2 false 'mw late'
+set +e
+wait "${DEPLOY_PID}"
+DEPLOY_RC=$?
+set -e
+if [ "${DEPLOY_RC}" -ne 0 ]; then
+  tail -30 "${DEPLOY_LOG}" >&2
+  echo "FAIL: arm 5: the deploy omitting the description exited ${DEPLOY_RC}" >&2
+  exit 1
+fi
+rm -f "${DEPLOY_LOG}"
+assert_eq "arm 5: AWS description after the deploy (the late write removed again)" "None" "$(mw_desc)"
+sleep 60
+assert_eq "arm 5: AWS description 60 s later" "None" "$(mw_desc)"
+case "$(unsettled_of)" in
+  "") ;;
+  "Description") echo "    note: arm 5 kept Description unsettled (the post-check read lagged)" ;;
+  *) assert_eq "arm 5: record unsettledProperties after the deploy" "" "$(unsettled_of)" ;;
+esac
+echo "    OK: the removal was confirmed and sent again over the late write"
+
+# --- Arm 6: destroy ------------------------------------------------------
+echo "==> Arm 6: destroy"
 MW_ID="$(mw_id)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" \
@@ -282,4 +349,4 @@ assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
 
-echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 5 arms passed"
+echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 6 arms passed"
