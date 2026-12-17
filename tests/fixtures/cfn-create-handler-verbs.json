@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-16",
+  "generatedAt": "2026-12-17",
   "createVerbs": {
     "AWS::ACMPCA::Certificate": ["acm-pca:Issue"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:Create"],
@@ -579,6 +579,7 @@
     "AWS::DirectConnect::TransitVirtualInterface": ["directconnect:Confirm","directconnect:Create","sts:Assume"],
     "AWS::DirectoryService::MicrosoftAD": ["ds:Create","ds:Disable","ds:Enable","ec2:Authorize","ec2:Create","ec2:Revoke"],
     "AWS::DirectoryService::SimpleAD": ["ds:Create","ds:Enable","ec2:Authorize","ec2:Create","ec2:Revoke"],
+    "AWS::DocDB::DBCluster": ["kms:Create","kms:Decrypt","kms:Generate","rds:Create","rds:Modify","rds:Restore","secretsmanager:Create"],
     "AWS::DocDB::DBClusterParameterGroup": ["rds:Create","rds:Modify"],
     "AWS::DocDB::DBInstance": ["rds:Create"],
     "AWS::DocDB::DBSubnetGroup": ["rds:Create"],
@@ -784,7 +785,7 @@
     "AWS::ElasticLoadBalancingV2::Listener": ["elasticloadbalancing:Create","elasticloadbalancing:Modify"],
     "AWS::ElasticLoadBalancingV2::ListenerRule": ["elasticloadbalancing:Create"],
     "AWS::ElasticLoadBalancingV2::LoadBalancer": ["elasticloadbalancing:Create","elasticloadbalancing:Modify","elasticloadbalancing:Set"],
-    "AWS::ElasticLoadBalancingV2::TargetGroup": ["elasticloadbalancing:Create","elasticloadbalancing:Modify","elasticloadbalancing:Register"],
+    "AWS::ElasticLoadBalancingV2::TargetGroup": ["elasticloadbalancing:Create","elasticloadbalancing:Modify","elasticloadbalancing:Register","secretsmanager:Create"],
     "AWS::ElasticLoadBalancingV2::TrustStore": ["elasticloadbalancing:Create"],
     "AWS::ElasticLoadBalancingV2::TrustStoreRevocation": ["elasticloadbalancing:Add"],
     "AWS::Elasticsearch::Domain": ["es:Create"],

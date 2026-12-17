@@ -12,6 +12,14 @@ A fourth, `SnapCache` (go-to-k/cdkd#7915), is a Redis cache cluster moved onto
 Cloud Control the same way but declaring `DeletionPolicy: Snapshot`. Destroy
 must hand it to ElastiCache with cdkd's final snapshot instead of refusing it.
 
+Two DocumentDB clusters (go-to-k/cdkd#8543) move onto Cloud Control the same
+way, deletion protection turned on by the move. `SnapDocDB` declares
+`DeletionPolicy: Snapshot`: destroy must hand it to DocumentDB with cdkd's final
+snapshot, `cdkd-ccfs-snapdocdb-final-*`, which the run asserts and then deletes.
+`ProtDocDB` declares `DeletionPolicy: Delete`: `destroy --remove-protection` must
+hand it to the DocumentDB SDK provider, which lifts the protection, and leave no
+snapshot.
+
 `verify.sh` deploys, asserts the routing and the recorded policies, destroys, and
 fails if any of the three has a snapshot created after the run began, or if
 `SnapCache` does not have exactly one, cdkd's `cdkd-ccfs-snapcache-final-*`. Cleanup
@@ -22,4 +30,4 @@ The Aurora master password is a generated Secrets Manager secret resolved
 through a dynamic reference, so the run sweeps the state bucket's object
 versions.
 
-Runtime: roughly 25 minutes, mostly the Aurora and ElastiCache creates.
+Runtime: roughly 35 minutes, mostly the Aurora and ElastiCache creates and the DocumentDB moves.

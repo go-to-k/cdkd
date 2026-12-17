@@ -320,9 +320,9 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
   registry.register('AWS::RDS::DBProxyEndpoint', new RDSDBProxyEndpointProvider());
   registry.register('AWS::RDS::DBProxyTargetGroup', new RDSDBProxyTargetGroupProvider());
 
-  // DocumentDB (RDS-shaped API). The subnet group has a provider of its own:
-  // the cluster and instance are NON_PROVISIONABLE and their provider opts out
-  // of the Cloud Control fallback, which the subnet group must keep (#3866).
+  // DocumentDB (RDS-shaped API). The subnet group has a provider of its own
+  // (#3866), split when the cluster and instance had no Cloud Control handlers;
+  // all three have them now.
   registry.register('AWS::DocDB::DBSubnetGroup', new DocDBSubnetGroupProvider());
   registry.register('AWS::AppConfig::Environment', new AppConfigEnvironmentProvider());
   const docdbProvider = new DocDBProvider();

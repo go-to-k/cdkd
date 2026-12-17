@@ -8,10 +8,10 @@
  *
  * Reconstructed from the two sources that build it rather than invented:
  *   - the AWS rejection: `aws cloudcontrol update-resource --type-name
- *     AWS::DocDB::DBCluster` answers an error whose `name` is
+ *     AWS::SNS::TopicPolicy` answers an error whose `name` is
  *     `UnsupportedActionException` and whose `message` is `Resource type
- *     AWS::DocDB::DBCluster does not support UPDATE action` — the name is NOT
- *     repeated inside the message.
+ *     AWS::SNS::TopicPolicy does not support UPDATE action` — the name is NOT
+ *     repeated inside the message (re-measured in go-to-k/cdkd#8543).
  *   - the wrapper: `CloudControlProvider.handleError` interpolates
  *     `err.message` only, into its UPDATE-time "has no update handler"
  *     sentence (go-to-k/cdkd#7357), and passes the raw error as `cause`.

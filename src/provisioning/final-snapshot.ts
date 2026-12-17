@@ -91,16 +91,16 @@ export const PRE_DELETE_SNAPSHOT_TYPES: ReadonlySet<string> = new Set([
  * `ClusterName` (the schema's only `primaryIdentifier`), the cache cluster id
  * `ElastiCacheProvider` deletes by.
  *
- * `AWS::DocDB::DBCluster` is the one atomic type left out: Cloud Control has
- * no handlers for it (`SDK_PROVIDER_NON_PROVISIONABLE_TYPES`), so cdkd never
- * routes it there and no Cloud Control record of it exists to hand off; a
- * record claiming one is refused (`cc-routed-snapshot-class-7915.test.ts`).
+ * `AWS::DocDB::DBCluster` joined when AWS gave it Cloud Control handlers
+ * (go-to-k/cdkd#8543); like the cache cluster it is handed off only under
+ * `Snapshot`, since its handler deletes with `SkipFinalSnapshot: true`.
  */
 export const CC_ROUTED_SDK_SNAPSHOT_TYPES: ReadonlySet<string> = new Set([
   'AWS::RDS::DBCluster',
   'AWS::RDS::DBInstance',
   'AWS::Neptune::DBCluster',
   'AWS::ElastiCache::CacheCluster',
+  'AWS::DocDB::DBCluster',
 ]);
 
 /**
@@ -108,8 +108,8 @@ export const CC_ROUTED_SDK_SNAPSHOT_TYPES: ReadonlySet<string> = new Set([
  * provider (issues #3993, #4029, go-to-k/cdkd#7906, go-to-k/cdkd#7915), for
  * a {@link CC_ROUTED_SDK_SNAPSHOT_TYPES} type: an RDS instance or a cache
  * cluster always; a cluster unless its record names a global cluster cdkd
- * cannot detach it from. An RDS cluster's `GlobalClusterIdentifier` must be
- * a string (`RDSProvider` detaches it by that name); a Neptune cluster may
+ * cannot detach it from. An RDS or DocumentDB cluster's `GlobalClusterIdentifier`
+ * must be a string (`RDSProvider` / `DocDBProvider` detach it by that name); a Neptune cluster may
  * record none (`NeptuneProvider` has no detach). `false` for any other type.
  * Pure, so the plan preview, the call sites and `deletesThroughSdkProvider`
  * read one rule.

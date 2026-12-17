@@ -89,11 +89,13 @@ describe('no Cloud Control-routable snapshot-capable type is refused without a r
     expect(['cc-sdk-provider', 'pre-delete-snapshot']).toContain(mechanism);
   });
 
-  it('only AWS::DocDB::DBCluster is left out, as Cloud Control cannot serve it', () => {
+  // go-to-k/cdkd#8543: AWS::DocDB::DBCluster, the last one left out, gained
+  // Cloud Control handlers and is now handed off like the cache cluster.
+  it('every snapshot-capable type is Cloud Control-routable', () => {
     const unroutable = CFN_SNAPSHOT_TYPES.filter(
       (type) => registry.ccRouteUnavailableReason(type) !== undefined
     );
-    expect(unroutable).toEqual(['AWS::DocDB::DBCluster']);
+    expect(unroutable).toEqual([]);
   });
 });
 

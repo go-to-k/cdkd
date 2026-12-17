@@ -1713,10 +1713,10 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
     }
   );
 
-  it('completed CREATE, cc-api-routed atomic type with no SDK hand-off: the plan says it will REFUSE', async () => {
+  it('go-to-k/cdkd#8543: completed CREATE, cc-api-routed DocDB cluster: the plan promises the snapshot', async () => {
     const lines = await planLines('AWS::DocDB::DBCluster', 'cc-api', 'completed');
-    expect(lines.some((l) => /will REFUSE it/.test(l))).toBe(true);
-    expect(lines.some((l) => /final snapshot, then delete/.test(l))).toBe(false);
+    expect(lines.some((l) => /final snapshot, then delete/.test(l))).toBe(true);
+    expect(lines.some((l) => /will REFUSE it/.test(l))).toBe(false);
   });
 
   it('go-to-k/cdkd#7906: completed CREATE, cc-api-routed RDS instance: the plan promises the snapshot', async () => {
@@ -1751,7 +1751,9 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
   });
 
   it('failed CREATE (--revert-failed) carries the same verdict', async () => {
-    const refused = await planLines('AWS::DocDB::DBCluster', 'cc-api', 'failed');
+    const refused = await planLines('AWS::Neptune::DBCluster', 'cc-api', 'failed', {
+      GlobalClusterIdentifier: 'g1',
+    });
     expect(refused.some((l) => /FAILED create, DeletionPolicy Snapshot .*will REFUSE it/.test(l))).toBe(
       true
     );
@@ -1804,12 +1806,13 @@ describe('rollbackCommand — plan preview vs a refused Snapshot delete (#1368)'
 
   /**
    * TWO segments touching the SAME logical id, under a Snapshot policy on a
-   * cc-api-routed atomic type (the shape the replay refuses).
+   * cc-api-routed atomic record (by default a Neptune cluster in a global
+   * cluster, the shape the replay refuses).
    */
   function installTwoSegmentPlan(
     kind: 'completed' | 'failed',
-    resourceType = 'AWS::DocDB::DBCluster',
-    opProperties: Record<string, unknown> = {}
+    resourceType: string,
+    opProperties: Record<string, unknown>
   ): FakeBackend {
     const op = {
       logicalId: 'D',
@@ -1863,8 +1866,8 @@ describe('rollbackCommand — plan preview vs a refused Snapshot delete (#1368)'
   async function planLinesFor(
     kind: 'completed' | 'failed',
     opts: Record<string, unknown> = {},
-    resourceType = 'AWS::DocDB::DBCluster',
-    opProperties: Record<string, unknown> = {}
+    resourceType = 'AWS::Neptune::DBCluster',
+    opProperties: Record<string, unknown> = { GlobalClusterIdentifier: 'g1' }
   ): Promise<string[]> {
     const { getLogger } = await import('../../../../src/utils/logger.js');
     const info = getLogger().info as unknown as ReturnType<typeof vi.fn>;

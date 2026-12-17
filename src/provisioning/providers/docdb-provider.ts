@@ -106,7 +106,7 @@ export { DOCDB_CLUSTER_KEPT_ON_REMOVAL } from './docdb/shared.js';
  * - AWS::DocDB::DBInstance
  *
  * `AWS::DocDB::DBSubnetGroup` has its own provider,
- * `DocDBSubnetGroupProvider`: see {@link DocDBProvider.disableCcApiFallback}.
+ * `DocDBSubnetGroupProvider` (issue #3866).
  *
  * WHY a dedicated SDK provider (instead of CC API fallback):
  *   1. Owns the `--remove-protection` flip-off for `AWS::DocDB::DBCluster`.
@@ -128,8 +128,17 @@ export class DocDBProvider implements ResourceProvider {
   createClient?: DocDBClient;
   /** go-to-k/cdkd#8510: resolves a declared alias of the managed secret's key, for drift only. */
   kmsClient?: KMSClient;
-  readonly providerRegion = ambientRegion();
+  readonly providerRegion: string | undefined;
   logger: ConsoleLogger = getLogger().child('DocDBProvider');
+
+  /**
+   * `region` pins the client instead of the ambient region: the Cloud Control
+   * final-snapshot delete hand-off (go-to-k/cdkd#8543) passes its OWN
+   * client's region, which is the one its recorded-region pre-flight vetted.
+   */
+  constructor(options?: { region?: string }) {
+    this.providerRegion = options?.region ?? ambientRegion();
+  }
   /**
    * What a `--remove-protection` flip did, per resource, across the outer
    * retry loop's re-entries (issue #2204; the mechanism is
