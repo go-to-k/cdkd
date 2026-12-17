@@ -7,11 +7,14 @@
  * applied. Its own capture is the only place that can tell it from a key the
  * template never declared: the previous record declared the key, this one does
  * not, and the read still holds a value. A deploy re-adding such a key
- * confirms it (`update-in-place/pending-removal-readds.ts`); a measured
- * `kept-cfn-parity` removal is left out, as AWS keeps that value for good.
+ * confirms it (`update-in-place/pending-removal-readds.ts`). Left out: a
+ * measured `kept-cfn-parity` removal (AWS keeps that value for good) and a
+ * read at the type's schema default (what a resetting removal leaves).
  */
 import type { ResourceState } from '../../types/state.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../provisioning/cc-top-level-removals.js';
+import { TOP_LEVEL_DEFAULTS } from '../../provisioning/top-level-required.generated.js';
+import { sameUncutValue } from '../../provisioning/cloud-control/unapplied-update.js';
 
 /** Whether `value` holds something: not absent, `null`, `''`, `[]` or `{}`. */
 function holdsSomething(value: unknown): boolean {
@@ -33,12 +36,15 @@ export function stampRemovalShownKeys(
   const before = prior?.properties ?? {};
   const after = target.properties ?? {};
   const kept = CC_TOP_LEVEL_REMOVALS.get(target.resourceType) ?? {};
+  // A read at the schema default is what a removal that reset the key leaves.
+  const defaults = TOP_LEVEL_DEFAULTS.get(target.resourceType) ?? {};
   const shown = Object.keys(before)
     .filter(
       (name) =>
         before[name] != null &&
         after[name] == null &&
         holdsSomething(observed[name]) &&
+        !(Object.hasOwn(defaults, name) && sameUncutValue(defaults[name], observed[name])) &&
         kept[name]?.verdict !== 'kept-cfn-parity'
     )
     .sort();

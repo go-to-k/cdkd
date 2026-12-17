@@ -46,6 +46,7 @@ import type { CloudFormationTemplate, UpdateContext } from '../../../src/types/r
 import { withPendingRemovalReadds } from '../../../src/deployment/deploy-engine/update-in-place/pending-removal-readds.js';
 import { stampRemovalShownKeys } from '../../../src/deployment/deploy-engine/removal-shown-keys.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
+import { TOP_LEVEL_DEFAULTS } from '../../../src/provisioning/top-level-required.generated.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::KinesisFirehose::DeliveryStream';
@@ -278,6 +279,21 @@ describe('stampRemovalShownKeys (go-to-k/cdkd#8509)', () => {
     const k = target(keptType, {});
     stampRemovalShownKeys(k, target(keptType, { [keptKey]: 'v' }), { [keptKey]: 'v' });
     expect(k.ccRemovalShownKeys).toBeUndefined();
+  });
+
+  it('names nothing for a key the read shows at its schema default', () => {
+    // A type and boolean default key with no measured kept row.
+    const [type, key] = [...TOP_LEVEL_DEFAULTS]
+      .flatMap(([t, d]) =>
+        Object.entries(d)
+          .filter(([k, v]) => v === false && CC_TOP_LEVEL_REMOVALS.get(t)?.[k]?.verdict !== 'kept-cfn-parity')
+          .map(([k]) => [t, k] as const)
+      )[0]!;
+    const t = target(type, {});
+    stampRemovalShownKeys(t, target(type, { [key]: true }), { [key]: false });
+    expect(t.ccRemovalShownKeys).toBeUndefined();
+    stampRemovalShownKeys(t, target(type, { [key]: true }), { [key]: true });
+    expect(t.ccRemovalShownKeys).toEqual([key]);
   });
 
   it('drops a stale list when nothing applies, and with no prior record', () => {
