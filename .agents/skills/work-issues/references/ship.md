@@ -18,7 +18,8 @@ or another PR's branch (gates read the CWD, #8230)
 then `mise trust` in it: untrusted, markgate lists no scope and `tla-sync-gate`
 refuses, #8149), running BOTH the integ and the merge there. An integ starts in a
 lane's tree only once that lane reports STOPPED, and no fix brief goes to it
-until `verify.sh rc=` prints (#8391). A `src/**` fix
+until `verify.sh rc=` prints (#8391) nor, while `autoMergeRequest` is non-null,
+before the ledger bullet's GraphQL disarm (#8547). A `src/**` fix
 round DURING an integ edits a `--detach` sibling, never the integ's tree, not
 even commit-without-push (the marker hashes that tree's delta, not the sha its
 `dist/` ran, #6475), pushes
@@ -172,8 +173,8 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   `gh pr merge <n> --squash --delete-branch --auto --match-head-commit <sha>`
   (`<sha>` = the pushed `HEAD`) AT ONCE to land before the next peer merge
   (#4966). The pin binds only at ARMING: a later push lands on green CI, integ
-  unrun (#5424). Before any push, body edit or lane hand-back, while
-  `autoMergeRequest` is non-null, disarm in its OWN call:
+  unrun (#5424). Before any push or body edit, while `autoMergeRequest` is
+  non-null, disarm in its OWN call:
   `gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{pullRequestId:"<id>"}){clientMutationId}}'`, `<id>` from `--json id`
   (`--disable-auto` trips `integ-destroy-gate` on a stale marker, #5475). Re-arm once that suite passes and, when it lists a scope,
   `mise exec -- markgate status integ-destroy` reads `match`; the turn holds to `MERGED`.
