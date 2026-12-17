@@ -38,9 +38,9 @@ asset-migration	2026-11-29T14:02:00Z	PASS	647	verify.sh	rc ok, orph clean; #7208
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
 athena-workgroup-update	2026-12-17T02:15:56Z	PASS	186	verify.sh	rc ok, orph clean, #8485 phase 4b
 aws-custom-resource	2026-12-03T15:38:23Z	PASS	126	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-backup	2026-12-17T04:59:13Z	PASS	155	verify.sh	rc ok, orph clean; #8485 1g LockDate arm
+backup	2026-12-17T05:34:19Z	PASS	155	verify.sh	rc ok, orph clean; #8485 1g LockDate arm; at 2ad2845
 basic	2026-12-11T14:52:55Z	PASS	30	standard	rc ok, orph clean; #8061 SSM::Document SDK provider
-batch	2026-12-17T04:59:13Z	PASS	301	verify.sh	rc ok, orph clean; #8485 2d BestFitEnv arm
+batch	2026-12-17T05:34:19Z	PASS	295	verify.sh	rc ok, orph clean; #8485 2d BestFitEnv arm; at 2ad2845
 batch-jobdefinition-ref	2026-12-04T13:00:09Z	PASS	181	verify.sh	rc ok, orph clean
 bedrock-agentcore	2026-12-15T05:39:40Z	PASS	1052	verify.sh	us-west-2; Cloud Control gateway arm, runtime CREATE/UPDATE, clean destroy; 3 log groups, S3/ECR assets and dedicated state versions removed
 bench-ccapi	2026-11-29T12:53:47Z	PASS	87	standard	rc ok, orph clean; #7208 full sweep
@@ -74,7 +74,7 @@ cc-patch-read-back-paths	2026-12-12T02:01:06Z	PASS	230	verify.sh	rc ok, 8 delete
 cc-protection-flip	2026-12-11T03:03:40Z	PASS	556	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
 cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
 cc-rds-omissions	2026-12-16T02:27:03Z	PASS	346	verify.sh	us-east-1, final 0ffaf0af4 snapshot, same Aurora cluster switched to RDS-managed credentials, drift clean, 7 deleted, 0 errors, 0 orphans
-cc-read-back-empty-lists	2026-12-17T04:59:13Z	PASS	921	verify.sh	rc ok, orph clean; #8485 3d MrKs arm
+cc-read-back-empty-lists	2026-12-17T05:34:19Z	PASS	871	verify.sh	rc ok, orph clean; #8485 3d MrKs arm; at 2ad2845
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-scheduled-action-rhp-revert	2026-11-29T10:47:07Z	PASS	277	verify.sh	rc ok, orph clean; #7208 full sweep
