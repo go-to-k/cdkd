@@ -789,6 +789,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::ServiceDiscovery::Service': {
+    Description: '#8559',
+    HealthCheckConfig: '#8559',
     ServiceAttributes: '#7538',
     Tags: '#7538',
   },

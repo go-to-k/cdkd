@@ -112,7 +112,7 @@ export function sameAsRecorded(desired: unknown, recorded: unknown): boolean {
  * warning instead of staying silent.
  *
  * Only a `DnsConfig` the template still declares is compared: a removed
- * `DnsConfig` is the #1160 removal path in {@link planServiceChange}.
+ * `DnsConfig` is refused by {@link removedDnsRecordsRefusal}.
  */
 export function unappliedDnsConfigMembers(
   properties: Record<string, unknown>,
