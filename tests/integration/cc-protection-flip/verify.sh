@@ -370,7 +370,7 @@ echo "    all seven resources deleted"
 #   lift_line <provider> <logical id> <message the provider logs after the lift>
 # The message must END the line, so "on Graph" cannot match "on GraphX".
 # Sentinel: a line of the same provider carrying the logical id as a token of
-# its own (after a space; before a space, a comma or the line end), so
+# its own (after a space; before a non-identifier character or the line end), so
 # "AWS::NeptuneGraph::Graph" is not "Graph". Present without the message, the
 # wording drifted (update the needle); absent, that provider never deleted the
 # resource. One awk pass, no early-exiting pipe (pipefail would read its
@@ -380,7 +380,7 @@ lift_line() {
   awk -v want="[${provider}] ${msg}" -v tag="[${provider}] " -v lid="${lid}" '
     { sub(/\r$/, "") }
     length($0) >= length(want) && substr($0, length($0) - length(want) + 1) == want { found = 1 }
-    index($0, tag) && $0 ~ ("(^| )" lid "([ ,]|$)") { seen = 1 }
+    index($0, tag) && $0 ~ ("(^| )" lid "([^A-Za-z0-9_-]|$)") { seen = 1 }
     END { exit found ? 0 : (seen ? 2 : 3) }
   ' destroy-protect.log || rc=$?
   case "${rc}" in
