@@ -121,12 +121,14 @@ const wideHitsOf = (d: { type: string; path: string }): string[] =>
   walk(d.type, d.path, WIDE_COMMANDS.get(d.type) ?? []);
 
 /**
- * A nested path's top-level property is matched by some read of the client:
- * otherwise the walk never reached the object the path lives in (a parent the
- * SDK names differently), and an empty answer below it proves nothing.
+ * A nested path's parent is matched by some read of the client: otherwise the
+ * walk never reached the object the path lives in (a parent the SDK names
+ * differently, at any depth), and an empty answer below it proves nothing.
  */
-const rootIsRead = (d: Declared): boolean =>
-  !d.path.includes('.') || wideHitsOf({ type: d.type, path: d.path.split('.')[0]! }).length > 0;
+const parentIsRead = (d: Declared): boolean => {
+  const segs = d.path.split('.');
+  return segs.length === 1 || wideHitsOf({ type: d.type, path: segs.slice(0, -1).join('.') }).length > 0;
+};
 
 function derived(d: Declared): Verdict | undefined {
   if (!d.declaredWhenDeclared && d.declaredBySibling.length === 0) return { kind: 'DECLARED_ONLY' };
@@ -136,7 +138,7 @@ function derived(d: Declared): Verdict | undefined {
     facts.writeOnly &&
     facts.member !== false &&
     wideHitsOf(d).length === 0 &&
-    rootIsRead(d)
+    parentIsRead(d)
   ) {
     return { kind: 'WRITE_ONLY_NOT_RETURNED' };
   }
@@ -166,7 +168,7 @@ describe('every declared drift-unknown path has a reason (go-to-k/cdkd#8448)', (
     expect(new Set(POPULATION.map((d) => d.type)).size).toBeGreaterThanOrEqual(40);
     expect(POPULATION.length).toBeGreaterThanOrEqual(150);
     const kinds = POPULATION.map((d) => verdict(d).kind);
-    expect(kinds.filter((k) => k === 'WRITE_ONLY_NOT_RETURNED').length).toBeGreaterThanOrEqual(80);
+    expect(kinds.filter((k) => k === 'WRITE_ONLY_NOT_RETURNED').length).toBeGreaterThanOrEqual(60);
     expect(kinds.filter((k) => k === 'DECLARED_ONLY').length).toBeGreaterThanOrEqual(10);
   });
 

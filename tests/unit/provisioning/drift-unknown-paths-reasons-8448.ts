@@ -261,6 +261,16 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
       'WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity',
       notReturned('DescribeTable', ev(8428, 'a write-only seed no read returns (read-support.ts)')),
     ],
+    // The same seed under each index and replica, whose write / read settings
+    // no read returns as a block of that name either.
+    ...[
+      'GlobalSecondaryIndexes.*.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity',
+      'Replicas.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity',
+      'Replicas.*.GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity',
+    ].map((p): [string, DriftUnknownReason] => [
+      p,
+      notReturned('DescribeTable', ev(8428, 'a write-only seed no read returns (read-support.ts)')),
+    ]),
     [
       'ReadProvisionedThroughputSettings',
       notReturned('DescribeTable', measuredEv(2762, 'on an on-demand table CloudFormation ignores it')),
@@ -503,6 +513,13 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
     ],
   ]),
   ...rows('AWS::S3::Bucket', [
+    ...(['Annotation', 'Inventory', 'Journal'] as const).map((t): [string, DriftUnknownReason] => [
+      `MetadataConfiguration.${t}TableConfiguration.EncryptionConfiguration`,
+      notReturned(
+        'GetBucketMetadataConfiguration',
+        ev(5599, `the ${t}TableConfigurationResult carries no encryption member`)
+      ),
+    ]),
     [
       'ObjectLockEnabled',
       {
