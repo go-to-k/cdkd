@@ -88,13 +88,17 @@ class FakeEc2 {
     this.describe = describe;
   }
 
-  /** AWS associating an IPv6 block with the VPC (measured on two groups). */
+  /**
+   * AWS associating an IPv6 block with the VPC: a group holding an all-traffic
+   * `0.0.0.0/0` rule, described or not, gains `::/0` (measured: the default,
+   * and one revoked then authorized again with a description); a group
+   * without one gains nothing.
+   */
   associateIpv6(): void {
     this.vpcIpv6 = true;
     for (const egress of this.groups.values()) {
-      if (egress.some((e) => identity(e) === identity(IPV4_DEFAULT) && e.d === undefined)) {
-        egress.push({ ...IPV6_DEFAULT });
-      }
+      const has = (r: Entry): boolean => egress.some((e) => identity(e) === identity(r));
+      if (has(IPV4_DEFAULT) && !has(IPV6_DEFAULT)) egress.push({ ...IPV6_DEFAULT });
     }
   }
 
@@ -279,7 +283,10 @@ describe('security group egress after a create (go-to-k/cdkd#8533)', () => {
     }
   );
 
-  it.each(SHAPE_NAMES.filter((s) => s !== 'undeclared' && s !== 'exactIpv4Default'))(
+  // A list holding an all-traffic `0.0.0.0/0` rule (cdkAllowAll,
+  // exactIpv4Default) gains `::/0` from AWS itself when an IPv6 block arrives
+  // later, as CloudFormation's group does; no later deploy writes the group.
+  it.each(['empty', 'cdkNoTraffic', 'cdkAllowAllDualStack', 'exactIpv6Default', 'httpsOnly'])(
     '%s: an IPv6 block associated after the create adds no ::/0 rule',
     async (shape) => {
       use(false, 'answers');

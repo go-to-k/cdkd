@@ -200,9 +200,11 @@ export async function createSecurityGroup(
         throw firstRejection.error;
       }
       // go-to-k/cdkd#8533: the `::/0` default a declared list replaces, read
-      // from the describe the `VpcId` attribute needs anyway. Once the IPv4
-      // default is revoked AWS adds no `::/0` rule, so this read is final; a
-      // describe that shows no egress list revokes it blind.
+      // from the describe the `VpcId` attribute needs anyway; a describe that
+      // shows no egress list revokes it blind. A group holding no all-traffic
+      // `0.0.0.0/0` rule gains no `::/0` later; one that declares such a rule
+      // gains it from an IPv6 block associated after this read, as
+      // CloudFormation's group does (measured).
       described = await this.describeSecurityGroupBestEffort(groupId);
       if (
         Array.isArray(egressRules) &&

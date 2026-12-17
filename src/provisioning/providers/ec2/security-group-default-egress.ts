@@ -3,9 +3,10 @@
  * their removal when the template declares `SecurityGroupEgress`.
  *
  * AWS gives a new group an all-traffic egress rule to `0.0.0.0/0` and, in a
- * VPC with an IPv6 CIDR block, a second one to `::/0`. A group still holding
- * the IPv4 rule also gains the `::/0` one when its VPC is given an IPv6 block
- * later; a group whose IPv4 rule was revoked does not (measured us-east-1).
+ * VPC with an IPv6 CIDR block, a second one to `::/0`. A group holding an
+ * all-traffic `0.0.0.0/0` rule (the default, or one authorized again with a
+ * description) also gains the `::/0` one when its VPC is given an IPv6 block
+ * later; a group holding none does not (measured us-east-1).
  * CloudFormation removes both when the template declares egress, at create
  * and on the update that first declares it, and leaves both on a group that
  * declares none (measured). A `RevokeSecurityGroupEgress` naming both fails
