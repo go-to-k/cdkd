@@ -24,6 +24,7 @@ AWS::EC2::VPCEndpointService.PrivateDnsNameConfiguration Name State Type Value
 AWS::EKS::Cluster.CertificateAuthority Active.ActivatedBy Active.Id Data
 AWS::ElastiCache::ServerlessCache.Endpoint Address Port
 AWS::ElastiCache::ServerlessCache.ReaderEndpoint Address Port
+AWS::ElasticLoadBalancingV2::TargetGroup.QuicCidEncryption SecretArn SecretStatus
 AWS::Events::Connection.InvocationConnectivityParameters ResourceParameters.ResourceAssociationArn
 AWS::EventsV2::EventSource.Details WebhookDetails.SecretArn WebhookDetails.WebhookUrl
 AWS::FSx::FileCache.LustreConfiguration LogConfiguration MountName

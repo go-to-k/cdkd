@@ -109,7 +109,7 @@ describe('ELBv2Provider removalHandledInUpdate for LoadBalancer and TargetGroup 
 
   it.each([
     [LB, 14],
-    [TG, 20],
+    [TG, 22],
   ])('%s: covers every property the provider handles', (type, count) => {
     const handled = [...provider.handledProperties.get(type)!];
     expect(handled.length).toBe(count);

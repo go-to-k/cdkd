@@ -45,6 +45,8 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8460: +4 cc-api keys a schema refresh added beside unmeasured siblings (DLM
 // LifecyclePolicy CrossRegionCopyConfiguration and create-only PolicyClass, RDS
 // DBCluster EnableInternetAccessGateway and EnableVPCNetworking).
+// #8540: +16 IAM WorkloadIdentityProvider / WorkloadIdentityTemplate pairs (us-east-1
+// answers TypeNotFound) and +1 ELBv2 TargetGroup QuicCidEncryption (read-only members only).
 const BASELINE_PAIRS = 12192;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
 const BASELINE_DIGEST = '5a6c121e74220b07abc36ea698f9c458fd18ad8fb5e494e5ce82fa2f30c7ed0b';
