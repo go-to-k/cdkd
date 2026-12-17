@@ -1162,7 +1162,6 @@ AWS::ServiceCatalogAppRegistry::Application Description Tags
 AWS::ServiceCatalogAppRegistry::AttributeGroup Description Tags
 AWS::ServiceDiscovery::PrivateDnsNamespace Description Properties Tags
 AWS::ServiceDiscovery::PublicDnsNamespace Description Properties Tags
-AWS::ServiceDiscovery::Service DnsConfig HealthCheckConfig
 AWS::Shield::DRTAccess LogBucketList
 AWS::Shield::Protection ApplicationLayerAutomaticResponseConfiguration HealthCheckArns Tags
 AWS::Shield::ProtectionGroup Members ResourceType Tags

@@ -134,6 +134,7 @@ const DEPLOYMENT_KEYS = [
 /** `DescribeServices` lists the read now leaves out while empty and undeclared. */
 const LIST_KEYS = ['LoadBalancers', 'PlacementConstraints', 'ServiceRegistries'] as const;
 const REGISTRY_ARN = `arn:aws:servicediscovery:us-east-1:${ACCOUNT}:service/srv-1`;
+const TG_ARN = `arn:aws:elasticloadbalancing:us-east-1:${ACCOUNT}:targetgroup/tg/1`;
 
 /** A template that declares none of the three. */
 const TEMPLATE: Record<string, unknown> = {
@@ -150,6 +151,8 @@ interface Live {
   volumes: unknown[] | undefined;
   lattice: unknown[] | undefined;
   registries: unknown[] | undefined;
+  loadBalancers: unknown[] | undefined;
+  constraints: unknown[] | undefined;
   launchType: string;
   strategy: unknown[] | undefined;
   tags: Array<{ key: string; value: string }> | undefined;
@@ -163,6 +166,8 @@ function resetLive(): void {
   live.volumes = undefined;
   live.lattice = undefined;
   live.registries = undefined;
+  live.loadBalancers = undefined;
+  live.constraints = undefined;
   live.launchType = 'FARGATE';
   live.strategy = undefined;
   live.tags = undefined;
@@ -193,8 +198,8 @@ function describeServices(): Record<string, unknown> {
         desiredCount: 0,
         launchType: live.launchType,
         ...(live.launchType === 'EC2' && { placementStrategy: live.strategy ?? [] }),
-        loadBalancers: [],
-        placementConstraints: [],
+        loadBalancers: live.loadBalancers ?? [],
+        placementConstraints: live.constraints ?? [],
         serviceRegistries: live.registries ?? [],
         ...(live.controller !== undefined && { deploymentController: { type: live.controller } }),
         // CODE_DEPLOY / EXTERNAL run task sets: no deployments.
@@ -220,6 +225,13 @@ function describeServices(): Record<string, unknown> {
 /** ECS applying an UpdateService, as measured: `{enabled: false}` / `[]` leave the member absent. */
 function applyUpdate(input: Record<string, unknown>): void {
   if (typeof input['taskDefinition'] === 'string') live.taskDefinition = input['taskDefinition'];
+  // go-to-k/cdkd#8552 (measured): `[]` clears each list; an omitted member is kept.
+  const cleared = (key: string): boolean =>
+    Array.isArray(input[key]) && (input[key] as unknown[]).length === 0;
+  if (cleared('loadBalancers')) live.loadBalancers = undefined;
+  if (cleared('serviceRegistries')) live.registries = undefined;
+  if (cleared('placementConstraints')) live.constraints = undefined;
+  if (cleared('placementStrategy')) live.strategy = undefined;
   const sc = input['serviceConnectConfiguration'] as Record<string, unknown> | undefined;
   if (sc !== undefined) live.sc = sc['enabled'] === false ? undefined : LIVE_SC;
   const volumes = input['volumeConfigurations'] as unknown[] | undefined;
@@ -436,16 +448,60 @@ describe('AWS::ECS::Service undeclared deployment members (go-to-k/cdkd#8545)', 
     expect(live.volumes).toEqual(LIVE_VOLUMES);
   });
 
-  it('a service registry added out of band is reported; its revert is refused (unmeasured)', async () => {
-    const record = await capturedRecord();
-    live.registries = [{ registryArn: REGISTRY_ARN }];
-    mockGetState.mockResolvedValue(stackOf(record));
-    expect(driftedPaths(await runDrift(['--json']))).toEqual(['ServiceRegistries']);
-    exitSpy.mockClear();
-    await runDrift(['--revert', '--yes']);
-    expect(callsNamed('UpdateServiceCommand')).toEqual([]);
-    expect(exitCode()).not.toBe(0);
-  });
+  // go-to-k/cdkd#8552: each list added out of band is reported, and
+  // `--revert` sends `[]` (a removal alone is kept, CloudFormation parity).
+  const LIST_CASES = [
+    {
+      key: 'ServiceRegistries',
+      input: 'serviceRegistries',
+      set: () => (live.registries = [{ registryArn: REGISTRY_ARN }]),
+      left: () => live.registries,
+    },
+    {
+      key: 'LoadBalancers',
+      input: 'loadBalancers',
+      set: () =>
+        (live.loadBalancers = [{ targetGroupArn: TG_ARN, containerName: 'web', containerPort: 80 }]),
+      left: () => live.loadBalancers,
+    },
+    {
+      key: 'PlacementConstraints',
+      input: 'placementConstraints',
+      set: () => (live.constraints = [{ type: 'distinctInstance' }]),
+      left: () => live.constraints,
+    },
+    {
+      key: 'PlacementStrategies',
+      input: 'placementStrategy',
+      ec2: true,
+      set: () => (live.strategy = [{ type: 'spread', field: 'attribute:ecs.availability-zone' }]),
+      left: () => live.strategy,
+    },
+  ] as const;
+  for (const c of LIST_CASES) {
+    it(`${c.key} added out of band is reported, and --revert clears it with []`, async () => {
+      if ('ec2' in c) live.launchType = 'EC2';
+      const record = await capturedRecord();
+      c.set();
+      mockGetState.mockResolvedValue(stackOf(record));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([c.key]);
+      exitSpy.mockClear();
+      await runDrift(['--revert', '--yes']);
+      const updates = callsNamed('UpdateServiceCommand').map((u) => u.input);
+      expect(updates).toHaveLength(1);
+      expect(updates[0]![c.input]).toEqual([]);
+      expect(exitCode()).toBe(0);
+      expect(c.left()).toBeUndefined();
+      // The revert's saved record (the last save) still compares the key: added
+      // again, it is reported again.
+      const after = saved.mock.calls.at(-1)?.[2] as StackState | undefined;
+      expect(after?.resources['Svc']).toBeDefined();
+      mockGetState.mockResolvedValue(stackOf(after!.resources['Svc']!));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+      c.set();
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([c.key]);
+    });
+  }
 
   it('a declared member the deployment holds none of still reads cleared', async () => {
     const read = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, {

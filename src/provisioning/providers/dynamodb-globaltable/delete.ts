@@ -44,6 +44,7 @@ import {
 } from './capacity.js';
 import { protectedDeleteMessage } from './protection-preflight.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { replicaTeardownPlan } from './delete-replicas.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 /**
@@ -56,7 +57,10 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
  *     (go-to-k/cdkd#6367, `./protection-preflight.ts`). Then drop every
  *     non-local replica via UpdateTable
  *     `ReplicaUpdates: [{ Delete: { RegionName } }]`, one at a time
- *     (AWS rejects multiple replica updates per call). Each delete
+ *     (AWS rejects multiple replica updates per call), except on a
+ *     multi-Region strong consistency table, which refuses a lone
+ *     replica's removal: there every replica and witness goes in ONE call
+ *     (go-to-k/cdkd#8541, `./delete-replicas.ts`). Each delete
  *     polls until the replica disappears from `Replicas[]`.
  *  3. `DeleteTableCommand` on the local region only.
  *  4. Wait for `ResourceNotFoundException` on subsequent DescribeTable.
@@ -71,7 +75,7 @@ export async function deleteResource(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  _properties?: Record<string, unknown>,
+  properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void> {
   // `--remove-protection` compensation (issue #1978). The sibling
@@ -116,7 +120,8 @@ export async function deleteResource(
       resourceType,
       context,
       flip,
-      progress
+      progress,
+      properties
     );
   } catch (error) {
     if (progress.stripped) markDeleteStarted(error);
@@ -271,7 +276,8 @@ export async function deleteGlobalTableResource(
   resourceType: string,
   context: DeleteContext | undefined,
   flip: ProtectionFlipRecord,
-  progress: DeleteProgress
+  progress: DeleteProgress,
+  properties?: Record<string, unknown>
 ): Promise<void> {
   // go-to-k/cdkd#2007: the table name can be secret-derived. The name is
   // masked as a VALUE too, so one below the substring floor is caught.
@@ -423,6 +429,8 @@ export async function deleteGlobalTableResource(
   const droppedKey = deleteBudgetKey(physicalId, context?.expectedRegion);
   const droppedReplicaRegions = this.droppedReplicaRegions.get(droppedKey) ?? new Set<string>();
   this.droppedReplicaRegions.set(droppedKey, droppedReplicaRegions);
+  const targetsPending = this.replicaTargetsPending.get(droppedKey) ?? new Set<string>();
+  this.replicaTargetsPending.set(droppedKey, targetsPending);
   try {
     const describe = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: physicalId })
@@ -479,7 +487,41 @@ export async function deleteGlobalTableResource(
     const tableIndexNames = (describe.Table?.GlobalSecondaryIndexes ?? [])
       .map((gsi) => gsi.IndexName)
       .filter((name): name is string => typeof name === 'string');
-    for (const replica of replicas) {
+    // go-to-k/cdkd#8541: a multi-Region strong consistency table refuses a
+    // lone replica's removal, so every replica and witness goes at once.
+    const plan = replicaTeardownPlan(describe.Table, currentRegion);
+    if (plan.batched) {
+      await this.dropAllReplicasAtOnce({
+        tableName: physicalId,
+        logicalId,
+        plan,
+        tableIndexNames,
+        removeProtection: context?.removeProtection === true,
+        budget,
+        maskSecrets: deleteMask,
+        progress,
+        droppedReplicaRegions,
+        targetsPending,
+      });
+    }
+    // go-to-k/cdkd#8541: a region an earlier attempt's batched drop removed
+    // that this attempt no longer reads off the table still has its leftover
+    // targets deregistered: this process's own record of it, and, for a run
+    // in a fresh process, each region the state record names that the live
+    // table no longer lists (behind the same retired-table check).
+    for (const region of recordedReplicaRegions(properties)) {
+      if (region !== currentRegion) targetsPending.add(region);
+    }
+    for (const region of [...targetsPending]) {
+      if (plan.replicaRegions.includes(region)) continue;
+      await this.deregisterRemovedReplicaScalableTargets(physicalId, region, {
+        budget,
+        maskSecrets: deleteMask,
+        progress,
+      });
+      targetsPending.delete(region);
+    }
+    for (const replica of plan.batched ? [] : replicas) {
       const region = replica.RegionName;
       if (!region || region === currentRegion) continue;
       try {
@@ -845,6 +887,7 @@ export async function deleteGlobalTableResource(
     this.deleteBudgets.release(deleteBudgetKey(physicalId, context?.expectedRegion));
     this.protectionFlips.release(deleteBudgetKey(physicalId, context?.expectedRegion));
     this.droppedReplicaRegions.delete(droppedKey);
+    this.replicaTargetsPending.delete(droppedKey);
   } catch (error) {
     if (error instanceof ResourceNotFoundException) {
       const clientRegion = await this.dynamoDBClient.config.region();
@@ -860,6 +903,7 @@ export async function deleteGlobalTableResource(
       }
       this.deleteBudgets.release(deleteBudgetKey(physicalId, context?.expectedRegion));
       this.droppedReplicaRegions.delete(droppedKey);
+      this.replicaTargetsPending.delete(droppedKey);
       // The table is GONE, so there is no guard to restore, and reaching this
       // line means `delete()` RETURNS rather than throwing — so the
       // compensation never runs on it. Released for the same hygiene as the
@@ -911,4 +955,13 @@ export async function deleteGlobalTableResource(
       indexNoun
     );
   }
+}
+
+/** go-to-k/cdkd#8541: the replica regions the state record names (`Replicas[].Region`). */
+function recordedReplicaRegions(properties: Record<string, unknown> | undefined): string[] {
+  const replicas = properties?.['Replicas'];
+  if (!Array.isArray(replicas)) return [];
+  return replicas
+    .map((replica) => (replica as { Region?: unknown } | null)?.Region)
+    .filter((region): region is string => typeof region === 'string' && region !== '');
 }

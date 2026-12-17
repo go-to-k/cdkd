@@ -48,7 +48,6 @@ import {
   updateService,
   planServiceChange,
   warnUnappliedDnsConfigMembers,
-  keepUndeclaredServiceFields,
   deleteService,
 } from './servicediscovery/service.js';
 import {
@@ -163,9 +162,8 @@ export class ServiceDiscoveryProvider implements ResourceProvider {
     ['AWS::ServiceDiscovery::PublicDnsNamespace', new Set(['Name', 'Tags', 'Properties'])],
     // Name / NamespaceId / Type / HealthCheckCustomConfig are create-only;
     // Tags and ServiceAttributes are diffed. A removed Description /
-    // DnsConfig / HealthCheckConfig follows CloudFormation — kept on its own,
-    // cleared (or, for DnsConfig, refused) beside a Description /
-    // HealthCheckConfig change; see planServiceChange.
+    // HealthCheckConfig is cleared and a removed DnsConfig refused, as in
+    // CloudFormation; see planServiceChange.
     [
       'AWS::ServiceDiscovery::Service',
       new Set([
@@ -383,7 +381,7 @@ export class ServiceDiscoveryProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
     changedProperties: ReadonlySet<string> | undefined
-  ): { change: ServiceChange; keepRemovedFromLive: boolean } | undefined {
+  ): ServiceChange | undefined {
     return planServiceChange.call(this, properties, previousProperties, changedProperties);
   }
 
@@ -394,13 +392,6 @@ export class ServiceDiscoveryProvider implements ResourceProvider {
     candidates: readonly string[]
   ): Promise<void> {
     return warnUnappliedDnsConfigMembers.call(this, logicalId, physicalId, properties, candidates);
-  }
-
-  keepUndeclaredServiceFields(
-    physicalId: string,
-    serviceChange: ServiceChange
-  ): Promise<string | undefined> {
-    return keepUndeclaredServiceFields.call(this, physicalId, serviceChange);
   }
 
   deleteService(

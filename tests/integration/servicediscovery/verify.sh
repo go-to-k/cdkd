@@ -6,11 +6,12 @@
 # AWS::ServiceDiscovery::Service.ServiceAttributes actually reaches AWS on
 # deploy: ServiceAttributes ({team: cdkd, tier: backend}) is applied via the
 # post-create UpdateServiceAttributes control-plane call and is readable back
-# via GetServiceAttributes. Then three issue #1160 removal phases that follow
-# the CloudFormation A/Bs: a removal on its own, beside an unchanged declared
-# Description, or beside a DnsRecords-only change is KEPT; a Description
-# removed beside a HealthCheckConfig change is CLEARED; and a DnsConfig removed
-# beside a Description change is REFUSED by AWS. A service declaring no Name is
+# via GetServiceAttributes. Then three removal phases that follow
+# CloudFormation's handler as AWS fixed it (go-to-k/cdkd#8559): a Description
+# or HealthCheckConfig removed on its own, beside an unchanged declared
+# Description, beside a DnsRecords-only change or beside a HealthCheckConfig
+# change is CLEARED; and a DnsConfig removed from a DNS service is REFUSED
+# before any call, as CloudFormation's update fails. A service declaring no Name is
 # created under a generated name that every redeploy keeps (go-to-k/cdkd#5348).
 # A DnsConfig.NamespaceId / RoutingPolicy change, which CloudFormation leaves
 # unapplied, is left unapplied too and named in a warning (go-to-k/cdkd#5373).
@@ -59,7 +60,7 @@ cd "$(dirname "$0")"
 STACK="ServiceDiscoveryStack"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# go-to-k/cdkd#5112: SecretHcKeptService reads a secret, so every state object
+# go-to-k/cdkd#5112: SecretHcRemovedService reads a secret, so every state object
 # version under the stack's prefix is swept (versioning keeps prior versions).
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
@@ -69,10 +70,9 @@ SERVICE_NAME="cdkd-svcdisc-service"
 TTL_NAME="cdkd-svcdisc-ttl"
 HC_NAME="cdkd-svcdisc-hc"
 REFUSED_NAME="cdkd-svcdisc-refused"
-DNS_KEPT_NAME="cdkd-svcdisc-dns-kept"
-HC_KEPT_NAME="cdkd-svcdisc-hc-kept"
-SECRET_HC_KEPT_NAME="cdkd-svcdisc-secret-hc-kept"
-NOECHO_HC_KEPT_NAME="cdkd-svcdisc-noecho-hc-kept"
+HC_REMOVED_NAME="cdkd-svcdisc-hc-removed"
+SECRET_HC_REMOVED_NAME="cdkd-svcdisc-secret-hc-removed"
+NOECHO_HC_REMOVED_NAME="cdkd-svcdisc-noecho-hc-removed"
 DESC_SECRET_NAME="cdkd-svcdisc-desc-secret"
 PUBLIC_NS_NAME="cdkd-svcdisc-hc.cdkd-integ-test.com"
 PINNED_NAME="cdkd-svcdisc-pinned-dns"
@@ -218,7 +218,17 @@ expect_field() {
   local got
   got=$(service_field "$1" "$2")
   if [ "${got}" != "$3" ]; then
-    echo "FAIL: $4 (${5:-issue #1160}): $1 $2='${got}', expected '$3'" >&2
+    echo "FAIL: $4 (${5:-go-to-k/cdkd#8559}): $1 $2='${got}', expected '$3'" >&2
+    exit 1
+  fi
+}
+# expect_cleared <id> <jmespath> <failure message>: GetService omits the field
+# ("None" in text output); an empty string would print as "" -- both cleared.
+expect_cleared() {
+  local got
+  got=$(service_field "$1" "$2")
+  if [ "${got}" != "None" ] && [ -n "${got}" ]; then
+    echo "FAIL: $3 (go-to-k/cdkd#8559): $1 $2='${got}', expected it cleared" >&2
     exit 1
   fi
 }
@@ -233,23 +243,22 @@ expect_same_id() {
 TTL_ID=$(require_id "${TTL_NAME}")
 HC_ID=$(require_id "${HC_NAME}")
 REFUSED_ID=$(require_id "${REFUSED_NAME}")
-DNS_KEPT_ID=$(require_id "${DNS_KEPT_NAME}")
-HC_KEPT_ID=$(require_id "${HC_KEPT_NAME}")
-SECRET_HC_KEPT_ID=$(require_id "${SECRET_HC_KEPT_NAME}")
-NOECHO_HC_KEPT_ID=$(require_id "${NOECHO_HC_KEPT_NAME}")
+HC_REMOVED_ID=$(require_id "${HC_REMOVED_NAME}")
+SECRET_HC_REMOVED_ID=$(require_id "${SECRET_HC_REMOVED_NAME}")
+NOECHO_HC_REMOVED_ID=$(require_id "${NOECHO_HC_REMOVED_NAME}")
 PINNED_ID=$(require_id "${PINNED_NAME}")
-expect_field "${SERVICE_ID}" Description cdkd-svcdisc-kept-description "phase 1 baseline"
+expect_field "${SERVICE_ID}" Description cdkd-svcdisc-service-description "phase 1 baseline"
 expect_field "${TTL_ID}" Description cdkd-svcdisc-ttl-description "phase 1 baseline"
 expect_field "${TTL_ID}" "DnsConfig.DnsRecords[0].TTL" 90 "phase 1 baseline"
 expect_field "${HC_ID}" Description cdkd-svcdisc-hc-description "phase 1 baseline"
 expect_field "${HC_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
-expect_field "${DNS_KEPT_ID}" "DnsConfig.DnsRecords[0].TTL" 90 "phase 1 baseline"
-expect_field "${HC_KEPT_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
-expect_field "${SECRET_HC_KEPT_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
+expect_field "${REFUSED_ID}" "DnsConfig.DnsRecords[0].TTL" 90 "phase 1 baseline"
+expect_field "${HC_REMOVED_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
+expect_field "${SECRET_HC_REMOVED_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
 # go-to-k/cdkd#5112: AWS holds the RESOLVED secret, and state its reference.
-SECRET_DESC=$(service_field "${SECRET_HC_KEPT_ID}" Description)
+SECRET_DESC=$(service_field "${SECRET_HC_REMOVED_ID}" Description)
 if [ -z "${SECRET_DESC}" ] || [ "${SECRET_DESC}" = "None" ] || [[ "${SECRET_DESC}" == *"{{resolve:"* ]]; then
-  echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): ${SECRET_HC_KEPT_NAME} Description is not the resolved secret value" >&2
+  echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): ${SECRET_HC_REMOVED_NAME} Description is not the resolved secret value" >&2
   exit 1
 fi
 P1_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
@@ -259,17 +268,17 @@ if grep -qF -- "${SECRET_DESC}" <<<"${P1_STATE}"; then
   echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): state.json holds the resolved secret value (value withheld)" >&2
   exit 1
 fi
-RECORDED_DESC=$(printf '%s' "${P1_STATE}" | jq -r '.resources.SecretHcKeptService.properties.Description // empty')
+RECORDED_DESC=$(printf '%s' "${P1_STATE}" | jq -r '.resources.SecretHcRemovedService.properties.Description // empty')
 # go-to-k/cdkd#5112: the NoEcho arm's premise -- AWS holds a value, state the mask.
-expect_field "${NOECHO_HC_KEPT_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
-NOECHO_RECORDED=$(printf '%s' "${P1_STATE}" | jq -r '.resources.NoEchoHcKeptService.properties.Description // empty')
+expect_field "${NOECHO_HC_REMOVED_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
+NOECHO_RECORDED=$(printf '%s' "${P1_STATE}" | jq -r '.resources.NoEchoHcRemovedService.properties.Description // empty')
 if [ "${NOECHO_RECORDED}" != "***" ]; then
-  echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): state does not record ${NOECHO_HC_KEPT_NAME}'s NoEcho Description as the mask, so phase 2 proves nothing" >&2
+  echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): state does not record ${NOECHO_HC_REMOVED_NAME}'s NoEcho Description as the mask, so phase 2 proves nothing" >&2
   exit 1
 fi
-NOECHO_DESC=$(service_field "${NOECHO_HC_KEPT_ID}" Description)
+NOECHO_DESC=$(service_field "${NOECHO_HC_REMOVED_ID}" Description)
 if [ -z "${NOECHO_DESC}" ] || [ "${NOECHO_DESC}" = "None" ]; then
-  echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): ${NOECHO_HC_KEPT_NAME} has no Description on AWS" >&2
+  echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): ${NOECHO_HC_REMOVED_NAME} has no Description on AWS" >&2
   exit 1
 fi
 if grep -qF -- "${NOECHO_DESC}" <<<"${P1_STATE}"; then
@@ -277,7 +286,7 @@ if grep -qF -- "${NOECHO_DESC}" <<<"${P1_STATE}"; then
   exit 1
 fi
 if [[ "${RECORDED_DESC}" != "{{resolve:secretsmanager:"* ]]; then
-  echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): state does not record ${SECRET_HC_KEPT_NAME}'s Description as its {{resolve:...}} reference, so phase 2 proves nothing" >&2
+  echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): state does not record ${SECRET_HC_REMOVED_NAME}'s Description as its {{resolve:...}} reference, so phase 2 proves nothing" >&2
   exit 1
 fi
 # go-to-k/cdkd#5373 baseline: PinnedDnsService sits in the private namespace
@@ -313,19 +322,19 @@ expect_nameless() {
 }
 echo "    OK: nameless Cloud Map service created as '${NAMELESS_NAME}' (go-to-k/cdkd#5348)"
 
-# The removal phases follow the CloudFormation A/Bs on #1160
-# (issuecomment-6272137682, issuecomment-6281592365): UpdateService replaces
-# its body, CloudFormation sends it only when a declared Description /
-# HealthCheckConfig changed, and sends the declared model as it is.
+# The removal phases follow CloudFormation's handler as AWS fixed it on
+# 2026-12-10 (go-to-k/cdkd#8559, re-measured live): UpdateService replaces its
+# body, and any change to Description / HealthCheckConfig / DnsRecords, a
+# removal included, sends the declared model as it is.
 
-# --- Phase 2 (kept): removals CloudFormation keeps (issue #1160) -------
-echo "==> Phase 2: drop ${SERVICE_NAME}'s Description on its own; ${DNS_KEPT_NAME}'s DnsConfig and ${HC_KEPT_NAME}'s HealthCheckConfig beside an unchanged Description; ${TTL_NAME}'s Description beside a TTL change"
+# --- Phase 2 (removed): removals CloudFormation clears (go-to-k/cdkd#8559) --
+echo "==> Phase 2: drop ${SERVICE_NAME}'s Description on its own; ${HC_REMOVED_NAME}'s HealthCheckConfig beside an unchanged Description; ${TTL_NAME}'s Description beside a TTL change"
 # Read by cleanup() too, which removes it on an early exit.
 P2_LOG="$(mktemp -t cdkd-svcdisc-p2.XXXXXX)"
 P2_RC=0
-deploy_phase kept 2>&1 | tee "${P2_LOG}" || P2_RC=$?
+deploy_phase removed 2>&1 | tee "${P2_LOG}" || P2_RC=$?
 if [ "${P2_RC}" != "0" ]; then
-  echo "FAIL: the phase 2 deploy failed (issue #1160): a removal beside an unchanged declared Description must send no UpdateService (a DnsConfig-less one is refused), as CloudFormation sends none" >&2
+  echo "FAIL: the phase 2 deploy failed (go-to-k/cdkd#8559)" >&2
   exit 1
 fi
 # go-to-k/cdkd#5373: PinnedDnsService's DnsConfig.NamespaceId and RoutingPolicy
@@ -346,61 +355,57 @@ expect_field "${PINNED_ID}" DnsConfig.RoutingPolicy MULTIVALUE \
 echo "    OK: DnsConfig.NamespaceId / RoutingPolicy changes left unapplied, as CloudFormation leaves them, and named in a warning (go-to-k/cdkd#5373)"
 expect_same_id "${SERVICE_NAME}" "${SERVICE_ID}"
 expect_same_id "${TTL_NAME}" "${TTL_ID}"
-expect_same_id "${DNS_KEPT_NAME}" "${DNS_KEPT_ID}"
-expect_same_id "${HC_KEPT_NAME}" "${HC_KEPT_ID}"
-expect_same_id "${SECRET_HC_KEPT_NAME}" "${SECRET_HC_KEPT_ID}"
-expect_same_id "${NOECHO_HC_KEPT_NAME}" "${NOECHO_HC_KEPT_ID}"
-expect_field "${DNS_KEPT_ID}" "DnsConfig.DnsRecords[0].TTL" 90 \
-  "a DnsConfig removed beside an unchanged Description was not kept, as CloudFormation keeps it"
-expect_field "${HC_KEPT_ID}" HealthCheckConfig.FailureThreshold 3 \
-  "a HealthCheckConfig removed beside an unchanged Description was not kept, as CloudFormation keeps it"
-expect_field "${SERVICE_ID}" Description cdkd-svcdisc-kept-description \
-  "a Description removed on its own was not kept, as CloudFormation keeps it"
-expect_field "${TTL_ID}" Description cdkd-svcdisc-ttl-description \
-  "a Description removed beside a DnsRecords-only change was not kept, as CloudFormation keeps it"
-# CloudFormation drops a DnsRecords-only change; cdkd applies it (deliberate).
+expect_same_id "${HC_REMOVED_NAME}" "${HC_REMOVED_ID}"
+expect_same_id "${SECRET_HC_REMOVED_NAME}" "${SECRET_HC_REMOVED_ID}"
+expect_same_id "${NOECHO_HC_REMOVED_NAME}" "${NOECHO_HC_REMOVED_ID}"
+expect_cleared "${HC_REMOVED_ID}" HealthCheckConfig \
+  "a HealthCheckConfig removed beside an unchanged Description was not cleared, as CloudFormation clears it"
+expect_field "${HC_REMOVED_ID}" Description cdkd-svcdisc-hc-removed \
+  "the unchanged Description moved beside a removed HealthCheckConfig"
+expect_cleared "${SERVICE_ID}" Description \
+  "a Description removed on its own was not cleared, as CloudFormation clears it"
+expect_cleared "${TTL_ID}" Description \
+  "a Description removed beside a DnsRecords-only change was not cleared, as CloudFormation clears it"
 expect_field "${TTL_ID}" "DnsConfig.DnsRecords[0].TTL" 150 \
   "a DnsRecords TTL change was not applied"
-echo "    OK: removed Descriptions, DnsConfig and HealthCheckConfig kept; TTL 90 -> 150 applied (issue #1160)"
-expect_field "${SECRET_HC_KEPT_ID}" HealthCheckConfig.FailureThreshold 3 \
-  "a HealthCheckConfig removed beside an unchanged secret-reference Description was cleared (go-to-k/cdkd#5112), where CloudFormation keeps it"
-# Compared without printing: either side is the secret's plaintext.
-if [ "$(service_field "${SECRET_HC_KEPT_ID}" Description)" != "${SECRET_DESC}" ]; then
-  echo "FAIL: the unchanged secret-reference Description of ${SECRET_HC_KEPT_NAME} moved (go-to-k/cdkd#5112); values withheld" >&2
+echo "    OK: removed Descriptions and HealthCheckConfig cleared; TTL 90 -> 150 applied (go-to-k/cdkd#8559)"
+expect_cleared "${SECRET_HC_REMOVED_ID}" HealthCheckConfig \
+  "a HealthCheckConfig removed beside an unchanged secret-reference Description was not cleared"
+# Compared without printing: either side is the secret's plaintext. The sent
+# Description must be the resolved value, never the recorded reference.
+if [ "$(service_field "${SECRET_HC_REMOVED_ID}" Description)" != "${SECRET_DESC}" ]; then
+  echo "FAIL: the unchanged secret-reference Description of ${SECRET_HC_REMOVED_NAME} moved (go-to-k/cdkd#5112); values withheld" >&2
   exit 1
 fi
-echo "    OK: HealthCheckConfig kept beside an unchanged secret-reference Description (go-to-k/cdkd#5112)"
-expect_field "${NOECHO_HC_KEPT_ID}" HealthCheckConfig.FailureThreshold 3 \
-  "a HealthCheckConfig removed beside an unchanged NoEcho-parameter Description was cleared (go-to-k/cdkd#5112), where CloudFormation keeps it"
-if [ "$(service_field "${NOECHO_HC_KEPT_ID}" Description)" != "${NOECHO_DESC}" ]; then
-  echo "FAIL: the unchanged NoEcho-parameter Description of ${NOECHO_HC_KEPT_NAME} moved (go-to-k/cdkd#5112); values withheld" >&2
+echo "    OK: HealthCheckConfig cleared beside an unchanged secret-reference Description, which kept its resolved value (go-to-k/cdkd#5112)"
+expect_cleared "${NOECHO_HC_REMOVED_ID}" HealthCheckConfig \
+  "a HealthCheckConfig removed beside an unchanged NoEcho-parameter Description was not cleared"
+if [ "$(service_field "${NOECHO_HC_REMOVED_ID}" Description)" != "${NOECHO_DESC}" ]; then
+  echo "FAIL: the unchanged NoEcho-parameter Description of ${NOECHO_HC_REMOVED_NAME} moved (go-to-k/cdkd#5112); values withheld" >&2
   exit 1
 fi
-echo "    OK: HealthCheckConfig kept beside an unchanged NoEcho-parameter Description (go-to-k/cdkd#5112)"
+echo "    OK: HealthCheckConfig cleared beside an unchanged NoEcho-parameter Description, which kept its value (go-to-k/cdkd#5112)"
 expect_nameless "phase 2"
 echo "    OK: the nameless service kept its generated name across phase 2 (go-to-k/cdkd#5348)"
 
-# --- Phase 3 (combined): a removal beside a sent change (issue #1160) --
+# --- Phase 3 (combined): a removal beside another change (go-to-k/cdkd#8559) --
 echo "==> Phase 3: drop ${HC_NAME}'s Description beside a HealthCheckConfig change"
 if ! deploy_phase combined; then
-  echo "FAIL: the phase 3 deploy failed (issue #1160)" >&2
+  echo "FAIL: the phase 3 deploy failed (go-to-k/cdkd#8559)" >&2
   exit 1
 fi
 expect_same_id "${HC_NAME}" "${HC_ID}"
 expect_field "${HC_ID}" HealthCheckConfig.FailureThreshold 2 "a HealthCheckConfig change was not applied"
-# A cleared Description is absent from GetService ("None" in text output);
-# an empty string would print as "" — both mean cleared.
-P3_HC_DESC=$(service_field "${HC_ID}" Description)
-if [ "${P3_HC_DESC}" != "None" ] && [ -n "${P3_HC_DESC}" ]; then
-  echo "FAIL: a Description removed beside a HealthCheckConfig change was not cleared, as CloudFormation clears it (issue #1160): ${HC_ID} Description='${P3_HC_DESC}', expected it cleared" >&2
-  exit 1
-fi
-echo "    OK: Description cleared beside the HealthCheckConfig change (issue #1160)"
+expect_cleared "${HC_ID}" Description \
+  "a Description removed beside a HealthCheckConfig change was not cleared, as CloudFormation clears it"
+echo "    OK: Description cleared beside the HealthCheckConfig change (go-to-k/cdkd#8559)"
 expect_nameless "phase 3"
 
-# --- Phase 4 (refused): DnsConfig removed beside a Description change ---
-# CloudFormation's update fails here with AWS's own refusal; cdkd must too.
-echo "==> Phase 4: drop ${REFUSED_NAME}'s DnsConfig beside a Description change (expected refusal)"
+# --- Phase 4 (refused): DnsConfig removed from a DNS service ---------
+# AWS refuses a DNS service without its DNS config and CloudFormation's update
+# fails (go-to-k/cdkd#8559, measured); the SDK provider refuses it before any
+# call.
+echo "==> Phase 4: drop ${REFUSED_NAME}'s DnsConfig beside an unchanged Description (expected refusal)"
 # Read by cleanup() too, which removes it on an early exit.
 P4_LOG_DIR="$(mktemp -d -t cdkd-svcdisc-p4.XXXXXX)"
 P4_LOG="${P4_LOG_DIR}/deploy.log"
@@ -408,20 +413,18 @@ P4_RC=0
 deploy_phase refused > "${P4_LOG}" 2>&1 || P4_RC=$?
 cat "${P4_LOG}"
 if [ "${P4_RC}" -eq 0 ]; then
-  echo "FAIL: a DnsConfig removed beside a Description change was accepted (issue #1160): CloudFormation's update is refused with 'Service dns config cannot be null'" >&2
+  echo "FAIL: a DnsConfig removed from a DNS service was accepted (go-to-k/cdkd#8559): CloudFormation's update fails with 'Service dns config cannot be null'" >&2
   exit 1
 fi
-# AWS's own text ('Service dns config cannot be null') reaches only the debug
-# log since go-to-k/cdkd#2319: the thrown (and persisted) message names the
-# error class plus the verbose-mode pointer, so the refusal is read by its
-# class here, and its text must not be in the default-verbosity output.
 P4_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${P4_LOG}" | tr '\n' ' ' | tr -s ' ')"
-if ! grep -qE "Failed to update service discovery service RefusedService: InvalidInput\. Re-run with [-][-]verbose for AWS's own message\." <<<"${P4_FLAT}"; then
-  echo "FAIL: the phase 4 deploy failed, but not with AWS's InvalidInput refusal of the update, named by its class (issue #1160, go-to-k/cdkd#2319)" >&2
+# Sentinel: AWS's refusal class means the update reached AWS, which the
+# pre-call refusal exists to prevent.
+if grep -qF "Failed to update service discovery service RefusedService: InvalidInput" <<<"${P4_FLAT}"; then
+  echo "FAIL: the DnsConfig-less update reached AWS and was refused there; cdkd must refuse it before any call (go-to-k/cdkd#8559)" >&2
   exit 1
 fi
-if grep -qF "Service dns config cannot be null" "${P4_LOG}"; then
-  echo "FAIL: AWS's refusal text reached the default-verbosity output; the thrown message must name its class only (go-to-k/cdkd#2319)" >&2
+if ! grep -qF "Cannot update service discovery service RefusedService: its DnsConfig (or DnsConfig.DnsRecords) was removed, but Cloud Map cannot take the DNS configuration away" <<<"${P4_FLAT}"; then
+  echo "FAIL: the phase 4 deploy failed, but not with cdkd's DnsConfig-removal refusal (go-to-k/cdkd#8559)" >&2
   exit 1
 fi
 rm -f "${P4_LOG}"
@@ -430,7 +433,7 @@ P4_LOG_DIR=""
 expect_same_id "${REFUSED_NAME}" "${REFUSED_ID}"
 expect_field "${REFUSED_ID}" Description cdkd-svcdisc-refused "the refused update changed the service"
 expect_field "${REFUSED_ID}" "DnsConfig.DnsRecords[0].TTL" 90 "the refused update changed the service"
-echo "    OK: DnsConfig removal beside a Description change refused by AWS, service unchanged (issue #1160)"
+echo "    OK: DnsConfig removal refused before any call, service unchanged (go-to-k/cdkd#8559)"
 expect_nameless "phase 4"
 echo "    OK: the nameless service kept its generated name through phases 3 and 4, the refused one included (go-to-k/cdkd#5348)"
 
@@ -443,7 +446,7 @@ node "${LOCAL_DIST}" destroy "${STACK}" \
 
 # Cloud Map service deletion is synchronous; re-query once in case the
 # list index lags briefly.
-for name in "${SERVICE_NAME}" "${TTL_NAME}" "${HC_NAME}" "${REFUSED_NAME}" "${DNS_KEPT_NAME}" "${HC_KEPT_NAME}" "${SECRET_HC_KEPT_NAME}" "${NOECHO_HC_KEPT_NAME}" "${NAMELESS_NAME}" "${PINNED_NAME}"; do
+for name in "${SERVICE_NAME}" "${TTL_NAME}" "${HC_NAME}" "${REFUSED_NAME}" "${HC_REMOVED_NAME}" "${SECRET_HC_REMOVED_NAME}" "${NOECHO_HC_REMOVED_NAME}" "${NAMELESS_NAME}" "${PINNED_NAME}"; do
   STILL=$(service_id "${name}")
   if [ -n "${STILL}" ] && [ "${STILL}" != "None" ]; then
     sleep 5 2>/dev/null || true
@@ -498,4 +501,4 @@ s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"
 
 echo ""
-echo "==> servicediscovery test passed (ServiceDiscovery::Service ServiceAttributes property-coverage backfill closed + #1160 removal phases follow CloudFormation + #5348 generated name + #5373 unapplied DnsConfig members + clean destroy)"
+echo "==> servicediscovery test passed (ServiceDiscovery::Service ServiceAttributes property-coverage backfill closed + #8559 removal phases follow CloudFormation + #5348 generated name + #5373 unapplied DnsConfig members + clean destroy)"

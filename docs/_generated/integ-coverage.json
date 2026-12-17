@@ -1830,6 +1830,7 @@
     {
       "resourceType": "AWS::DynamoDB::GlobalTable",
       "integs": [
+        "cc-mrsc-global-table-destroy",
         "cc-protection-flip",
         "cc-update-read-back-defaults",
         "dynamodb-globaltable",
@@ -1847,6 +1848,10 @@
         "tags-propagation"
       ],
       "signals": {
+        "cc-mrsc-global-table-destroy": [
+          "l1",
+          "literal"
+        ],
         "cc-protection-flip": [
           "literal"
         ],

@@ -23,7 +23,8 @@ import * as lattice from 'aws-cdk-lib/aws-vpclattice';
 // configuration out of band (the target group and role below, which nothing
 // in the template wires to the service) and Phase 2b turns Service Connect on
 // (in the HTTP namespace below); each asserts `cdkd drift` reports it and
-// `drift --revert` removes it.
+// `drift --revert` removes it. Phase 1c registers it in a Cloud Map service
+// out of band (go-to-k/cdkd#8552): drift reports it, and `--revert` clears it.
 export class EcsServiceDefaultDesiredCountStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -82,5 +83,11 @@ export class EcsServiceDefaultDesiredCountStack extends cdk.Stack {
     service.node.addDependency(latticeTargetGroup, latticeRole);
     new cdk.CfnOutput(this, 'LatticeTargetGroupArn', { value: latticeTargetGroup.attrArn });
     new cdk.CfnOutput(this, 'LatticeRoleArn', { value: latticeRole.roleArn });
+    // go-to-k/cdkd#8552: Phase 1c registers the service in this Cloud Map
+    // service out of band. The ECS service is deleted first, so its instances
+    // are deregistered before the Cloud Map service is deleted.
+    const registry = namespace.createService('Registry8552', {});
+    service.node.addDependency(registry);
+    new cdk.CfnOutput(this, 'RegistryArn', { value: registry.serviceArn });
   }
 }

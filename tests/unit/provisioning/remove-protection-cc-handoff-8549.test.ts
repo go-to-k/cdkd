@@ -262,7 +262,11 @@ describe.each(CASES)('go-to-k/cdkd#8549: Cloud Control-routed $type', (c) => {
       deletionPolicy: 'Delete',
     });
     expect(ccDeleteResourceSent()).toBe(true);
-    expect(h.sends).toHaveLength(0);
+    // go-to-k/cdkd#8541: a GlobalTable's consistency mode is read (one
+    // DescribeTable) to decide the strong-consistency hand-off; nothing is written.
+    expect(
+      h.sends.filter((s) => !(c.type === 'AWS::DynamoDB::GlobalTable' && s.name === 'DescribeTableCommand'))
+    ).toHaveLength(0);
   });
 
   it("the pinned delegate's not-found is checked against the recorded region", async () => {

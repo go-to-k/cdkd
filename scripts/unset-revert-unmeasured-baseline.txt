@@ -1763,7 +1763,7 @@ cc-api AWS::ServiceDiscovery::HttpNamespace Name
 cc-api AWS::ServiceDiscovery::Instance InstanceAttributes InstanceId ServiceId
 cc-api AWS::ServiceDiscovery::PrivateDnsNamespace Description Name Properties Tags
 cc-api AWS::ServiceDiscovery::PublicDnsNamespace Description Name Properties Tags
-cc-api AWS::ServiceDiscovery::Service Description DnsConfig HealthCheckConfig HealthCheckCustomConfig Name NamespaceId Type
+cc-api AWS::ServiceDiscovery::Service DnsConfig HealthCheckCustomConfig Name NamespaceId Type
 cc-api AWS::SES::ConfigurationSet Name TrackingOptions
 cc-api AWS::SES::ConfigurationSetEventDestination ConfigurationSetName EventDestination
 cc-api AWS::SES::ContactList ContactListName
@@ -2027,7 +2027,7 @@ sdk AWS::EC2::VPCEndpoint IpAddressType PrivateDnsEnabled ResourceConfigurationA
 sdk AWS::EC2::VPCGatewayAttachment InternetGatewayId VpcId VpnGatewayId
 sdk AWS::ECR::Repository EncryptionConfiguration ImageScanningConfiguration ImageTagMutability ImageTagMutabilityExclusionFilters RepositoryName Tags
 sdk AWS::ECS::Cluster CapacityProviders ClusterName ClusterSettings Configuration DefaultCapacityProviderStrategy
-sdk AWS::ECS::Service AvailabilityZoneRebalancing CapacityProviderStrategy Cluster DeploymentConfiguration DeploymentController DesiredCount EnableECSManagedTags EnableExecuteCommand HealthCheckGracePeriodSeconds LaunchType LoadBalancers NetworkConfiguration PlacementConstraints PlacementStrategies PlatformVersion PropagateTags SchedulingStrategy ServiceName ServiceRegistries TaskDefinition
+sdk AWS::ECS::Service AvailabilityZoneRebalancing CapacityProviderStrategy Cluster DeploymentConfiguration DeploymentController DesiredCount EnableECSManagedTags EnableExecuteCommand HealthCheckGracePeriodSeconds LaunchType NetworkConfiguration PlatformVersion PropagateTags SchedulingStrategy ServiceName TaskDefinition
 sdk AWS::ECS::TaskDefinition ContainerDefinitions Cpu EnableFaultInjection EphemeralStorage ExecutionRoleArn Family IpcMode Memory NetworkMode PidMode PlacementConstraints ProxyConfiguration RequiresCompatibilities RuntimePlatform TaskRoleArn Volumes
 sdk AWS::EFS::AccessPoint AccessPointTags FileSystemId PosixUser RootDirectory
 sdk AWS::EFS::FileSystem AvailabilityZoneName BackupPolicy Encrypted FileSystemPolicy FileSystemProtection FileSystemTags KmsKeyId LifecyclePolicies PerformanceMode ProvisionedThroughputInMibps ThroughputMode

@@ -66,28 +66,32 @@ const NAMESPACE_NAME_REQUIRED = {
 // delivers a generated name instead of throwing.
 
 /**
- * A field removed on its own keeps its live value, as CloudFormation does
- * (go-to-k/cdkd#1160, measured live); `UpdateService`'s `DnsConfigChange`
- * carries `DnsRecords` only, so `DnsConfig.NamespaceId` (deprecated for the
- * top-level `NamespaceId`) and `DnsConfig.RoutingPolicy` have no member to send
- * after the create. CloudFormation does not apply either (go-to-k/cdkd#5373,
- * measured: the update completes with no replacement and the service keeps
- * both), so cdkd sends nothing too and names them in a warning.
+ * `UpdateService`'s `DnsConfigChange` carries `DnsRecords` only, so
+ * `DnsConfig.NamespaceId` (deprecated for the top-level `NamespaceId`) and
+ * `DnsConfig.RoutingPolicy` have no member to send after the create.
+ * CloudFormation does not apply either (go-to-k/cdkd#5373, measured: the
+ * update completes with no replacement and the service keeps both), so cdkd
+ * sends nothing too and names them in a warning.
  */
-const KEPT_ALONE = 'a field removed on its own keeps its live value, as in CloudFormation (#1160)';
 const NO_CHANGE_MEMBER =
   "UpdateService's DnsConfigChange has no member for it; CloudFormation does not apply it either, and cdkd warns (#5373)";
 const SERVICE_SILENT: Record<string, string> = {
-  'update-remove:Description': KEPT_ALONE,
-  'update-remove:DnsConfig': KEPT_ALONE,
-  'update-remove:DnsConfig.DnsRecords': KEPT_ALONE,
-  'update-remove:HealthCheckConfig': KEPT_ALONE,
   'update-add:DnsConfig.NamespaceId': NO_CHANGE_MEMBER,
   'update-remove:DnsConfig.NamespaceId': NO_CHANGE_MEMBER,
   'update-vary:DnsConfig.NamespaceId': NO_CHANGE_MEMBER,
   'update-add:DnsConfig.RoutingPolicy': NO_CHANGE_MEMBER,
   'update-remove:DnsConfig.RoutingPolicy': NO_CHANGE_MEMBER,
   'update-vary:DnsConfig.RoutingPolicy': NO_CHANGE_MEMBER,
+};
+
+/**
+ * AWS refuses a DNS service without its DNS config and CloudFormation's
+ * update fails the same way (go-to-k/cdkd#8559, measured), so cdkd refuses
+ * before any call.
+ */
+const DNS_CONFIG_REMOVAL_REFUSED = {
+  why: 'Cloud Map cannot take the DNS config away from a DNS service; CloudFormation fails the update too (#8559)',
+  says: /its DnsConfig \(or DnsConfig\.DnsRecords\) was removed/,
 };
 
 const SOA_PROPERTIES = { DnsProperties: { SOA: { TTL: 60 } } };
@@ -218,7 +222,11 @@ export const CASES_CLOUDMAP: TypeCase[] = [
           'HealthCheckConfig.Type': 'HTTPS',
         },
         expectedSilent: SERVICE_SILENT,
-        expectedRemovalThrows: TAG_THROWS(ALL_DIRECTIONS, 2),
+        expectedRemovalThrows: {
+          ...TAG_THROWS(ALL_DIRECTIONS, 2),
+          'update-remove:DnsConfig': DNS_CONFIG_REMOVAL_REFUSED,
+          'update-remove:DnsConfig.DnsRecords': DNS_CONFIG_REMOVAL_REFUSED,
+        },
       },
       {
         name: 'an HTTP service with a custom health check',
