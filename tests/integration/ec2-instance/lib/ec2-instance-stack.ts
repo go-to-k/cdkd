@@ -385,6 +385,9 @@ export class Ec2InstanceStack extends cdk.Stack {
           subnetId: vpc.publicSubnets[0].subnetId,
           groupSet: [securityGroup.securityGroupId],
           deleteOnTermination: true,
+          // go-to-k/cdkd#8510: drift reads the interface back; verify.sh
+          // changes this description out of band and expects drift.
+          description: 'cdkd-8510-ni',
         },
       ],
     });

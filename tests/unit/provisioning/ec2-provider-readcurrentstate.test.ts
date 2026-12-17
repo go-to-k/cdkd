@@ -2657,11 +2657,10 @@ describe('EC2Provider.readCurrentState', () => {
       expect(provider.getDriftUnknownPaths('AWS::EC2::VPC')).toEqual(['Ipv4IpamPoolId']);
     });
 
-    it('Instance declares only NetworkInterfaces (issue #1281), PropagateTagsToVolumeOnCreation, the write-only launch inputs, LaunchTemplate and LicenseSpecifications (#5630) unreadable', () => {
-      // AssociatePublicIpAddress is launch-time-only input DescribeInstances
-      // never returns, and the drift comparator compares arrays wholesale --
-      // any reconstruction would phantom-drift every associatePublicIpAddress
-      // template. PropagateTagsToVolumeOnCreation is a CloudFormation-side
+    it('Instance declares only the unread NetworkInterfaces members (#1281, #8510), PropagateTagsToVolumeOnCreation, the launch inputs, LaunchTemplate and LicenseSpecifications (#5630) unreadable', () => {
+      // go-to-k/cdkd#8510: the interfaces are read per declared entry; the
+      // launch-time AssociatePublicIpAddress (and its carrier twin) and the
+      // unmeasured IPv6 / ENA Express members are not. PropagateTagsToVolumeOnCreation is a CloudFormation-side
       // switch with no EC2 attribute; AdditionalInfo / Ipv6AddressCount /
       // Ipv6Addresses are launch inputs the schema declares write-only;
       // LaunchTemplate surfaces only as `aws:ec2launchtemplate:*` tags (an id
@@ -2671,7 +2670,11 @@ describe('EC2Provider.readCurrentState', () => {
       // Everything else the Instance reverse-mapper emits IS faithful, so the
       // list stays exactly these seven, plus two mapping members.
       expect(provider.getDriftUnknownPaths('AWS::EC2::Instance')).toEqual([
-        'NetworkInterfaces',
+        'NetworkInterfaces.*.AssociatePublicIpAddress',
+        'NetworkInterfaces.*.AssociateCarrierIpAddress',
+        'NetworkInterfaces.*.Ipv6Addresses',
+        'NetworkInterfaces.*.Ipv6AddressCount',
+        'NetworkInterfaces.*.EnaSrdSpecification',
         'PropagateTagsToVolumeOnCreation',
         'AdditionalInfo',
         'Ipv6AddressCount',

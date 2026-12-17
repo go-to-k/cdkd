@@ -1350,6 +1350,80 @@ done
 rm -f "${DRIFT_JSON}"
 echo "    OK: #5630 the three instances compared by cdkd drift, no drift under CpuOptions / HibernationOptions / InstanceInitiatedShutdownBehavior / SourceDestCheck / Tenancy / PlacementGroupName / PrivateIpAddress / PrivateDnsNameOptions / Volumes"
 
+# go-to-k/cdkd#8510: `cdkd drift` reads PublicInstance's declared
+# NetworkInterfaces back (it declared the list drift-unknown before). Clean on
+# the fresh deploy; an out-of-band description change on the interface is
+# drift under NetworkInterfaces; `drift --revert` refuses it before any write
+# (create-only: CloudFormation launches a new instance); restoring the
+# description out of band makes drift clean again.
+echo "==> #8510: PublicInstance NetworkInterfaces drift (out-of-band ENI description)"
+ni_drift_paths() {
+  local out rc
+  out="$(mktemp -t cdkd-ec2-instance-8510.XXXXXX)"
+  set +e
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${out}"
+  rc=$?
+  set -e
+  if ! jq -e 'type == "array"' "${out}" >/dev/null 2>&1; then
+    echo "FAIL: go-to-k/cdkd#8510 -- cdkd drift --json printed no report (rc=${rc}):" >&2
+    cat "${out}" >&2
+    exit 1
+  fi
+  # "<logicalId>:<path>" per drifted change, stack-wide, sorted.
+  jq -r '[.[].drifted[] | .logicalId as $l | .changes[] | "\($l):\(.path)"] | sort | join(",")' "${out}"
+  rm -f "${out}"
+}
+P8510_ENI=$(aws ec2 describe-instances --instance-ids "${PUBLIC_INSTANCE_ID}" --region "${REGION}" \
+  --query 'Reservations[0].Instances[0].NetworkInterfaces[?Attachment.DeviceIndex==`0`].NetworkInterfaceId | [0]' \
+  --output text 2>&1) || { echo "FAIL: go-to-k/cdkd#8510 -- describe-instances ${PUBLIC_INSTANCE_ID}: $(sanitize_aws_output "${P8510_ENI}")" >&2; exit 1; }
+case "${P8510_ENI}" in eni-*) ;; *) echo "FAIL: go-to-k/cdkd#8510 -- no primary interface on ${PUBLIC_INSTANCE_ID}: $(sanitize_aws_output "${P8510_ENI}")" >&2; exit 1 ;; esac
+P8510_BEFORE=$(ni_drift_paths)
+if echo "${P8510_BEFORE}" | tr ',' '\n' | grep -q '^PublicInstance:NetworkInterfaces'; then
+  echo "FAIL: go-to-k/cdkd#8510 -- PublicInstance reports NetworkInterfaces drift on a fresh deploy: ${P8510_BEFORE}" >&2
+  exit 1
+fi
+aws ec2 modify-network-interface-attribute --network-interface-id "${P8510_ENI}" \
+  --description Value=cdkd-8510-oob --region "${REGION}" >/dev/null
+P8510_AFTER=$(ni_drift_paths)
+if ! echo "${P8510_AFTER}" | tr ',' '\n' | grep -qx 'PublicInstance:NetworkInterfaces'; then
+  echo "FAIL: go-to-k/cdkd#8510 -- an out-of-band description change on ${P8510_ENI} is not reported as PublicInstance NetworkInterfaces drift (drifted: '${P8510_AFTER}')" >&2
+  exit 1
+fi
+echo "    OK: #8510 the out-of-band ENI description change is NetworkInterfaces drift"
+# The revert acts on every drifted resource of the stack, so it runs only
+# when this change is the stack's only drift.
+if [ "${P8510_AFTER}" != "PublicInstance:NetworkInterfaces" ]; then
+  echo "FAIL: go-to-k/cdkd#8510 -- the stack drifts elsewhere too ('${P8510_AFTER}'), so the NetworkInterfaces revert arm cannot run alone" >&2
+  exit 1
+fi
+P8510_REVERT_LOG="$(mktemp -t cdkd-ec2-instance-8510-revert.XXXXXX)"
+P8510_REVERT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes >"${P8510_REVERT_LOG}" 2>&1 || P8510_REVERT_RC=$?
+# The provider's refusal (`NetworkInterfaces can be set only when the
+# instance is launched`) goes to the debug log; the revert's line names the
+# re-create (`revert-apply.ts`).
+if ! grep -qF 'PublicInstance) cannot be updated in place, so reverting it would replace it' "${P8510_REVERT_LOG}"; then
+  echo "FAIL: go-to-k/cdkd#8510 -- drift --revert of the interface (rc=${P8510_REVERT_RC}) did not refuse PublicInstance:" >&2
+  cat "${P8510_REVERT_LOG}" >&2
+  exit 1
+fi
+rm -f "${P8510_REVERT_LOG}"
+P8510_DESC=$(aws ec2 describe-network-interfaces --network-interface-ids "${P8510_ENI}" --region "${REGION}" \
+  --query 'NetworkInterfaces[0].Description' --output text 2>&1) || P8510_DESC="?"
+if [ "${P8510_DESC}" != "cdkd-8510-oob" ]; then
+  echo "FAIL: go-to-k/cdkd#8510 -- the refused revert changed ${P8510_ENI}'s description to '$(sanitize_aws_output "${P8510_DESC}")'" >&2
+  exit 1
+fi
+echo "    OK: #8510 drift --revert refused the create-only NetworkInterfaces change before any write"
+aws ec2 modify-network-interface-attribute --network-interface-id "${P8510_ENI}" \
+  --description Value=cdkd-8510-ni --region "${REGION}" >/dev/null
+P8510_RESTORED=$(ni_drift_paths)
+if echo "${P8510_RESTORED}" | tr ',' '\n' | grep -q '^PublicInstance:NetworkInterfaces'; then
+  echo "FAIL: go-to-k/cdkd#8510 -- NetworkInterfaces still drifts after the description was restored: ${P8510_RESTORED}" >&2
+  exit 1
+fi
+echo "    OK: #8510 NetworkInterfaces compares clean once the description is restored"
+
 # --- Phase 1b: the instance identity read (go-to-k/cdkd#4606) --------------
 # A successful deploy deletes a journaled failed-CREATE instance only when
 # `EC2Provider.isSameResource` answers 'different'. The fix-forward that

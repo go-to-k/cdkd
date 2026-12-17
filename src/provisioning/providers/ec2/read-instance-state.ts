@@ -19,6 +19,7 @@ import {
 import type { EC2Provider } from '../ec2-provider.js';
 import { isNamedError } from './common.js';
 import { recordDetectedInstanceVolumes } from './instance-volume-identity.js';
+import { readDeclaredNetworkInterfaces } from './read-instance-network-interfaces.js';
 import { inDeclaredOrder } from '../../declared-order.js';
 import {
   recordedSecrecyOf,
@@ -372,6 +373,11 @@ async function readInstanceDetails(
       .sort((a, b) => declaredIds.indexOf(a.Ebs!.VolumeId!) - declaredIds.indexOf(b.Ebs!.VolumeId!))
       .map((m) => ({ Device: m.DeviceName!, VolumeId: m.Ebs!.VolumeId! }));
   }
+
+  // NetworkInterfaces (go-to-k/cdkd#8510): read for a bag that declares them,
+  // each declared entry's own members from the interface at its DeviceIndex.
+  const networkInterfaces = readDeclaredNetworkInterfaces(instance, properties);
+  if (networkInterfaces !== undefined) result['NetworkInterfaces'] = networkInterfaces;
 
   // SsmAssociations (go-to-k/cdkd#5630): read for a bag that declares them,
   // as CloudFormation reads them (ListAssociations + DescribeAssociation),
