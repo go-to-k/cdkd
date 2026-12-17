@@ -42,6 +42,10 @@
 #   9. (issue #6749) Phase 1f creates a namespace and table outside the stack
 #      in its TableBucket and asserts `cdkd destroy` is refused naming them,
 #      as CloudFormation refuses it, and that the table survives.
+#  10. (issue #8448) Phase 1a' asserts the IcebergTable's storage class is
+#      captured and compared: a baseline naming another class is drift, its
+#      revert is refused (create-only, no API changes it), and a baseline
+#      captured before the read compares clean.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -542,6 +546,87 @@ fi
 echo "    OK: an out-of-band compaction change is reported as drift (issue #2762)"
 put_compaction "${ORIGINAL_COMPACTION}"
 assert_no_drift "Phase 1 after restoring compaction"
+
+# --- Phase 1a': the IcebergTable's storage class is compared (issue #8448) --
+# It used to be declared drift-unknown although GetTableStorageClass returns
+# it. No API changes a table's storage class, so the out-of-band difference is
+# made on the baseline side: the capture must hold what AWS holds, a baseline
+# naming another class is reported, its revert is refused (a create-only
+# change would replace the table) with AWS left as it was, and a baseline
+# captured before the read (no key) compares clean. The state is restored
+# byte for byte afterwards.
+ORIG_8448_STATE="$(mktemp)"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ORIG_8448_STATE}" >/dev/null \
+  || { rm -f "${ORIG_8448_STATE}"; echo "FAIL: could not save the state before Phase 1a' (issue #8448)" >&2; exit 1; }
+CAPTURED_8448_CLASS="$(jq -r '.resources.IcebergTable.observedProperties.StorageClassConfiguration.StorageClass // "MISSING"' "${ORIG_8448_STATE}")" \
+  || { rm -f "${ORIG_8448_STATE}"; echo "FAIL: could not parse the saved state before Phase 1a' (issue #8448)" >&2; exit 1; }
+if [ "${CAPTURED_8448_CLASS}" != "INTELLIGENT_TIERING" ]; then
+  echo "FAIL: IcebergTable's observed baseline holds storage class '${CAPTURED_8448_CLASS}', expected 'INTELLIGENT_TIERING' (issue #8448: the read does not return StorageClassConfiguration)" >&2
+  rm -f "${ORIG_8448_STATE}"
+  exit 1
+fi
+fail_8448() { # usage: fail_8448 <message> [<output>]: restore the state, then fail
+  aws s3 cp "${ORIG_8448_STATE}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null || true
+  rm -f "${ORIG_8448_STATE}"
+  echo "FAIL: $1" >&2
+  [ -z "${2:-}" ] || printf '%s\n' "$2" >&2
+  exit 1
+}
+seed_8448_state() { # usage: seed_8448_state <jq filter over the original state>
+  local seeded
+  seeded="$(mktemp)"
+  jq "$1" "${ORIG_8448_STATE}" > "${seeded}" || { rm -f "${seeded}"; fail_8448 "could not build the seeded state (issue #8448)"; }
+  aws s3 cp "${seeded}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null \
+    || { rm -f "${seeded}"; fail_8448 "could not upload the seeded state (issue #8448)"; }
+  rm -f "${seeded}"
+}
+seed_8448_state '.resources.IcebergTable.observedProperties.StorageClassConfiguration.StorageClass = "STANDARD"'
+set +e
+DRIFT_8448_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_8448_RC=$?
+set -e
+if [ "${DRIFT_8448_RC}" -ne 1 ] || ! grep -q "StorageClassConfiguration" <<<"${DRIFT_8448_OUT}"; then
+  fail_8448 "cdkd drift exited ${DRIFT_8448_RC} against a baseline naming STANDARD while AWS holds INTELLIGENT_TIERING, expected 1 naming StorageClassConfiguration (issue #8448):" "${DRIFT_8448_OUT}"
+fi
+echo "    OK: a storage class differing from the baseline is reported as drift (issue #8448)"
+set +e
+REVERT_8448_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+REVERT_8448_RC=$?
+set -e
+if [ "${REVERT_8448_RC}" -eq 0 ] || ! grep -q "create-only property StorageClassConfiguration drifted" <<<"${REVERT_8448_OUT}"; then
+  fail_8448 "cdkd drift --revert exited ${REVERT_8448_RC}, expected a non-zero exit refusing the create-only StorageClassConfiguration (issue #8448):" "${REVERT_8448_OUT}"
+fi
+REVERTED_8448_CLASS="$(aws s3tables get-table-storage-class --region "${REGION}" --table-bucket-arn "${TABLE_BUCKET_ARN}" --namespace cdkd_integ_ns --name "${ICEBERG_TABLE_NAME}" --query 'storageClassConfiguration.storageClass' --output text)" \
+  || fail_8448 "could not read the IcebergTable storage class after the refused revert (issue #8448)"
+if [ "${REVERTED_8448_CLASS}" != "INTELLIGENT_TIERING" ]; then
+  fail_8448 "IcebergTable storage class is '${REVERTED_8448_CLASS}' after the refused revert, expected 'INTELLIGENT_TIERING' (issue #8448)"
+fi
+echo "    OK: the revert of a drifted storage class is refused and AWS is unchanged (issue #8448)"
+# A pre-read baseline is completed from the declared class: declared STANDARD
+# while AWS holds INTELLIGENT_TIERING is still reported.
+seed_8448_state 'del(.resources.IcebergTable.observedProperties.StorageClassConfiguration)
+  | .resources.IcebergTable.properties.StorageClassConfiguration.StorageClass = "STANDARD"'
+set +e
+LEGACY_8448_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+LEGACY_8448_RC=$?
+set -e
+if [ "${LEGACY_8448_RC}" -ne 1 ] || ! grep -q "StorageClassConfiguration" <<<"${LEGACY_8448_OUT}"; then
+  fail_8448 "cdkd drift exited ${LEGACY_8448_RC} on a baseline without the storage class and a declared STANDARD while AWS holds INTELLIGENT_TIERING, expected 1 naming StorageClassConfiguration (issue #8448: the pre-read baseline was not completed from the template):" "${LEGACY_8448_OUT}"
+fi
+echo "    OK: a pre-read baseline is completed from the declared storage class (issue #8448)"
+seed_8448_state 'del(.resources.IcebergTable.observedProperties.StorageClassConfiguration)'
+set +e
+CLEAN_8448_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+CLEAN_8448_RC=$?
+set -e
+if [ "${CLEAN_8448_RC}" -ne 0 ]; then
+  fail_8448 "cdkd drift exited ${CLEAN_8448_RC} on a baseline captured before the storage class was read, expected 0 (issue #8448):" "${CLEAN_8448_OUT}"
+fi
+echo "    OK: a baseline captured before the storage class was read compares clean (issue #8448)"
+aws s3 cp "${ORIG_8448_STATE}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null \
+  || fail_8448 "could not restore the original state after Phase 1a' (issue #8448)"
+rm -f "${ORIG_8448_STATE}"
+assert_no_drift "Phase 1a' after restoring the state (issue #8448)"
 
 # --- Phase 1b: in-place tag update (issue #2613) ---------------------
 # Only the `bucket-team` / `team` tag values change, so the redeploy reaches

@@ -3,8 +3,8 @@
     "types": 153,
     "noReadback": 1,
     "properties": 1627,
-    "read": 1475,
-    "unknown": 128,
+    "read": 1476,
+    "unknown": 127,
     "baseline": 24,
     "gap": 0,
     "outsideSchema": 12
@@ -7178,7 +7178,7 @@
         },
         {
           "property": "StorageClassConfiguration",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "TableBucketARN",
