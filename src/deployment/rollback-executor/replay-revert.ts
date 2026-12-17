@@ -861,6 +861,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       ...(unsettledContextOf(current, restored).unsettledItems !== undefined && {
         attemptedItems: unsettledContextOf(current, restored).unsettledItems,
       }),
+      // go-to-k/cdkd#8464: the snapshot the revert may have sent from.
+      restoredObserved: restored.observedProperties,
     },
     (message) => logger.warn(mask(message))
   );

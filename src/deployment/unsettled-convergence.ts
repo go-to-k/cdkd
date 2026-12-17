@@ -38,6 +38,7 @@ import {
 } from '../cli/commands/drift/write-only-gaps.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { ProvisioningError } from '../utils/error-handler.js';
+import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address.js';
 
 import type { ResourceState } from '../types/state.js';
 import {
@@ -311,6 +312,21 @@ function heldWhereFoldDropped(declared: unknown, sent: unknown, held: unknown): 
   );
 }
 
+/**
+ * go-to-k/cdkd#8464: `restored[name]` (`UpdateContext.restoredObservedProperties`)
+ * when it is a value a revert could have sent: present, holding something, and
+ * not cdkd's own redaction. Anything else answers `undefined`.
+ */
+function usableRestoredValue(
+  restored: Readonly<Record<string, unknown>> | undefined,
+  name: string
+): unknown {
+  if (restored === undefined || !Object.hasOwn(restored, name)) return undefined;
+  const value = restored[name];
+  if (!holdsSomething(value) || isRedactedRecordedValue(value)) return undefined;
+  return value;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -322,13 +338,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * under drift's comparator (`Tags`: a desired tag missing from the resource). A name
  * the read does not report (a write-only property) is proven by the call that
  * sent it. A name `desired` omits is proven by the provider's removal verdict
- * (go-to-k/cdkd#8453), else by the call. A failed read keeps every name.
+ * (go-to-k/cdkd#8453); else, on a rollback revert, by the read holding the
+ * restored snapshot value (`restoredObserved`, go-to-k/cdkd#8464); else by the
+ * call. A failed read keeps every name.
  */
 export async function unsettledAfterUpdate(
   args: Identity & {
     names: ReadonlySet<string>;
     desired: Record<string, unknown>;
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** go-to-k/cdkd#8464: a rollback revert's `restoredObservedProperties`. */
+    restoredObserved?: Readonly<Record<string, unknown>> | undefined;
   }
 ): Promise<string[]> {
   return (await unsettledAfterUpdateWithItems(args)).kept;
@@ -346,6 +366,8 @@ export async function unsettledAfterUpdateWithItems(
     names: ReadonlySet<string>;
     desired: Record<string, unknown>;
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** go-to-k/cdkd#8464: a rollback revert's `restoredObservedProperties`. */
+    restoredObserved?: Readonly<Record<string, unknown>> | undefined;
   }
 ): Promise<{ kept: string[]; heldItems: Map<string, ReadonlySet<string>> }> {
   const heldItems = new Map<string, ReadonlySet<string>>();
@@ -358,6 +380,8 @@ async function keptAfterUpdate(
     names: ReadonlySet<string>;
     desired: Record<string, unknown>;
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** go-to-k/cdkd#8464: a rollback revert's `restoredObservedProperties`. */
+    restoredObserved?: Readonly<Record<string, unknown>> | undefined;
   },
   heldItems: Map<string, ReadonlySet<string>>
 ): Promise<string[]> {
@@ -437,6 +461,31 @@ async function keptAfterUpdate(
           kept.push(name);
           const held = provider.unsettledHeldItems?.(args.resourceType, name, live[name]);
           if (held !== undefined && held.length > 0) heldItems.set(name, new Set(held));
+          continue;
+        }
+        // go-to-k/cdkd#8464: a rollback revert restoring a record that omits
+        // the name may have SENT the value AWS held after that record's deploy
+        // (a keep-on-removal restore, `s3-bucket/accelerate-restore.ts`), so
+        // the read is compared with that value, not proven by the call. A
+        // Cloud Control update confirmed its removals itself
+        // (`cloud-control/late-apply-settle.ts`).
+        if (removed === undefined && !(provider instanceof CloudControlProvider)) {
+          const restored = usableRestoredValue(args.restoredObserved, name);
+          if (
+            restored !== undefined &&
+            calculateResourceDrift(
+              canonical({ [name]: restored }),
+              canonical({ [name]: live[name] }),
+              {
+                ignorePaths,
+                unorderedPaths,
+                resourceType: args.resourceType,
+                unionWalkObjects: true,
+              }
+            ).length > 0
+          ) {
+            kept.push(name);
+          }
         }
         continue;
       }
@@ -501,6 +550,8 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
      * (`unsettledContextOf(...)`); a kept key keeps its own.
      */
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** go-to-k/cdkd#8464: a rollback revert's `restoredObservedProperties`. */
+    restoredObserved?: Readonly<Record<string, unknown>> | undefined;
   },
   warn: (message: string) => void
 ): Promise<R> {

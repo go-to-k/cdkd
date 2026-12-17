@@ -21,6 +21,15 @@
  * unsettled, as #7099 did, so a value AWS never applies costs each later
  * deploy the bound and a warning naming `cdkd drift --accept`, never a failure.
  *
+ * A name the update REMOVES (the desired side omits it) is confirmed the same
+ * way (go-to-k/cdkd#8464): held once the read shows what a removal leaves —
+ * the key absent or empty, or at the type's schema `default` — or, on a
+ * rollback revert, the restored snapshot value a restore helper sends in its
+ * place (`cc-cognito-removals.ts`). Before, such a name was never confirmed,
+ * and a forward write still pending under the removal landed after it. A
+ * removal AWS keeps by design (a measured `kept-cfn-parity` row of
+ * `CC_TOP_LEVEL_REMOVALS`) is left out: no read would ever show it gone.
+ *
  * Only an update of a record naming unsettled properties pays this wait,
  * which only a lagging read-back writes; an ordinary deploy does not.
  * Performance gave way to correctness here: an update (or a rollback) that
@@ -33,9 +42,12 @@ import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IdLogSink } from './id-log.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
-import { showsDesired } from './unapplied-update.js';
+import { sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
+import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
+import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
+import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 
 /** How long every unsettled property must keep showing the sent value. */
 export const LATE_APPLY_STABLE_MS = 60_000;
@@ -88,16 +100,95 @@ function withConfirmed(
   if (result.leftUnsettled === undefined) return result;
   const left = result.leftUnsettled.filter((name) => !names.includes(name));
   const { leftUnsettled: _left, effectiveProperties, ...rest } = result;
+  let confirmed: Record<string, unknown> | undefined;
+  if (effectiveProperties !== undefined) {
+    confirmed = { ...effectiveProperties };
+    // go-to-k/cdkd#8464: a confirmed removal leaves the key out.
+    for (const name of names) {
+      if (desired[name] === undefined) delete confirmed[name];
+      else confirmed[name] = desired[name];
+    }
+  }
   return {
     ...rest,
-    ...(effectiveProperties !== undefined && {
-      effectiveProperties: {
-        ...effectiveProperties,
-        ...Object.fromEntries(names.map((name) => [name, desired[name]])),
-      },
-    }),
+    ...(confirmed !== undefined && { effectiveProperties: confirmed }),
     ...(left.length > 0 && { leftUnsettled: left }),
   };
+}
+
+/** Whether `value` holds nothing: absent, `null`, `''`, `[]` or `{}`. */
+function holdsNothing(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === 'object') return Object.keys(value).length === 0;
+  return false;
+}
+
+/**
+ * go-to-k/cdkd#8464: the unsettled names `desired` omits that a read can show
+ * removed: every one but a measured `kept-cfn-parity` row (AWS keeps the
+ * value, as CloudFormation does) and a merge-semantics `Tags` (confirmed by
+ * the segment-tag arm where it applies).
+ */
+export function confirmableRemovals(
+  resourceType: string,
+  desired: Readonly<Record<string, unknown>>,
+  unsettled: ReadonlySet<string> | undefined
+): string[] {
+  const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType);
+  return [...(unsettled ?? [])].filter(
+    (name) =>
+      desired[name] === undefined &&
+      name !== 'Tags' &&
+      measured?.[name]?.verdict !== 'kept-cfn-parity'
+  );
+}
+
+/**
+ * go-to-k/cdkd#8464: does the read model's `live` value of a REMOVED `name`
+ * show the removal: nothing there, the type's schema `default`, or (a rollback
+ * revert) the usable restored snapshot value a restore helper sends instead?
+ * A failed read is handled by the caller; any other value is the old one, or
+ * a write landing after the removal.
+ */
+export function showsRemoved(
+  resourceType: string,
+  name: string,
+  live: unknown,
+  context: UpdateContext | undefined
+): boolean {
+  if (holdsNothing(live)) return true;
+  const defaults = TOP_LEVEL_DEFAULTS.get(resourceType);
+  if (defaults !== undefined && Object.hasOwn(defaults, name)) {
+    if (sameUncutValue(defaults[name], live)) return true;
+  }
+  const restored =
+    context?.replayingState === true ? context.restoredObservedProperties : undefined;
+  if (restored === undefined || !Object.hasOwn(restored, name)) return false;
+  const observed = restored[name];
+  return (
+    !holdsNothing(observed) && !isRedactedRecordedValue(observed) && sameUncutValue(observed, live)
+  );
+}
+
+/**
+ * go-to-k/cdkd#8464: the previous side a re-send takes when removals are
+ * confirmed: a removal the read does not show yet holds the live value, so
+ * the patch carries its `remove` again; one it shows is left out, so no
+ * `remove` names a key the read model no longer holds.
+ */
+function withRemovalsToResend(
+  previous: Readonly<Record<string, unknown>> | undefined,
+  removals: ReadonlySet<string>,
+  off: readonly string[],
+  live: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...(previous ?? {}) };
+  for (const name of removals) {
+    if (off.includes(name) && live[name] !== undefined) out[name] = live[name];
+    else delete out[name];
+  }
+  return out;
 }
 
 /**
@@ -114,8 +205,11 @@ export async function confirmLateApplyRevert(
   // Customer Profiles merges individual tag keys. A removal of the last
   // managed key must also settle, even if somebody else's tags remain.
   const segmentTags = (name: string) => name === 'Tags' && input.resourceType === SEGMENT_TYPE;
+  const removals = new Set(
+    confirmableRemovals(input.resourceType, desired, context?.unsettledProperties)
+  );
   const names = [...(context?.unsettledProperties ?? [])].filter(
-    (name) => desired[name] !== undefined || segmentTags(name)
+    (name) => desired[name] !== undefined || segmentTags(name) || removals.has(name)
   );
   if (names.length === 0) return input.first;
   const replaying = context?.replayingState === true;
@@ -146,7 +240,9 @@ export async function confirmLateApplyRevert(
         : names.filter((name) =>
             segmentTags(name)
               ? !segmentTagsHeld(previous?.[name], desired[name], live[name])
-              : !showsDesired(desired[name], live[name])
+              : removals.has(name)
+                ? !showsRemoved(input.resourceType, name, live[name], context)
+                : !showsDesired(desired[name], live[name])
           );
     const t = now();
     if (off.length === 0) {
@@ -164,7 +260,11 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
-        result = await input.resend(previous);
+        result = await input.resend(
+          removals.size === 0
+            ? previous
+            : withRemovalsToResend(previous ?? input.previous, removals, off, live)
+        );
         lastSend = now();
       }
     }
