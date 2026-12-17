@@ -142,7 +142,7 @@ export async function readDeclaredRevisionConfigs(
   const notRead = (cause: string): Bag => {
     // Once per service and cause in a run: the deploy-time capture and drift
     // both read it.
-    const once = `${serviceKey}\u0000${keys.join(',')}\u0000${cause}`;
+    const once = JSON.stringify([serviceKey, keys, cause]);
     if (!warnedNotRead.has(once)) {
       warnedNotRead.add(once);
       this.logger.warn(
