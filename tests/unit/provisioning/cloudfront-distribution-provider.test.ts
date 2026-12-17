@@ -2950,7 +2950,6 @@ describe('CloudFrontDistributionProvider', () => {
       );
       expect(provider.getDriftUnorderedPaths('AWS::S3::Bucket')).toEqual([]);
     });
-
   });
 
   // Auto-mode import resolves a distribution only from an explicit `--resource`
