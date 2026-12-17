@@ -261,6 +261,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { replicaTeardownPlan } from '../../../src/provisioning/providers/dynamodb-globaltable/delete-replicas.js';
+import { LEDGER_TOKEN_RESOURCE_TYPES } from '../../../src/provisioning/providers/create-token-ledger.js';
 
 const TYPE = 'AWS::DynamoDB::GlobalTable';
 const REGIONS = ['us-east-1', 'us-east-2', 'us-west-2'] as const;
@@ -639,6 +640,17 @@ describe('dropReplicasForDelete with only a witness to drop (#8541)', () => {
     expect(replicaDropCalls()).toHaveLength(1);
     expect(replicaDropCalls()[0]!.input).not.toHaveProperty('ReplicaUpdates');
     expect([...h.world.witnesses]).toEqual([]);
+  });
+});
+
+describe('deletes that pass no record (#8541)', () => {
+  it('the create-token ledger never names a GlobalTable, so its record-less delete never reaches one', () => {
+    // `ledger-only-creates.ts` deletes with no properties, and a stripped
+    // strong table reports no mode: the hand-off would miss it and the replica
+    // regions' targets would stay. Only a ledger-token type reaches that
+    // delete; a GlobalTable joining the set must first pass its declared
+    // properties there. (A failed create's orphan passes the journal's.)
+    expect(LEDGER_TOKEN_RESOURCE_TYPES.has(TYPE)).toBe(false);
   });
 });
 
