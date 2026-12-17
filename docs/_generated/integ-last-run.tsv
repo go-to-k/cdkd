@@ -75,6 +75,7 @@ cc-protection-flip	2026-12-11T03:03:40Z	PASS	556	verify.sh	PR #8034 0cd10b49e us
 cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
 cc-rds-omissions	2026-12-16T02:27:03Z	PASS	346	verify.sh	us-east-1, final 0ffaf0af4 snapshot, same Aurora cluster switched to RDS-managed credentials, drift clean, 7 deleted, 0 errors, 0 orphans
 cc-read-back-empty-lists	2026-12-17T05:34:19Z	PASS	871	verify.sh	rc ok, orph clean; #8485 3d MrKs arm; at 2ad2845
+cc-read-masked-members	2026-12-17T05:55:51Z	PASS	76	verify.sh	rc ok, orph clean; #8504 phase 2 arm
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-scheduled-action-rhp-revert	2026-11-29T10:47:07Z	PASS	277	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -84,7 +85,7 @@ cc-to-sdk-reroute-common-types	2026-11-29T10:52:37Z	PASS	327	verify.sh	rc ok, or
 cc-to-sdk-reroute-common-types-10	2026-11-29T11:29:52Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-11	2026-12-01T17:41:16Z	PASS	2510	verify.sh	rc ok, orph clean; #7506 6c/6d
 cc-to-sdk-reroute-common-types-12	2026-12-15T20:51:13Z	PASS	191	verify.sh	rc 0; churn-free SDK reroute, clean drift and destroy; all 12 resource IDs gone
-cc-to-sdk-reroute-common-types-2	2026-12-15T20:12:59Z	PASS	456	verify.sh	rc ok, orph clean, us-east-1, 8e474f075
+cc-to-sdk-reroute-common-types-2	2026-12-17T05:55:51Z	PASS	471	verify.sh	rc ok, orph clean; regression net for #8504
 cc-to-sdk-reroute-common-types-3	2026-12-17T02:45:57Z	PASS	296	verify.sh	rc ok, orph clean; PR 8491
 cc-to-sdk-reroute-common-types-4	2026-11-29T10:31:57Z	PASS	476	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-5	2026-11-29T11:12:10Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep

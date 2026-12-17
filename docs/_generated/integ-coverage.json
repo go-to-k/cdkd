@@ -14532,6 +14532,7 @@
     "AWS::EC2::VPCDHCPOptionsAssociation",
     "AWS::EC2::VPCPeeringConnection",
     "AWS::EC2::VPNGateway",
+    "AWS::EC2::VerifiedAccessTrustProvider",
     "AWS::EC2::Volume",
     "AWS::EC2::VolumeAttachment",
     "AWS::ECR::RepositoryCreationTemplate",
