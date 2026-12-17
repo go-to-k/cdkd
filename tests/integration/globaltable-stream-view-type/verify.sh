@@ -74,6 +74,12 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 SEED_TABLE="CdkdGlobalTableSeed8485"
 SEED_REGIONS="us-east-1 us-east-2 us-west-2"
+# The Phase 2g MRSC table's replica set is fixed to these three regions, which
+# must include the stack's own region.
+case " ${SEED_REGIONS} " in
+  *" ${REGION} "*) ;;
+  *) echo "FAIL: AWS_REGION=${REGION} is outside the MRSC regions (${SEED_REGIONS}) Phase 2g needs" >&2; exit 1 ;;
+esac
 
 # go-to-k/cdkd#8541: cdkd's destroy of an MRSC table fails ("Deletion of only one
 # table replica is not supported ..."). Until that fix lands, remove every
@@ -114,7 +120,7 @@ cleanup() {
   aws dynamodb delete-table --table-name "${TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
   aws dynamodb delete-table --table-name "${REMOVAL_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
   # #8541: the MRSC seed table needs its replicas removed before any delete.
-  seed_unreplicate || echo "WARN: could not remove ${SEED_TABLE}'s replicas" >&2
+  seed_unreplicate || echo "WARN: could not remove ${SEED_TABLE}'s replicas; its MRSC table may still bill in ${SEED_REGIONS} — delete it there by hand" >&2
   aws dynamodb delete-table --table-name "${SEED_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
   aws dynamodb wait table-not-exists --table-name "${SEED_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
   seed_targets_sweep
