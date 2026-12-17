@@ -121,10 +121,17 @@ function withTriggersFromTemplate(
   if (mentionsDynamicReference(JSON.stringify(declared)) || mentionsMask(declared)) return bag;
   const live = aws['Triggers'];
   const webhook = coerceCfnBoolean(declared['Webhook']);
-  const completed =
-    webhook === true && isPlainObject(live) && live['Webhook'] === true
-      ? { ...structuredClone(live), ...structuredClone(declared) }
-      : structuredClone(declared);
+  // Object members merge member-wise: a declared `ScopeConfiguration` naming
+  // only `Name` keeps the `Scope` cdkd sent for it (GITHUB_ORGANIZATION).
+  let completed: Record<string, unknown> = structuredClone(declared);
+  if (webhook === true && isPlainObject(live) && live['Webhook'] === true) {
+    completed = structuredClone(live);
+    for (const [key, value] of Object.entries(structuredClone(declared))) {
+      const liveValue = completed[key];
+      completed[key] =
+        isPlainObject(value) && isPlainObject(liveValue) ? { ...liveValue, ...value } : value;
+    }
+  }
   return { ...bag, Triggers: canonicalizeTriggers(completed) };
 }
 

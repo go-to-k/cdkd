@@ -536,6 +536,21 @@ describe('a CodeBuild baseline captured before the read returned them (go-to-k/c
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['Triggers.FilterGroups']);
   });
 
+  it('a name-only ScopeConfiguration keeps the Scope AWS holds (code review of #8523)', async () => {
+    const template: Bag = {
+      ...declaringTemplate(),
+      Source: { Type: 'GITHUB', Location: 'CODEBUILD_DEFAULT_WEBHOOK_SOURCE_LOCATION', Auth: { Type: 'CODECONNECTIONS', Resource: CONN } },
+      Triggers: { Webhook: true, ScopeConfiguration: { Name: 'org' }, PullRequestBuildPolicy: { RequiresCommentApproval: 'ALL_PULL_REQUESTS' } },
+    };
+    live.project = liveFor(template);
+    hook()!['scopeConfiguration'] = { name: 'org', scope: 'GITHUB_ORGANIZATION' };
+    const resource = await legacy(template);
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    hook()!['scopeConfiguration'] = { name: 'other-org', scope: 'GITHUB_ORGANIZATION' };
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Triggers.ScopeConfiguration.Name']);
+  });
+
   it('a template naming no Webhook completes nothing: a live webhook is not compared', async () => {
     live.project = liveFor(bareTemplate());
     const resource = await legacy(bareTemplate());
