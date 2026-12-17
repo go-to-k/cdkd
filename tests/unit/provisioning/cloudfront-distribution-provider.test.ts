@@ -53,7 +53,7 @@ import {
   spansThatRun,
   withPasteDir,
 } from '../utils/paste-harness.js';
-import type { ResourceNotFound } from '../../../src/types/resource.js';
+import type { ResourceNotFound, ResourceProvider } from '../../../src/types/resource.js';
 
 /** Narrow a `readCurrentState` result to its property bag; fails on `RESOURCE_NOT_FOUND`. */
 function bagOf(
@@ -2939,11 +2939,9 @@ describe('CloudFrontDistributionProvider', () => {
     });
   });
 
-  describe('getDriftUnknownPaths', () => {
-    it('excludes only CallerReference for CloudFront::Distribution (OriginGroups #873 and Logging.Bucket #6854 are drift-checked)', () => {
-      expect(provider.getDriftUnknownPaths('AWS::CloudFront::Distribution')).toEqual([
-        'DistributionConfig.CallerReference',
-      ]);
+  describe('drift path declarations', () => {
+    it('declares no drift-unknown path: CallerReference is canonicalized away (#8448), OriginGroups #873 and Logging.Bucket #6854 are drift-checked', () => {
+      expect((provider as ResourceProvider).getDriftUnknownPaths).toBeUndefined();
     });
 
     it('declares GeoRestriction.Locations as an unordered set (CloudFront does not preserve submission order)', () => {
@@ -2951,10 +2949,6 @@ describe('CloudFrontDistributionProvider', () => {
         'DistributionConfig.Restrictions.GeoRestriction.Locations[]'
       );
       expect(provider.getDriftUnorderedPaths('AWS::S3::Bucket')).toEqual([]);
-    });
-
-    it('returns an empty list for unrelated resource types', () => {
-      expect(provider.getDriftUnknownPaths('AWS::S3::Bucket')).toEqual([]);
     });
   });
 
