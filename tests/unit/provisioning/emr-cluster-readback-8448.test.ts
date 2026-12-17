@@ -323,6 +323,47 @@ describe('AWS::EMR::Cluster read in the CloudFormation shape (go-to-k/cdkd#8448)
     ]);
   });
 
+  it("reads task groups and task fleets in the record's order, each fleet's configs by its own record", async () => {
+    const group = (name: string) => ({ InstanceGroupType: 'TASK', Name: name, InstanceType: 'm5.xlarge', RequestedInstanceCount: 1 });
+    routes.value = {
+      DescribeClusterCommand: { Cluster: measuredCluster() },
+      ListInstanceGroupsCommand: { InstanceGroups: [measuredMaster, group('a'), group('b')] },
+    };
+    const groups = ((await read({ Instances: { TaskInstanceGroups: [{ Name: 'b', InstanceType: 'm5.xlarge' }, { Name: 'a', InstanceType: 'm5.xlarge' }] } }))['Instances'] as any)
+      .TaskInstanceGroups as Array<Record<string, unknown>>;
+    expect(groups.map((g) => g['Name'])).toEqual(['b', 'a']);
+
+    const fleet = (name: string | undefined) => ({
+      InstanceFleetType: 'TASK',
+      ...(name !== undefined && { Name: name }),
+      TargetSpotCapacity: 1,
+      InstanceTypeSpecifications: [{ InstanceType: 'c5.xlarge' }, { InstanceType: 'm5.xlarge' }],
+    });
+    routes.value = {
+      DescribeClusterCommand: { Cluster: measuredCluster({ InstanceCollectionType: 'INSTANCE_FLEET' }) },
+      ListInstanceFleetsCommand: { InstanceFleets: [fleet('x'), fleet('y')] },
+    };
+    const types = (name: string, order: string[]) => ({ Name: name, InstanceTypeConfigs: order.map((t) => ({ InstanceType: t })) });
+    const fleets = ((await read({ Instances: { TaskInstanceFleets: [types('y', ['m5.xlarge', 'c5.xlarge']), types('x', ['c5.xlarge', 'm5.xlarge'])] } }))['Instances'] as any)
+      .TaskInstanceFleets as Array<{ Name: string; InstanceTypeConfigs: Array<{ InstanceType: string }> }>;
+    expect(fleets.map((f) => [f.Name, f.InstanceTypeConfigs.map((c) => c.InstanceType)])).toEqual([
+      ['y', ['m5.xlarge', 'c5.xlarge']],
+      ['x', ['c5.xlarge', 'm5.xlarge']],
+    ]);
+
+    // Unnamed fleets pair with the record by position.
+    routes.value = {
+      DescribeClusterCommand: { Cluster: measuredCluster({ InstanceCollectionType: 'INSTANCE_FLEET' }) },
+      ListInstanceFleetsCommand: { InstanceFleets: [fleet(undefined), fleet(undefined)] },
+    };
+    const unnamed = ((await read({ Instances: { TaskInstanceFleets: [{ InstanceTypeConfigs: [{ InstanceType: 'c5.xlarge' }, { InstanceType: 'm5.xlarge' }] }, { InstanceTypeConfigs: [{ InstanceType: 'm5.xlarge' }, { InstanceType: 'c5.xlarge' }] }] } }))['Instances'] as any)
+      .TaskInstanceFleets as Array<{ InstanceTypeConfigs: Array<{ InstanceType: string }> }>;
+    expect(unnamed.map((f) => f.InstanceTypeConfigs.map((c) => c.InstanceType))).toEqual([
+      ['c5.xlarge', 'm5.xlarge'],
+      ['m5.xlarge', 'c5.xlarge'],
+    ]);
+  });
+
   it('declares the newly read top-level keys read back whenever set (go-to-k/cdkd#8234)', () => {
     const keys = new EMRClusterProvider().getDriftReadbackKeys(TYPE);
     for (const key of [
@@ -508,6 +549,53 @@ describe('completeEmrDriftBaseline (go-to-k/cdkd#8448)', () => {
     const captured = { Instances: { KeepJobFlowAliveWhenNoSteps: true, MasterInstanceFleet: { TargetOnDemandCapacity: 1 } } };
     const completed = completeEmrDriftBaseline(captured, aws) as any;
     expect('InstanceTypeConfigs' in completed.Instances.MasterInstanceFleet).toBe(false);
+  });
+
+  it("completes the members EMR fills inside a fleet's partly declared specifications", () => {
+    const base = {
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        TaskInstanceFleets: [{ LaunchSpecifications: { SpotSpecification: { TimeoutDurationMinutes: 20 } } }],
+      },
+    };
+    const aws = {
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        TaskInstanceFleets: [
+          {
+            LaunchSpecifications: {
+              SpotSpecification: { TimeoutDurationMinutes: 20, TimeoutAction: 'TERMINATE_CLUSTER', AllocationStrategy: 'price-capacity-optimized' },
+            },
+          },
+        ],
+      },
+    };
+    expect(completeEmrDriftBaseline(base, aws)).toEqual(aws);
+    // A declared member's value is still compared.
+    const changed = structuredClone(aws);
+    changed.Instances.TaskInstanceFleets[0]!.LaunchSpecifications.SpotSpecification.TimeoutDurationMinutes = 30;
+    expect(
+      (completeEmrDriftBaseline(base, changed) as typeof aws).Instances.TaskInstanceFleets[0]!.LaunchSpecifications
+        .SpotSpecification.TimeoutDurationMinutes
+    ).toBe(20);
+  });
+
+  it("completes a fleet instance type config's EBS that EMR attaches", () => {
+    const base = { Instances: { KeepJobFlowAliveWhenNoSteps: true, CoreInstanceFleet: { InstanceTypeConfigs: [{ InstanceType: 'm5.xlarge' }] } } };
+    const aws = {
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        CoreInstanceFleet: {
+          InstanceTypeConfigs: [
+            {
+              InstanceType: 'm5.xlarge',
+              EbsConfiguration: { EbsBlockDeviceConfigs: [{ VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 }, VolumesPerInstance: 2 }] },
+            },
+          ],
+        },
+      },
+    };
+    expect(completeEmrDriftBaseline(base, aws)).toEqual(aws);
   });
 
   it('returns the baseline by identity when nothing is missing', () => {

@@ -224,9 +224,8 @@ function newlyRead(path: readonly string[]): boolean {
     return ['Configurations', 'EbsConfiguration', 'AutoScalingPolicy'].includes(path[2]!);
   }
   if (FLEET_KEYS.has(path[1]!)) {
-    return ['InstanceTypeConfigs', 'LaunchSpecifications', 'ResizeSpecifications'].includes(
-      path[2]!
-    );
+    // `LaunchSpecifications` / `ResizeSpecifications`: filledDefault, on every baseline.
+    return path[2] === 'InstanceTypeConfigs';
   }
   return false;
 }
@@ -257,11 +256,15 @@ const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON
  *    `EvaluationPeriods`, `Namespace`, `Statistic`, and the one `JobFlowId`
  *    dimension EMR adds);
  *  - a group's `Market: ON_DEMAND` (fixed at creation), a fleet's
- *    `TargetOnDemandCapacity: 0` / `TargetSpotCapacity: 0`, and a fleet's
- *    `LaunchSpecifications` (fixed at creation) and `ResizeSpecifications`
- *    (EMR picks per-strategy defaults), which a task group or fleet, compared
- *    as a whole list element, would otherwise report against a template that
- *    omits them.
+ *    `TargetOnDemandCapacity: 0` / `TargetSpotCapacity: 0`, which a task
+ *    group or fleet, compared as a whole list element, would otherwise report
+ *    against a template that omits them;
+ *  - ANY member of a fleet's `LaunchSpecifications` or `ResizeSpecifications`
+ *    (or the block) the baseline lacks, matched by no value: EMR picks
+ *    per-strategy defaults there and no fleet was measured. The cost: a
+ *    `ResizeSpecifications` member added by an out-of-band `ModifyInstanceFleet`
+ *    where the capture held none is not reported; a member the capture held
+ *    stays compared.
  */
 function filledDefault(path: readonly string[], value: unknown): boolean {
   const key = path[path.length - 1];
@@ -301,7 +304,12 @@ function filledDefault(path: readonly string[], value: unknown): boolean {
   if (FLEET_KEYS.has(path[1]!) && rest.length === 1) {
     if (rest[0] === 'TargetOnDemandCapacity' || rest[0] === 'TargetSpotCapacity')
       return value === 0;
-    return rest[0] === 'LaunchSpecifications' || rest[0] === 'ResizeSpecifications';
+  }
+  if (
+    FLEET_KEYS.has(path[1]!) &&
+    (rest[0] === 'LaunchSpecifications' || rest[0] === 'ResizeSpecifications')
+  ) {
+    return true;
   }
   if (FLEET_KEYS.has(path[1]!) && rest[0] === 'InstanceTypeConfigs') {
     if (sameJson(rest, ['InstanceTypeConfigs', 'EbsConfiguration'])) return true;

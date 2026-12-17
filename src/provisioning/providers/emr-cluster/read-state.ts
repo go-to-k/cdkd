@@ -540,9 +540,13 @@ export function reverseInstancesToCfn(
         Name: f.Name,
       })
     ).map((f, i) => {
-      const named = recordedTaskFleets.find(
-        (r) => typeof r === 'object' && r !== null && (r as { Name?: unknown }).Name === f.Name
-      );
+      const named =
+        f.Name === undefined
+          ? undefined
+          : recordedTaskFleets.find(
+              (r) =>
+                typeof r === 'object' && r !== null && (r as { Name?: unknown }).Name === f.Name
+            );
       return {
         ...this.reverseInstanceFleet(f),
         ...fleetSubSpecsOf(f, named ?? recordedTaskFleets[i]),
