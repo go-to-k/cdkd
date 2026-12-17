@@ -499,6 +499,17 @@ export async function deleteGlobalTableResource(
         droppedReplicaRegions,
       });
     }
+    // go-to-k/cdkd#8541: a region an earlier attempt dropped that this
+    // attempt no longer reads off the table still has its leftover targets
+    // deregistered (idempotent; skipped while its copy is not retired).
+    for (const region of [...droppedReplicaRegions]) {
+      if (region === currentRegion || plan.replicaRegions.includes(region)) continue;
+      await this.deregisterRemovedReplicaScalableTargets(physicalId, region, {
+        budget,
+        maskSecrets: deleteMask,
+        progress,
+      });
+    }
     for (const replica of plan.batched ? [] : replicas) {
       const region = replica.RegionName;
       if (!region || region === currentRegion) continue;

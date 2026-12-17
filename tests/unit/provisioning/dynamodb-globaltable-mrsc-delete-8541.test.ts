@@ -33,6 +33,12 @@ interface FakeWorld {
   /** Describes a dropped witness stays listed for (AWS removes it asynchronously). */
   witnessLinger: number;
   dyingWitnesses: Map<string, number>;
+  /** The same for a dropped replica, still listed `DELETING` by the source table. */
+  replicaLinger: number;
+  dyingReplicas: Map<string, number>;
+  /** Commands that answer ThrottlingException once, armed when a drop is accepted. */
+  throttleAfterDrop: Set<string>;
+  armed: Set<string>;
   calls: Array<{ region: string; command: string; input: Record<string, unknown> }>;
 }
 
@@ -60,10 +66,13 @@ async function dynamoSend(region: string, command: { input: Record<string, unkno
   const gone = () =>
     new ResourceNotFoundException({ message: `Table: ${w.name} not found`, $metadata: {} });
   if (input['TableName'] !== w.name || !w.tables.has(region)) throw gone();
+  if (w.armed.delete(name)) throw awsError('ThrottlingException', 'Rate exceeded');
   if (name === 'DescribeTableCommand') {
-    for (const [r, left] of [...w.dyingWitnesses]) {
-      if (left <= 0) w.dyingWitnesses.delete(r);
-      else w.dyingWitnesses.set(r, left - 1);
+    for (const dying of [w.dyingWitnesses, w.dyingReplicas]) {
+      for (const [r, left] of [...dying]) {
+        if (left <= 0) dying.delete(r);
+        else dying.set(r, left - 1);
+      }
     }
     return {
       Table: {
@@ -74,7 +83,8 @@ async function dynamoSend(region: string, command: { input: Record<string, unkno
         MultiRegionConsistency: w.strong ? 'STRONG' : 'EVENTUAL',
         Replicas: [...w.tables.keys()]
           .filter((r) => r !== region)
-          .map((r) => ({ RegionName: r, ReplicaStatus: 'ACTIVE' })),
+          .map((r) => ({ RegionName: r, ReplicaStatus: 'ACTIVE' }))
+          .concat([...w.dyingReplicas.keys()].map((r) => ({ RegionName: r, ReplicaStatus: 'DELETING' }))),
         GlobalTableWitnesses: [
           ...[...w.witnesses].map((r) => ({ RegionName: r, WitnessStatus: 'ACTIVE' })),
           ...[...w.dyingWitnesses.keys()].map((r) => ({ RegionName: r, WitnessStatus: 'DELETING' })),
@@ -96,6 +106,10 @@ async function dynamoSend(region: string, command: { input: Record<string, unkno
     )
       .map((u) => u.Delete?.RegionName)
       .filter((r): r is string => r !== undefined);
+    if (input['ReplicaUpdates'] !== undefined && drops.length === 0 && witnessDrops.length === 0) {
+      // The API's minimum length for ReplicaUpdates is 1.
+      throw awsError('ValidationException', '1 validation error detected: ReplicaUpdates');
+    }
     if (w.strong) {
       const others = [...w.tables.keys()].filter((r) => r !== region).sort();
       if (
@@ -115,7 +129,12 @@ async function dynamoSend(region: string, command: { input: Record<string, unkno
         throw awsError('ValidationException', `Replica ${r} has deletion protection enabled`);
       }
     }
-    for (const r of drops) w.tables.delete(r);
+    for (const r of drops) {
+      w.tables.delete(r);
+      if (w.replicaLinger > 0) w.dyingReplicas.set(r, w.replicaLinger);
+    }
+    for (const c of w.throttleAfterDrop) w.armed.add(c);
+    w.throttleAfterDrop.clear();
     for (const r of witnessDrops) {
       w.witnesses.delete(r);
       if (w.witnessLinger > 0) w.dyingWitnesses.set(r, w.witnessLinger);
@@ -123,7 +142,7 @@ async function dynamoSend(region: string, command: { input: Record<string, unkno
     return {};
   }
   if (name === 'DeleteTableCommand') {
-    if (w.tables.size > 1 || w.witnesses.size > 0 || w.dyingWitnesses.size > 0) {
+    if (w.tables.size > 1 || w.witnesses.size > 0 || w.dyingWitnesses.size > 0 || w.dyingReplicas.size > 0) {
       throw awsError('ValidationException', 'Table has replicas or witnesses');
     }
     if (w.tables.get(region) === true) {
@@ -300,6 +319,10 @@ function seed(arm: Arm): void {
     targets,
     witnessLinger: 0,
     dyingWitnesses: new Map(),
+    replicaLinger: 0,
+    dyingReplicas: new Map(),
+    throttleAfterDrop: new Set(),
+    armed: new Set(),
     calls: [],
   };
 }
@@ -370,12 +393,14 @@ describe('a witness AWS is still removing (#8541)', () => {
     const shape = shapes().find((s) => s.witnesses.length > 0)!;
     seed({ shape, autoScaling: false, protectedReplicas: false, removeProtection: false });
     h.world.witnessLinger = 3;
+    h.world.replicaLinger = 2;
     h.ambientRegion = shape.home;
     await new DynamoDBGlobalTableProvider().delete('Table', TABLE, TYPE, undefined, {
       expectedRegion: shape.home,
     });
     expectEverythingGone();
     expect(h.world.dyingWitnesses.size).toBe(0);
+    expect(h.world.dyingReplicas.size).toBe(0);
   });
 });
 
@@ -456,6 +481,64 @@ describe('CloudControlProvider.delete of a GlobalTable (#8541)', () => {
     const provider = new CloudControlProvider();
     await provider.delete('Table', TABLE, TYPE, undefined, { expectedRegion: shape.home });
     expect(ccCalls).toContain('DeleteResourceCommand');
+  });
+});
+
+describe('a delete re-entered after the batched drop (#8541)', () => {
+  beforeEach(() => {
+    h.ccSend = (command: unknown) =>
+      Promise.reject(
+        new Error(`unexpected Cloud Control call ${(command as object).constructor.name}`)
+      );
+  });
+
+  const strong3 = () => shapes().find((s) => s.strong && s.witnesses.length === 0)!;
+  const witnessed = () => shapes().find((s) => s.witnesses.length > 0)!;
+
+  it.each([
+    ['DeleteTable throttled after the drop', 'DeleteTableCommand', strong3],
+    ['DeleteTable throttled after the drop, beside a witness', 'DeleteTableCommand', witnessed],
+    ['the wait for a dropped replica throttled', 'DescribeTableCommand', strong3],
+  ] as const)(
+    '%s: the second attempt sends no empty drop and leaves no table or scaling target',
+    async (_label, command, pick) => {
+      const shape = pick();
+      seed({ shape, autoScaling: true, protectedReplicas: false, removeProtection: false });
+      h.world.throttleAfterDrop.add(command);
+      h.ccRegion = shape.home;
+      h.ambientRegion = shape.home;
+      // ONE provider across both attempts, as the destroy runner re-enters it:
+      // the regions the first attempt dropped live on its delegate.
+      const provider = new CloudControlProvider();
+      const context = { expectedRegion: shape.home };
+      await expect(provider.delete('Table', TABLE, TYPE, undefined, context)).rejects.toThrow();
+      await provider.delete('Table', TABLE, TYPE, undefined, context);
+      expectEverythingGone();
+      expect(replicaDropCalls()).toHaveLength(1);
+    }
+  );
+});
+
+describe('a GlobalTable whose consistency mode cannot be read (#8541)', () => {
+  it('keeps the Cloud Control delete', async () => {
+    const shape = shapes().find((s) => s.strong)!;
+    seed({ shape, autoScaling: false, protectedReplicas: false, removeProtection: false });
+    h.world.armed.add('DescribeTableCommand');
+    h.ccRegion = shape.home;
+    const sent: string[] = [];
+    h.ccSend = (command: unknown) => {
+      const name = (command as object).constructor.name;
+      sent.push(name);
+      if (name === 'DeleteResourceCommand') {
+        return Promise.resolve({ ProgressEvent: { RequestToken: 'tok', OperationStatus: 'IN_PROGRESS' } });
+      }
+      return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS' } });
+    };
+    await new CloudControlProvider().delete('Table', TABLE, TYPE, undefined, {
+      expectedRegion: shape.home,
+    });
+    expect(sent).toContain('DeleteResourceCommand');
+    expect(replicaDropCalls()).toEqual([]);
   });
 });
 

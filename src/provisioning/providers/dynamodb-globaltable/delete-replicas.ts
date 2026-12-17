@@ -41,7 +41,11 @@ export function replicaTeardownPlan(
   return {
     replicaRegions,
     witnessRegions,
-    batched: table?.MultiRegionConsistency === 'STRONG' || witnessRegions.length > 0,
+    // Only with something to drop: DynamoDB refuses an empty `ReplicaUpdates`,
+    // and a re-entered delete can find a strong table already stripped.
+    batched:
+      (table?.MultiRegionConsistency === 'STRONG' || witnessRegions.length > 0) &&
+      replicaRegions.length + witnessRegions.length > 0,
   };
 }
 
@@ -225,6 +229,9 @@ export async function dropAllReplicasAtOnce(
     maskSecrets
   );
   progress.stripped = true;
+  // Recorded as soon as AWS took the drop: a wait failing below must not lose
+  // a region a re-entered delete can no longer read off the table.
+  for (const region of plan.replicaRegions) teardown.droppedReplicaRegions.add(region);
   for (const region of [...plan.replicaRegions, ...plan.witnessRegions]) {
     await this.waitForReplicaGone(
       tableName,
@@ -236,7 +243,6 @@ export async function dropAllReplicasAtOnce(
     );
   }
   for (const region of plan.replicaRegions) {
-    teardown.droppedReplicaRegions.add(region);
     await this.deregisterRemovedReplicaScalableTargets(tableName, region, {
       budget,
       maskSecrets,
