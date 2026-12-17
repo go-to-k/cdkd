@@ -33,7 +33,7 @@ import type {
   ResourceIdentityVerdict,
 } from '../../types/resource.js';
 import { asRecord } from './pipes/shared.js';
-import { canonicalPipeTimestamps } from './pipes/readback-params.js';
+import { PIPE_UNORDERED_PATHS, canonicalPipeTimestamps } from './pipes/readback-params.js';
 import { create, createPreflight, retireFailedCreate } from './pipes/create.js';
 import { waitForSettled } from './pipes/settle.js';
 import { update } from './pipes/update.js';
@@ -352,6 +352,11 @@ export class PipesPipeProvider implements ResourceProvider {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     return resourceType === 'AWS::Pipes::Pipe' ? PIPE_KEYS : [];
+  }
+
+  /** go-to-k/cdkd#8448: the parameter-block lists compared as sets. */
+  getDriftUnorderedPaths(): string[] {
+    return [...PIPE_UNORDERED_PATHS];
   }
 
   /** go-to-k/cdkd#8448: a Kinesis starting timestamp compared as an instant. */

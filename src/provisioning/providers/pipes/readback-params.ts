@@ -1,6 +1,6 @@
 import type { PipeSourceParameters, PipeTargetParameters } from '@aws-sdk/client-pipes';
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
-import { asRecord } from './shared.js';
+import { UPDATABLE_SOURCE_MEMBERS, asRecord } from './shared.js';
 
 /**
  * go-to-k/cdkd#8448: the drift read-back of a pipe's `SourceParameters` and
@@ -128,3 +128,47 @@ export function canonicalPipeTimestamps(bag: Record<string, unknown>): Record<st
     },
   };
 }
+
+/**
+ * go-to-k/cdkd#8448: the create-only `SourceParameters` members (each block's
+ * members `UpdatePipe` cannot take, `StartingPosition`, `TopicName`,
+ * `QueueName`, ...) whose `desired` value differs from `previous`, as
+ * `SourceParameters.<block>.<member>`. A member `desired` leaves out asks for
+ * no change. Drift reports such a member now that the read returns it, and
+ * `toUpdateSourceParameters` would drop it from the update, so a revert
+ * refuses it rather than send an update that cannot apply it. Timestamps
+ * compare as instants, string lists as sets.
+ */
+export function createOnlySourceChanges(desired: unknown, previous: unknown): string[] {
+  const side = (bag: unknown) =>
+    asRecord(
+      canonicalPipeTimestamps({ SourceParameters: asRecord(bag) ?? {} })['SourceParameters']
+    ) ?? {};
+  const next = side(desired);
+  const prev = side(previous);
+  const same = (a: unknown, b: unknown) => {
+    const norm = (v: unknown) =>
+      Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...v].sort() : v;
+    return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+  };
+  const changed: string[] = [];
+  for (const [block, updatable] of UPDATABLE_SOURCE_MEMBERS) {
+    const d = asRecord(next[block]);
+    if (!d) continue;
+    const p = asRecord(prev[block]) ?? {};
+    for (const [member, value] of Object.entries(d)) {
+      if (value === undefined || updatable.has(member)) continue;
+      if (!same(value, p[member])) changed.push(`SourceParameters.${block}.${member}`);
+    }
+  }
+  return changed;
+}
+
+/** go-to-k/cdkd#8448: lists drift compares as sets (AWS keeps the order sent, measured; the order means nothing). */
+export const PIPE_UNORDERED_PATHS: readonly string[] = [
+  'SourceParameters.SelfManagedKafkaParameters.AdditionalBootstrapServers',
+  'SourceParameters.SelfManagedKafkaParameters.Vpc.SecurityGroup',
+  'SourceParameters.SelfManagedKafkaParameters.Vpc.Subnets',
+  'TargetParameters.EcsTaskParameters.NetworkConfiguration.AwsvpcConfiguration.SecurityGroups',
+  'TargetParameters.EcsTaskParameters.NetworkConfiguration.AwsvpcConfiguration.Subnets',
+];

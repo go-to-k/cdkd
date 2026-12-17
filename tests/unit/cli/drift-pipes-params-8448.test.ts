@@ -472,3 +472,65 @@ describe('a secret a pipe template reads into TargetParameters (go-to-k/cdkd#844
     expect(logged.lines.join('\n') + JSON.stringify(saved.mock.calls)).not.toMatch(PLAINTEXT);
   });
 });
+
+describe('a create-only SourceParameters member on drift (go-to-k/cdkd#8448 review)', () => {
+  const kinesisTemplate = (): Bag => ({
+    ...bareTemplate(),
+    Source: KINESIS,
+    SourceParameters: { KinesisStreamParameters: { StartingPosition: 'LATEST', BatchSize: 10 } },
+  });
+  const kinesisLive = (position: string) => {
+    live.pipe = {
+      ...liveFor(bareTemplate()),
+      Source: KINESIS,
+      SourceParameters: { KinesisStreamParameters: { StartingPosition: position, BatchSize: 10 } },
+    };
+  };
+
+  for (const label of ['a template baseline', 'an observed baseline'] as const) {
+    it(`${label}: reported, and its revert refused before any write, naming the member`, async () => {
+      kinesisLive('LATEST');
+      const resource =
+        label === 'a template baseline' ? templateRecord(kinesisTemplate()) : await captured(kinesisTemplate());
+      kinesisLive('TRIM_HORIZON');
+      mockGetState.mockResolvedValue(stack(resource));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([
+        'SourceParameters.KinesisStreamParameters.StartingPosition',
+      ]);
+      exitSpy.mockClear();
+      await runDrift(['--revert', '--yes']);
+      expect(sent('UpdatePipeCommand')).toEqual([]);
+      const text = logged.lines.join('\n');
+      expect(text).toContain('SourceParameters.KinesisStreamParameters.StartingPosition is create-only');
+      expect(text).toContain('a drift revert never replaces');
+      expect(text).not.toMatch(/please report/i);
+      expect(exitCode()).not.toBe(0);
+    });
+  }
+
+  it('an observed baseline: self-managed Kafka and ECS subnet lists reordered by AWS are no drift', async () => {
+    const sg = ['sg-2', 'sg-1'];
+    const template: Bag = {
+      ...bareTemplate(),
+      Source: 'smk://b1.example:9092',
+      SourceParameters: {
+        SelfManagedKafkaParameters: {
+          TopicName: 't',
+          AdditionalBootstrapServers: ['b3.example:9092', 'b2.example:9092'],
+          Vpc: { Subnets: ['subnet-b', 'subnet-a'], SecurityGroup: sg },
+        },
+      },
+    };
+    live.pipe = {
+      ...liveFor(bareTemplate()),
+      Source: 'smk://b1.example:9092',
+      SourceParameters: structuredClone(template['SourceParameters']),
+    };
+    const resource = await captured(template);
+    const kafka = (live.pipe['SourceParameters'] as Bag)['SelfManagedKafkaParameters'] as Bag;
+    kafka['AdditionalBootstrapServers'] = ['b2.example:9092', 'b3.example:9092'];
+    kafka['Vpc'] = { Subnets: ['subnet-a', 'subnet-b'], SecurityGroup: ['sg-1', 'sg-2'] };
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+});

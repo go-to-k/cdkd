@@ -96,9 +96,9 @@ describe('PipesPipeProvider delegators hand every argument to the moved body', (
       // logGoneOnDelete, describeIfExists, describe,
       // attributesOf, logConfigurationOf, changedPipeFields, readStateForDelete
       // + getDriftReadbackKeys (go-to-k/cdkd#8234)
-      // + canonicalizeDriftProperties, canonicalizeUnsettledProperties
+      // + canonicalizeDriftProperties, canonicalizeUnsettledProperties, getDriftUnorderedPaths
       // (go-to-k/cdkd#8448)
-      own.length + 14
+      own.length + 15
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

@@ -26,6 +26,8 @@ import {
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
+import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
+import { createOnlySourceChanges } from './readback-params.js';
 import {
   desiredTagMap,
   parameterMembersLeftInPlace,
@@ -79,6 +81,24 @@ async function updatePipe(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8448: drift reports a create-only SourceParameters member
+  // (the read returns it), but `toUpdateSourceParameters` drops it from the
+  // update, so a revert of one refuses before any AWS call. A deploy's diff
+  // replaces the pipe for such a change before this is called, and a
+  // rollback replay is no revert.
+  if (isDriftRevert(context)) {
+    const createOnly = createOnlySourceChanges(
+      properties['SourceParameters'],
+      previousProperties['SourceParameters']
+    );
+    if (createOnly.length > 0) {
+      throw revertReplacementRefusal(
+        resourceType,
+        logicalId,
+        `${createOnly.join(', ')} ${createOnly.length === 1 ? 'is' : 'are'} create-only on a pipe`
+      );
+    }
+  }
   const mask = maskerOrIdentity(context?.maskSecrets);
   assertRegionMatch(
     await this.getClient().config.region(),

@@ -18,6 +18,7 @@ vi.mock('@aws-sdk/client-pipes', async (importOriginal) => ({
 import { PipesPipeProvider } from '../../../src/provisioning/providers/pipes-provider.js';
 import {
   canonicalPipeTimestamps,
+  createOnlySourceChanges,
   sourceParametersFromSdk,
   targetParametersFromSdk,
 } from '../../../src/provisioning/providers/pipes/readback-params.js';
@@ -158,5 +159,86 @@ describe('readCurrentState (go-to-k/cdkd#8448)', () => {
     const read = (await new PipesPipeProvider().readCurrentState('p', 'P', TYPE)) as Record<string, unknown>;
     expect(Object.hasOwn(read, 'SourceParameters')).toBe(false);
     expect(Object.hasOwn(read, 'TargetParameters')).toBe(false);
+  });
+});
+
+describe('createOnlySourceChanges (go-to-k/cdkd#8448 review)', () => {
+  it('names each create-only member whose value moved, and no updatable one', () => {
+    expect(
+      createOnlySourceChanges(
+        { KinesisStreamParameters: { StartingPosition: 'LATEST', BatchSize: 1 } },
+        { KinesisStreamParameters: { StartingPosition: 'TRIM_HORIZON', BatchSize: 9 } }
+      )
+    ).toEqual(['SourceParameters.KinesisStreamParameters.StartingPosition']);
+    expect(
+      createOnlySourceChanges(
+        { RabbitMQBrokerParameters: { QueueName: 'q', VirtualHost: 'v', BatchSize: 1 } },
+        { RabbitMQBrokerParameters: { QueueName: 'r', VirtualHost: 'w', BatchSize: 1 } }
+      )
+    ).toEqual([
+      'SourceParameters.RabbitMQBrokerParameters.QueueName',
+      'SourceParameters.RabbitMQBrokerParameters.VirtualHost',
+    ]);
+  });
+
+  it('reads one instant, a reordered string list and an undeclared member as no change', () => {
+    expect(
+      createOnlySourceChanges(
+        { KinesisStreamParameters: { StartingPosition: 'AT_TIMESTAMP', StartingPositionTimestamp: '2026-12-01T00:00:00Z' } },
+        { KinesisStreamParameters: { StartingPosition: 'AT_TIMESTAMP', StartingPositionTimestamp: '2026-12-01T00:00:00.000Z' } }
+      )
+    ).toEqual([]);
+    expect(
+      createOnlySourceChanges(
+        { SelfManagedKafkaParameters: { AdditionalBootstrapServers: ['b', 'a'] } },
+        { SelfManagedKafkaParameters: { AdditionalBootstrapServers: ['a', 'b'], ConsumerGroupID: 'g' } }
+      )
+    ).toEqual([]);
+    expect(createOnlySourceChanges(undefined, { SqsQueueParameters: { BatchSize: 1 } })).toEqual([]);
+  });
+});
+
+describe('the create-only refusal is a drift revert only (go-to-k/cdkd#8448 review)', () => {
+  const previous = {
+    Name: 'p',
+    Source: 'arn:aws:kinesis:us-east-1:000000000000:stream/s',
+    Target: 't',
+    RoleArn: 'r',
+    SourceParameters: { KinesisStreamParameters: { StartingPosition: 'TRIM_HORIZON', BatchSize: 1 } },
+  };
+  const desired = {
+    ...previous,
+    SourceParameters: { KinesisStreamParameters: { StartingPosition: 'LATEST', BatchSize: 2 } },
+  };
+  const serve = () =>
+    mockSend.mockReset().mockImplementation(async (cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'UpdatePipeCommand'
+        ? { LastModifiedTime: new Date(2_000) }
+        : {
+            Name: 'p',
+            Arn: 'arn:aws:pipes:us-east-1:000000000000:pipe/p',
+            CurrentState: 'RUNNING',
+            LastModifiedTime: new Date(3_000),
+          }
+    );
+  const updates = () =>
+    mockSend.mock.calls.filter(([cmd]) => cmd.constructor.name === 'UpdatePipeCommand');
+  const provider = () => new PipesPipeProvider({ sleep: async () => undefined });
+
+  it('a drift revert refuses before any write', async () => {
+    serve();
+    await expect(
+      provider().update('P', 'p', TYPE, desired, previous, { desiredFromAwsReadback: true })
+    ).rejects.toThrow(/SourceParameters\.KinesisStreamParameters\.StartingPosition is create-only/);
+    expect(updates()).toEqual([]);
+  });
+
+  it.each([
+    ['a deploy', {}],
+    ['a rollback replay', { replayingState: true }],
+  ])('%s sends the update as before', async (_label, context) => {
+    serve();
+    await provider().update('P', 'p', TYPE, desired, previous, context);
+    expect(updates()).toHaveLength(1);
   });
 });
