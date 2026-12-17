@@ -10,6 +10,7 @@ import {
   GetTableBucketReplicationCommand,
   GetTableBucketStorageClassCommand,
   GetTableMaintenanceConfigurationCommand,
+  GetTableStorageClassCommand,
   NotFoundException,
   type GetTableMaintenanceConfigurationCommandOutput,
 } from '@aws-sdk/client-s3tables';
@@ -44,7 +45,8 @@ import {
  *  - **AWS::S3Tables::Table**: parses `tableBucketARN|namespace|name`
  *    from physical id, calls `GetTable` to verify existence and recover
  *    `format`, surfaces `TableBucketARN`, `Namespace` (string), `Name`,
- *    `Format`, `Tags`, `Compaction` and `SnapshotManagement`.
+ *    `Format`, `Tags`, `Compaction`, `SnapshotManagement` and
+ *    `StorageClassConfiguration`.
  *
  * Returns `RESOURCE_NOT_FOUND` when the resource is gone (`NotFoundException`).
  */
@@ -371,15 +373,80 @@ export async function readTableCurrentState(
   result['Tags'] = resp.tableARN ? await this.readTagsBestEffort(resp.tableARN) : [];
 
   // go-to-k/cdkd#2762: the maintenance properties, each at its AWS default
-  // when unset (both kinds are enabled on a new table). The create-only
-  // `StorageClassConfiguration` is not emitted (readable, but no API changes
-  // it; getDriftUnknownPaths), and
-  // `IcebergMetadata` / `WithoutMetadata` have no read (getDriftUnknownPaths).
-  Object.assign(
-    result,
-    await this.readTableMaintenance(physicalId, { tableBucketARN, namespace, name })
-  );
+  // when unset (both kinds are enabled on a new table). `IcebergMetadata` /
+  // `WithoutMetadata` have no read (getDriftUnknownPaths).
+  // go-to-k/cdkd#8448: the create-only storage class, as AWS holds it, read
+  // beside the maintenance so a table read takes no extra round trip. A table
+  // created without one holds the bucket's class at its creation (measured:
+  // INTELLIGENT_TIERING under such a bucket, kept after the bucket's class
+  // changed), so no default is filled in: the value is what GetTableStorageClass
+  // returns, and none on NotFoundException (the table went away mid-read).
+  const client = this.getClient();
+  const storageClass: CfnObject = {};
+  const [maintenance] = await Promise.all([
+    this.readTableMaintenance(physicalId, { tableBucketARN, namespace, name }),
+    this.readConfig(
+      storageClass,
+      'StorageClassConfiguration',
+      async () => {
+        const resp = await client.send(
+          new GetTableStorageClassCommand({ tableBucketARN, namespace, name })
+        );
+        const value = resp.storageClassConfiguration?.storageClass;
+        return value === undefined ? undefined : { StorageClass: value };
+      },
+      'absent'
+    ),
+  ]);
+  Object.assign(result, maintenance, storageClass);
   return result;
+}
+
+/**
+ * go-to-k/cdkd#8448: `baseline` completed at a Table's
+ * `StorageClassConfiguration` with the template's value when the baseline
+ * lacks one, the template declares a usable one (the class the table was
+ * created with: create-only, so a deploy changing it replaced the table) and
+ * the readback (`aws`) holds one. An undeclared class is left out: a
+ * top-level key the baseline lacks is not compared, as before. Returns
+ * `baseline` by identity when nothing applies; never mutates it.
+ */
+export function withTableStorageClassBaseline(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  const key = 'StorageClassConfiguration';
+  if (resourceType !== 'AWS::S3Tables::Table') return baseline;
+  if (baseline[key] !== undefined && baseline[key] !== null) return baseline;
+  if (aws[key] === undefined || aws[key] === null) return baseline;
+  const declared = properties?.[key];
+  if (!isPlainStorageClass(declared)) return baseline;
+  return { ...baseline, [key]: structuredClone(declared) };
+}
+
+/** `S3TablesProvider.canonicalizeDriftPair`: the baseline completed, the readback as read. */
+export function canonicalizeDriftPair(
+  this: S3TablesProvider,
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties?: Record<string, unknown>
+): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  return Promise.resolve({
+    baseline: withTableStorageClassBaseline(resourceType, baseline, aws, properties),
+    aws,
+  });
+}
+
+function isPlainStorageClass(value: unknown): value is { StorageClass: string } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof (value as Record<string, unknown>)['StorageClass'] === 'string'
+  );
 }
 
 /**

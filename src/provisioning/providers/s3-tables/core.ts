@@ -14,6 +14,7 @@ import type {
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
 import {
   desiredObject,
   recordedObject,
@@ -201,6 +202,19 @@ export async function update(
       refuseMalformedLogging(logging, resourceType, logicalId, physicalId);
     }
   }
+  // go-to-k/cdkd#8448: a Table's storage class is create-only and no API
+  // changes it, so a revert of a drifted one would replace the table.
+  if (
+    resourceType === 'AWS::S3Tables::Table' &&
+    isDriftRevert(context) &&
+    tableStorageClassDiffers(properties, previousProperties)
+  ) {
+    throw revertReplacementRefusal(
+      resourceType,
+      logicalId,
+      'its create-only property StorageClassConfiguration drifted'
+    );
+  }
   try {
     return await this.applyUpdate(
       logicalId,
@@ -233,6 +247,21 @@ export async function update(
         )
     );
   }
+}
+
+/**
+ * Whether the desired and previous bags name different Table storage classes:
+ * both must name one, as a side naming none asks for no change.
+ */
+function tableStorageClassDiffers(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>
+): boolean {
+  const desired = recordedObject(properties, 'StorageClassConfiguration')?.['StorageClass'];
+  const previous = recordedObject(previousProperties, 'StorageClassConfiguration')?.[
+    'StorageClass'
+  ];
+  return typeof desired === 'string' && typeof previous === 'string' && desired !== previous;
 }
 
 export async function applyUpdate(
