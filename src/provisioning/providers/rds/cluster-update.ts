@@ -895,7 +895,7 @@ export async function planGlobalClusterUpdate(
   // keeping the previous side would record the read's absence and hide it.
   // Its message names the revert's own remedies: the template still matches
   // the record, so a deploy plans no change (go-to-k/cdkd#7362).
-  const revertRefusal = `drift --revert cannot restore GlobalClusterIdentifier: cdkd never adds an existing DB cluster to a global cluster, so a cluster detached out of band stays detached. Replace the cluster (for example with a new DBClusterIdentifier), or record the live membership with cdkd drift --accept`;
+  const revertRefusal = `drift --revert cannot restore GlobalClusterIdentifier: cdkd never adds an existing DB cluster to a global cluster, so a cluster detached from it or moved to another out of band keeps its current membership. Replace the cluster (for example with a new DBClusterIdentifier), or record the live membership with cdkd drift --accept`;
   if (!stateBorne || context?.desiredFromAwsReadback === true) {
     throw markNonRetryable(
       new ProvisioningError(
