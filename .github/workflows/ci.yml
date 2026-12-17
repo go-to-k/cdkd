@@ -17,7 +17,8 @@ permissions: {}
 # A new push to a PR cancels the run of the push it supersedes, which frees
 # runner slots: the unit suite runs here on every push (not on the
 # maintainer's machine), and a busy day queued unit shards up to 18 minutes.
-# Runs on main are never cancelled.
+# Runs on main are never cancelled. A bot PR's approved `action_required` run
+# joins this group too, so approve only the current head's runs.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
