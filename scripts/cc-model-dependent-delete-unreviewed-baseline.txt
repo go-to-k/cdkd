@@ -77,7 +77,6 @@ AWS::BedrockAgentCore::Runtime
 AWS::BillingConductor::BillingGroup
 AWS::BillingConductor::CustomLineItem
 AWS::Budgets::Budget
-AWS::Cassandra::Keyspace
 AWS::Cassandra::Table
 AWS::CertificateManager::Account
 AWS::CertificateManager::AcmeDomainValidation
@@ -455,7 +454,6 @@ AWS::SageMaker::ProcessingJob
 AWS::SageMaker::Project
 AWS::SageMaker::Workforce
 AWS::Scheduler::ScheduleGroup
-AWS::SecretsManager::Secret
 AWS::SecretsManager::SecretTargetAttachment
 AWS::SecurityAgent::Application
 AWS::SecurityAgent::SecurityRequirementPack

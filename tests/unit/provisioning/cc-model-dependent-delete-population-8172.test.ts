@@ -42,6 +42,15 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
     'calls CloudFormation sends; afterwards DescribeType by name answers TypeNotFoundException ' +
     '(by ARN it keeps answering the type as DEPRECATED); a CloudFormation stack delete sent the same DeactivateType(arn). No integ covers it: ' +
     'cc-model-dependent-deletes activates its hook out of band until go-to-k/cdkd#8179 is fixed',
+  // go-to-k/cdkd#8541's sweep of the types that remove copies in other regions on delete.
+  'AWS::SecretsManager::Secret':
+    'measured 2026-12-17 (CloudTrail, us-east-1): with a us-east-2 replica, a bare DeleteResource ' +
+    'made the handler send RemoveRegionsFromReplication(us-east-2) then DeleteSecret(' +
+    'ForceDeleteWithoutRecovery), the calls a stack delete sent; neither left the secret or its replica',
+  'AWS::Cassandra::Keyspace':
+    'measured 2026-12-17 (CloudTrail, us-east-1): a MULTI_REGION keyspace (us-east-1 / us-east-2) ' +
+    'took one DropKeyspace from a bare DeleteResource, as from a stack delete; neither left it in ' +
+    'either region',
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');
@@ -106,7 +115,7 @@ describe('model-dependent delete population (#8172)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBe(491);
+    expect(baseline.length).toBe(489);
   });
 
   it('every row and reviewed entry names a type of the population (the classifier sees it)', () => {
