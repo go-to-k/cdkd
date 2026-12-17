@@ -1,0 +1,51 @@
+/**
+ * go-to-k/cdkd#8569: the provenance of a missing drift baseline.
+ *
+ * A record cdkd just wrote takes its `observedProperties` from the read right
+ * after the write. When that read finds the resource missing or throws, the
+ * record keeps no baseline, and `cdkd drift` then compares only the keys the
+ * template sets. `ResourceState.observedCaptureMissed` says so, and every
+ * writer and reader of it goes through this module.
+ */
+import type { Logger } from '../types/config.js';
+import type { ResourceState } from '../types/state.js';
+import { displaySafe, safeMsg } from '../utils/display-safe.js';
+
+/**
+ * Whether drift may compare this record only against its template: the
+ * marker is set AND no writer has installed a baseline since. Any writer that
+ * installs one (a later capture, `cdkd state refresh-observed`,
+ * `cdkd drift --accept`) moots the marker without having to clear it.
+ */
+export function captureMissedOf(record: ResourceState): boolean {
+  return record.observedCaptureMissed === true && record.observedProperties === undefined;
+}
+
+/**
+ * Record the outcome of a read taken right after cdkd's own write: `missed`
+ * stamps the marker, a baseline installed clears it.
+ */
+export function stampObservedCaptureMissed(record: ResourceState, missed: boolean): void {
+  if (missed && record.observedProperties === undefined) record.observedCaptureMissed = true;
+  else delete record.observedCaptureMissed;
+}
+
+/**
+ * The deploy's drain for a read right after cdkd's own write that installed
+ * no baseline: stamps the marker when the read `missed`, and says so at
+ * `warn`, since the record is otherwise saved silently without a baseline.
+ */
+export function settleOwnWriteRead(
+  logger: Pick<Logger, 'warn'>,
+  logicalId: string,
+  record: ResourceState,
+  missed: boolean
+): void {
+  stampObservedCaptureMissed(record, missed);
+  if (record.observedCaptureMissed !== true) return;
+  logger.warn(
+    safeMsg`${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): cdkd could not read it back right after writing it, ` +
+      `so it has no drift baseline; 'cdkd drift' reports it as not fully compared until ` +
+      `'cdkd state refresh-observed' or the stack's next deploy captures one.`
+  );
+}

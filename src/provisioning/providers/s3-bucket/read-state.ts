@@ -3,6 +3,7 @@ import { ABAC_ENABLED, metadataConfigurationFromSdk } from './metadata.js';
 import {
   GetBucketCorsCommand,
   GetBucketEncryptionCommand,
+  GetBucketLocationCommand,
   GetBucketLifecycleConfigurationCommand,
   GetBucketLoggingCommand,
   GetBucketOwnershipControlsCommand,
@@ -13,7 +14,11 @@ import {
   HeadBucketCommand,
   NoSuchBucket,
 } from '@aws-sdk/client-s3';
-import { OWN_WRITE_HEAD_ATTEMPTS, OWN_WRITE_HEAD_DELAY_MS } from './create-identity.js';
+import {
+  isNoSuchBucketError,
+  OWN_WRITE_HEAD_ATTEMPTS,
+  OWN_WRITE_HEAD_DELAY_MS,
+} from './create-identity.js';
 import {
   RESOURCE_NOT_FOUND,
   type ReadCurrentStateContext,
@@ -81,6 +86,14 @@ export async function readCurrentState(
         e.name === 'NoSuchBucket' ||
         e.$metadata?.httpStatusCode === 404
       ) {
+        // go-to-k/cdkd#8569: right after cdkd's own write, a 404 HEAD is
+        // confirmed by a GET before it is believed. The us-east-1 create
+        // pre-flight's `GetBucketLocation` 404 leaves this client's
+        // kept-alive connection answering HEAD with 404 for the bucket the
+        // create client then made (measured: 47 HEADs over 20s, all 404),
+        // while a GET on that same connection answers for the bucket, and
+        // a HEAD after it answers 200. Only this lag path pays the call.
+        if (headAttempts > 1 && (await bucketAnswersGet.call(this, physicalId))) break;
         if (attempt < headAttempts) {
           await new Promise((r) => setTimeout(r, OWN_WRITE_HEAD_DELAY_MS));
           continue;
@@ -578,4 +591,24 @@ export async function readLogging(
     if (Object.keys(cfnKeyFormat).length > 0) out['TargetObjectKeyFormat'] = cfnKeyFormat;
   }
   return out;
+}
+
+/**
+ * go-to-k/cdkd#8569: whether `GetBucketLocation` answers for the bucket.
+ * Only "no such bucket" and any other failure (a denied
+ * `s3:GetBucketLocation`, a throttle) answer `false`, which leaves the
+ * caller's HEAD retry exactly as it was.
+ */
+async function bucketAnswersGet(this: S3BucketProvider, physicalId: string): Promise<boolean> {
+  try {
+    await this.s3Client.send(new GetBucketLocationCommand({ Bucket: physicalId }));
+    return true;
+  } catch (err) {
+    if (!isNoSuchBucketError(err)) {
+      this.logger.debug(
+        `GetBucketLocation could not confirm a bucket HeadBucket answered 404 for right after cdkd's own write`
+      );
+    }
+    return false;
+  }
 }

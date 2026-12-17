@@ -8,6 +8,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { PrincipalUniqueIdResolver } from '../../../analyzer/drift-principal-normalize.js';
 import { computeDriftChanges } from './compare-changes.js';
+import { captureMissedOf } from '../../../deployment/observed-capture-missed.js';
 import type { ProducerRegionEvidence } from '../../../deployment/producer-regions-scope.js';
 import {
   type RecordedSecretValues,
@@ -387,19 +388,24 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   // the outcome carries one cause, and that one is excluded from the exit
   // code, so ranking it first would let a permanent token hide a
   // position cdkd did not compare.
+  // go-to-k/cdkd#8569: `captureMissed` ranks above the exit-0 causes for
+  // the same reason: a template-only comparison of a record whose
+  // post-write read missed must not exit 0 behind a permanent mask.
   const notComparedCause: NotComparedCause | undefined = secretResolutionFailed
     ? 'refused'
     : partitioned.uncertifiedPaths.length > 0
       ? 'uncertifiedBaseline'
-      : unresolvedTokens.size > 0
-        ? 'unresolvedToken'
-        : noEchoPartitioned.noEchoParameterPaths.length > 0
-          ? 'noEchoParameter'
-          : echoPartitioned.maskedEchoPaths.length > 0
-            ? 'maskedEcho'
-            : derivedPartitioned.derivedSecretPaths.length > 0
-              ? 'derivedSecret'
-              : undefined;
+      : captureMissedOf(resource)
+        ? 'captureMissed'
+        : unresolvedTokens.size > 0
+          ? 'unresolvedToken'
+          : noEchoPartitioned.noEchoParameterPaths.length > 0
+            ? 'noEchoParameter'
+            : echoPartitioned.maskedEchoPaths.length > 0
+              ? 'maskedEcho'
+              : derivedPartitioned.derivedSecretPaths.length > 0
+                ? 'derivedSecret'
+                : undefined;
   if (reported.changes.length === 0) {
     if (notComparedCause !== undefined) {
       // Issue #2135: its OWN variant rather than a `clean` carrying a flag.

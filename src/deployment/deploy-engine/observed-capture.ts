@@ -1,6 +1,7 @@
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys } from './removal-shown-keys.js';
 import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js'; // #8554
+import { settleOwnWriteRead } from '../observed-capture-missed.js'; // #8569
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
@@ -128,6 +129,12 @@ export class ObservedCapture {
    */
   readonly ownWriteCaptures: Map<string, { own: OwnWriteSent; task: Promise<unknown> }> = new Map();
 
+  /** go-to-k/cdkd#8569: each read right after an own write, and whether it missed. */
+  readonly ownWriteReads = new Map<
+    string,
+    { task: Promise<unknown>; missed: { value: boolean } }
+  >();
+
   /**
    * The bags a masked-baseline re-capture produced (issue #3595). Each is the
    * PREVIOUS baseline with some masks replaced, already redacted, so
@@ -186,9 +193,11 @@ export class ObservedCapture {
     // readback of what it replaced must not be installed over it.
     this.observedCaptureTasks.delete(logicalId);
     this.ownWriteCaptures.delete(logicalId);
+    this.ownWriteReads.delete(logicalId);
     if (!provider.readCurrentState) return;
 
     const readCurrentState = provider.readCurrentState.bind(provider);
+    const missed = { value: false }; // #8569: found missing, or threw
     const read = (): Promise<Record<string, unknown> | undefined> =>
       readCurrentState(physicalId, logicalId, resourceType, resolvedProps, context).then(
         // A resource AWS reports gone has no baseline to capture
@@ -196,11 +205,12 @@ export class ObservedCapture {
         // leaves, never the sentinel installed as a property bag.
         (observed) =>
           observed === RESOURCE_NOT_FOUND
-            ? undefined
+            ? ((missed.value = true), undefined)
             : maskAt === undefined || observed === undefined || maskAt.coordinates.length === 0
               ? observed
               : maskReadbackAtCoordinates(observed, maskAt.properties, maskAt.coordinates),
         (err: unknown) => {
+          missed.value = true;
           // go-to-k/cdkd#4043 (review M6): masked with the resource's bag, its
           // derived-name needles and the stack's `NoEcho` values, since the
           // deploy-start refresh runs with NO bag and AWS may echo a value.
@@ -226,6 +236,8 @@ export class ObservedCapture {
     if (context?.afterOwnWrite === true && ownWrite !== undefined) {
       this.ownWriteCaptures.set(logicalId, { own: ownWrite, task: promise });
     }
+    if (context?.afterOwnWrite === true)
+      this.ownWriteReads.set(logicalId, { task: promise, missed });
   }
 
   /**
@@ -256,12 +268,19 @@ export class ObservedCapture {
     this.observedCaptureTasks.clear();
     const ownWrites = new Map(this.ownWriteCaptures);
     this.ownWriteCaptures.clear();
+    const ownReads = new Map(this.ownWriteReads);
+    this.ownWriteReads.clear();
     const resolved = await Promise.all(entries.map(([, p]) => p));
     let installed = 0;
     for (let i = 0; i < entries.length; i++) {
       const logicalId = entries[i]![0];
       const observed = resolved[i];
       const target = stateResources[logicalId];
+      const ownRead = ownReads.get(logicalId);
+      // #8569: a missed own-write read is marked; any installed baseline clears it.
+      if (target && ownRead?.task === entries[i]![1] && observed === undefined) {
+        settleOwnWriteRead(this.deps.logger, logicalId, target, ownRead.missed.value);
+      } else if (target && observed !== undefined) delete target.observedCaptureMissed;
       const recapturedFrom =
         observed === undefined ? undefined : this.recapturedBaselines.get(observed);
       if (recapturedFrom !== undefined && target?.observedProperties !== recapturedFrom) continue;
@@ -318,30 +337,15 @@ export class ObservedCapture {
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
           stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(read, target, prior));
         }
-        // NOTHING CLEARS `observedBaselineRefused` HERE, and that is a finding
-        // rather than an omission (issue #2944). An explicit `delete` was
-        // written at this line first and is UNREACHABLE: the only two ways a
-        // bag reaches it are the deploy-start auto-refresh, which never
-        // enqueues a MARKED record (`kickOffAutoRefreshObservedProperties`
-        // skips them, and its masked-baseline re-capture takes only a record
-        // that HAS a baseline, which a marked one never does), and a
-        // post-CREATE / post-UPDATE / post-replacement
-        // capture, whose record `provisionResource` has already REBUILT from
-        // the template — dropping the field with it. So the clearing mechanism
-        // is the rebuild, and the contract a test can hold is "a real CREATE /
-        // UPDATE clears the refusal", not "this line does".
-        //
-        // ONE REFUSAL CLASS IS NOT CLEARED BY THE REBUILD (issue #3462): an
-        // unverifiable-parameter refusal survives every IN-PLACE update, and
-        // that arm of `provisionResource` kicks off no capture at all, so such
-        // a record never reaches this loop either. Only a replacement / CREATE
-        // (or a proving re-import) discharges it — the type doc of
-        // `ResourceState.observedBaselineRefusalReason` carries the argument.
-        //
-        // The other arm that deliberately KEEPS a marked record marked is the
-        // metadata-only update (`{ ...currentResource, ...templateAttributes }`
-        // in `provisionResource`): it issues no provider call and takes no
-        // readback, so nothing there earns a baseline the import declined.
+        // NOTHING CLEARS `observedBaselineRefused` HERE (issue #2944): no
+        // marked record reaches this loop (the auto-refresh skips them, and a
+        // post-write capture's record `provisionResource` already REBUILT from
+        // the template, dropping the field), so the contract is "a real CREATE
+        // / UPDATE clears the refusal". Two arms keep a record marked: an
+        // unverifiable-parameter refusal survives an IN-PLACE update, which
+        // takes no capture (issue #3462; see
+        // `ResourceState.observedBaselineRefusalReason`), and the metadata-only
+        // update issues no provider call, so earns no baseline.
       }
     }
     return installed + captured;

@@ -22,7 +22,7 @@ interface StackState {
   outputReads?: StateOutputReadEntry[]; // v8+: Fn::GetStackOutput refs; see below
   exportNames?: string[]; // v9+: see below
   skippedOutputs?: Record<string, string>; // no bump
-  orphans?: StackOrphanRecord[]; // no bump: rollback-orphaned Retain resources (the discarded ResourceState verbatim); re-adopted on legacy stacks only
+  orphans?: StackOrphanRecord[]; // no bump: rollback-orphaned Retain records, verbatim; re-adopted on legacy stacks only
   supersededResources?: SupersededResourceRecord[]; // no bump: a replaced old resource to delete (record scrubbed like orphans); retried at cleanup, deleted by destroy, dropped once a record holds it (#5111); `heldForConsumers`: kept while an importer names it (#7017); diff / `--require-approval` count each as an `oldCopy` destructive change (#7235)
   conditionVerdicts?: Record<string, { verdict: boolean; fingerprint: string }>; // no bump: see below
   parentStack?: string; // v6+: nested-stack CHILD records only (absent = top-level); key cdkd/{parentStack}~{parentLogicalId}/{region}/state.json
@@ -55,6 +55,7 @@ interface ResourceState {
   undeclaredWrittenKeys?: string[]; // no bump: drift skips these (#8255)
   ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509)
   lateReadPathsUnsetAtCapture?: string[]; // no bump: late-read paths a read left unset (#8456)
+  observedCaptureMissed?: true; // no bump: post-write read missed; drift partial (#8569)
   attributes?: Record<string, unknown>; // for Fn::GetAtt resolution
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)
   dependencies?: string[]; // for deletion order
@@ -112,9 +113,9 @@ Values are `unknown`: a LIST `Fn::GetAtt` persists a JSON **array**. Without `--
 
 So an attribute-only flip is an UPDATE with no provider call.
 
-Destroy reads them through `shouldRetainResource(deletionPolicy)`: `cdkd destroy` takes `state.deletionPolicy ?? template...DeletionPolicy`; template-less `cdkd state destroy` reads state only (pre-v5 state there deletes every resource).
+Destroy reads them through `shouldRetainResource(deletionPolicy)`: `cdkd destroy` takes `state.deletionPolicy ?? template...DeletionPolicy`; template-less `cdkd state destroy` reads state only (pre-v5: deletes every resource).
 
-`Snapshot` is honored outside `shouldRetainResource` by final-snapshot gating at both sites (`src/provisioning/final-snapshot.ts`, [provider-delete-path.md](provider-delete-path.md)); an uncovered shape refuses, `--skip-final-snapshot` opts out. `UpdateReplacePolicy: Snapshot` applies to replacement / recreate deletes.
+`Snapshot` is honored by final-snapshot gating at both sites (`src/provisioning/final-snapshot.ts`, [provider-delete-path.md](provider-delete-path.md)); an uncovered shape refuses, `--skip-final-snapshot` opts out. `UpdateReplacePolicy: Snapshot` applies to replacement / recreate deletes.
 
 ## `provisionedBy` (v7+)
 
@@ -131,7 +132,7 @@ Routing matrix (`ProviderRegistry.getProviderFor`):
 
 ## `outputReads` (v8+)
 
-The `imports` sibling for `Fn::GetStackOutput`: one entry per successful **same-account** resolution (cross-region yes, cross-account `RoleArn` never), omitted when empty. Informational, no destroy refusal.
+The `imports` sibling for `Fn::GetStackOutput`: one entry per **same-account** resolution (cross-region yes, cross-account `RoleArn` never), omitted when empty; informational only.
 
 ## `observedBaselineRefused` (v10+)
 
