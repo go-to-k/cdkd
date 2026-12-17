@@ -255,25 +255,26 @@ print(r['physicalId'], 'missing' if v == 'MISSING' else ('empty' if v in (None, 
 expect_exit 0 ${CLI} state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --yes
 read -r BUCKET B_WEB <<<"$(read_empty Bucket WebsiteConfiguration)"
 read -r _ B_TAGS <<<"$(read_empty Bucket Tags)"
-read -r _ Q_TAGS <<<"$(read_empty Queue Tags)"
-read -r _ Q_RDP <<<"$(read_empty Queue RedrivePolicy)"
+read -r DLQ_URL Q_TAGS <<<"$(read_empty Dlq Tags)"
+read -r _ Q_RDP <<<"$(read_empty Dlq RedrivePolicy)"
 read -r _ F_TAGS <<<"$(read_empty Fn Tags)"
 read -r _ K_TAGS <<<"$(read_empty Key Tags)"
-read -r DLQ_URL _ <<<"$(read_empty Dlq Tags)"
 # The premise: each key is in the snapshot, recorded empty (the #1498 skip's shape).
-for row in "Bucket.WebsiteConfiguration:${B_WEB}" "Bucket.Tags:${B_TAGS}" "Queue.Tags:${Q_TAGS}" \
-  "Queue.RedrivePolicy:${Q_RDP}" "Fn.Tags:${F_TAGS}" "Key.Tags:${K_TAGS}"; do
+for row in "Bucket.WebsiteConfiguration:${B_WEB}" "Bucket.Tags:${B_TAGS}" "Dlq.Tags:${Q_TAGS}" \
+  "Dlq.RedrivePolicy:${Q_RDP}" "Fn.Tags:${F_TAGS}" "Key.Tags:${K_TAGS}"; do
   IFS=: read -r what how <<<"${row}"
   [ "${how}" = empty ] || { echo "[verify] FAIL: ${what} is ${how} in the snapshot, not recorded empty; the fixture no longer reaches #8568"; exit 1; }
 done
-DLQ_ARN="$(aws sqs get-queue-attributes --queue-url "${DLQ_URL}" --attribute-names QueueArn --region "${REGION}" --query Attributes.QueueArn --output text)"
+# The arms sit on `Dlq`: `Queue` is an SNS subscription endpoint, and drift --revert
+# refuses a queue another type of the stack may write a RedrivePolicy for.
+QUEUE_ARN="$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names QueueArn --region "${REGION}" --query Attributes.QueueArn --output text)"
 aws s3api put-bucket-website --bucket "${BUCKET}" --region "${REGION}" \
   --website-configuration '{"IndexDocument":{"Suffix":"index.html"}}' </dev/null
 aws s3api put-bucket-tagging --bucket "${BUCKET}" --region "${REGION}" \
   --tagging 'TagSet=[{Key=cdkd-8568,Value=oob}]' </dev/null
-aws sqs tag-queue --queue-url "${QUEUE_URL}" --tags cdkd-8568=oob --region "${REGION}" </dev/null
-aws sqs set-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}" \
-  --attributes "{\"RedrivePolicy\":\"{\\\"deadLetterTargetArn\\\":\\\"${DLQ_ARN}\\\",\\\"maxReceiveCount\\\":3}\"}" </dev/null
+aws sqs tag-queue --queue-url "${DLQ_URL}" --tags cdkd-8568=oob --region "${REGION}" </dev/null
+aws sqs set-queue-attributes --queue-url "${DLQ_URL}" --region "${REGION}" \
+  --attributes "{\"RedrivePolicy\":\"{\\\"deadLetterTargetArn\\\":\\\"${QUEUE_ARN}\\\",\\\"maxReceiveCount\\\":3}\"}" </dev/null
 FN_ARN="arn:aws:lambda:${REGION}:${ACCOUNT_ID}:function:${FN}"
 aws lambda tag-resource --resource "${FN_ARN}" --tags cdkd-8568=oob --region "${REGION}" </dev/null
 aws kms tag-resource --key-id "${KEY_ID}" --tags TagKey=cdkd-8568,TagValue=oob --region "${REGION}" </dev/null
@@ -282,7 +283,7 @@ wait_rdp() { # usage: wait_rdp set|unset
   local attempt
   for attempt in $(seq 1 19); do
     [ "${attempt}" -gt 1 ] && sleep 5
-    LIVE_RDP="$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names RedrivePolicy --region "${REGION}" --query Attributes.RedrivePolicy --output text)" || return 1
+    LIVE_RDP="$(aws sqs get-queue-attributes --queue-url "${DLQ_URL}" --attribute-names RedrivePolicy --region "${REGION}" --query Attributes.RedrivePolicy --output text)" || return 1
     case "$1:${LIVE_RDP}" in unset:|unset:None|set:*deadLetterTargetArn*) return 0 ;; esac
   done
   return 1
@@ -302,7 +303,7 @@ WEB_OUT="$(aws s3api get-bucket-website --bucket "${BUCKET}" --region "${REGION}
 grep -qF NoSuchWebsiteConfiguration <<<"${WEB_OUT}" || { echo "[verify] FAIL: the bucket website was not removed: ${WEB_OUT}"; exit 1; }
 TAG_OUT="$(aws s3api get-bucket-tagging --bucket "${BUCKET}" --region "${REGION}" 2>&1 || true)"
 grep -qF NoSuchTagSet <<<"${TAG_OUT}" || { echo "[verify] FAIL: the bucket tag was not removed: ${TAG_OUT}"; exit 1; }
-[ "$(aws sqs list-queue-tags --queue-url "${QUEUE_URL}" --region "${REGION}" --query 'Tags."cdkd-8568"' --output text)" = None ] || { echo "[verify] FAIL: the queue tag was not removed"; exit 1; }
+[ "$(aws sqs list-queue-tags --queue-url "${DLQ_URL}" --region "${REGION}" --query 'Tags."cdkd-8568"' --output text)" = None ] || { echo "[verify] FAIL: the queue tag was not removed"; exit 1; }
 wait_rdp unset || { echo "[verify] FAIL: RedrivePolicy not removed (${LIVE_RDP})"; exit 1; }
 [ "$(aws lambda list-tags --resource "${FN_ARN}" --region "${REGION}" --query 'Tags."cdkd-8568"' --output text)" = None ] || { echo "[verify] FAIL: the function tag was not removed"; exit 1; }
 [ "$(aws kms list-resource-tags --key-id "${KEY_ID}" --region "${REGION}" --query "Tags[?TagKey=='cdkd-8568'].TagKey" --output text)" = "" ] || { echo "[verify] FAIL: the key tag was not removed"; exit 1; }

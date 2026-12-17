@@ -27,8 +27,8 @@ import type { Construct } from 'constructs';
  *   (`AWS::ApiGatewayV2::Route`) `RequestParameters`, `Dest`
  *   (`AWS::Logs::DeliveryDestination`) `DeliveryDestinationPolicy`.
  * - go-to-k/cdkd#8568, keys each read recorded EMPTY rather than leaving out:
- *   `Bucket` (`AWS::S3::Bucket`) `WebsiteConfiguration` and `Tags`, `Queue`
- *   `Tags` and `RedrivePolicy` (to `Dlq`), `Fn` and `Key` `Tags`.
+ *   `Bucket` (`AWS::S3::Bucket`) `WebsiteConfiguration` and `Tags`, `Dlq`
+ *   `Tags` and `RedrivePolicy` (to `Queue`), `Fn` and `Key` `Tags`.
  */
 export class DriftSdkUnsetKeysStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -44,7 +44,8 @@ export class DriftSdkUnsetKeysStack extends cdk.Stack {
       statistic: 'Average',
     });
     const queue = new sqs.CfnQueue(this, 'Queue', {});
-    // The dead-letter queue `verify.sh` attaches to `Queue` out of band (#8568).
+    // The queue `verify.sh` attaches `Queue` to as a dead-letter queue out of
+    // band (#8568); no subscription targets it, so no sibling may write it.
     new sqs.CfnQueue(this, 'Dlq', {});
     const bucket = new s3.CfnBucket(this, 'Bucket', {});
     bucket.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);

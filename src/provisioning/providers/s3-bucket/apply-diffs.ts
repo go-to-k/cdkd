@@ -472,7 +472,20 @@ export async function applySubConfigDiffs(
     bucketName,
     previousProperties['WebsiteConfiguration'] as Record<string, unknown> | undefined,
     properties['WebsiteConfiguration'] as Record<string, unknown> | undefined,
-    async (cfg) => this.applyWebsiteConfiguration(bucketName, cfg, applierWarn),
+    async (cfg) => {
+      // `readWebsite` spells "no website" as `{}`, so on a readback-derived
+      // bag (`cdkd drift --revert` of a website set out of band,
+      // go-to-k/cdkd#8568) it means REMOVE; a Put of it is refused
+      // (InvalidArgument, measured). The CORS / lifecycle twins above.
+      if (context?.desiredFromAwsReadback === true && isEmptyObject(cfg)) {
+        await this.s3Client.send(new DeleteBucketWebsiteCommand({ Bucket: bucketName }));
+        this.logger.debug(
+          `Deleted website configuration on bucket ${this.shown(bucketName)} (reverting to an unset baseline)`
+        );
+        return;
+      }
+      await this.applyWebsiteConfiguration(bucketName, cfg, applierWarn);
+    },
     async () => {
       // CloudFormation resets it too (measured, #7506).
       await this.s3Client.send(new DeleteBucketWebsiteCommand({ Bucket: bucketName }));
@@ -546,6 +559,15 @@ export async function applySubConfigDiffs(
     previousProperties['ReplicationConfiguration'] as Record<string, unknown> | undefined,
     properties['ReplicationConfiguration'] as Record<string, unknown> | undefined,
     async (cfg) => {
+      // `{}` is the read's "no replication": REMOVE on a readback-derived bag
+      // (go-to-k/cdkd#8568), as for the website above.
+      if (context?.desiredFromAwsReadback === true && isEmptyObject(cfg)) {
+        await this.s3Client.send(new DeleteBucketReplicationCommand({ Bucket: bucketName }));
+        this.logger.debug(
+          `Deleted replication configuration on bucket ${this.shown(bucketName)} (reverting to an unset baseline)`
+        );
+        return;
+      }
       const applied = await this.applyReplicationConfiguration(bucketName, cfg, applierWarn);
       if (!applied) retainPrevious('ReplicationConfiguration');
     },
@@ -819,4 +841,14 @@ export async function applySubConfigDiffs(
     }
   }
   return overrides;
+}
+
+/** A plain object with no own keys: the S3 reads' spelling of an unset sub-configuration. */
+function isEmptyObject(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 0
+  );
 }
