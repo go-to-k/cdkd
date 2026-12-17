@@ -49,7 +49,9 @@ function bagAt(path: readonly string[], sibling: (i: number) => string, member?:
 describe('read-only list-element pointers, population-wide (#8077)', () => {
   it('the population is the size measured when the fix landed (a literal floor)', () => {
     expect(new Set(POPULATION.map(([type]) => type)).size).toBeGreaterThanOrEqual(44);
-    expect(POPULATION.length).toBeGreaterThanOrEqual(167);
+    // Lowered from 167 when the registry stopped marking Glue::Catalog's
+    // default-permission list members read-only (#8540).
+    expect(POPULATION.length).toBeGreaterThanOrEqual(164);
     // Nested lists (two `*`) are in it.
     expect(POPULATION.filter(([, p]) => p.filter((s) => s === '*').length > 1).length).toBeGreaterThan(0);
   });

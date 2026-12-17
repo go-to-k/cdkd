@@ -979,7 +979,6 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
     'AWS::Budgets::BudgetsAction',
     '{"ActionId":"s","ActionThreshold":{"Type":"s","Value":"n"},"ActionType":"s","ApprovalModel":"s","BudgetName":"s","Definition":{"IamActionDefinition":{"Groups":{"[]":"s"},"PolicyArn":"s","Roles":{"[]":"s"},"Users":{"[]":"s"}},"ScpActionDefinition":{"PolicyId":"s","TargetIds":{"[]":"s"}},"SsmActionDefinition":{"InstanceIds":{"[]":"s"},"Region":"s","Subtype":"s"}},"ExecutionRoleArn":"s","NotificationType":"s","ResourceTags":{"[]":{"Key":"s","Value":"s"}},"Subscribers":{"[]":{"Address":"s","Type":"s"}}}',
   ],
-  ['AWS::CDK::Metadata', '{"Analytics":"s","Id":"s","IsCanary":"b","Modules":"s"}'],
   [
     'AWS::CE::AnomalyMonitor',
     '{"CreationDate":"s","DimensionalValueCount":"i","LastEvaluatedDate":"s","LastUpdatedDate":"s","MonitorArn":"s","MonitorDimension":"s","MonitorName":"s","MonitorSpecification":"s","MonitorType":"s","ResourceTags":{"[]":{"Key":"s","Value":"s"}}}',
@@ -1751,7 +1750,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::Connect::Rule',
-    '{"Actions":{"AssignSlaActions":{"[]":{"CaseSlaConfiguration":{"FieldId":"s","Name":"s","TargetFieldValues":{"[]":{"StringValue":"s"}},"TargetSlaMinutes":"n","Type":"s"},"SlaAssignmentType":"s"}},"CreateCaseActions":{"[]":{"Fields":{"[]":{"Id":"s","Value":{"BooleanValue":"b","DoubleValue":"n","StringValue":"s"}}},"TemplateId":"s"}},"EventBridgeActions":{"[]":{"Name":"s"}},"SendInAppNotificationActions":{"[]":{"Content":{"DeDE":"s","EnUS":"s","EsES":"s","FrFR":"s","IdID":"s","ItIT":"s","JaJP":"s","KoKR":"s","PtBR":"s","ZhCN":"s","ZhTW":"s"},"Exclusion":{"UserArns":{"[]":"s"}},"Priority":"s","Recipient":{"UserArns":{"[]":"s"}}}},"SendNotificationActions":{"[]":{"Content":"s","ContentType":"s","DeliveryMethod":"s","Exclusion":{"UserArns":{"[]":"s"}},"Recipient":{"UserArns":{"[]":"s"}},"Subject":"s"}},"SubmitAutoEvaluationActions":{"[]":{"EvaluationFormArn":"s"}},"TaskActions":{"[]":{"ContactFlowArn":"s","Description":"s","Name":"s"}},"UpdateCaseActions":{"[]":{"Fields":{"[]":{"Id":"s","Value":{"BooleanValue":"b","DoubleValue":"n","StringValue":"s"}}}}}},"Function":"s","InstanceArn":"s","Name":"s","PreEvaluationFilters":{"AndConditions":{"[]":{"FilterKey":"s","FilterType":"s","FilterValue":"s","Operator":"s","ResourceType":"s"}}},"PublishStatus":"s","RuleArn":"s","RuleCapabilityTiers":{"[]":"s"},"Tags":{"[]":{"Key":"s","Value":"s"}},"TriggerEventSource":{"EventSourceName":"s","IntegrationAssociationArn":"s"}}',
+    '{"Actions":{"AssignSlaActions":{"[]":{"CaseSlaConfiguration":{"FieldId":"s","Name":"s","TargetFieldValues":{"[]":{"StringValue":"s"}},"TargetSlaMinutes":"n","Type":"s"},"SlaAssignmentType":"s"}},"CreateCaseActions":{"[]":{"Fields":{"[]":{"Id":"s","Value":{"BooleanValue":"b","DoubleValue":"n","StringValue":"s"}}},"TemplateId":"s"}},"EventBridgeActions":{"[]":{"Name":"s"}},"SendInAppNotificationActions":{"[]":{"Content":{"DeDE":"s","EnUS":"s","EsES":"s","FrFR":"s","IdID":"s","ItIT":"s","JaJP":"s","KoKR":"s","PtBR":"s","ZhCN":"s","ZhTW":"s"},"Exclusion":{"UserArns":{"[]":"s"}},"Priority":"s","Recipient":{"UserArns":{"[]":"s"}}}},"SendNotificationActions":{"[]":{"Content":"s","ContentType":"s","DeliveryMethod":"s","Exclusion":{"UserArns":{"[]":"s"}},"Recipient":{"UserArns":{"[]":"s"}},"Subject":"s"}},"SubmitAutoEvaluationActions":{"[]":{"EvaluationFormArn":"s","ParticipantSelection":{"ParticipantIdentifiers":{"[]":"s"},"ParticipantType":"s","SelectionMode":"s"}}},"TaskActions":{"[]":{"ContactFlowArn":"s","Description":"s","Name":"s"}},"UpdateCaseActions":{"[]":{"Fields":{"[]":{"Id":"s","Value":{"BooleanValue":"b","DoubleValue":"n","StringValue":"s"}}}}}},"Function":"s","InstanceArn":"s","Name":"s","PreEvaluationFilters":{"AndConditions":{"[]":{"FilterKey":"s","FilterType":"s","FilterValue":"s","Operator":"s","ResourceType":"s"}}},"PublishStatus":"s","RuleArn":"s","RuleCapabilityTiers":{"[]":"s"},"Tags":{"[]":{"Key":"s","Value":"s"}},"TriggerEventSource":{"EventSourceName":"s","IntegrationAssociationArn":"s"}}',
   ],
   ['AWS::Connect::SecurityKey', '{"AssociationId":"s","InstanceId":"s","Key":"s"}'],
   [
@@ -3051,7 +3050,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::ElasticLoadBalancingV2::Listener',
-    '{"AlpnPolicy":{"[]":"s"},"Certificates":{"[]":{"CertificateArn":"s"}},"DefaultActions":{"[]":{"AuthenticateCognitoConfig":{"OnUnauthenticatedRequest":"s","Scope":"s","SessionCookieName":"s","SessionTimeout":"s","UserPoolArn":"s","UserPoolClientId":"s","UserPoolDomain":"s"},"AuthenticateOidcConfig":{"AuthorizationEndpoint":"s","ClientId":"s","ClientSecret":"s","Issuer":"s","OnUnauthenticatedRequest":"s","Scope":"s","SessionCookieName":"s","SessionTimeout":"s","TokenEndpoint":"s","UseExistingClientSecret":"b","UserInfoEndpoint":"s"},"FixedResponseConfig":{"ContentType":"s","MessageBody":"s","StatusCode":"s"},"ForwardConfig":{"TargetGroupStickinessConfig":{"DurationSeconds":"i","Enabled":"b"},"TargetGroups":{"[]":{"TargetGroupArn":"s","Weight":"i"}}},"JwtValidationConfig":{"AdditionalClaims":{"[]":{"Format":"s","Name":"s","Values":{"[]":"s"}}},"Issuer":"s","JwksEndpoint":"s"},"Order":"i","RedirectConfig":{"Host":"s","Path":"s","Port":"s","Protocol":"s","Query":"s","StatusCode":"s"},"TargetGroupArn":"s","Type":"s"}},"ListenerArn":"s","ListenerAttributes":{"[]":{"Key":"s","Value":"s"}},"LoadBalancerArn":"s","MutualAuthentication":{"AdvertiseTrustStoreCaNames":"s","IgnoreClientCertificateExpiry":"b","Mode":"s","TrustStoreArn":"s"},"Port":"i","Protocol":"s","SslPolicy":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+    '{"AlpnPolicy":{"[]":"s"},"Certificates":{"[]":{"CertificateArn":"s"}},"DefaultActions":{"[]":{"AuthenticateCognitoConfig":{"OnUnauthenticatedRequest":"s","Scope":"s","SessionCookieName":"s","SessionTimeout":"s","UserPoolArn":"s","UserPoolClientId":"s","UserPoolDomain":"s"},"AuthenticateOidcConfig":{"AuthorizationEndpoint":"s","ClientId":"s","ClientSecret":"s","Issuer":"s","OnUnauthenticatedRequest":"s","Scope":"s","SessionCookieName":"s","SessionTimeout":"s","TokenEndpoint":"s","UseExistingClientSecret":"b","UserInfoEndpoint":"s"},"FixedResponseConfig":{"ContentType":"s","MessageBody":"s","StatusCode":"s"},"ForwardConfig":{"TargetGroupStickinessConfig":{"DurationSeconds":"i","Enabled":"b"},"TargetGroups":{"[]":{"TargetGroupArn":"s","Weight":"i"}}},"JwtValidationConfig":{"AdditionalClaims":{"[]":{"Format":"s","Name":"s","Values":{"[]":"s"}}},"Issuer":"s","JwksEndpoint":"s"},"Order":"i","RedirectConfig":{"Host":"s","Path":"s","Port":"s","Protocol":"s","Query":"s","StatusCode":"s"},"TargetGroupArn":"s","Type":"s"}},"ListenerArn":"s","ListenerAttributes":{"[]":{"Key":"s","Value":"s"}},"LoadBalancerArn":"s","MutualAuthentication":{"AdvertiseTrustStoreCaNames":"s","ClientCertificateIdentityFilters":{"[]":{"Action":"s","Field":"s","MatchType":"s","Value":"s"}},"IgnoreClientCertificateExpiry":"b","Mode":"s","TrustStoreArn":"s"},"Port":"i","Protocol":"s","SslPolicy":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
   ],
   [
     'AWS::ElasticLoadBalancingV2::ListenerRule',
@@ -3063,7 +3062,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::ElasticLoadBalancingV2::TargetGroup',
-    '{"HealthCheckEnabled":"b","HealthCheckIntervalSeconds":"i","HealthCheckPath":"s","HealthCheckPort":"s","HealthCheckProtocol":"s","HealthCheckTimeoutSeconds":"i","HealthyThresholdCount":"i","IpAddressType":"s","LoadBalancerArns":{"[]":"s"},"Matcher":{"GrpcCode":"s","HttpCode":"s"},"Name":"s","Port":"i","Protocol":"s","ProtocolVersion":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"TargetControlPort":"i","TargetGroupArn":"s","TargetGroupAttributes":{"[]":{"Key":"s","Value":"s"}},"TargetGroupFullName":"s","TargetGroupName":"s","TargetType":"s","Targets":{"[]":{"AvailabilityZone":"s","Id":"s","Port":"i","QuicServerId":"s"}},"UnhealthyThresholdCount":"i","VpcId":"s"}',
+    '{"HealthCheckEnabled":"b","HealthCheckIntervalSeconds":"i","HealthCheckPath":"s","HealthCheckPort":"s","HealthCheckProtocol":"s","HealthCheckTimeoutSeconds":"i","HealthyThresholdCount":"i","IpAddressType":"s","LoadBalancerArns":{"[]":"s"},"Matcher":{"GrpcCode":"s","HttpCode":"s"},"Name":"s","Port":"i","Protocol":"s","ProtocolVersion":"s","QuicCidEncryption":{"SecretArn":"s","SecretStatus":"s"},"QuicCidEncryptionEnabled":"b","Tags":{"[]":{"Key":"s","Value":"s"}},"TargetControlPort":"i","TargetGroupArn":"s","TargetGroupAttributes":{"[]":{"Key":"s","Value":"s"}},"TargetGroupFullName":"s","TargetGroupName":"s","TargetType":"s","Targets":{"[]":{"AvailabilityZone":"s","Id":"s","Port":"i","QuicServerId":"s"}},"UnhealthyThresholdCount":"i","VpcId":"s"}',
   ],
   [
     'AWS::ElasticLoadBalancingV2::TrustStore',
@@ -3594,6 +3593,14 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   [
     'AWS::IAM::VirtualMFADevice',
     '{"Path":"s","SerialNumber":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Users":{"[]":"s"},"VirtualMfaDeviceName":"s"}',
+  ],
+  [
+    'AWS::IAM::WorkloadIdentityProvider',
+    '{"Arn":"s","Description":"s","OutboundSigners":{"X509":{"Enabled":"b","Signers":{"[]":{"AccountId":"s","CertificateAuthorityId":"s","KeyAlgorithm":"s","SigningDelayInHours":"i"}}}},"ProviderId":"s","ProviderName":"s","ResourceScope":"s","Scheme":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Verifiers":{"JWT":{"JwksUri":"s","OidcDiscoveryUri":"s","OidcIssuerUri":"s"},"X509":{"BundleEndpointUrl":"s"}},"WorkloadIdentityDomain":"s"}',
+  ],
+  [
+    'AWS::IAM::WorkloadIdentityTemplate',
+    '{"Arn":"s","Description":"s","Name":"s","PathPattern":"s","PathPrefix":"s","ResourceScope":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"TemplateDefinition":{"TemplateDefinitionArn":"s"},"WorkloadIdentityProviderArn":"s"}',
   ],
   [
     'AWS::IVS::AdConfiguration',

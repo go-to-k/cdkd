@@ -35,6 +35,7 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { coerceCfnBoolean } from '../../config-shape.js';
 import {
   hasErrorName,
   nameHeldBefore,
@@ -80,6 +81,22 @@ export function targetGroupCreatePreflight(
       new ProvisioningError(
         `Targets of TargetGroup ${logicalId} is not a list of ${TARGETS_WHAT}` +
           `${targetsSecretCause(desiredTargets)} — the target group was not created`,
+        resourceType,
+        logicalId
+      )
+    );
+  }
+  // QuicCidEncryptionEnabled is create-only and enables an AWS-managed
+  // secret: a value that is not a boolean is refused rather than read as a
+  // default in either direction.
+  const quicCidEncryptionEnabled = properties['QuicCidEncryptionEnabled'];
+  if (
+    quicCidEncryptionEnabled != null &&
+    coerceCfnBoolean(quicCidEncryptionEnabled) === undefined
+  ) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `QuicCidEncryptionEnabled of TargetGroup ${logicalId} must be a boolean — the target group was not created`,
         resourceType,
         logicalId
       )
@@ -159,6 +176,7 @@ export async function createTargetGroup(
           properties['TargetControlPort'] !== undefined
             ? Number(properties['TargetControlPort'])
             : undefined,
+        QuicCidEncryptionEnabled: coerceCfnBoolean(properties['QuicCidEncryptionEnabled']),
         ...(matcher && { Matcher: matcher }),
         ...(tags.length > 0 && { Tags: tags }),
       })
@@ -307,9 +325,17 @@ export async function updateTargetGroup(
   // engine matches it by class and falls back to replacement.
   // TargetControlPort is compared numerically ("8080" vs 8080 is a template
   // quoting difference, not a change); IpAddressType compares as a string.
-  const immutableChanged = (key: string, coerce: boolean): boolean => {
+  // QuicCidEncryptionEnabled (create-only, no modify API) compares as a CFn
+  // boolean whose absence is AWS's default `false`. It is write-only, so a
+  // `drift --revert` readback never carries it: absent there is not a change.
+  const immutableChanged = (key: string, coerce: boolean | 'boolean'): boolean => {
     const next = properties[key];
     const prev = previousProperties[key];
+    if (coerce === 'boolean') {
+      if (fromReadback && next === undefined) return false;
+      const read = (v: unknown): unknown => (v === undefined ? false : (coerceCfnBoolean(v) ?? v));
+      return JSON.stringify(read(next)) !== JSON.stringify(read(prev));
+    }
     if (coerce) {
       const nextNum = next !== undefined ? Number(next) : undefined;
       const prevNum = prev !== undefined ? Number(prev) : undefined;
@@ -320,7 +346,8 @@ export async function updateTargetGroup(
   for (const [immutableKey, coerce] of [
     ['IpAddressType', false],
     ['TargetControlPort', true],
-  ] as Array<[string, boolean]>) {
+    ['QuicCidEncryptionEnabled', 'boolean'],
+  ] as Array<[string, boolean | 'boolean']>) {
     if (immutableChanged(immutableKey, coerce)) {
       throw new ResourceUpdateNotSupportedError(
         resourceType,

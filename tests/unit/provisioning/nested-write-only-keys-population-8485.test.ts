@@ -40,8 +40,8 @@ for (const [type, paths] of WRITE_ONLY_PATHS_SNAPSHOT) {
 
 describe('keysCarryingNoWriteOnlyValue over the write-only snapshot (go-to-k/cdkd#8485)', () => {
   it('sees the population the issue counted', () => {
-    expect(nestedOnly.length).toBe(124);
-    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(95);
+    expect(nestedOnly.length).toBe(125);
+    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(96);
     expect(topLevel.length).toBeGreaterThan(500);
   });
 
@@ -216,6 +216,10 @@ const LEDGER: ReadonlyMap<string, Entry> = new Map<string, Entry>([
     'AWS::IAM::User LoginProfile',
     ['resend-required', 'secret', '#8111: a patch without it is refused, so the user stays on its SDK provider (#8141)'],
   ],
+  [
+    'AWS::IAM::WorkloadIdentityProvider OutboundSigners',
+    ['unmeasured', 'config', 'unmeasured: us-east-1 does not recognise the type'],
+  ],
   ['AWS::IoTSiteWise::AssetModel AssetModelCompositeModels', ['unmeasured', 'config', '']],
   ['AWS::IoTSiteWise::AssetModel AssetModelProperties', ['unmeasured', 'config', '']],
   ['AWS::IoTWireless::WirelessDeviceImportTask Sidewalk', ['unmeasured', 'one-shot', '']],
@@ -287,7 +291,7 @@ describe('every residual nested write-only pair has one verdict (go-to-k/cdkd#84
       'resend-required': 5,
       'resend-idempotent': 1,
       'type-rule': 1,
-      unmeasured: 72,
+      unmeasured: 73,
     });
   });
 

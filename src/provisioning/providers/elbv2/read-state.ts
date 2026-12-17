@@ -451,15 +451,20 @@ export function getDriftUnknownPaths(
       // comparison sides; a revert fills the secret back into the action it
       // sends (`write-only-gaps.ts`).
       return [...LISTENER_OIDC_UNREAD_PATHS];
-    case 'AWS::ElasticLoadBalancingV2::TargetGroup':
+    case 'AWS::ElasticLoadBalancingV2::TargetGroup': {
+      // QuicCidEncryptionEnabled is write-only (DescribeTargetGroups never
+      // returns it), and QuicCidEncryption holds only read-only members (the
+      // secret AWS manages): neither has a declared value to compare.
+      const quic = ['QuicCidEncryption', 'QuicCidEncryptionEnabled'];
       if (
         properties !== undefined &&
         Object.keys(properties).length > 0 &&
         properties['Targets'] === undefined
       ) {
-        return ['Targets'];
+        return ['Targets', ...quic];
       }
-      return [];
+      return quic;
+    }
     default:
       return [];
   }
