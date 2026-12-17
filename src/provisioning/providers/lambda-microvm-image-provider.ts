@@ -47,6 +47,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { markRedactedCause, relayedNameCollision } from '../../deployment/retryable-errors.js';
 import { refuseUnreadableMicrovmImageShape } from './lambda-microvm-image-shape.js';
 import {
+  MICROVM_READ_WHENEVER_SET_KEYS,
   microvmBuildConfigFromVersion,
   canonicalizeMicrovmDriftPair,
 } from './lambda-microvm-image-read.js';
@@ -54,7 +55,7 @@ import { coerceCfnBoolean } from '../config-shape.js';
 import { readUnlessReported } from '../reported-mode.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
 
-const READBACK_KEYS: readonly string[] = ['Name', 'Tags'];
+const READBACK_KEYS: readonly string[] = ['Name', 'Tags', ...MICROVM_READ_WHENEVER_SET_KEYS];
 
 /**
  * AWS Lambda MicroVM Image Provider

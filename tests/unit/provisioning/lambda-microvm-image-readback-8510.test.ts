@@ -70,6 +70,18 @@ const UPDATED_VERSION = {
   imageVersion: '2.0',
 };
 
+/**
+ * go-to-k/cdkd#8527: MINIMAL_VERSION's AWS-filled members, read whether the
+ * template declares them or not; the base version as the major alone.
+ */
+const AWS_FILLED_READ: Bag = {
+  BaseImageVersion: '4',
+  Logging: { CloudWatch: { LogGroup: '/aws/lambda-microvms/probe' } },
+  EgressNetworkConnectors: [EGRESS],
+  CpuConfigurations: [{ Architecture: 'ARM_64' }],
+  Resources: [{ MinimumMemoryInMiB: 2048 }],
+};
+
 const required = (): Bag => ({
   Name: 'probe',
   BaseImageArn: BASE,
@@ -107,9 +119,9 @@ const read = async (properties: Bag): Promise<Bag> =>
   (await provider.readCurrentState(ARN, 'Image', TYPE, properties)) as Bag;
 
 describe('MicroVM image build configuration read-back (#8510)', () => {
-  it('reads the active version, and AWS-filled members only where declared', async () => {
+  it('reads the active version, AWS-filled members included (#8527)', async () => {
     answer(image(), MINIMAL_VERSION);
-    expect(await read(required())).toEqual({ ...required(), Tags: [] });
+    expect(await read(required())).toEqual({ ...required(), ...AWS_FILLED_READ, Tags: [] });
     const versionCall = mockSend.mock.calls
       .map(([c]) => c)
       .find((c) => c instanceof GetMicrovmImageVersionCommand);
@@ -136,10 +148,12 @@ describe('MicroVM image build configuration read-back (#8510)', () => {
     expect(await read(declared)).toEqual({ ...declared, Tags: [] });
   });
 
-  it('reports what the template does not declare, unless AWS fills it in', async () => {
+  it('reports what the template does not declare, AWS-filled members included (#8527)', async () => {
     answer(image('UPDATED', '2.0'), UPDATED_VERSION);
     expect(await read(required())).toEqual({
       ...required(),
+      ...AWS_FILLED_READ,
+      Logging: { Disabled: true },
       Description: 'probe d1',
       Hooks: { Port: 8080, MicrovmImageHooks: { Ready: 'ENABLED' } },
       EnvironmentVariables: [

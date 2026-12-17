@@ -35,6 +35,12 @@ const MEASURED: ReadonlyArray<readonly [string, string]> = [
   ['AWS::EC2::RouteTable', 'Tags'],
   ['AWS::EC2::NetworkAcl', 'Tags'],
   ['AWS::EC2::EIP', 'Tags'],
+  // go-to-k/cdkd#8527: GetMicrovmImageVersion of a version built with and without each.
+  ['AWS::Lambda::MicrovmImage', 'Description'],
+  ['AWS::Lambda::MicrovmImage', 'AdditionalOsCapabilities'],
+  ['AWS::Lambda::MicrovmImage', 'Hooks'],
+  ['AWS::Lambda::MicrovmImage', 'EnvironmentVariables'],
+  ['AWS::Lambda::MicrovmImage', 'KmsKeyIdentifier'],
 ];
 
 describe('measured omitted-while-unset keys are declared (#8234)', () => {
@@ -63,6 +69,13 @@ const MUST_NOT_DECLARE: ReadonlyArray<readonly [string, string]> = [
   ['AWS::DynamoDB::Table', 'PointInTimeRecoverySpecification'],
   ['AWS::EC2::SecurityGroupIngress', 'SourceSecurityGroupOwnerId'],
   ['AWS::KinesisFirehose::DeliveryStream', 'S3DestinationConfiguration'],
+  // go-to-k/cdkd#8527: AWS fills each in, and the read finds none of them on
+  // an image mid-build, so a capture then would list them unset.
+  ['AWS::Lambda::MicrovmImage', 'BaseImageVersion'],
+  ['AWS::Lambda::MicrovmImage', 'Logging'],
+  ['AWS::Lambda::MicrovmImage', 'EgressNetworkConnectors'],
+  ['AWS::Lambda::MicrovmImage', 'CpuConfigurations'],
+  ['AWS::Lambda::MicrovmImage', 'Resources'],
 ];
 
 describe('keys read only sometimes are never declared (#8234)', () => {

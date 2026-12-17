@@ -81,6 +81,11 @@ const WRITE_ONLY_READ_BACK: ReadonlyMap<string, readonly string[]> = new Map([
   ['AWS::KMS::Key', ['RotationPeriodInDays']],
   ['AWS::ApiGatewayV2::Route', ['RequestParameters']],
   ['AWS::Logs::DeliveryDestination', ['DeliveryDestinationPolicy']],
+  // go-to-k/cdkd#8527: tests/unit/cli/drift-microvm-image-8510.test.ts.
+  [
+    'AWS::Lambda::MicrovmImage',
+    ['Description', 'AdditionalOsCapabilities', 'Hooks', 'EnvironmentVariables', 'KmsKeyIdentifier'],
+  ],
 ]);
 
 describe('write-only keys an SDK read returns (#8458)', () => {
