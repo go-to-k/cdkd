@@ -553,7 +553,7 @@ describe('LambdaMicrovmImageProvider', () => {
   });
 
   describe('readCurrentState (drift)', () => {
-    it('reads Name + Tags (the only readable managed properties)', async () => {
+    it('reads Name + Tags of an image with no active version', async () => {
       mockSend.mockResolvedValueOnce({ imageArn: ARN, name: 'my-image', state: 'CREATED' }); // Get
       mockSend.mockResolvedValueOnce({ Tags: { env: 'prod', team: 'infra' } }); // ListTags
 
@@ -604,17 +604,8 @@ describe('LambdaMicrovmImageProvider', () => {
       expect(state).toEqual({ Tags: [{ Key: 'env', Value: 'dev' }] });
     });
 
-    it('declares every writeOnly build property as drift-unknown (not Name/Tags)', () => {
-      const paths = provider.getDriftUnknownPaths(TYPE);
-      expect(paths).toContain('BaseImageArn');
-      expect(paths).toContain('CodeArtifact');
-      expect(paths).toContain('Logging');
-      expect(paths).toContain('EnvironmentVariables');
-      // Write-only in the CloudFormation schema (go-to-k/cdkd#5825).
-      expect(paths).toContain('KmsKeyIdentifier');
-      // Name + Tags ARE read back, so they must NOT be declared unknown.
-      expect(paths).not.toContain('Name');
-      expect(paths).not.toContain('Tags');
+    it('declares nothing drift-unknown: GetMicrovmImageVersion returns the build config (#8510)', () => {
+      expect(provider.getDriftUnknownPaths(TYPE)).toEqual([]);
     });
   });
 

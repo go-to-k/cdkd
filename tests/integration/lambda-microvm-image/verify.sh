@@ -16,7 +16,10 @@
 #   1b. Tags-only UPDATE: assert the tags are reconciled (Tag/UntagResource)
 #      with the active image version UNCHANGED (no rebuild).
 #   1c. Drift: cdkd drift is clean after deploy; an out-of-band tag mutation is
-#      detected as drift; reverting realigns (readCurrentState).
+#      detected as drift; reverting realigns (readCurrentState). Issue #8510:
+#      an out-of-band rebuild changing Description and the memory is reported
+#      (the build configuration is read from GetMicrovmImageVersion), and
+#      `cdkd drift --revert` rebuilds the image from the recorded configuration.
 #   1d. Issue #5825: phases 1-1c run with MICROVM_KMS=with, so the image is
 #      created with a customer managed KmsKeyIdentifier on the SDK route, and
 #      GetMicrovmImageVersion reports that key on the built version. This
@@ -291,6 +294,75 @@ drift_rc=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || drift_rc=$?
 [ "${drift_rc}" -eq 0 ] || { echo "FAIL: expected zero drift after reverting the tag, drift exited ${drift_rc}" >&2; exit 1; }
 echo "    drift clean again after revert"
+
+# --- Phase 1c': an out-of-band rebuild is drift, and its revert rebuilds (#8510)
+# The build configuration used to be declared drift-unknown although
+# GetMicrovmImageVersion returns it. Rebuild the image out of band from its
+# active version with another Description and memory size, expect both
+# reported, revert, and expect the new active version to hold the template's.
+echo "==> Phase 1c': out-of-band rebuild (Description + Resources), expect drift (#8510)"
+ACTIVE_8510="$(aws lambda-microvms get-microvm-image --image-identifier "${IMAGE_ARN}" \
+  --region "${REGION}" --query 'latestActiveImageVersion' --output text)"
+UPDATE_8510_JSON="$(mktemp)"
+aws lambda-microvms get-microvm-image-version --image-identifier "${IMAGE_ARN}" \
+  --image-version "${ACTIVE_8510}" --region "${REGION}" --output json | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+keys = ["baseImageArn", "baseImageVersion", "buildRoleArn", "codeArtifact", "logging",
+        "egressNetworkConnectors", "cpuConfigurations", "additionalOsCapabilities", "hooks",
+        "environmentVariables", "kmsKeyIdentifier"]
+req = {k: v[k] for k in keys if v.get(k) is not None}
+req["imageIdentifier"] = v["imageArn"]
+req["description"] = "changed out of band (#8510)"
+req["resources"] = [{"minimumMemoryInMiB": 2048}]
+print(json.dumps(req))
+' > "${UPDATE_8510_JSON}"
+aws lambda-microvms update-microvm-image --cli-input-json "file://${UPDATE_8510_JSON}" \
+  --region "${REGION}" >/dev/null
+rm -f "${UPDATE_8510_JSON}"
+wait_built_8510() { # usage: wait_built_8510 <label>: poll until the rebuild ends UPDATED
+  local st=""
+  for _ in $(seq 1 90); do
+    st="$(aws lambda-microvms get-microvm-image --image-identifier "${IMAGE_ARN}" \
+      --region "${REGION}" --query 'state' --output text)"
+    case "${st}" in UPDATED|CREATED) return 0 ;; UPDATE_FAILED) break ;; esac
+    sleep 10
+  done
+  echo "FAIL: $1: the image ended '${st}', expected UPDATED (#8510)" >&2
+  exit 1
+}
+wait_built_8510 "out-of-band rebuild"
+set +e
+DRIFT_8510_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>/dev/null)"
+DRIFT_8510_RC=$?
+set -e
+DRIFT_8510_PATHS="$(printf '%s' "${DRIFT_8510_OUT}" | python3 -c '
+import json, sys
+print(" ".join(sorted(c["path"] for r in json.load(sys.stdin) for d in r.get("drifted", []) for c in d["changes"])))
+' 2>/dev/null || true)"
+[ "${DRIFT_8510_RC}" -eq 1 ] && [ "${DRIFT_8510_PATHS}" = "Description Resources" ] || {
+  echo "FAIL: cdkd drift exited ${DRIFT_8510_RC} with paths '${DRIFT_8510_PATHS}' after an out-of-band rebuild, expected 1 with 'Description Resources' (#8510: the build configuration is not read back)" >&2
+  printf '%s\n' "${DRIFT_8510_OUT}" >&2
+  exit 1
+}
+echo "    out-of-band rebuild reported: ${DRIFT_8510_PATHS}"
+
+echo "==> Phase 1c': drift --revert rebuilds from the recorded configuration (#8510)"
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+wait_built_8510 "reverting rebuild"
+REVERTED_8510="$(aws lambda-microvms get-microvm-image --image-identifier "${IMAGE_ARN}" \
+  --region "${REGION}" --query 'latestActiveImageVersion' --output text)"
+REVERTED_8510_CFG="$(aws lambda-microvms get-microvm-image-version --image-identifier "${IMAGE_ARN}" \
+  --image-version "${REVERTED_8510}" --region "${REGION}" \
+  --query '[description, resources[0].minimumMemoryInMiB]' --output text)"
+[ "${REVERTED_8510_CFG}" = "$(printf 'cdkd integ MicroVM image\t4096')" ] || {
+  echo "FAIL: after drift --revert the active version ${REVERTED_8510} holds '${REVERTED_8510_CFG}', expected the template's description and 4096 MiB (#8510)" >&2
+  exit 1
+}
+drift_rc=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || drift_rc=$?
+[ "${drift_rc}" -eq 0 ] || { echo "FAIL: expected zero drift after the reverting rebuild, drift exited ${drift_rc} (#8510)" >&2; exit 1; }
+echo "    revert rebuilt version ${REVERTED_8510} from the recorded configuration; drift clean"
 
 # --- Phase 1d: removing KmsKeyIdentifier rebuilds on an AWS owned key (#5825)
 # UpdateMicrovmImage builds a NEW version from the request alone, so an omitted

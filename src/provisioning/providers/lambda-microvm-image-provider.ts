@@ -2,6 +2,7 @@ import {
   LambdaMicrovmsClient,
   CreateMicrovmImageCommand,
   GetMicrovmImageCommand,
+  GetMicrovmImageVersionCommand,
   UpdateMicrovmImageCommand,
   DeleteMicrovmImageCommand,
   TagResourceCommand,
@@ -45,6 +46,10 @@ import { reportCreatedResource } from '../created-resource-sink.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { markRedactedCause, relayedNameCollision } from '../../deployment/retryable-errors.js';
 import { refuseUnreadableMicrovmImageShape } from './lambda-microvm-image-shape.js';
+import {
+  microvmBuildConfigFromVersion,
+  withMicrovmBuildBaseline,
+} from './lambda-microvm-image-read.js';
 import { coerceCfnBoolean } from '../config-shape.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
 
@@ -566,62 +571,75 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   }
 
   /**
-   * Read the AWS-current MicroVM image state for `cdkd drift`.
-   *
-   * Only `Name` and `Tags` are readable back: `GetMicrovmImage` returns just
-   * `imageArn` / `name` / `state` / versions / timestamps / `tags`, so the
-   * build configuration (`BaseImageArn` / `BuildRoleArn` / `CodeArtifact` /
-   * `Logging` / `Hooks` / ...) never comes back. Those paths are excluded from
-   * the drift comparison via {@link getDriftUnknownPaths}; drift is therefore
-   * scoped to the mutable, readable surface (Tags — updated in place via
-   * TagResource/UntagResource).
-   *
-   * Tags are read via the dedicated `ListTags` (the authoritative tag source),
-   * not the `GetMicrovmImage` response's `tags` field, whose population is not
-   * guaranteed (the "type != populated" trap).
+   * Read the AWS-current MicroVM image for `cdkd drift`: `Name` from
+   * `GetMicrovmImage`, the build configuration from `GetMicrovmImageVersion`
+   * on the image's active version (go-to-k/cdkd#8510; none is reported for an
+   * image with no active version or one mid-build), and `Tags`
+   * from `ListTags` (the authoritative tag source; the `tags` field of the
+   * Get responses is not guaranteed populated). `properties` (the template)
+   * scopes the members AWS fills in (`lambda-microvm-image-read.ts`).
    *
    * Returns `RESOURCE_NOT_FOUND` when the image is gone.
    */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
-    _resourceType: string
+    _resourceType: string,
+    properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    let name: string | undefined;
     try {
       const resp = await this.client.send(
         new GetMicrovmImageCommand({ imageIdentifier: physicalId })
       );
-      name = resp.name;
+      // While a build runs (a `--no-wait` deploy's capture) the active version
+      // is the one being replaced, so no build configuration is reported.
+      const building = resp.state === 'CREATING' || resp.state === 'UPDATING';
+      const version = building ? undefined : resp.latestActiveImageVersion;
+      // The image can vanish between the calls: a not-found below is that.
+      const [build, tagsResp] = await Promise.all([
+        version === undefined
+          ? undefined
+          : this.client.send(
+              new GetMicrovmImageVersionCommand({
+                imageIdentifier: physicalId,
+                imageVersion: version,
+              })
+            ),
+        this.client.send(new ListTagsCommand({ Resource: physicalId })),
+      ]);
+      const result: Record<string, unknown> = {};
+      if (resp.name !== undefined) result['Name'] = resp.name;
+      if (build !== undefined) {
+        Object.assign(result, microvmBuildConfigFromVersion(build, properties ?? {}));
+      }
+      result['Tags'] = normalizeAwsTagsToCfn(tagsResp.Tags);
+      return result;
     } catch (error) {
       if (error instanceof ResourceNotFoundException) return RESOURCE_NOT_FOUND;
       throw error;
     }
+  }
 
-    const result: Record<string, unknown> = {};
-    if (name !== undefined) result['Name'] = name;
-    let tagsResp;
-    try {
-      tagsResp = await this.client.send(new ListTagsCommand({ Resource: physicalId }));
-    } catch (error) {
-      // The image vanished between GetMicrovmImage and ListTags.
-      if (error instanceof ResourceNotFoundException) return RESOURCE_NOT_FOUND;
-      throw error;
-    }
-    result['Tags'] = normalizeAwsTagsToCfn(tagsResp.Tags);
-    return result;
+  /** Every managed property is read back (go-to-k/cdkd#8510). */
+  getDriftUnknownPaths(_resourceType: string): string[] {
+    return [];
   }
 
   /**
-   * Drift comparison paths this provider cannot read back from AWS: the build
-   * configuration `GetMicrovmImage` never returns (its response carries only
-   * `imageArn` / `name` / `state` / versions / timestamps / `tags`). Only
-   * `Name` + `Tags` are read back (see {@link readCurrentState}), so every
-   * other managed property is declared unknown to avoid guaranteed
-   * false-positive drift on every run.
+   * go-to-k/cdkd#8510: a baseline captured before the read returned the build
+   * configuration is completed with the template's values
+   * (`withMicrovmBuildBaseline`); the readback is never touched.
    */
-  getDriftUnknownPaths(_resourceType: string): string[] {
-    return [...MICROVM_UNREADABLE_CFN_KEYS];
+  async canonicalizeDriftPair(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return {
+      baseline: await withMicrovmBuildBaseline(this, resourceType, baseline, aws, properties),
+      aws,
+    };
   }
 
   // -- helpers -------------------------------------------------------------
@@ -830,18 +848,6 @@ const BUILD_AFFECTING_CFN_KEYS = [
   // or a removal therefore rebuilds.
   'KmsKeyIdentifier',
 ] as const;
-
-/**
- * CFn property names `GetMicrovmImage` does NOT return (its response carries
- * only `imageArn` / `name` / `state` / versions / timestamps / `tags`), so
- * `cdkd drift` cannot read the build configuration back from AWS.
- * `getDriftUnknownPaths` declares them so they don't fire guaranteed
- * false-positive drift. Currently identical to {@link BUILD_AFFECTING_CFN_KEYS}
- * (the build config is exactly the set that is both rebuild-triggering and
- * unreadable) but kept separate as the two model different concerns
- * (drift-readability vs rebuild-triggering).
- */
-const MICROVM_UNREADABLE_CFN_KEYS = BUILD_AFFECTING_CFN_KEYS;
 
 /**
  * Parse a positive-integer poll-config env var, falling back to `dflt` for an

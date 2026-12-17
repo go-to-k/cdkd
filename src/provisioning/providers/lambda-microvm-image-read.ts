@@ -1,0 +1,294 @@
+/**
+ * go-to-k/cdkd#8510: the `AWS::Lambda::MicrovmImage` build configuration as
+ * `cdkd drift` reads it back. `GetMicrovmImage` returns only the image's name,
+ * state and versions; `GetMicrovmImageVersion` on the image's
+ * `latestActiveImageVersion` returns every build member (an out-of-band
+ * `UpdateMicrovmImage` builds a new version that becomes the active one).
+ *
+ * Measured (us-east-1, 2026-12-17): a `CreateMicrovmImage` naming only the
+ * required members reads back with `baseImageVersion` resolved (`4.3`),
+ * `logging.cloudWatch.logGroup` defaulted, the `INTERNET_EGRESS` connector,
+ * `ARM_64` and `2048` MiB filled in; a declared `baseImageVersion: '4'` reads
+ * back `4.3`. Those members are compared only where the template declares
+ * them ({@link AWS_FILLED_KEYS}). Every other member reads back as sent.
+ */
+
+import type { GetMicrovmImageVersionOutput } from '@aws-sdk/client-lambda-microvms';
+import { DescribeKeyCommand, KMSClient } from '@aws-sdk/client-kms';
+import { coerceCfnBoolean } from '../config-shape.js';
+import { ambientCredentialConfig, clientDefaultsFor } from '../../utils/ambient-client-defaults.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { getLogger } from '../../utils/logger.js';
+import { safeMsg } from '../../utils/display-safe.js';
+
+type Bag = Record<string, unknown>;
+
+/** The build members `GetMicrovmImageVersion` returns, by CloudFormation name. */
+export const MICROVM_BUILD_CFN_KEYS = [
+  'BaseImageArn',
+  'BaseImageVersion',
+  'BuildRoleArn',
+  'Description',
+  'CodeArtifact',
+  'Logging',
+  'EgressNetworkConnectors',
+  'CpuConfigurations',
+  'Resources',
+  'AdditionalOsCapabilities',
+  'Hooks',
+  'EnvironmentVariables',
+  'KmsKeyIdentifier',
+] as const;
+
+/** Members AWS fills in when the request leaves them out (measured, above). */
+const AWS_FILLED_KEYS: ReadonlySet<string> = new Set([
+  'BaseImageVersion',
+  'Logging',
+  'EgressNetworkConnectors',
+  'CpuConfigurations',
+  'Resources',
+]);
+
+function isBag(value: unknown): value is Bag {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function declares(declared: Bag, key: string): boolean {
+  return Object.hasOwn(declared, key) && declared[key] !== undefined && declared[key] !== null;
+}
+
+/**
+ * The build members of `version` in CloudFormation shape, each AWS-filled one
+ * only where `declared` (the template's properties) names it.
+ */
+export function microvmBuildConfigFromVersion(
+  version: GetMicrovmImageVersionOutput,
+  declared: Bag
+): Bag {
+  const read: Bag = {};
+  const put = (key: string, value: unknown): void => {
+    if (value === undefined) return;
+    if (AWS_FILLED_KEYS.has(key) && !declares(declared, key)) return;
+    read[key] = value;
+  };
+  put('BaseImageArn', version.baseImageArn);
+  put('BaseImageVersion', baseImageVersionRead(version.baseImageVersion, declared));
+  put('BuildRoleArn', version.buildRoleArn);
+  put('Description', version.description);
+  const uri = version.codeArtifact?.uri;
+  put('CodeArtifact', uri === undefined ? undefined : { Uri: uri });
+  put('Logging', loggingRead(version.logging, declared['Logging']));
+  put('EgressNetworkConnectors', version.egressNetworkConnectors?.slice());
+  put(
+    'CpuConfigurations',
+    version.cpuConfigurations?.map((c) => ({ Architecture: c.architecture }))
+  );
+  put(
+    'Resources',
+    version.resources?.map((r) => ({ MinimumMemoryInMiB: r.minimumMemoryInMiB }))
+  );
+  put('AdditionalOsCapabilities', version.additionalOsCapabilities?.slice());
+  put('Hooks', hooksRead(version.hooks, declared['Hooks']));
+  put(
+    'EnvironmentVariables',
+    environmentRead(version.environmentVariables, declared['EnvironmentVariables'])
+  );
+  put('KmsKeyIdentifier', version.kmsKeyIdentifier);
+  return read;
+}
+
+/**
+ * AWS resolves a declared major version (`4`) to the minor it built on
+ * (`4.3`), and keeps it until the next build: that is the declared value.
+ */
+function baseImageVersionRead(live: string | undefined, declared: Bag): string | undefined {
+  if (live === undefined) return undefined;
+  const want = declared['BaseImageVersion'];
+  if (typeof want === 'string' && want !== '' && live.startsWith(`${want}.`)) return want;
+  return live;
+}
+
+/**
+ * The live logging in CloudFormation shape, projected onto what the template
+ * declares: a `CloudWatch` block's undeclared members are AWS's defaults, and
+ * a declared `Logging` that names neither `Disabled: true` nor a `CloudWatch`
+ * block (`{}`, `Disabled: false`) builds on the default log group, so it reads
+ * back as `{Disabled: false}` (the declared spelling) while the image logs to
+ * CloudWatch.
+ */
+function loggingRead(live: GetMicrovmImageVersionOutput['logging'], declared: unknown): unknown {
+  if (live === undefined) return undefined;
+  if (live.disabled !== undefined) {
+    // `Disabled: true` wins over a declared `CloudWatch` block (`mapLogging`).
+    return isBag(declared) && coerceCfnBoolean(declared['Disabled']) === true
+      ? structuredClone(declared)
+      : { Disabled: true };
+  }
+  const cloudWatch = live.cloudWatch;
+  if (cloudWatch === undefined) return undefined;
+  const full: Bag = {};
+  if (cloudWatch.logGroup !== undefined) full['LogGroup'] = cloudWatch.logGroup;
+  if (cloudWatch.logStream !== undefined) full['LogStream'] = cloudWatch.logStream;
+  if (!isBag(declared) || coerceCfnBoolean(declared['Disabled']) === true) {
+    return { CloudWatch: full };
+  }
+  const declaredCloudWatch = declared['CloudWatch'];
+  if (!isBag(declaredCloudWatch)) {
+    // A `Disabled` member, so a later `Disabled: true` differs from the capture.
+    return { Disabled: Object.hasOwn(declared, 'Disabled') ? declared['Disabled'] : false };
+  }
+  const projected: Bag = {};
+  for (const key of ['LogGroup', 'LogStream']) {
+    if (declaredCloudWatch[key] !== undefined && declaredCloudWatch[key] !== null) {
+      if (full[key] !== undefined) projected[key] = full[key];
+    }
+  }
+  return { CloudWatch: projected };
+}
+
+/**
+ * The live variables (a map) as the CloudFormation `[{Key, Value}]` list: in
+ * the template's order, then any other key by name. None live reads back as
+ * the template's empty list when it declares one, else not at all.
+ */
+function environmentRead(
+  live: Record<string, string> | undefined,
+  declared: unknown
+): Array<{ Key: string; Value: string }> | undefined {
+  const entries = Object.entries(live ?? {});
+  if (entries.length === 0) {
+    return Array.isArray(declared) && declared.length === 0 ? [] : undefined;
+  }
+  const order = new Map<string, number>();
+  if (Array.isArray(declared)) {
+    declared.forEach((e, i) => {
+      if (isBag(e) && typeof e['Key'] === 'string' && !order.has(e['Key'])) order.set(e['Key'], i);
+    });
+  }
+  const rank = (key: string): number => order.get(key) ?? Number.MAX_SAFE_INTEGER;
+  return entries
+    .sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0))
+    .map(([Key, Value]) => ({ Key, Value }));
+}
+
+/**
+ * The live hooks in CloudFormation shape. AWS fills an undeclared hook group
+ * in as `{}` (measured: `microvmHooks: {}` beside a declared
+ * `microvmImageHooks`), which reads back only where the template declares it.
+ */
+function hooksRead(live: GetMicrovmImageVersionOutput['hooks'], declared: unknown): unknown {
+  if (live === undefined) return undefined;
+  const read = upperFirstKeysDeep(live) as Bag;
+  for (const group of ['MicrovmHooks', 'MicrovmImageHooks']) {
+    const value = read[group];
+    if (isBag(value) && Object.keys(value).length === 0) {
+      if (!isBag(declared) || declared[group] === undefined || declared[group] === null) {
+        delete read[group];
+      }
+    }
+  }
+  return read;
+}
+
+function upperFirstKeysDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(upperFirstKeysDeep);
+  if (isBag(value)) {
+    const out: Bag = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k.charAt(0).toUpperCase() + k.slice(1)] = upperFirstKeysDeep(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * go-to-k/cdkd#8510: `baseline` completed at each build member it lacks with
+ * the template's value, where the template declares one and the readback
+ * (`aws`) holds the member: a baseline captured before the read returned the
+ * build configuration lacks every member, and drift compares no top-level key
+ * the baseline lacks. A declared value holding a dynamic reference is left
+ * out (the readback holds the resolved value).
+ *
+ * A `KmsKeyIdentifier` alias ARN (completed here, or held by a template-born
+ * baseline) reads back as the key ARN it names (measured us-east-1,
+ * 2026-12-17), so it is resolved with a read-only `kms:DescribeKey` when the
+ * readback holds a key ARN; a failed lookup keeps the alias, so the
+ * difference stays visible. Returns `baseline` by identity when nothing
+ * applies; never mutates it.
+ */
+export async function withMicrovmBuildBaseline(
+  owner: object,
+  resourceType: string,
+  baseline: Bag,
+  aws: Bag,
+  properties: Bag | undefined
+): Promise<Bag> {
+  if (resourceType !== 'AWS::Lambda::MicrovmImage' || properties === undefined) return baseline;
+  let out = baseline;
+  for (const key of MICROVM_BUILD_CFN_KEYS) {
+    if (declares(baseline, key) || !declares(aws, key) || !declares(properties, key)) continue;
+    const value = properties[key];
+    if (JSON.stringify(value).includes('{{resolve:')) continue;
+    if (out === baseline) out = { ...baseline };
+    out[key] = structuredClone(value);
+  }
+  const recorded = out['KmsKeyIdentifier'];
+  const live = aws['KmsKeyIdentifier'];
+  if (
+    typeof recorded === 'string' &&
+    recorded === properties['KmsKeyIdentifier'] &&
+    KMS_ALIAS_ARN.test(recorded) &&
+    typeof live === 'string' &&
+    KMS_KEY_ARN.test(live)
+  ) {
+    const key = await resolveAliasKeyArn(owner, recorded);
+    if (key !== undefined) out = { ...out, KmsKeyIdentifier: key };
+  }
+  return out;
+}
+
+/** A KMS key ARN, the spelling `GetMicrovmImageVersion` reads back. */
+const KMS_KEY_ARN = /^arn:[^:]+:kms:[^:]*:[^:]*:key\/./;
+/** A KMS alias ARN, the other spelling `CreateMicrovmImage` accepts. */
+const KMS_ALIAS_ARN = /^arn:[^:]+:kms:[a-z0-9-]+:[^:]*:alias\/./;
+
+/** Per provider instance: alias ARN -> the lookup of the key it names. */
+const aliasLookups = new WeakMap<object, Map<string, Promise<string | undefined>>>();
+
+/**
+ * The key ARN an alias ARN names, by a read-only `DescribeKey` in the alias's
+ * region, looked up once per alias per provider; `undefined` when it cannot
+ * be read, which is warned.
+ */
+function resolveAliasKeyArn(owner: object, aliasArn: string): Promise<string | undefined> {
+  let lookups = aliasLookups.get(owner);
+  if (lookups === undefined) {
+    lookups = new Map();
+    aliasLookups.set(owner, lookups);
+  }
+  let lookup = lookups.get(aliasArn);
+  if (lookup === undefined) {
+    lookup = describeAliasKeyArn(aliasArn);
+    lookups.set(aliasArn, lookup);
+  }
+  return lookup;
+}
+
+async function describeAliasKeyArn(aliasArn: string): Promise<string | undefined> {
+  const region = /^arn:[^:]+:kms:([a-z0-9-]+):/.exec(aliasArn)?.[1];
+  if (region === undefined) return undefined;
+  const client = new KMSClient({ ...clientDefaultsFor(ambientCredentialConfig()), region });
+  try {
+    const out = await client.send(new DescribeKeyCommand({ KeyId: aliasArn }));
+    const arn = out.KeyMetadata?.Arn;
+    return typeof arn === 'string' && KMS_KEY_ARN.test(arn) ? arn : undefined;
+  } catch (error) {
+    getLogger().warn(
+      safeMsg`Could not resolve the KMS alias ${aliasArn} that a MicroVM image's KmsKeyIdentifier declares (kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias itself, so it reports the key the image holds as different until the lookup succeeds.`
+    );
+    return undefined;
+  } finally {
+    client.destroy();
+  }
+}
