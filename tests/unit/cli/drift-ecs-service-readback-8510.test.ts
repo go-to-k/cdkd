@@ -154,6 +154,7 @@ interface Live {
   revisionFails: boolean;
   latticePort: string;
   accessTypes: string[];
+  connectors: boolean;
 }
 const live = vi.hoisted(() => ({}) as Live);
 
@@ -169,6 +170,7 @@ function resetLive(): void {
   live.revisionFails = false;
   live.latticePort = 'web';
   live.accessTypes = ['PRIVATE', 'PUBLIC'];
+  live.connectors = false;
 }
 
 /** The measured DescribeServices answer: a PRIMARY deployment plus an older ACTIVE one mid-rollout. */
@@ -221,7 +223,10 @@ function describeServiceRevisions(arns: string[]): Record<string, unknown> {
   return {
     serviceRevisions: arns.map((arn) => ({
       serviceRevisionArn: arn,
-      gatewayConnectors: [{ portName: 'web', filters: { accessTypes: live.accessTypes } }],
+      // go-to-k/cdkd#8554: a connector only on a service whose template declares one.
+      ...(live.connectors && {
+        gatewayConnectors: [{ portName: 'web', filters: { accessTypes: live.accessTypes } }],
+      }),
       monitoring: {
         metricConfigurations: [
           {
@@ -386,11 +391,10 @@ describe('AWS::ECS::Service drift read-back (go-to-k/cdkd#8510)', () => {
     const declared = provider.getDriftUnknownPaths!(TYPE, { ...TEMPLATE, GatewayConnectors: [] });
     for (const key of UNDECLARED) expect(declared).not.toContain(key);
     expect(declared).toContain('ForceNewDeployment');
-    // Undeclared: the revision members and Role stay unread; the deployment members are read.
+    // Undeclared: Role stays unread; the revision members are read on the
+    // drift path and compared against unset (go-to-k/cdkd#8554).
     expect(provider.getDriftUnknownPaths!(TYPE, { ServiceName: 'svc' })).toEqual([
       'ForceNewDeployment',
-      'Monitoring',
-      'GatewayConnectors',
       'Role',
     ]);
     expect(provider.getDriftUnknownPaths!(TYPE)).toEqual([
@@ -489,7 +493,8 @@ describe('AWS::ECS::Service drift read-back (go-to-k/cdkd#8510)', () => {
     mockGetState.mockResolvedValue(stackOf(TEMPLATE, { observedProperties: observed }));
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
     expect(logged.lines.join('\n')).toMatch(
-      /Monitoring not read \(AccessDeniedException; allow ecs:DescribeServiceRevisions\)/
+      // go-to-k/cdkd#8554: drift also reads the undeclared GatewayConnectors.
+      /Monitoring, GatewayConnectors not read \(AccessDeniedException; allow ecs:DescribeServiceRevisions\)/
     );
   });
 
@@ -534,6 +539,7 @@ describe('AWS::ECS::Service VpcLatticeConfigurations / GatewayConnectors (go-to-
     GatewayConnectors: [{ PortName: 'web', Filters: { AccessTypes: ['PUBLIC', 'PRIVATE'] } }],
   };
   async function legacy(): Promise<Record<string, unknown>> {
+    live.connectors = true;
     const observed = {
       ...((await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, template)) as Record<
         string,

@@ -544,6 +544,8 @@ describe('ordinary delete names what the service left in AWS (#8232)', () => {
           lambda: () => ({ send: hang }),
           ec2: () => ({ send: hang }),
           efs: () => ({ send: hang }),
+          rds: () => ({ send: hang }),
+          ecrIn: () => ({ send: hang }),
         },
       }),
       { debug: vi.fn(), warn: vi.fn() },

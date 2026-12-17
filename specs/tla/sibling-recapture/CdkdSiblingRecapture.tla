@@ -31,7 +31,7 @@
      AddWriter   the writer's create sets K on the parent
      Recapture   an in-place update of a declared property (the drain,
                  observed-capture.ts:319) or a rollback revert
-                 (replay-observed-refresh.ts:193, :223).  The baseline takes
+                 (replay-observed-refresh.ts:197, :227).  The baseline takes
                  the read (`read` is what it read); with Name, a key the
                  earlier capture held unset, or already named, that now reads
                  set is named (undeclared-unset-recapture.ts:79, :81) and drift

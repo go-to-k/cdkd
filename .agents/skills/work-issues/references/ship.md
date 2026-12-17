@@ -158,8 +158,7 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   `dirty-path-restore-gate` on the staged copy. `tests/fixtures/cfn-schemas/_todo-backfill.json`
   is no `gen:all-matrices` output, so re-running gen will not restore it: merge
   it by hand (#5829).
-- **A peer SPLIT a file you changed** (refactor waves do not read claims,
-  #5879): take `main`'s copy whole, re-apply your hunk where it moved, and
+- **A peer SPLIT a file you changed** (#5879): take `main`'s copy whole, re-apply your hunk where it moved, and
   add the new path to your claim (an addendum comment, #5946); on an
   `integ-destroy`-scoped file that stales the marker, so the integ re-runs —
   budget it (#5873).
@@ -172,17 +171,18 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   and the post-rebase push leaves `git status --porcelain` empty, arm
   `gh pr merge <n> --squash --delete-branch --auto --match-head-commit <sha>`
   (`<sha>` = the pushed `HEAD`) AT ONCE to land before the next peer merge
-  (#4966). A later push sinks that pin, so before any
-  push or body edit run `--disable-auto` in its OWN call, only when `gh pr view <n> --json
-  autoMergeRequest` is non-null: `integ-destroy-gate` refuses it on a
-  deletion-touching PR's stale marker, sinking a chained push (#5744). Re-run that suite before re-arming;
-  the turn holds to `MERGED`.
+  (#4966). The pin binds only at ARMING: a later push lands on green CI, integ
+  unrun (#5424). Before any push, body edit or lane hand-back, while
+  `autoMergeRequest` is non-null, disarm in its OWN call:
+  `gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{pullRequestId:"<id>"}){clientMutationId}}'`, `<id>` from `--json id`
+  (`--disable-auto` trips `integ-destroy-gate` on a stale marker, #5475). Re-arm once that suite passes and, when it lists a scope,
+  `mise exec -- markgate status integ-destroy` reads `match`; the turn holds to `MERGED`.
 
 ### Merge
 
 ```bash
-# Must print EXACTLY the issues this PR closes; fix the body first (#6766: a rewrite
-# dropped one; #8103: "close #8037-shaped" added one: no close/fix/resolve before a #N it does not close)
+# Must print EXACTLY the issues this PR closes; fix the body first; no
+# close/fix/resolve before a #N it does not close (#8103)
 gh pr view <n> -R <owner>/<repo> --json closingIssuesReferences -q '[.closingIssuesReferences[].number]'
 gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
 # -R on every gh call below too: "Could not resolve to a PullRequest" is no permissions error
@@ -227,13 +227,13 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   as `git push origin <branch>` (`--force-with-lease` only after a flatten; a branch rebuilt with
   `switch -C <b> origin/main` tracks `origin/main`; a bare push never
   reaches the PR), and confirm `gh pr view <n> --json headRefOid` equals the
-  local `HEAD` before arming auto-merge or reading CI (#6871, #7213).
+  local `HEAD` before arming auto-merge or reading CI (#6871).
 - **A bot can push onto the PR's own branch mid-merge** (#5123): merge with
   `--match-head-commit <the sha you verified>` (all 40 hex), take a head you did not author
   by the MERGE ARM, never a force-push, and approve its runs —
   `gh run list --branch <b> --status action_required --json databaseId,headSha`,
   then `gh api -X POST repos/<R>/actions/runs/<id>/approve` ONLY where `headSha`
-  is `gh pr view <N> --json headRefOid`'s (release 0.348.0); until then
+  is `gh pr view <N> --json headRefOid`'s; until then
   `gh pr checks` says `no checks reported`.
 - **A body edit RE-RUNS four required checks** (`on: edited`): merge only at `gh pr view <N> --json mergeStateStatus` = `CLEAN` (else
   "base branch policy prohibits the merge"); `gh run rerun` what it or a quick
@@ -250,8 +250,7 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   up-to-date branch is required): before EVERY merge, trial-merge `origin/main`
   locally, regenerate, require `git status --porcelain` empty, `vp test run` the
   PR's test files (and, over a schema refresh, those reading its snapshots,
-  #8202), then reset (#5685; #7755's test broke on #7751's; generated
-  docs conflicted on #8097/#8101/#8128).
+  #8202), then reset (#5685).
 
 - **Merge the release PR from `<MAIN_CHECKOUT>`**, or any tree whose branch
   delta against `origin/main` is empty: `integ-destroy-gate` judges the TREE's
@@ -264,7 +263,7 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
 A workflow that never STARTS shows in no `gh pr checks`: after each merge run
 `gh run list -R <owner>/<repo> --status startup_failure --created
 '>=<the previous merge's ISO time>' --json name,event,headSha`, and name and FILE
-each workflow it lists (#7628: GitHub restricted `pull_request_target` mid-run).
+each workflow it lists (#7628).
 
 The linked binary is the main checkout's `dist/cli.js`. MAIN-CHECKOUT (SKILL.md
 "Launch mode") — run THIS block, and not the next one:

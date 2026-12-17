@@ -63,6 +63,8 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
     'AWS::EC2::SecurityGroupIngress',
   ],
   'src/provisioning/providers/ecr/read-state.ts': ['AWS::ECR::Repository'],
+  // go-to-k/cdkd#8554: an undeclared revision member is read on drift only, never after an own write.
+  'src/provisioning/providers/ecs/service-readback.ts': ['AWS::ECS::Service'],
   'src/provisioning/providers/efs/read-state.ts': ['AWS::EFS::FileSystem'],
   // go-to-k/cdkd#8554: an undeclared policy is read on drift only, never after an own write.
   'src/provisioning/providers/emr-cluster/read-state.ts': ['AWS::EMR::Cluster'],
