@@ -546,6 +546,29 @@ describe('a GlobalTable whose consistency mode cannot be read (#8541)', () => {
   });
 });
 
+describe('dropReplicasForDelete with only a witness to drop (#8541)', () => {
+  it('sends no empty ReplicaUpdates, which DynamoDB refuses', async () => {
+    const shape = shapes().find((s) => s.witnesses.length > 0)!;
+    seed({ shape, autoScaling: false, protectedReplicas: false, removeProtection: false });
+    // The replica already left; only the witness is still listed.
+    for (const r of shape.replicas) if (r !== shape.home) h.world.tables.delete(r);
+    h.ambientRegion = shape.home;
+    const { ElapsedBudget } = await import('../../../src/utils/elapsed-budget.js');
+    await new DynamoDBGlobalTableProvider().dropReplicasForDelete(
+      TABLE,
+      [],
+      shape.witnesses,
+      false,
+      'Table',
+      new ElapsedBudget(60_000),
+      (t: string) => t
+    );
+    expect(replicaDropCalls()).toHaveLength(1);
+    expect(replicaDropCalls()[0]!.input).not.toHaveProperty('ReplicaUpdates');
+    expect([...h.world.witnesses]).toEqual([]);
+  });
+});
+
 describe('replicaTeardownPlan (#8541)', () => {
   it('batches a strong table or one holding a witness, never the local region', () => {
     expect(
