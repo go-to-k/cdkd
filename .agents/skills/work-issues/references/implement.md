@@ -233,9 +233,8 @@ A subagent's Bash bypasses the PreToolUse hooks.
   reviewer it dispatches — the lane copies the ban verbatim into each reviewer
   prompt; run it yourself, serially, and start ANY vitest of yours only while
   no lane's is running** — concurrent suites trip the 600s watchdog (#6871).
-  Remote `rx --vitest` runs the FULL suite (capped) whatever files follow:
-  named files go `rx -- vp test run <files>` (#6928), as must any run over 20
-  files (#8176). **ONE rx per lane at a
+  Over 20 files never runs locally and no longer goes to rx (#8176): push and
+  read the PR's CI (`gh pr checks <N> --watch`). **ONE rx (integ) per lane at a
   time**: stop the previous sha's run before starting the next; never pass
   `--allow-local` (#7006). **Stop a hung test by its process GROUP**, then check
   `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
@@ -243,10 +242,10 @@ A subagent's Bash bypasses the PreToolUse hooks.
   Each runs `vp test run <its own suite>`, its files spelled out or inside
   `bash -c`: zsh passes an unquoted `$files` as ONE argument. Quote gotchas.md's
   EMPTY-list bullet into the prompt, and have the lane quote it into each
-  reviewer's prompt (#7683 run). Before EVERY push the lane also runs every
-  `tests/unit/scripts/*.test.ts` fence (over 20 files, so `rx -- vp test run
-  <files>`): `--changed` never selects a fence that READS files rather than
-  imports them (#7538), and `vp run gen:all-matrices` plus
+  reviewer's prompt (#7683 run). The `tests/unit/scripts/*.test.ts` fences
+  (over 20 files) are CI's: `--changed` never selects a fence that READS files
+  rather than imports them (#7538), so read them in the PR's checks. Before
+  EVERY push the lane runs `vp run gen:all-matrices` plus
   `vp run integ-ledger-normalize`, committing until `git status --porcelain`
   is empty — fix rounds and `verify.sh`-only edits too (3 CI rounds lost, #7683
   batch 8).
