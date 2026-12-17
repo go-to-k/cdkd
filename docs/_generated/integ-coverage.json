@@ -9304,6 +9304,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
         "composite-stack",
+        "docdb-neptune",
         "drift-verbatim-readback",
         "dynamodb-globaltable-replica-settings",
         "infra-security",
@@ -9316,6 +9317,9 @@
         ],
         "composite-stack": [
           "literal"
+        ],
+        "docdb-neptune": [
+          "l2"
         ],
         "drift-verbatim-readback": [
           "l1",
