@@ -806,7 +806,7 @@ describe('CodeBuildProvider Triggers (go-to-k/cdkd#5627)', () => {
     });
   });
 
-  it('declares Triggers unreadable to drift, as the schema marks it write-only', () => {
-    expect(provider.getDriftUnknownPaths()).toContain('Triggers');
+  it('declares nothing unreadable to drift: BatchGetProjects returns the webhook (go-to-k/cdkd#8510)', () => {
+    expect('getDriftUnknownPaths' in provider).toBe(false);
   });
 });

@@ -38,3 +38,6 @@ plus CloudTrail, recorded on the issue). Phases 1 to 6 assert the live
 | 7 | destroy | `DeleteProject` | project gone, no hook left on the repository |
 
 Phase 1 also asserts `provisionedBy=sdk`, and every update keeps the project ARN.
+After Phase 1, `cdkd drift` must be clean, report an out-of-band filter change at
+`Triggers.FilterGroups`, and `drift --revert` must restore the filters (issue
+[#8510](https://github.com/go-to-k/cdkd/issues/8510)).
