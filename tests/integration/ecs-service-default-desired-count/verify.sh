@@ -336,5 +336,7 @@ assert_gone "namespace ${NS_ID} (Phase 2b) still exists after destroy" aws servi
 echo "    namespace ${NS_ID} deleted"
 assert_gone "VPC Lattice target group ${LATTICE_TG} (Phase 1b) still exists after destroy" aws vpc-lattice get-target-group --target-group-identifier "${LATTICE_TG}" --region "${REGION}"
 echo "    VPC Lattice target group deleted"
+assert_gone "ECS infrastructure role ${LATTICE_ROLE##*/} (Phase 1b) still exists after destroy" aws iam get-role --role-name "${LATTICE_ROLE##*/}"
+echo "    ECS infrastructure role deleted"
 
 echo "[verify] PASS — a service whose template omits DesiredCount is created with 1, and an update omitting it keeps the live count"
