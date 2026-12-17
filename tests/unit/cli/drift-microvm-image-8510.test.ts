@@ -548,6 +548,14 @@ describe("a MicroVM image's undeclared build members on drift (go-to-k/cdkd#8527
     rebuild({ ...WRITE_ONLY_ADDED, resources: [{ minimumMemoryInMiB: 4096 }] });
     resource.observedProperties!['Resources'] = [{ MinimumMemoryInMiB: 4096 }];
     mockGetState.mockResolvedValue(stack(resource));
+    // Detected first, so a broken read fails here rather than in the revert.
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([
+      'AdditionalOsCapabilities',
+      'Description',
+      'EnvironmentVariables',
+      'Hooks',
+      'KmsKeyIdentifier',
+    ]);
     await runDrift(['--revert', '--yes']);
     const [update] = sent('UpdateMicrovmImageCommand');
     expect(update).toEqual({
