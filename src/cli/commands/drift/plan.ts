@@ -386,7 +386,9 @@ export function printRevertPlan(
    * only as its update decides, so the line says what cdkd does, not what it
    * sends.
    */
-  writeOnlyFilled?: ReadonlySet<DriftedOutcome>
+  writeOnlyFilled?: ReadonlySet<DriftedOutcome>,
+  /** go-to-k/cdkd#8506: refused, a masked member having no value to send. */
+  maskedRefusals?: ReadonlyMap<DriftedOutcome, string>
 ): void {
   for (const report of reports) {
     // Issue #2135: same exhaustive question `runRevert` asks, for the same
@@ -424,6 +426,11 @@ export function printRevertPlan(
               `Deploy a change to this resource first.`) +
             `\n`
         );
+        continue;
+      }
+      const maskedRefusal = maskedRefusals?.get(o);
+      if (maskedRefusal) {
+        out.write(safeMsg`  ⊘ ${reportResource(o)}: NOT reverted — ` + maskedRefusal + '\n');
         continue;
       }
       const siblingRefusal = siblingRefusals?.get(o);

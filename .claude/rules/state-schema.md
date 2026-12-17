@@ -53,6 +53,7 @@ interface ResourceState {
   ccReadModelOmittedKeys?: string[]; // no bump: sent keys CC's read lacked; capture or same-value rollback keep (#8171, #8184)
   ccUnsetKeysAtCapture?: string[]; // no bump: CC snapshot/SDK-declared keys a read lacked (#8224, #8234)
   undeclaredWrittenKeys?: string[]; // no bump: drift skips these (#8255)
+  ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509)
   lateReadPathsUnsetAtCapture?: string[]; // no bump: late-read paths a read left unset (#8456)
   attributes?: Record<string, unknown>; // for Fn::GetAtt resolution
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)

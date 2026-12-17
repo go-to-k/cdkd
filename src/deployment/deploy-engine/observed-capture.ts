@@ -1,4 +1,5 @@
 import type { DeployEngineOptions } from './options.js';
+import { stampRemovalShownKeys } from './removal-shown-keys.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
@@ -309,6 +310,7 @@ export class ObservedCapture {
           target.provisionedBy === 'cc-api'
         ) {
           target.ccReadModelOmittedKeys = readModelOmittedKeys(sent, observed, target.properties);
+          stampRemovalShownKeys(target, prior, observed); // #8509: a removal the read still showed
         }
         // #8224 / #8234: the keys a fresh read lacked; a masked re-capture keeps its.
         if (recapturedFrom === undefined) {

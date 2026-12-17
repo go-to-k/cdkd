@@ -426,7 +426,7 @@ async function keptAfterUpdate(
     // action's write-only `ClientSecret`) leaves both sides, as in drift.
     const listPaths = unknownListPaths(ignorePaths);
     // A Cloud Control read never returns a write-only value and that provider
-    // declares no unknown paths: there, the schema's write-only positions (list
+    // declares only its masked members (#8506): there, the write-only positions (list
     // ones included) leave the sent side wherever the read holds nothing. An
     // SDK read may return one (S3 `ExpiredObjectDeleteMarker`), whose absence
     // is then unsettled: its provider's unknown paths above decide.

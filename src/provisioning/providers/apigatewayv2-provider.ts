@@ -140,6 +140,9 @@ const APIGWV2_READBACK_KEYS: Record<string, readonly string[]> = {
     'ModelSelectionExpression',
     'OperationName',
     'RequestModels',
+    // Schema write-only, but `GetRoute` returns it exactly while a route
+    // holds a parameter (go-to-k/cdkd#8448, measured).
+    'RequestParameters',
     'RouteKey',
     'RouteResponseSelectionExpression',
     'Target',

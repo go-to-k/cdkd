@@ -151,6 +151,35 @@ export const UNSET_REVERT_VERDICTS: Readonly<
         SessionEnabled: EMR_CREATE_ONLY,
       },
     ],
+    // go-to-k/cdkd#8448, each on a throwaway resource: `UpdateCluster` with
+    // `serviceConnectDefaults: { namespace: "" }` left DescribeClusters with
+    // no default namespace.
+    [
+      'AWS::ECS::Cluster',
+      {
+        ServiceConnectDefaults: { ...M_8448, verdict: 'reset-by-value', value: { Namespace: '' } },
+      },
+    ],
+    // The period exists only while rotation is on. Sent as KMS's default 365:
+    // with `EnableKeyRotation` reverted to false, `DisableKeyRotation` removes
+    // it (GetKeyRotationStatus then had no period); with rotation kept on (a
+    // capture that read no period although rotation was declared),
+    // `EnableKeyRotation` with 365 on a rotating key read back 365, the
+    // schema default drift does not report.
+    [
+      'AWS::KMS::Key',
+      { RotationPeriodInDays: { ...M_8448, verdict: 'reset-by-value', value: 365 } },
+    ],
+    // `DeleteRouteRequestParameter` per key: GetRoute then had none.
+    [
+      'AWS::ApiGatewayV2::Route',
+      { RequestParameters: { ...M_8448, verdict: 'reset-by-operation' } },
+    ],
+    // `DeleteDeliveryDestinationPolicy`: the policy read answered `{ policy: {} }`.
+    [
+      'AWS::Logs::DeliveryDestination',
+      { DeliveryDestinationPolicy: { ...M_8448, verdict: 'reset-by-operation' } },
+    ],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],
     ['AWS::SNS::Subscription', { FilterPolicy: BY_OPERATION }],
     ['AWS::Lambda::Function', { ReservedConcurrentExecutions: BY_OPERATION }],

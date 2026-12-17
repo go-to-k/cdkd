@@ -50,6 +50,106 @@ function valueAt(bag: Readonly<Record<string, unknown>>, path: readonly string[]
 }
 
 /**
+ * go-to-k/cdkd#8506: the type's masked members as segment paths. Every reader
+ * of the read model takes them from here: `cdkd drift` (and `cdkd import`'s
+ * reconcile, the post-revert check, the unsettled convergence) leaves them
+ * uncompared through `CloudControlProvider.getDriftUnknownPaths`, and
+ * `drift --revert` sends the template's value there, as for a write-only one.
+ */
+export function maskedMemberPaths(resourceType: string): ReadonlyArray<readonly string[]> {
+  return (CC_READ_MASKED_MEMBERS.get(resourceType) ?? []).map((row) => row.path);
+}
+
+/** The dotted paths of the type's masked members that `bag` holds as the placeholder. */
+export function maskedPlaceholderPaths(
+  resourceType: string,
+  bag: Readonly<Record<string, unknown>>
+): string[] {
+  return (CC_READ_MASKED_MEMBERS.get(resourceType) ?? [])
+    .filter((row) => valueAt(bag, row.path) === row.placeholder)
+    .map((row) => row.path.join('.'));
+}
+
+/**
+ * Whether `value`, read at `path` (segments from the top-level key), is the
+ * type's placeholder for a masked member: no value, so never compared,
+ * substituted or recorded as the one AWS holds.
+ */
+export function isMaskedPlaceholderAt(
+  resourceType: string,
+  path: readonly string[],
+  value: unknown
+): boolean {
+  return (CC_READ_MASKED_MEMBERS.get(resourceType) ?? []).some(
+    (row) =>
+      row.placeholder === value &&
+      row.path.length === path.length &&
+      row.path.every((segment, i) => segment === path[i])
+  );
+}
+
+/**
+ * `bag` (built from a read model) with each masked member that holds its
+ * placeholder set back to `declared`'s value there, or dropped when
+ * `declared` holds none: a record never stores the placeholder as AWS's
+ * value. Copies only the objects on the way; `bag` by identity when nothing
+ * changed.
+ */
+export function withDeclaredAtMaskedPlaceholders(
+  resourceType: string,
+  bag: Readonly<Record<string, unknown>>,
+  declared: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  let out = bag as Record<string, unknown>;
+  for (const row of CC_READ_MASKED_MEMBERS.get(resourceType) ?? []) {
+    if (valueAt(out, row.path) !== row.placeholder) continue;
+    const value = valueAt(declared, row.path);
+    const put = (
+      node: Readonly<Record<string, unknown>>,
+      depth: number
+    ): Record<string, unknown> => {
+      const copy = { ...node };
+      const segment = row.path[depth]!;
+      if (depth < row.path.length - 1) {
+        copy[segment] = put(node[segment] as Record<string, unknown>, depth + 1);
+      } else if (value === undefined) delete copy[segment];
+      else copy[segment] = structuredClone(value);
+      return copy;
+    };
+    out = put(out, 0);
+  }
+  return out;
+}
+
+/**
+ * `live` (a read model) without each masked member holding its placeholder,
+ * copying only the objects on the way; `live` by identity when none does. A
+ * comparison then treats the member as one the read model omits: unjudged.
+ */
+export function withoutMaskedPlaceholders<T extends Readonly<Record<string, unknown>> | undefined>(
+  resourceType: string,
+  live: T
+): T {
+  if (live === undefined) return live;
+  let out = live as Readonly<Record<string, unknown>>;
+  for (const row of CC_READ_MASKED_MEMBERS.get(resourceType) ?? []) {
+    if (valueAt(out, row.path) !== row.placeholder) continue;
+    const drop = (
+      node: Readonly<Record<string, unknown>>,
+      depth: number
+    ): Record<string, unknown> => {
+      const copy = { ...node };
+      const segment = row.path[depth]!;
+      if (depth === row.path.length - 1) delete copy[segment];
+      else copy[segment] = drop(node[segment] as Record<string, unknown>, depth + 1);
+      return copy;
+    };
+    out = drop(out, 0);
+  }
+  return out as T;
+}
+
+/**
  * The top-level keys whose desired value holds a real value at one of the
  * type's masked members: an update must send each whole, or Cloud Control
  * sends the read model's placeholder in its place. A desired value equal to
