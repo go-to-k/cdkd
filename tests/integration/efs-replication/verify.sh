@@ -59,6 +59,43 @@ assert_empty() {
 }
 
 # Never tear down another run or purge the evidence from a failed recovery.
+# The run's OzSource by its Name tag (`<stack>-oz`), empty when none.
+oz_source_by_name() {
+  aws efs describe-file-systems --region "${REGION}" --output json 2>/dev/null |
+    jq -r --arg n "${STACK}-oz" '[.FileSystems[] | select(.Name == $n) | .FileSystemId] | first // empty' 2>/dev/null || true
+}
+
+# #8485's One Zone replica: the service creates it, so the stack never owns
+# it. Delete it once its replication is gone (a no-op when unset).
+delete_oz_replica() {
+  # A failed or interrupted arm may not have read the replica's id yet: look it
+  # up from the record's OzSource first.
+  if [ -z "${OZ_SOURCE:-}" ]; then
+    OZ_SOURCE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | jq -r '.resources.OzSource.physicalId // empty' 2>/dev/null || true)"
+  fi
+  # Not in the record (a create that failed after EFS made the pair): by name.
+  if [ -z "${OZ_SOURCE:-}" ]; then
+    OZ_SOURCE="$(oz_source_by_name)"
+  fi
+  if [ -z "${OZ_DEST:-}" ] && [ -n "${OZ_SOURCE:-}" ]; then
+    OZ_DEST="$(aws efs describe-replication-configurations --region "${REGION}" --file-system-id "${OZ_SOURCE}" --output json 2>/dev/null |
+      jq -r '.Replications[0].Destinations[0].FileSystemId // empty' 2>/dev/null || true)"
+  fi
+  [ -n "${OZ_DEST:-}" ] || return 0
+  if [ -n "${OZ_SOURCE:-}" ]; then
+    aws efs delete-replication-configuration --region "${REGION}" --source-file-system-id "${OZ_SOURCE}" >/dev/null 2>&1 || true
+  fi
+  # The replica stays read-only until its replication is gone; then delete it
+  # and wait until it is gone too.
+  for _ in $(seq 1 90); do
+    (gone_probe aws efs describe-file-systems --region "${REGION}" --file-system-id "${OZ_DEST}") && return 0
+    aws efs delete-file-system --region "${REGION}" --file-system-id "${OZ_DEST}" >/dev/null 2>&1 || true
+    sleep 10
+  done
+  echo "WARN: could not delete the One Zone replica ${OZ_DEST}" >&2
+  return 1
+}
+
 cleanup() {
   local destroy_rc=0
   trap - EXIT INT TERM
@@ -68,9 +105,20 @@ cleanup() {
   fi
   if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"); then
     echo "WARN: lock present or unreadable, preserving ${STATE_PREFIX}" >&2
+    local oz
+    oz="$(oz_source_by_name)"
+    [ -z "${oz}" ] || echo "WARN: ${STACK}-oz (${oz}) and its service-created One Zone replica are kept with the state; delete the replica by hand" >&2
     return 1
   fi
   if [ "${STACK_PHASE}" = active ]; then
+    # Read the replica's id from the record before the destroy removes it.
+    if [ -z "${OZ_DEST:-}" ]; then
+      OZ_SOURCE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | jq -r '.resources.OzSource.physicalId // empty' 2>/dev/null || true)"
+      if [ -n "${OZ_SOURCE}" ]; then
+        OZ_DEST="$(aws efs describe-replication-configurations --region "${REGION}" --file-system-id "${OZ_SOURCE}" --output json 2>/dev/null |
+          jq -r '.Replications[0].Destinations[0].FileSystemId // empty' 2>/dev/null || true)"
+      fi
+    fi
     if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"); then
       set +e
       node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}" --yes
@@ -78,6 +126,7 @@ cleanup() {
       set -e
     fi
   fi
+  delete_oz_replica || true
   if [ "${destroy_rc}" -eq 0 ]; then
     assert_empty
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
@@ -93,7 +142,7 @@ deploy() {
 
 preflight() {
   aws efs describe-file-systems --region "${REGION}" --output json |
-    jq -e --arg stack "${STACK}" 'all(.FileSystems[]; .Name != ($stack + "-source") and .Name != ($stack + "-dest"))'
+    jq -e --arg stack "${STACK}" 'all(.FileSystems[]; .Name != ($stack + "-source") and .Name != ($stack + "-dest") and .Name != ($stack + "-oz"))'
 }
 
 inspect() {
@@ -143,13 +192,44 @@ AFTER="$(inspect true)"
 test "${BEFORE}" = "${AFTER}"
 assert_replicating
 
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# --- #8485: a One Zone replica, then a tags-only update ------------------
+# Without CDKD_TEST_UPDATE the template matches the record (the removal above
+# was refused), so OzSource is the only change.
+echo "==> #8485: create OzSource with a One Zone replica (tag a)"
+if ! CDKD_TEST_OZ=a deploy --resource-timeout 30m; then
+  # The pair may exist without a record: cleanup finds it by name.
+  echo "FAIL: creating OzSource failed" >&2
+  exit 1
+fi
+OZ_SOURCE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -er '.resources.OzSource.physicalId')"
+REPL="$(aws efs describe-replication-configurations --region "${REGION}" --file-system-id "${OZ_SOURCE}" --output json)"
+OZ_DEST="$(jq -er '.Replications[0].Destinations[0].FileSystemId' <<<"${REPL}")"
+# The replication read does not echo the zone; the replica itself does.
+aws efs describe-file-systems --region "${REGION}" --file-system-id "${OZ_DEST}" --output json |
+  jq -e '.FileSystems[0].AvailabilityZoneName != null' >/dev/null ||
+  { echo "FAIL: #8485 premise: OzSource's replica is not One Zone" >&2; exit 1; }
+# The arm proves the Cloud Control patch only while OzSource takes that route.
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e '.resources.OzSource.provisionedBy == "cc-api"' >/dev/null ||
+  { echo "FAIL: #8485 premise: OzSource is not on the Cloud Control route" >&2; exit 1; }
+echo "==> #8485: OzSource tag a -> b only (must succeed)"
+CDKD_TEST_OZ=b deploy ||
+  { echo "FAIL [#8485]: OzSource's tags-only update failed (the unchanged ReplicationConfiguration was re-sent and refused)" >&2; exit 1; }
+aws efs describe-file-systems --region "${REGION}" --file-system-id "${OZ_SOURCE}" --output json |
+  jq -e '.FileSystems[0].Tags | any(.Key == "cdkd-8485" and .Value == "b")' >/dev/null ||
+  { echo "FAIL [#8485]: OzSource's tag change never reached AWS" >&2; exit 1; }
+aws efs describe-replication-configurations --region "${REGION}" --file-system-id "${OZ_SOURCE}" --output json |
+  jq -e --arg dest "${OZ_DEST}" '.Replications[0].Destinations[0].FileSystemId == $dest' >/dev/null ||
+  { echo "FAIL [#8485]: OzSource lost its One Zone replica" >&2; exit 1; }
+echo "    OzSource tag b landed; replica ${OZ_DEST} kept"
+
+CDKD_TEST_OZ=b node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 STACK_PHASE=destroyed
+delete_oz_replica
 assert_empty
 
-for id in "${SOURCE}" "${DESTINATION}"; do
+for id in "${SOURCE}" "${DESTINATION}" "${OZ_SOURCE}" "${OZ_DEST}"; do
   assert_gone "file system ${id} still present" aws efs describe-file-systems --region "${REGION}" --file-system-id "${id}"
 done
 preflight
 cleanup
-echo "[verify] PASS — EFS replication pair created and removed"
+echo "[verify] PASS — EFS replication pair created and removed, and a One Zone replica survives a tags-only update (#8485)"
