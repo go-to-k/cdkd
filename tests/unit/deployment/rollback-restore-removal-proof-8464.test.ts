@@ -130,6 +130,27 @@ describe('a rollback revert of a removal compares the read with the restored sna
   });
 });
 
+describe('--revert-failed reads the forward value from the attempted bag (go-to-k/cdkd#8464)', () => {
+  it('a failed record that kept the old values still keeps the name while the read shows the attempted one', async () => {
+    const f = aws(FORWARD, FORWARD);
+    // The failed update's record keeps its old values plus the mark; only
+    // the journaled attempted bag holds what the update sent.
+    const state = { S: res({ properties: { ...BASE }, unsettledProperties: ['Note'] }) };
+    const ops = [
+      {
+        logicalId: 'S',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: 'phys',
+        previousState: restoredRecord({ ...BASE, Note: 'kept' }),
+        attemptedProperties: { ...FORWARD },
+      } as unknown as FailedOperation,
+    ];
+    await replayFailedOperations(ops, state, 'stack', ctxWith(f.update, f.hooks));
+    expect(state.S.unsettledProperties).toEqual(['Note']);
+  });
+});
+
 describe('a kept removal keeps the restored snapshot as its drift baseline (go-to-k/cdkd#8464)', () => {
   it('the record holds the snapshot value, not the unconfirmed read the refresh took', async () => {
     const f = aws(FORWARD, FORWARD);
