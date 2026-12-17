@@ -335,6 +335,10 @@ describe('AWS::DocDB::DBCluster members the reads return (go-to-k/cdkd#8510)', (
       mockGetState.mockResolvedValue(docdb({ MasterUserSecretKmsKeyId: declared }));
       expect(driftedPaths(await runDrift(['--json']))).toEqual(['MasterUserSecretKmsKeyId']);
     }
+    // The unresolvable one says why.
+    expect(logged.lines.join('\n')).toMatch(
+      /Could not resolve the declared KMS alias alias\/gone .*kms:DescribeKey/
+    );
   });
 
   it('zones, a membership and a secret key the template never declares are not drift, and list no global clusters', async () => {
@@ -482,6 +486,75 @@ describe('AWS::DocDB::DBCluster members the reads return (go-to-k/cdkd#8510)', (
       /cannot restore AvailabilityZones \(us-east-1b\).*cdkd drift --accept/
     );
     expect(exitCode()).not.toBe(0);
+  });
+
+  it('a failed global cluster listing leaves the cluster not compared, never read as a detach', async () => {
+    member();
+    const send = dbSend.getMockImplementation()!;
+    dbSend.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'DescribeGlobalClustersCommand') {
+        throw Object.assign(new Error('User is not authorized to perform: rds:DescribeGlobalClusters'), {
+          name: 'AccessDenied',
+        });
+      }
+      return send(cmd);
+    });
+    mockGetState.mockResolvedValue(
+      docdb({ GlobalClusterIdentifier: 'g-1' }, current({ GlobalClusterIdentifier: 'g-1' }))
+    );
+    const [report] = JSON.parse(await runDrift(['--json'])) as Array<{
+      drifted: unknown[];
+      clean: unknown[];
+      notCompared: Array<{ logicalId: string }>;
+    }>;
+    expect(report!.drifted).toEqual([]);
+    expect(report!.clean).toEqual([]);
+    expect(report!.notCompared.map((entry) => entry.logicalId)).toEqual(['C']);
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it('drift --accept of a detached membership records the live read, and the next deploy plans no re-join', async () => {
+    mockGetState.mockResolvedValue(
+      docdb({ GlobalClusterIdentifier: 'g-1' }, current({ GlobalClusterIdentifier: 'g-1' }))
+    );
+    await runDrift(['--accept', '--yes']);
+    // As persisted: JSON drops a key accepted as absent.
+    const written = JSON.parse(JSON.stringify(saved.mock.calls.at(-1)![2])) as StackState;
+    const record = written.resources['C']!;
+    expect(record.observedProperties).not.toHaveProperty('GlobalClusterIdentifier');
+    // The template intent stays: a deploy of the unchanged template diffs nothing.
+    expect(record.properties['GlobalClusterIdentifier']).toBe('g-1');
+    mockGetState.mockResolvedValue({ state: written, etag: '"etag-2"' });
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  it('a moved key that is not an alias is reported without a KMS lookup', async () => {
+    (live.cluster['MasterUserSecret'] as Record<string, unknown>)['KmsKeyId'] = OTHER_KEY_ARN;
+    mockGetState.mockResolvedValue(docdb({ MasterUserSecretKmsKeyId: KEY_ID }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['MasterUserSecretKmsKeyId']);
+    expect(kmsSend).not.toHaveBeenCalled();
+  });
+
+  it('a blank global cluster or key is undeclared: nothing listed, nothing compared', async () => {
+    member();
+    mockGetState.mockResolvedValue(docdb({ GlobalClusterIdentifier: '', MasterUserSecretKmsKeyId: '' }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    expect(sent('DescribeGlobalClustersCommand')).toEqual([]);
+  });
+});
+
+describe('DocDB / Neptune zones on a deploy update (go-to-k/cdkd#8510)', () => {
+  it('an update or rollback replay with other zones is not refused by the revert guard', async () => {
+    const { unrestorableZones } = await import(
+      '../../../src/provisioning/providers/docdb/cluster-drift.js'
+    );
+    const desired = { AvailabilityZones: ['us-east-1a', 'us-east-1d'] };
+    const live = { AvailabilityZones: ['us-east-1a', 'us-east-1b'] };
+    expect(unrestorableZones(desired, live, undefined)).toEqual([]);
+    expect(unrestorableZones(desired, live, { replayingState: true })).toEqual([]);
+    expect(unrestorableZones(desired, live, { desiredFromAwsReadback: true })).toEqual([
+      'us-east-1d',
+    ]);
   });
 });
 

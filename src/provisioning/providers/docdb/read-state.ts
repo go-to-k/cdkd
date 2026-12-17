@@ -167,7 +167,7 @@ export async function unsettledInTransition(
  * Each branch surfaces only the keys cdkd's `create()` accepts. Sensitive
  * fields like `MasterUserPassword` are NEVER surfaced (DocDB does not
  * return them in the Describe responses), and of `MasterUserSecret` only
- * whether one exists: its ARN is not a property. `Tags` are surfaced via a
+ * whether one exists and its KMS key: the secret's ARN is never surfaced. `Tags` are surfaced via a
  * follow-up `ListTagsForResource(ResourceName=arn)` call.
  *
  * Returns `RESOURCE_NOT_FOUND` when the resource is gone (`*NotFoundFault`

@@ -458,7 +458,7 @@ describe('DocDBProvider GlobalClusterIdentifier (go-to-k/cdkd#5628)', () => {
     });
 
     // go-to-k/cdkd#8510: a drift --revert of a moved membership is refused
-    // instead (drift-global-cluster-readback-8510.test.ts).
+    // instead (drift-docdb-neptune-cluster-readback-8510.test.ts).
     it.each<[Bag, Bag]>([[{ replayingState: true }, { GlobalClusterIdentifier: 'other' }]])(
       'a state-borne change (%o) warns, keeps the membership and records it',
       async (context, desired) => {

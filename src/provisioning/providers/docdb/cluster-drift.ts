@@ -225,8 +225,10 @@ export async function resolvesToKmsKey(
     const { KeyMetadata: meta } = await this.kmsClient.send(new DescribeKeyCommand({ KeyId: key }));
     return meta?.Arn !== undefined && sameKmsKey(meta.Arn, liveKey);
   } catch (error) {
-    this.logger.debug(
-      safeMsg`Could not resolve the KMS alias of a DocDB cluster's managed secret: ${describeAwsFailure(error).summary}`
+    // Fail closed, but say why: the alias reads as drift (and a revert is
+    // refused) until KMS answers.
+    this.logger.warn(
+      safeMsg`Could not resolve the declared KMS alias ${key} of a DocDB cluster's managed secret (kms:DescribeKey: ${describeAwsFailure(error).summary}), so cdkd drift cannot match it to the live key and reports MasterUserSecretKmsKeyId as drifted.`
     );
     return false;
   }
