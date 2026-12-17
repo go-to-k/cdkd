@@ -189,8 +189,9 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     // go-to-k/cdkd#8527, on a throwaway image: `UpdateMicrovmImage` builds a
     // new version from the request alone, and the revert's request (the live
     // read with the keys left out, `environmentVariables: {}`) built one whose
-    // `GetMicrovmImageVersion` lacked each key (`KmsKeyIdentifier`: the
-    // lambda-microvm-image integ's #5825 phase). Every other request member
+    // `GetMicrovmImageVersion` lacked each key (`KmsKeyIdentifier`, its own
+    // evidence: the integ's Phase 1d rebuild without the key read back no
+    // `kmsKeyIdentifier`). Every other request member
     // is read back (`unset-revert-full-replace-8280.test.ts`).
     [
       'AWS::Lambda::MicrovmImage',
@@ -199,7 +200,11 @@ export const UNSET_REVERT_VERDICTS: Readonly<
         AdditionalOsCapabilities: MICROVM_REBUILT_WITHOUT,
         Hooks: MICROVM_REBUILT_WITHOUT,
         EnvironmentVariables: MICROVM_REBUILT_WITHOUT,
-        KmsKeyIdentifier: MICROVM_REBUILT_WITHOUT,
+        KmsKeyIdentifier: {
+          measuredOn: '2026-12-17',
+          evidence: 'lambda-microvm-image integ Phase 1d (#5825)',
+          verdict: 'reset-by-operation',
+        },
       },
     ],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],
