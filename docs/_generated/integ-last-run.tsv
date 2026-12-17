@@ -615,7 +615,7 @@ select-out-of-bounds	2026-11-29T13:02:20Z	PASS	43	verify.sh	rc ok, orph clean; #
 serverless-api	2026-12-03T15:38:23Z	PASS	130	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 servicecatalog-product-stack	2026-12-15T13:40:06Z	PASS	115	verify.sh	us-east-1; same product and v1 artifact, distinct v2 artifact, AcceptLanguage and ReplaceProvisioningArtifacts omitted on update; product, portfolio and artifacts gone; dedicated bucket removed
 servicecatalog-provisioned-product-tags	2026-12-12T19:58:59Z	PASS	386	verify.sh	final sha 440ea1f03 rc 0 orph clean
-servicediscovery	2026-12-03T15:38:23Z	PASS	295	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
+servicediscovery	2026-12-17T15:38:09Z	PASS	200	verify.sh	rc ok, orph clean
 servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
 servicediscovery-namespaces	2026-11-28T19:28:43Z	PASS	163	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
