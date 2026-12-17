@@ -12,6 +12,8 @@ import {
   retentionPeriodValue,
 } from './cluster-members.js';
 import { type ClusterRestore, readClusterRestore, unusedRestoreKeys } from './cluster-restore.js';
+import { withDeclaredReplicationKey } from './replication-kms-key.js';
+import { coerceCfnBoolean } from '../../config-shape.js';
 
 /**
  * go-to-k/cdkd#5639 / #5640: RDS answers the exported log types in its own
@@ -66,8 +68,10 @@ export function getDriftUnknownPaths(
       'CertificateRotationRestart',
       'SourceRegion',
       'UseDefaultProcessorFeatures',
-      // go-to-k/cdkd#5640: write-only in the registry schema.
-      'AutomaticBackupReplicationKmsKeyId',
+      // go-to-k/cdkd#8535: no DescribeDBInstances member (write-only in the
+      // registry schema), so a template baseline compared them against nothing.
+      'MasterUserPassword',
+      'MasterUserAuthenticationType',
       // go-to-k/cdkd#5640: RestoreDBInstanceFromDBSnapshot inputs, never read back.
       'DBSnapshotIdentifier',
       'DBClusterSnapshotIdentifier',
@@ -102,6 +106,10 @@ export function getDriftUnknownPaths(
       ...(retention == null || retention === ''
         ? ['AutomaticBackupReplicationRetentionPeriod']
         : []),
+      // go-to-k/cdkd#8510 / #8535: read back (the replicated backup's key; the
+      // managed secret's presence), compared only where declared: RDS keys an
+      // encrypted replication on its own, and manages no password by default.
+      ...DECLARED_ONLY_INSTANCE_KEYS.filter((key) => !declares(properties, key)),
     ];
   }
   if (resourceType !== 'AWS::RDS::DBCluster') return [];
@@ -110,6 +118,8 @@ export function getDriftUnknownPaths(
   // failed) would compare them against nothing.
   const neverRead = [
     'MasterUserAuthenticationType',
+    // go-to-k/cdkd#8535: a password RDS never returns.
+    'MasterUserPassword',
     // Write-only: a ModifyDBCluster input RDS applies to the instances.
     'DBInstanceParameterGroupName',
     // go-to-k/cdkd#5984: a CreateDBCluster input DescribeDBClusters has no member for.
@@ -157,7 +167,21 @@ const DECLARED_ONLY_CLUSTER_KEYS = [
   'ReplicationSourceIdentifier',
   'EnableGlobalWriteForwarding',
   'ClusterScalabilityType',
+  // go-to-k/cdkd#8535: read as the managed secret's presence.
+  'ManageMasterUserPassword',
 ] as const;
+
+/** go-to-k/cdkd#8510 / #8535: the DBInstance counterpart of {@link DECLARED_ONLY_CLUSTER_KEYS}. */
+const DECLARED_ONLY_INSTANCE_KEYS = [
+  'AutomaticBackupReplicationKmsKeyId',
+  'ManageMasterUserPassword',
+] as const;
+
+/** Whether a bag declares `key` with a value (blank is unset, as the create reads it). */
+function declares(properties: Record<string, unknown> | undefined, key: string): boolean {
+  const value = properties?.[key];
+  return value != null && value !== '';
+}
 
 /**
  * The {@link DECLARED_ONLY_CLUSTER_KEYS} a bag does not declare (absent, blank,
@@ -258,11 +282,16 @@ export async function canonicalizeDriftPair(
   this: RDSProvider,
   resourceType: string,
   baseline: Record<string, unknown>,
-  aws: Record<string, unknown>
+  aws: Record<string, unknown>,
+  properties?: Record<string, unknown>
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  if (resourceType === 'AWS::RDS::DBCluster' || resourceType === 'AWS::RDS::DBInstance') {
+    baseline = withDeclaredManagedPassword(baseline, properties);
+  }
   if (resourceType === 'AWS::RDS::DBCluster') return clusterDriftPair.call(this, baseline, aws);
   if (resourceType === 'AWS::RDS::DBInstance') {
     aws = withDeclaredVolumeMembers(baseline, withDeclaredProcessorFeatures(baseline, aws));
+    aws = await withDeclaredReplicationKey.call(this, baseline, aws);
   }
   if (resourceType !== 'AWS::RDS::DBInstance') return { baseline, aws };
   let region: string | undefined;
@@ -278,6 +307,28 @@ export async function canonicalizeDriftPair(
     if (sameReplicaSource(recorded, live, { region })) aws = { ...aws, [key]: recorded };
   }
   return { baseline, aws };
+}
+
+/**
+ * go-to-k/cdkd#8535: `ManageMasterUserPassword` on the baseline side (which a
+ * `drift --revert` sends), completed from the template's declared value:
+ *
+ * a baseline captured before the read mapped it lacks the key, and drift
+ * compares no top-level key the baseline lacks, so it takes the declared value
+ * (as go-to-k/cdkd#8492 completes the S3 Tables storage class). A revert of
+ * such a baseline then sends the declared `true` beside its recorded
+ * `MasterUserSecret`, the only call RDS takes the secret's KMS key on.
+ * Nothing is completed where the template declares no value.
+ */
+function withDeclaredManagedPassword(
+  baseline: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  const declared = coerceCfnBoolean(properties?.['ManageMasterUserPassword']);
+  if (declared === undefined) return baseline;
+  return baseline['ManageMasterUserPassword'] === undefined
+    ? { ...baseline, ManageMasterUserPassword: declared }
+    : baseline;
 }
 
 /**

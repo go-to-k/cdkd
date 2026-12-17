@@ -42,6 +42,7 @@ import {
   engineLifecycleSupportResetWarning,
   liveBackupReplicationRegions,
 } from './instance-members.js';
+import { kmsKeyArnRegion } from './replication-kms-key.js';
 import { HTTP_ENDPOINT_BUSY_FAULTS, HTTP_ENDPOINT_MAX_ATTEMPTS, awsErrorName } from './shared.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────
@@ -472,10 +473,12 @@ async function sendReplicationCall<T>(
  * for `available` with the desired region listed (with none listed after a
  * stop alone), as does cdkd unless `--no-wait`.
  *
- * `fromReadback` (a `cdkd drift --revert`): the KMS key is write-only, so a
- * revert never has one to send, and RDS refuses a storage-encrypted source's
- * start without it. Such a restart is refused before the stop, which would
- * otherwise leave the instance replicating nowhere.
+ * `fromReadback` (a `cdkd drift --revert`): the revert sends the key its
+ * baseline records, or the live one (go-to-k/cdkd#8510), which belongs to the
+ * live replication's region: a key ARN naming another region than the start's
+ * is no key there. RDS refuses a storage-encrypted source's start without one,
+ * so such a restart is refused before the stop, which would otherwise leave
+ * the instance replicating nowhere.
  */
 export async function applyBackupReplication(
   this: RDSProvider,
@@ -485,6 +488,12 @@ export async function applyBackupReplication(
   fromReadback = false
 ): Promise<void> {
   if (!plan.stop && plan.start === undefined) return;
+  if (fromReadback && plan.start?.kmsKeyId !== undefined) {
+    const keyRegion = kmsKeyArnRegion(plan.start.kmsKeyId);
+    if (keyRegion !== undefined && keyRegion !== plan.start.region) {
+      plan = { ...plan, start: { ...plan.start, kmsKeyId: undefined } };
+    }
+  }
   // Bounded by the resource deadline, as `applyAssociatedRoles` is.
   const waitBudgetMs = Math.min(1_800_000, enclosingDeadlineRemainingMs() - 30_000);
   if (waitBudgetMs <= 0) {
@@ -500,7 +509,7 @@ export async function applyBackupReplication(
       throw markNonRetryable(
         new Error(
           `cdkd drift --revert cannot restart the automated backup replication of storage-encrypted DB instance ${logicalId}: ` +
-            `RDS needs a KMS key in ${plan.start.region} for it, and AutomaticBackupReplicationKmsKeyId is write-only, so the revert has none to send. ` +
+            `RDS needs a KMS key in ${plan.start.region} for it, and the revert holds no AutomaticBackupReplicationKmsKeyId in that region to send. ` +
             `Nothing was stopped or started. Restore it with aws rds start-db-instance-automated-backups-replication --region ${plan.start.region} ` +
             `--source-db-instance-arn <the instance ARN> --kms-key-id <a key in that region>, or change the template's replication properties and run ${cdkdRemedy('cdkd deploy')}`
         )
@@ -581,18 +590,19 @@ const RETENTION_READ_SOFT_FAULTS: ReadonlySet<string> = new Set([
 /**
  * go-to-k/cdkd#5640: the retention of an instance's replicated automated
  * backup, read in its destination region as CloudFormation's read handler
- * reads it (`describeAutomatedBackupsReplication`). `undefined` where the
- * handler soft-fails that read ({@link RETENTION_READ_SOFT_FAULTS}: no such
- * backup there, or no permission to read it), with a warning for a denial,
- * since a declared retention then reads as drift; any other failure
- * propagates.
+ * reads it (`describeAutomatedBackupsReplication`); go-to-k/cdkd#8510: and
+ * the KMS key that backup is encrypted with, from the same response. Neither
+ * member where the handler soft-fails that read
+ * ({@link RETENTION_READ_SOFT_FAULTS}: no such backup there, or no permission
+ * to read it), with a warning for a denial, since a declared value then reads
+ * as drift; any other failure propagates.
  */
-export async function replicatedBackupRetention(
+export async function replicatedBackup(
   this: RDSProvider,
   automatedBackupsArn: string
-): Promise<number | undefined> {
+): Promise<{ retention?: number; kmsKeyId?: string }> {
   const region = automatedBackupsArn.split(':')[3];
-  if (region === undefined || region === '') return undefined;
+  if (region === undefined || region === '') return {};
   try {
     const response = await sendInRegion(region, (client) =>
       client.send(
@@ -601,16 +611,23 @@ export async function replicatedBackupRetention(
         })
       )
     );
-    return response.DBInstanceAutomatedBackups?.[0]?.BackupRetentionPeriod;
+    const backup = response.DBInstanceAutomatedBackups?.[0];
+    return {
+      ...(backup?.BackupRetentionPeriod !== undefined && {
+        retention: backup.BackupRetentionPeriod,
+      }),
+      ...(backup?.KmsKeyId !== undefined &&
+        backup.KmsKeyId !== '' && { kmsKeyId: backup.KmsKeyId }),
+    };
   } catch (error) {
     // The SDK's class name, or the bare AWS code a non-modeled error keeps.
     const name = awsErrorName(error);
     if (!RETENTION_READ_SOFT_FAULTS.has(name)) throw error;
     if (name.startsWith('AccessDenied')) {
       this.logger.warn(
-        safeMsg`Could not read the replicated automated backup's retention in ${region} (${name}): AutomaticBackupReplicationRetentionPeriod reads as unset`
+        safeMsg`Could not read the replicated automated backup in ${region} (${name}): AutomaticBackupReplicationRetentionPeriod and AutomaticBackupReplicationKmsKeyId read as unset`
       );
     }
-    return undefined;
+    return {};
   }
 }
