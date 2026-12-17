@@ -333,7 +333,10 @@ wait_built_8510() { # usage: wait_built_8510 <label>: poll until the rebuild end
   local st=""
   for _ in $(seq 1 90); do
     st="$(aws lambda-microvms get-microvm-image --image-identifier "${IMAGE_ARN}" \
-      --region "${REGION}" --query 'state' --output text)"
+      --region "${REGION}" --query 'state' --output text)" || {
+      echo "FAIL: $1: get-microvm-image failed (#8510)" >&2
+      exit 1
+    }
     case "${st}" in UPDATED|CREATED) return 0 ;; UPDATE_FAILED) break ;; esac
     sleep 10
   done
