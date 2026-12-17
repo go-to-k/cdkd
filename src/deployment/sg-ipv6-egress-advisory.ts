@@ -6,7 +6,9 @@
  * an IPv6 block after the group (a group holding an all-traffic `0.0.0.0/0`
  * rule gains it, measured). A deploy does not touch the group (an update diffs
  * the previous template against the next, as CloudFormation's does), so each
- * deploy names it. State only, no AWS call.
+ * deploy names it. State only, no AWS call: a record with no observed
+ * capture is not named (`cdkd drift` compares its template against the live
+ * rules and reports the rule).
  */
 import { baselineHoldsLegacyIpv6DefaultEgress } from '../provisioning/providers/ec2/security-group-default-egress.js';
 import type { StackState } from '../types/state.js';
