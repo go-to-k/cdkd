@@ -39,7 +39,7 @@ export async function pairRewrittenBaselineKeys(
     awsProperties,
     stateResource.properties ?? {}
   );
-  const drifted = new Set(driftedPaths.map((path) => path.split('.', 1)[0] ?? ''));
+  const drifted = new Set(driftedPaths.map((path) => path.split(/[.[]/, 1)[0] ?? ''));
   const out: Record<string, unknown> = {};
   for (const key of drifted) {
     if (!Object.hasOwn(baseline, key)) continue;
