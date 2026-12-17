@@ -109,7 +109,7 @@ cloudtrail-trail	2026-12-13T20:03:22Z	PASS	371	verify.sh	rc ok, orph clean
 cloudwatch	2026-12-03T15:38:23Z	PASS	446	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 cloudwatch-anomaly-detector	2026-11-29T12:40:46Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 cloudwatch-metric-stream-default-name	2026-11-29T11:25:02Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
-codebuild-project	2026-12-05T05:53:38Z	PASS	170	verify.sh	PR #7732 sha 96875a7ef (#7729); rc=0, orph clean
+codebuild-project	2026-12-17T09:40:27Z	PASS	180	verify.sh	rc ok, orph clean
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-12-03T15:38:23Z	PASS	241	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 codedeploy-lambda-deployment-group	2026-12-15T20:25:25Z	PASS	1307	verify.sh	8e474f075 rc ok, 13 destroyed, orph clean, us-east-1
