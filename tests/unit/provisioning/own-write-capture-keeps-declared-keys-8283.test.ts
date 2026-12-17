@@ -64,6 +64,8 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
   ],
   'src/provisioning/providers/ecr/read-state.ts': ['AWS::ECR::Repository'],
   'src/provisioning/providers/efs/read-state.ts': ['AWS::EFS::FileSystem'],
+  // go-to-k/cdkd#8554: an undeclared policy is read on drift only, never after an own write.
+  'src/provisioning/providers/emr-cluster/read-state.ts': ['AWS::EMR::Cluster'],
   'src/provisioning/providers/eventbridge-bus-provider.ts': ['AWS::Events::EventBus'],
   'src/provisioning/providers/iam-instance-profile-provider.ts': ['AWS::IAM::InstanceProfile'],
   'src/provisioning/providers/iam-managed-policy/read-state.ts': ['AWS::IAM::ManagedPolicy'],
