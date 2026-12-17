@@ -49,6 +49,7 @@ import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
 import {
   siblingRevertRefusal,
+  customWriterRevertRefusal,
   stackResourceTypes,
   siblingRevertWarning,
 } from './revert-sibling.js';
@@ -158,7 +159,9 @@ export async function runRevert(
         if (!record) return [];
         const refuseSiblingWrite = (writeOnlyResend: readonly string[]) => {
           if (record.observedBaselineRefused) return false;
-          const refusal = siblingRevertRefusal(o, typesByReport.get(report)!, { writeOnlyResend });
+          const refusal =
+            siblingRevertRefusal(o, typesByReport.get(report)!, { writeOnlyResend }) ??
+            customWriterRevertRefusal(o, report);
           if (!refusal) return false;
           siblingRefusals.set(o, refusal);
           return true;

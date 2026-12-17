@@ -266,6 +266,13 @@ the list, it reports drift and skips the cluster update. The warning names
 `AWS::ECS::CapacityProvider` even if the provider targets another cluster.
 Changing only an unrelated cluster setting can still be reverted.
 
+A custom resource can write any property of a resource it depends on, such as
+an `AwsCustomResource` that turns on a bucket's website or tags a queue. While
+a custom resource of the stack depends on a resource, a drifted property of it
+that your template does not declare and that cdkd recorded unset or empty is
+not reverted either: the custom resource may own the value. Drift still
+reports it.
+
 The plan marks a conflicting change `NOT reverted`. A conflict that only
 appears while building the final update also stops that resource. Other
 resources can still be reverted. The run exits `2`.

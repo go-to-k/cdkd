@@ -26,6 +26,7 @@ import {
 } from '../../../src/provisioning/register-providers.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { unsetKeyRevertSplit } from '../../../src/cli/commands/drift/revert-unset-keys.js';
+import { customWriterRevertRefusal } from '../../../src/cli/commands/drift/revert-sibling.js';
 import {
   undeclaredEmptyComparedDriftKeys,
   undeclaredUncomparedDriftKeys,
@@ -315,5 +316,77 @@ describe('the hunt repro (#8568)', () => {
     expect([...gated.reset, ...gated.refused, ...Object.keys(gated.resetByValue ?? {})]).toContain(
       key
     );
+  });
+});
+
+describe('a custom resource that depends on the resource may own an undeclared key (#8568 review)', () => {
+  const report = (
+    bucket: Partial<ResourceState>,
+    others: Record<string, Partial<ResourceState>> = {}
+  ) => ({
+    state: {
+      resources: {
+        Bucket: {
+          physicalId: 'b',
+          resourceType: 'AWS::S3::Bucket',
+          properties: {},
+          observedProperties: { Tags: [], WebsiteConfiguration: {}, VersioningConfiguration: { Status: 'Suspended' } },
+          ...bucket,
+        },
+        ...Object.fromEntries(
+          Object.entries(others).map(([id, r]) => [
+            id,
+            { physicalId: id, resourceType: 'Custom::Writer', properties: {}, ...r },
+          ])
+        ),
+      },
+    },
+  }) as unknown as Parameters<typeof customWriterRevertRefusal>[1];
+  const drifted = (...paths: string[]) => ({
+    logicalId: 'Bucket',
+    changes: paths.map((path) => ({ path, stateValue: undefined, awsValue: 'x' })),
+  }) as unknown as Parameters<typeof customWriterRevertRefusal>[0];
+
+  it.each(['Custom::Writer', 'AWS::CloudFormation::CustomResource'])(
+    'refuses a key recorded empty or left out while %s depends on the resource',
+    (resourceType) => {
+      const r = report({}, { Cr: { resourceType, dependencies: ['Bucket'] } });
+      expect(customWriterRevertRefusal(drifted('WebsiteConfiguration.IndexDocument'), r)).toMatch(
+        new RegExp(`custom resource ${resourceType.replace(/[:]/g, '\\:')} .*WebsiteConfiguration`)
+      );
+      expect(customWriterRevertRefusal(drifted('Tags'), r)).toContain('Tags');
+      expect(customWriterRevertRefusal(drifted('CorsConfiguration'), r)).toContain('CorsConfiguration');
+    }
+  );
+
+  it('leaves a recorded value, a declared key, and a stack whose custom resources do not depend on it', () => {
+    const r = report({}, { Cr: { dependencies: ['Other'] } });
+    expect(customWriterRevertRefusal(drifted('Tags'), r)).toBeUndefined();
+    const withCr = report({ properties: { Tags: [] } }, { Cr: { dependencies: ['Bucket'] } });
+    expect(customWriterRevertRefusal(drifted('Tags'), withCr)).toBeUndefined();
+    expect(customWriterRevertRefusal(drifted('VersioningConfiguration.Status'), withCr)).toBeUndefined();
+    const noBaseline = report({ observedProperties: undefined }, { Cr: { dependencies: ['Bucket'] } });
+    expect(customWriterRevertRefusal(drifted('Tags'), noBaseline)).toBeUndefined();
+  });
+});
+
+describe('a measured irreversible row still refuses an empty-recorded key at plan (#8568 review)', () => {
+  it('S3 versioning recorded {} and enabled out of band', async () => {
+    const type = 'AWS::S3::Bucket';
+    const provider = registry.getProvider(type);
+    const record = sdkRecord(type, { VersioningConfiguration: {} });
+    const aws = { VersioningConfiguration: { Status: 'Enabled' } };
+    const changes = await computeDriftChanges({
+      resource: record,
+      logicalId: 'R',
+      provider,
+      comparisonBaseline: record.observedProperties!,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path.split('.', 1)[0])).toContain('VersioningConfiguration');
+    const split = unsetKeyRevertSplit(type, record, changes, aws, { ccRead: false, provider });
+    expect(split.refused).toEqual(['VersioningConfiguration']);
+    expect(split.irreversible?.['VersioningConfiguration']).toMatch(/Suspended/);
   });
 });

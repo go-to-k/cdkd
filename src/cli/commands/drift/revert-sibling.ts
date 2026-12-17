@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
-import { ownValue } from '../../../utils/own-keys.js';
+import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
+import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
@@ -54,6 +55,46 @@ export function siblingRevertRefusal(
     }
   }
   return undefined;
+}
+
+/**
+ * go-to-k/cdkd#8568: a key the template does not declare and the baseline
+ * holds no value for (left out, or recorded empty) is drift once AWS holds one,
+ * and `SIBLING_WRITE_PAIRS` names the resource types that write such keys. A
+ * custom resource can write any of them (an `AwsCustomResource` calling
+ * `PutBucketWebsite`, a Lambda tagging the resource) and no table can list
+ * what it does, so the revert of such a key is refused while a custom resource
+ * of the stack depends on the resource: it may own the value. Detection still
+ * reports it. Only generated names and the record's own keys enter the message.
+ */
+export function customWriterRevertRefusal(
+  outcome: Pick<DriftedOutcome, 'logicalId' | 'changes'>,
+  report: Pick<StackDriftReport, 'state'>
+): string | undefined {
+  const resources = report.state.resources;
+  const record = hasOwnKey(resources, outcome.logicalId) ? resources[outcome.logicalId] : undefined;
+  const baseline = record?.observedProperties;
+  if (record === undefined || baseline === undefined) return undefined;
+  const declared = record.properties ?? {};
+  const keys = [...new Set(outcome.changes.map((c) => c.path.split('.', 1)[0]!))].filter(
+    (key) =>
+      !hasOwnKey(declared, key) &&
+      (!hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)))
+  );
+  if (keys.length === 0) return undefined;
+  const writer = Object.values(resources).find(
+    (r) =>
+      (r.resourceType.startsWith('Custom::') ||
+        r.resourceType === 'AWS::CloudFormation::CustomResource') &&
+      Array.isArray(r.dependencies) &&
+      r.dependencies.includes(outcome.logicalId)
+  );
+  if (writer === undefined) return undefined;
+  return (
+    `custom resource ${writer.resourceType} in this stack depends on this resource and may manage ` +
+    `${keys.sort().join(', ')}, which the template does not declare. ` +
+    'Check ownership and reconcile the live value manually, or use --accept to keep it.'
+  );
 }
 
 export function siblingRevertWarning(
