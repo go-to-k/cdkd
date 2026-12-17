@@ -127,8 +127,6 @@ export const DRIFT_READBACK_BASELINE: ReadonlyMap<string, BaselineEntry> = new M
       ['AWS::EFS::FileSystem', 'BypassPolicyLockoutSafetyCheck'],
       ['AWS::Events::EventBus', 'EventSourceName'],
       ['AWS::Glue::Trigger', 'StartOnCreation'],
-      ['AWS::RDS::DBCluster', 'MasterUserPassword'],
-      ['AWS::RDS::DBInstance', 'MasterUserPassword'],
       ['AWS::Route53::RecordSet', 'Comment'],
       ['AWS::Route53::RecordSet', 'HostedZoneName'],
       ['AWS::StepFunctions::StateMachine', 'DefinitionS3Location'],
@@ -150,13 +148,6 @@ export const DRIFT_READBACK_BASELINE: ReadonlyMap<string, BaselineEntry> = new M
     { reason: 'an idempotency token outside the schema capture: no read returns it' },
   ],
   [
-    'AWS::RDS::DBInstance#MasterUserAuthenticationType',
-    {
-      reason:
-        'no DescribeDBInstances member (the DBCluster getDriftUnknownPaths declares the same key unread)',
-    },
-  ],
-  [
     'AWS::DocDB::DBCluster#MasterUserPassword',
     { reason: 'a password: DescribeDBClusters never returns it' },
   ],
@@ -164,12 +155,6 @@ export const DRIFT_READBACK_BASELINE: ReadonlyMap<string, BaselineEntry> = new M
     'AWS::Route53::RecordSetGroup#Comment',
     { reason: 'the change-batch comment, kept by no record set: nothing returns it' },
   ],
-  ...['ManageMasterUserPassword'].flatMap((p) =>
-    ['AWS::RDS::DBCluster', 'AWS::RDS::DBInstance'].map((t): [string, BaselineEntry] => [
-      baselineKey(t, p),
-      { reason: 'no Describe field; its effect is MasterUserSecret, which is read back' },
-    ])
-  ),
   [
     'AWS::StepFunctions::StateMachine#DefinitionString',
     { reason: 'read back parsed, as Definition, which the captured baseline compares' },
