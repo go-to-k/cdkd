@@ -165,8 +165,15 @@ async function updatePipe(
         targetUnknown ? { InputTemplate: '' } : previousProperties['TargetParameters'],
         toSdkTargetParameters
       );
+      // go-to-k/cdkd#8448: an unsettled TargetParameters' previous side is the
+      // live read (AWS's own members included), not a block any template
+      // declared, so none of it was "removed from the template".
       const leftInPlace = (['EnrichmentParameters', 'TargetParameters'] as const).flatMap((block) =>
-        parameterMembersLeftInPlace(block, desired[block], previousProperties[block])
+        parameterMembersLeftInPlace(
+          block,
+          desired[block],
+          block === 'TargetParameters' && targetUnknown ? undefined : previousProperties[block]
+        )
       );
       if (leftInPlace.length > 0) {
         this.logger.warn(

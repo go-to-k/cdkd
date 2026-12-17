@@ -9,6 +9,10 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 // InputTemplate read back verbatim; an UpdatePipe merges the members it is sent.
 
 const logged = vi.hoisted(() => ({ lines: [] as string[] }));
+// A header secret the template reads by full ARN (the security review's case).
+const secretsSend = vi.hoisted(() =>
+  vi.fn(async () => ({ SecretString: JSON.stringify({ token: 'hdr-plaintext-8448' }) }))
+);
 vi.mock('../../../src/utils/logger.js', () => {
   const log = (...args: unknown[]) => {
     logged.lines.push(args.map(String).join(' '));
@@ -39,7 +43,10 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   })),
   setAwsClients: vi.fn(),
   runWithStackAwsClients: (_clients: unknown, fn: () => unknown) => fn(),
-  getAwsClients: () => ({ clientsForRegion: () => ({}) }),
+  getAwsClients: () => ({
+    clientsForRegion: () => ({ secretsManager: { send: secretsSend } }),
+    secretsManager: { send: secretsSend },
+  }),
 }));
 
 const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
@@ -425,5 +432,43 @@ describe('a pipe baseline captured before the read returned the blocks (go-to-k/
     expect(liveSource()).toEqual(before.source);
     expect(liveTarget()).toEqual(before.target);
     expect(exitCode()).toBe(0);
+  });
+});
+
+describe('a secret a pipe template reads into TargetParameters (go-to-k/cdkd#8448)', () => {
+  const REF =
+    '{{resolve:secretsmanager:arn:aws:secretsmanager:us-east-1:000000000000:secret:hdr-AbCdEf:SecretString:token::}}';
+  const PLAINTEXT = /hdr-plaintext-8448|other-plaintext-8448/;
+  const template = (): Bag => ({
+    ...bareTemplate(),
+    TargetParameters: { HttpParameters: { HeaderParameters: { Authorization: REF } } },
+  });
+  const liveHeader = (value: string) => {
+    live.pipe = liveFor(bareTemplate());
+    live.pipe['TargetParameters'] = { HttpParameters: { HeaderParameters: { Authorization: value } } };
+  };
+  const everything = (out: string) =>
+    out + logged.lines.join('\n') + JSON.stringify(saved.mock.calls) + JSON.stringify(pipesSend.mock.calls.filter(([c]) => c.constructor.name !== 'UpdatePipeCommand'));
+
+  it('AWS holding the resolved value is clean, and nothing prints it', async () => {
+    liveHeader('hdr-plaintext-8448');
+    mockGetState.mockResolvedValue(stack(templateRecord(template())));
+    const out = await runDrift(['--json']);
+    expect(driftedPaths(out)).toEqual([]);
+    expect(everything(out)).not.toMatch(PLAINTEXT);
+  });
+
+  it('another value is drift, masked, and the revert sends the resolved value', async () => {
+    liveHeader('other-plaintext-8448');
+    mockGetState.mockResolvedValue(stack(templateRecord(template())));
+    const out = await runDrift(['--json']);
+    expect(driftedPaths(out)).toEqual(['TargetParameters.HttpParameters.HeaderParameters.Authorization']);
+    expect(everything(out)).not.toMatch(PLAINTEXT);
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    const [update] = sent('UpdatePipeCommand');
+    expect(JSON.stringify(update?.['TargetParameters'])).toContain('hdr-plaintext-8448');
+    expect(JSON.stringify(update)).not.toContain('{{resolve:');
+    expect(logged.lines.join('\n') + JSON.stringify(saved.mock.calls)).not.toMatch(PLAINTEXT);
   });
 });
