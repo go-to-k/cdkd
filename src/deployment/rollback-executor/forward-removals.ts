@@ -35,6 +35,26 @@ function holdsSomething(value: unknown): boolean {
 }
 
 /**
+ * The top-level keys `record`'s snapshot proves a Cloud Control read returns:
+ * the snapshot was read through Cloud Control (an SDK-provisioned record's
+ * comes from the SDK reader), the value holds something, the read model is
+ * not recorded omitting the key, and the record does not hold the name
+ * unsettled itself (its snapshot may be a read that lagged).
+ */
+export function snapshotReadModelKeys(record: ResourceState): Set<string> {
+  const observed = record.provisionedBy === 'cc-api' ? record.observedProperties : undefined;
+  const omitted = new Set([
+    ...(record.ccReadModelOmittedKeys ?? []),
+    ...unsettledPropertiesOf(record),
+  ]);
+  return new Set(
+    Object.entries(observed ?? {})
+      .filter(([name, value]) => !omitted.has(name) && holdsSomething(value))
+      .map(([name]) => name)
+  );
+}
+
+/**
  * `context` plus, on a revert routed through Cloud Control, each top-level
  * name the `restored` record declares and the `forward` bag (what the
  * reverted update sent) omits, and the keys the restored snapshot proves the
@@ -53,21 +73,10 @@ export function withForwardRemovals<C extends UnsettledContext>(
     (name) => !MERGE_SEMANTICS_KEYS.has(name) && declared[name] != null && forward[name] == null
   );
   if (removed.length === 0) return context;
-  // The snapshot proves what the Cloud Control read returns only when that
-  // read wrote it (an SDK-provisioned record's comes from the SDK reader).
-  const observed = restored.provisionedBy === 'cc-api' ? restored.observedProperties : undefined;
-  // A name the restored record itself held unsettled: its snapshot may be a
-  // read that lagged.
-  const omitted = new Set([
-    ...(restored.ccReadModelOmittedKeys ?? []),
-    ...unsettledPropertiesOf(restored),
-  ]);
-  const readKeys = Object.entries(observed ?? {})
-    .filter(([name, value]) => !omitted.has(name) && holdsSomething(value))
-    .map(([name]) => name);
+  const readKeys = snapshotReadModelKeys(restored);
   return {
     ...context,
     unsettledProperties: new Set([...(context.unsettledProperties ?? []), ...removed]),
-    ...(readKeys.length > 0 && { restoredReadModelKeys: new Set(readKeys) }),
+    ...(readKeys.size > 0 && { restoredReadModelKeys: readKeys }),
   };
 }

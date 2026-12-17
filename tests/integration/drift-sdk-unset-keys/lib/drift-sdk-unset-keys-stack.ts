@@ -1,7 +1,11 @@
 import * as cdk from 'aws-cdk-lib';
+import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as kms from 'aws-cdk-lib/aws-kms';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
@@ -16,6 +20,11 @@ import type { Construct } from 'constructs';
  * - `Fn` (`AWS::Lambda::Function`): `ReservedConcurrentExecutions`.
  * - `User` (`AWS::IAM::User`, go-to-k/cdkd#8283): `Tags`, which the capture
  *   right after cdkd's own write used to drop when the template declared none.
+ * - go-to-k/cdkd#8448, schema write-only keys each read reports whenever set:
+ *   `Cluster` (`AWS::ECS::Cluster`) `ServiceConnectDefaults`, `Key`
+ *   (`AWS::KMS::Key`) `RotationPeriodInDays`, `WsRoute`
+ *   (`AWS::ApiGatewayV2::Route`) `RequestParameters`, `Dest`
+ *   (`AWS::Logs::DeliveryDestination`) `DeliveryDestinationPolicy`.
  */
 export class DriftSdkUnsetKeysStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -54,6 +63,19 @@ export class DriftSdkUnsetKeysStack extends cdk.Stack {
       handler: 'index.handler',
       role: role.attrArn,
       code: { zipFile: 'exports.handler = async () => {};' },
+    });
+    new ecs.CfnCluster(this, 'Cluster', {});
+    new kms.CfnKey(this, 'Key', { pendingWindowInDays: 7 });
+    const wsApi = new apigwv2.CfnApi(this, 'WsApi', {
+      name: `${this.stackName}-ws`,
+      protocolType: 'WEBSOCKET',
+      routeSelectionExpression: '$request.body.action',
+    });
+    new apigwv2.CfnRoute(this, 'WsRoute', { apiId: wsApi.ref, routeKey: '$connect' });
+    const group = new logs.CfnLogGroup(this, 'DestGroup', { retentionInDays: 1 });
+    new logs.CfnDeliveryDestination(this, 'Dest', {
+      name: `${this.stackName}-dest`,
+      destinationResourceArn: group.attrArn,
     });
   }
 }

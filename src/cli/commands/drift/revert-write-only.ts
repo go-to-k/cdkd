@@ -99,6 +99,28 @@ export function revertWriteOnlyResendNames(
 }
 
 /**
+ * go-to-k/cdkd#8506: why a revert is refused when a member the Cloud Control
+ * read returns as a placeholder has no template value cdkd can send there:
+ * the record holds only a redaction mask (a NoEcho parameter, a secret cdkd
+ * never records) or an intrinsic, or a reference did not resolve. Sending the
+ * placeholder fails in AWS. Paths only, never a value.
+ */
+export function maskedMemberRevertRefusal(
+  paths: readonly string[],
+  cause: 'masked' | 'unresolved'
+): string {
+  const remedy =
+    cause === 'masked'
+      ? `the record holds only a redaction mask or an unresolved intrinsic there, so cdkd has no ` +
+        `value to send. For a NoEcho parameter, deploy the stack with its value and a change to ` +
+        `this resource; for an intrinsic, deploy a change to this resource (a deploy that leaves ` +
+        `it unchanged sends it nothing). Then re-run the revert.`
+      : `the template's reference there could not be resolved, so cdkd has no value to send. ` +
+        `Make the reference resolvable, then re-run the revert.`;
+  return `AWS reads ${paths.join(', ')} back as a placeholder, and ${remedy}`;
+}
+
+/**
  * Why a Cloud Control routed revert whose write-only lookup failed, on a type
  * cdkd's committed registry snapshot does not carry (go-to-k/cdkd#7253), is
  * refused (go-to-k/cdkd#7240), as the plan and the run print it. Measured:

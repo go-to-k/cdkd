@@ -68,7 +68,7 @@
                       delete one call                       DelFirstOldBudget
                       re-create retried                     DelFirstNewBudget
                       the record keeps P until the create records the new
-                      copy; then C updated (update-in-place.ts:428) UpdBudget
+                      copy; then C updated (update-in-place.ts:429) UpdBudget
               rbRev   the rollback's reversal of a delete-first replacement
                       (replay-reverse-replacement/recreate.ts pre :319,
                       preR :324, delete-new-first :343 via
