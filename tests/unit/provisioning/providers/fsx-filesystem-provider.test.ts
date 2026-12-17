@@ -1512,7 +1512,6 @@ describe('FSxFileSystemProvider readCurrentState', () => {
       'BackupId',
       'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.Password',
       'OntapConfiguration.FsxAdminPassword',
-      'OpenZFSConfiguration.RootVolumeConfiguration',
       'OpenZFSConfiguration.Options',
     ]);
     expect(newProvider().getDriftUnknownPaths('AWS::S3::Bucket')).toEqual([]);
@@ -1526,6 +1525,8 @@ describe('FSxFileSystemProvider readCurrentState', () => {
     // a real reorder rather than remove a false positive (issue #1096).
     expect(newProvider().getDriftUnorderedPaths(RESOURCE_TYPE)).toEqual([
       'WindowsConfiguration.Aliases',
+      'OpenZFSConfiguration.RootVolumeConfiguration.NfsExports.ClientConfigurations[]',
+      'OpenZFSConfiguration.RootVolumeConfiguration.UserAndGroupQuotas',
     ]);
     expect(newProvider().getDriftUnorderedPaths('AWS::S3::Bucket')).toEqual([]);
   });

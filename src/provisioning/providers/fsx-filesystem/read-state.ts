@@ -13,6 +13,7 @@ import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../../types/resource.js';
 import type { ResourceImportInput, ResourceImportResult } from '../../../types/resource.js';
 import { VARIANT_CONFIG_KEY, putIfDefined, toLogGroupArn } from './shared.js';
+import { declaredRootVolumeConfiguration, withRootVolumeBaseline } from './root-volume.js';
 
 export function buildAttributes(
   this: FSxFileSystemProvider,
@@ -241,7 +242,8 @@ export function readOpenZFSConfiguration(
   );
   putIfDefined(config, 'EndpointIpv6AddressRange', openzfs.EndpointIpv6AddressRange);
   // RootVolumeConfiguration lives on the root VOLUME (DescribeFileSystems
-  // returns only its id) — it stays in getDriftUnknownPaths.
+  // returns only its id): `readCurrentState` adds it from DescribeVolumes
+  // where the template declares it (go-to-k/cdkd#8510, `root-volume.ts`).
 
   const diskIops = this.readDiskIopsConfiguration(openzfs.DiskIopsConfiguration);
   if (diskIops) config['DiskIopsConfiguration'] = diskIops;
@@ -332,6 +334,24 @@ export function canonicalizeWindowsAliases(
 }
 
 /**
+ * `FSxFileSystemProvider.canonicalizeDriftPair`: a baseline captured before
+ * the root volume read (go-to-k/cdkd#8510) completed with the declared
+ * `RootVolumeConfiguration`; the readback as read.
+ */
+export function canonicalizeDriftPair(
+  this: FSxFileSystemProvider,
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties?: Record<string, unknown>
+): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  return Promise.resolve({
+    baseline: withRootVolumeBaseline(resourceType, baseline, aws, properties),
+    aws,
+  });
+}
+
+/**
  * State property paths this provider cannot read back from AWS:
  *  - `SecurityGroupIds` — `DescribeFileSystems` returns network
  *    interface ids, never the original security group list.
@@ -340,16 +360,14 @@ export function canonicalizeWindowsAliases(
  *  - `WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.Password`
  *    / `OntapConfiguration.FsxAdminPassword` — write-only credentials; the
  *    API never echoes them back.
- *  - `OpenZFSConfiguration.RootVolumeConfiguration` — configured on the
- *    root VOLUME, not the file system; `DescribeFileSystems` returns only
- *    `RootVolumeId`, so reading it back would need a separate
- *    `DescribeVolumes` call (out of scope here).
  *  - `OpenZFSConfiguration.Options` — a `DeleteFileSystem` option
  *    (go-to-k/cdkd#5431), never stored on the file system.
  *
  * The whole-block `WindowsConfiguration` / `OntapConfiguration` /
  * `OpenZFSConfiguration` entries are gone as of the variant reverse-mappers
  * — only the individually-unreadable leaves above stay unknown.
+ * `OpenZFSConfiguration.RootVolumeConfiguration` is read from the root
+ * volume (go-to-k/cdkd#8510).
  */
 export function getDriftUnknownPaths(this: FSxFileSystemProvider, resourceType: string): string[] {
   if (resourceType !== 'AWS::FSx::FileSystem') return [];
@@ -358,7 +376,6 @@ export function getDriftUnknownPaths(this: FSxFileSystemProvider, resourceType: 
     'BackupId',
     'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.Password',
     'OntapConfiguration.FsxAdminPassword',
-    'OpenZFSConfiguration.RootVolumeConfiguration',
     'OpenZFSConfiguration.Options',
   ];
 }
@@ -376,6 +393,13 @@ export function getDriftUnknownPaths(this: FSxFileSystemProvider, resourceType: 
  * here rather than sorted in `readWindowsConfiguration` so the sort applies
  * to BOTH comparison sides — see
  * {@link ResourceProvider.getDriftUnorderedPaths}.
+ *
+ *  - `OpenZFSConfiguration.RootVolumeConfiguration.NfsExports.ClientConfigurations`
+ *    (leaf-only: each client's `Options` keep their order) and
+ *    `...RootVolumeConfiguration.UserAndGroupQuotas` — `DescribeVolumes`
+ *    returns both in an order of its own, which moved between two reads of
+ *    one volume (measured on go-to-k/cdkd#8510; each client's options came
+ *    back as sent).
  *
  * Deliberately NOT declared:
  *
@@ -396,7 +420,11 @@ export function getDriftUnorderedPaths(
   resourceType: string
 ): string[] {
   if (resourceType !== 'AWS::FSx::FileSystem') return [];
-  return ['WindowsConfiguration.Aliases'];
+  return [
+    'WindowsConfiguration.Aliases',
+    'OpenZFSConfiguration.RootVolumeConfiguration.NfsExports.ClientConfigurations[]',
+    'OpenZFSConfiguration.RootVolumeConfiguration.UserAndGroupQuotas',
+  ];
 }
 
 /**
@@ -406,7 +434,9 @@ export function getDriftUnorderedPaths(
  * mapped back from the nested `DataRepositoryConfiguration` the API
  * returns. The Windows / ONTAP / OpenZFS variant blocks are reverse-mapped
  * by their respective `read*Configuration` helpers; the few inputs AWS
- * never returns stay listed in {@link getDriftUnknownPaths}.
+ * never returns stay listed in {@link getDriftUnknownPaths}. An OpenZFS
+ * `RootVolumeConfiguration` the template (`properties`) declares is read
+ * from the root volume, its declared members only (go-to-k/cdkd#8510).
  *
  * Emission follows `docs/provider-rules.md#readcurrentstate-for-drift-detection`: every top-level
  * property `update()` can mutate is emitted unconditionally with a
@@ -420,7 +450,8 @@ export async function readCurrentState(
   this: FSxFileSystemProvider,
   physicalId: string,
   _logicalId: string,
-  resourceType: string
+  resourceType: string,
+  properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   if (resourceType !== 'AWS::FSx::FileSystem') return undefined;
 
@@ -485,9 +516,19 @@ export async function readCurrentState(
     case 'OntapConfiguration':
       result[variantKey] = this.readOntapConfiguration(fs.OntapConfiguration ?? {});
       break;
-    case 'OpenZFSConfiguration':
-      result[variantKey] = this.readOpenZFSConfiguration(fs.OpenZFSConfiguration ?? {});
+    case 'OpenZFSConfiguration': {
+      const openzfs = this.readOpenZFSConfiguration(fs.OpenZFSConfiguration ?? {});
+      // go-to-k/cdkd#8510: one DescribeVolumes, only when the template
+      // declares the root volume's settings.
+      const declared = declaredRootVolumeConfiguration(properties);
+      const rootVolumeId = fs.OpenZFSConfiguration?.RootVolumeId;
+      if (declared !== undefined && rootVolumeId !== undefined) {
+        const root = await this.readOpenZFSRootVolumeConfiguration(rootVolumeId, declared);
+        if (root !== undefined) openzfs['RootVolumeConfiguration'] = root;
+      }
+      result[variantKey] = openzfs;
       break;
+    }
     default:
       // Unknown / absent FileSystemType: emit no variant block rather than
       // guessing one. cdkd's create() rejects such a type up front, so this

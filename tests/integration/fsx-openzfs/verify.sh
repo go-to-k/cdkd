@@ -27,6 +27,10 @@
 #      back to CFn input shape; before #1089 the block was declared
 #      drift-unknown so drift passed trivially. Now it is compared, so a
 #      mapping bug surfaces here as phantom drift.
+#   2.6. (go-to-k/cdkd#8510) The root volume's RootVolumeConfiguration is
+#      captured and compared: an out-of-band UpdateVolume (LZ4 -> ZSTD) is
+#      drift, its revert is refused with AWS unchanged, a baseline captured
+#      before the read still reports it, and drift is clean once restored.
 #   2b. Re-deploy with CDKD_TEST_REMOVAL=true (issue #1160): StorageCapacity,
 #      StorageType and NetworkType leave the template. cdkd sends no reset,
 #      as CloudFormation leaves them (CFn A/B on issue #1160): the deploy
@@ -478,6 +482,103 @@ if [ "${OBSERVED_TP}" != "128" ]; then
   exit 1
 fi
 echo "    observedProperties carries the reverse-mapped OpenZFS block (readCurrentState ran)"
+
+# --- Phase 2.6: the root volume's settings are compared (go-to-k/cdkd#8510) --
+# RootVolumeConfiguration was declared drift-unknown although DescribeVolumes
+# on the RootVolumeId returns it. The capture must hold the declared members,
+# an out-of-band UpdateVolume must be reported, its revert refused with AWS
+# left as it was (UpdateFileSystem cannot change it; CloudFormation replaces
+# the file system, #7083), and a baseline captured before the read must still
+# report it (completed from the template). AWS and state are restored after.
+echo "==> Phase 2.6: an out-of-band root volume change is drift and its revert is refused (#8510)"
+fs_observed_root_8510() {
+  state_json | jq -r '[.state.resources[] | select(.resourceType=="AWS::FSx::FileSystem")][0].observedProperties.OpenZFSConfiguration.RootVolumeConfiguration
+    | if . == null then "MISSING" else "\(.DataCompressionType)/\(.RecordSizeKiB)" end'
+}
+wait_root_compression_8510() { # usage: wait_root_compression_8510 <type> [max-seconds, default 900]
+  local deadline=$((SECONDS + ${2:-900})) got busy
+  while :; do
+    got="$(aws fsx describe-volumes --region "${REGION}" --volume-ids "${ROOTVOL_OUT}" \
+      --query 'Volumes[0].OpenZFSConfiguration.DataCompressionType' --output text)" || return 1
+    busy="$(aws fsx describe-volumes --region "${REGION}" --volume-ids "${ROOTVOL_OUT}" \
+      --query 'length(Volumes[0].AdministrativeActions[?Status==`PENDING` || Status==`IN_PROGRESS`])' --output text)" || return 1
+    [ "${got}" = "$1" ] && [ "${busy}" = "0" ] && return 0
+    [ "${SECONDS}" -lt "${deadline}" ] || { echo "    root volume compression '${got}', ${busy} action(s) running, wanted '$1'" >&2; return 1; }
+    sleep 15
+  done
+}
+OBS_8510="$(fs_observed_root_8510)"
+if [ "${OBS_8510}" != "LZ4/128" ]; then
+  echo "FAIL: observedProperties.OpenZFSConfiguration.RootVolumeConfiguration is '${OBS_8510}', expected LZ4/128 (go-to-k/cdkd#8510: the root volume's settings were not read back)" >&2
+  exit 1
+fi
+aws fsx update-volume --region "${REGION}" --volume-id "${ROOTVOL_OUT}" \
+  --open-zfs-configuration DataCompressionType=ZSTD >/dev/null
+wait_root_compression_8510 ZSTD || { echo "FAIL: the out-of-band UpdateVolume to ZSTD did not complete (#8510)" >&2; exit 1; }
+set +e
+DRIFT_8510_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" 2>&1)"
+DRIFT_8510_RC=$?
+set -e
+if [ "${DRIFT_8510_RC}" -ne 1 ] || ! grep -q "DataCompressionType" <<<"${DRIFT_8510_OUT}"; then
+  echo "FAIL: cdkd drift exited ${DRIFT_8510_RC} after the root volume went LZ4 -> ZSTD out of band, expected 1 naming DataCompressionType (#8510):" >&2
+  printf '%s\n' "${DRIFT_8510_OUT}" >&2
+  exit 1
+fi
+echo "    OK: an out-of-band root volume compression change is reported (#8510)"
+set +e
+REVERT_8510_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" 2>&1)"
+REVERT_8510_RC=$?
+set -e
+if [ "${REVERT_8510_RC}" -eq 0 ] || ! grep -q "RootVolumeConfiguration" <<<"${REVERT_8510_OUT}"; then
+  echo "FAIL: cdkd drift --revert exited ${REVERT_8510_RC}, expected a non-zero exit refusing the RootVolumeConfiguration change (#8510):" >&2
+  printf '%s\n' "${REVERT_8510_OUT}" >&2
+  exit 1
+fi
+REVERTED_8510="$(aws fsx describe-volumes --region "${REGION}" --volume-ids "${ROOTVOL_OUT}" \
+  --query 'Volumes[0].OpenZFSConfiguration.DataCompressionType' --output text)"
+if [ "${REVERTED_8510}" != "ZSTD" ]; then
+  echo "FAIL: root volume compression is '${REVERTED_8510}' after the refused revert, expected ZSTD untouched (#8510)" >&2
+  exit 1
+fi
+echo "    OK: the revert is refused and the root volume is unchanged (#8510)"
+# A baseline captured before the read lacks the block: completed from the
+# declared LZ4, so the live ZSTD is still reported. State restored byte for byte.
+ORIG_8510_STATE="$(mktemp)"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ORIG_8510_STATE}" >/dev/null \
+  || { rm -f "${ORIG_8510_STATE}"; echo "FAIL: could not save the state before the pre-read baseline check (#8510)" >&2; exit 1; }
+restore_8510_state() {
+  aws s3 cp "${ORIG_8510_STATE}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+}
+SEEDED_8510="$(mktemp)"
+jq '(.resources[] | select(.resourceType=="AWS::FSx::FileSystem") | .observedProperties.OpenZFSConfiguration) |= del(.RootVolumeConfiguration)' \
+  "${ORIG_8510_STATE}" > "${SEEDED_8510}"
+aws s3 cp "${SEEDED_8510}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+rm -f "${SEEDED_8510}"
+set +e
+LEGACY_8510_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" 2>&1)"
+LEGACY_8510_RC=$?
+set -e
+restore_8510_state || { rm -f "${ORIG_8510_STATE}"; echo "FAIL: could not restore the state after the pre-read baseline check (#8510)" >&2; exit 1; }
+rm -f "${ORIG_8510_STATE}"
+if [ "${LEGACY_8510_RC}" -ne 1 ] || ! grep -q "DataCompressionType" <<<"${LEGACY_8510_OUT}"; then
+  echo "FAIL: cdkd drift exited ${LEGACY_8510_RC} on a baseline without RootVolumeConfiguration while the root volume holds ZSTD against a declared LZ4, expected 1 naming DataCompressionType (#8510: the pre-read baseline was not completed from the template):" >&2
+  printf '%s\n' "${LEGACY_8510_OUT}" >&2
+  exit 1
+fi
+echo "    OK: a pre-read baseline is completed from the declared settings (#8510)"
+aws fsx update-volume --region "${REGION}" --volume-id "${ROOTVOL_OUT}" \
+  --open-zfs-configuration DataCompressionType=LZ4 >/dev/null
+wait_root_compression_8510 LZ4 || { echo "FAIL: restoring the root volume to LZ4 did not complete (#8510)" >&2; exit 1; }
+set +e
+CLEAN_8510_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" 2>&1)"
+CLEAN_8510_RC=$?
+set -e
+if [ "${CLEAN_8510_RC}" -ne 0 ]; then
+  echo "FAIL: cdkd drift exited ${CLEAN_8510_RC} after the root volume was restored to LZ4, expected 0 (#8510):" >&2
+  printf '%s\n' "${CLEAN_8510_OUT}" >&2
+  exit 1
+fi
+echo "    OK: drift is clean once the root volume is restored (#8510)"
 
 # --- Phase 2b: removal of the top-level settings (issue #1160) ----------
 # StorageCapacity, StorageType and NetworkType leave the template. Their live
