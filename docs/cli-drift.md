@@ -77,6 +77,8 @@ own SDK code, the properties that resource type's read reports whenever they
 are set. When AWS later reports a value for one of them, drift reports it,
 unless the value is empty, the schema's default, or owned by another resource
 ([what is not reported](cli-drift-not-compared.md#keys-recorded-empty)). A
+property the read recorded empty, such as an untagged resource's `Tags: []` or
+a bucket's `WebsiteConfiguration: {}`, is compared the same way. A
 resource recorded by a cdkd version before this list existed gets it on its
 next deploy that changes it, or from `cdkd state refresh-observed`, which also
 takes what AWS holds at that moment as the snapshot: only later changes are

@@ -91,10 +91,15 @@ export function unsetKeyRevertSplit(
   const drifted = new Set(changes.map((change) => change.path.split('.', 1)[0]));
   // go-to-k/cdkd#6627's IAM grant keys revert member-wise under their own rule.
   const grants = undeclaredGrantDriftKeys(resourceType, record.properties);
+  // go-to-k/cdkd#8568: a key the baseline recorded EMPTY is put back by
+  // sending that recorded value, as any recorded key is, and the post-revert
+  // re-read checks it; only a key the read left out is sent absent, which
+  // this split gates.
+  const baseline = record.observedProperties ?? {};
   const keys = unsetKeysForRead(resourceType, record, awsProperties, {
     ccRead: route.ccRead,
     ...(!route.ccRead && { provider: route.provider }),
-  }).filter((key) => drifted.has(key) && !grants.includes(key));
+  }).filter((key) => drifted.has(key) && !grants.includes(key) && !hasOwnKey(baseline, key));
   if (keys.length === 0) return { reset: [], refused: [] };
   // go-to-k/cdkd#8280: a measured row decides first.
   const measuredRoute: UnsetRevertRoute = route.ccRead ? 'cc-api' : 'sdk';

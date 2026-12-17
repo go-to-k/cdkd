@@ -132,6 +132,9 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // there; it stays uncompared (go-to-k/cdkd#8255, below). A DECLARED key's
   // sibling-written members are stripped below for every pair in
   // `provisioning/sibling-owned-members.ts` (go-to-k/cdkd#6610).
+  // go-to-k/cdkd#8568: the skip is the default only; a key no sibling type
+  // writes that AWS now holds a value for is compared (`unsetKeys` below),
+  // so an out-of-band tag on an untagged resource is drift.
   // go-to-k/cdkd#6627: an IAM principal's undeclared grant keys are compared
   // on both baselines, so neither skip below applies to them.
   const grantKeys = undeclaredGrantDriftKeys(resource.resourceType, resource.properties);
@@ -278,6 +281,19 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     paired.baseline,
     paired.aws
   );
+  // go-to-k/cdkd#8224 / #8234: a key the read left out as unset at
+  // capture that AWS now holds a value for, and (#8568) an undeclared key
+  // recorded empty that AWS now holds a value for and no other resource
+  // writes. A Cloud Control read (`readOnlyPathsLookup` marks one) compares
+  // every listed key, an SDK provider's read the keys it declares reading.
+  // An IAM grant key keeps go-to-k/cdkd#6627's own member-wise rule.
+  const unsetKeys = useObserved
+    ? unsetKeysForRead(resource.resourceType, resource, paired.aws, {
+        ccRead: readOnlyPathsLookup !== undefined,
+        provider,
+        readOnlyPaths: readOnlyPathsLookup ? ((await readOnlyPathsLookup) ?? []) : [],
+      }).filter((key) => !grantKeys.includes(key))
+    : [];
   // go-to-k/cdkd#5399: a key the provider says the readback omits at
   // its default is compared even when the observed baseline lacks it,
   // which the comparator's baseline-keys-only top-level walk skips.
@@ -289,16 +305,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
           driftAbsentMeansDefaultKeys(provider, resource.resourceType, resource.properties)
         ),
         paired.aws,
-        // go-to-k/cdkd#8224 / #8234: a key the read left out as unset at
-        // capture that AWS now holds a value for. A Cloud Control read
-        // (`readOnlyPathsLookup` marks one) compares every listed key, an SDK
-        // provider's read the keys it declares reading. An IAM grant key keeps
-        // go-to-k/cdkd#6627's own member-wise rule.
-        unsetKeysForRead(resource.resourceType, resource, paired.aws, {
-          ccRead: readOnlyPathsLookup !== undefined,
-          provider,
-          readOnlyPaths: readOnlyPathsLookup ? ((await readOnlyPathsLookup) ?? []) : [],
-        }).filter((key) => !grantKeys.includes(key))
+        unsetKeys
       )
     : nameBaseline;
   // go-to-k/cdkd#6627: an undeclared grant key's baseline is "none" plus
@@ -342,7 +349,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     resource.properties
   );
   const extraIgnorePaths = [
-    ...observedIgnorePaths,
+    // go-to-k/cdkd#8568: an empty-recorded key compared above leaves the skip.
+    ...observedIgnorePaths.filter((key) => !unsetKeys.includes(key)),
     ...ownedIgnorePaths,
     ...preFixIgnorePaths,
     ...readOnlyIgnorePaths,

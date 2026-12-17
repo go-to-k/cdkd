@@ -116,9 +116,9 @@ export function buildRevertNewProperties(
       // list: a template that DECLARES `Tags` with a condition-collapsed or
       // empty list still has an AWS side worth diffing against, and treating
       // that as "nothing to diff" would strip `AmazonECSManaged` — the exact
-      // failure this carve-out exists to prevent. (The #1498 rule covers the
-      // commoner UNDECLARED + captured-empty shape by ignoring the key
-      // outright, so it never reaches here.)
+      // failure this carve-out exists to prevent. An UNDECLARED captured-empty
+      // list reaches here too once drift compares it (go-to-k/cdkd#8568): the
+      // same merge keeps the service-authored entries.
       if (preserveUntemplated && !verbatimKeys.includes(topLevelKey)) {
         // Issue #1626: on a raw-TEMPLATE baseline every untemplated path is
         // kept, which is a strict SUPERSET of the #1501 tag carve-out (that

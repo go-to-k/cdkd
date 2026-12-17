@@ -241,6 +241,70 @@ LIVE_DP="$(aws logs get-delivery-destination-policy --delivery-destination-name 
 case "${LIVE_DP}" in ""|None) ;; *) echo "[verify] FAIL: delivery destination policy not deleted (#8448)"; exit 1 ;; esac
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
+echo "[verify] step 6b: keys a read recorded EMPTY, set out of band, are drift and revert (#8568)"
+read_empty() { # usage: read_empty <logicalId> <key> -> "<physicalId> <empty|missing|set>"
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "
+import json, sys
+r = json.load(sys.stdin)['resources'][sys.argv[1]]
+o = r.get('observedProperties') or {}
+v = o.get(sys.argv[2], 'MISSING') if sys.argv[2] in o else 'MISSING'
+print(r['physicalId'], 'missing' if v == 'MISSING' else ('empty' if v in (None, [], {}) else 'set'))" "$1" "$2"
+}
+read -r BUCKET B_WEB <<<"$(read_empty Bucket WebsiteConfiguration)"
+read -r _ B_TAGS <<<"$(read_empty Bucket Tags)"
+read -r _ Q_TAGS <<<"$(read_empty Queue Tags)"
+read -r _ Q_RDP <<<"$(read_empty Queue RedrivePolicy)"
+read -r _ F_TAGS <<<"$(read_empty Fn Tags)"
+read -r _ K_TAGS <<<"$(read_empty Key Tags)"
+read -r DLQ_URL _ <<<"$(read_empty Dlq Tags)"
+# The premise: each key is in the snapshot, recorded empty (the #1498 skip's shape).
+for row in "Bucket.WebsiteConfiguration:${B_WEB}" "Bucket.Tags:${B_TAGS}" "Queue.Tags:${Q_TAGS}" \
+  "Queue.RedrivePolicy:${Q_RDP}" "Fn.Tags:${F_TAGS}" "Key.Tags:${K_TAGS}"; do
+  IFS=: read -r what how <<<"${row}"
+  [ "${how}" = empty ] || { echo "[verify] FAIL: ${what} is ${how} in the snapshot, not recorded empty; the fixture no longer reaches #8568"; exit 1; }
+done
+DLQ_ARN="$(aws sqs get-queue-attributes --queue-url "${DLQ_URL}" --attribute-names QueueArn --region "${REGION}" --query Attributes.QueueArn --output text)"
+aws s3api put-bucket-website --bucket "${BUCKET}" --region "${REGION}" \
+  --website-configuration '{"IndexDocument":{"Suffix":"index.html"}}' </dev/null
+aws s3api put-bucket-tagging --bucket "${BUCKET}" --region "${REGION}" \
+  --tagging 'TagSet=[{Key=cdkd-8568,Value=oob}]' </dev/null
+aws sqs tag-queue --queue-url "${QUEUE_URL}" --tags cdkd-8568=oob --region "${REGION}" </dev/null
+aws sqs set-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}" \
+  --attributes "{\"RedrivePolicy\":\"{\\\"deadLetterTargetArn\\\":\\\"${DLQ_ARN}\\\",\\\"maxReceiveCount\\\":3}\"}" </dev/null
+FN_ARN="arn:aws:lambda:${REGION}:${ACCOUNT_ID}:function:${FN}"
+aws lambda tag-resource --resource "${FN_ARN}" --tags cdkd-8568=oob --region "${REGION}" </dev/null
+aws kms tag-resource --key-id "${KEY_ID}" --tags TagKey=cdkd-8568,TagValue=oob --region "${REGION}" </dev/null
+# SQS applies an attribute change within 60 s: poll the RedrivePolicy.
+wait_rdp() { # usage: wait_rdp set|unset
+  local attempt
+  for attempt in $(seq 1 19); do
+    [ "${attempt}" -gt 1 ] && sleep 5
+    LIVE_RDP="$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names RedrivePolicy --region "${REGION}" --query Attributes.RedrivePolicy --output text)" || return 1
+    case "$1:${LIVE_RDP}" in unset:|unset:None|set:*deadLetterTargetArn*) return 0 ;; esac
+  done
+  return 1
+}
+wait_rdp set || { echo "[verify] FAIL: the out-of-band RedrivePolicy never read back (${LIVE_RDP})"; exit 1; }
+expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+for needle in "Bucket (AWS::S3::Bucket)" "WebsiteConfiguration" "RedrivePolicy" "Key (AWS::KMS::Key)"; do
+  grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle} (#8568)"; exit 1; }
+done
+[ "$(grep -cF 'cdkd-8568' "${LOG}")" -ge 4 ] || { echo "[verify] FAIL: drift did not report each out-of-band tag (#8568)"; exit 1; }
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
+if grep -qF "NOT reverted" "${LOG}"; then
+  echo "[verify] FAIL: a resource was refused; a key recorded empty reverts by its recorded value (#8568)"
+  exit 1
+fi
+WEB_OUT="$(aws s3api get-bucket-website --bucket "${BUCKET}" --region "${REGION}" 2>&1 || true)"
+grep -qF NoSuchWebsiteConfiguration <<<"${WEB_OUT}" || { echo "[verify] FAIL: the bucket website was not removed: ${WEB_OUT}"; exit 1; }
+TAG_OUT="$(aws s3api get-bucket-tagging --bucket "${BUCKET}" --region "${REGION}" 2>&1 || true)"
+grep -qF NoSuchTagSet <<<"${TAG_OUT}" || { echo "[verify] FAIL: the bucket tag was not removed: ${TAG_OUT}"; exit 1; }
+[ "$(aws sqs list-queue-tags --queue-url "${QUEUE_URL}" --region "${REGION}" --query 'Tags."cdkd-8568"' --output text)" = None ] || { echo "[verify] FAIL: the queue tag was not removed"; exit 1; }
+wait_rdp unset || { echo "[verify] FAIL: RedrivePolicy not removed (${LIVE_RDP})"; exit 1; }
+[ "$(aws lambda list-tags --resource "${FN_ARN}" --region "${REGION}" --query 'Tags."cdkd-8568"' --output text)" = None ] || { echo "[verify] FAIL: the function tag was not removed"; exit 1; }
+[ "$(aws kms list-resource-tags --key-id "${KEY_ID}" --region "${REGION}" --query "Tags[?TagKey=='cdkd-8568'].TagKey" --output text)" = "" ] || { echo "[verify] FAIL: the key tag was not removed"; exit 1; }
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+
 echo "[verify] step 7: set one again; cdkd drift --accept records it; drift is clean"
 aws sqs set-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}" \
   --attributes '{"RedriveAllowPolicy":"{\"redrivePermission\":\"denyAll\"}"}' </dev/null
@@ -264,6 +328,8 @@ CDKD_INTEG_USER_PATH=/cdkd8283/ expect_exit 0 ${CLI} drift "${STACK}" --state-bu
 echo "[verify] step 8: cdkd destroy"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force </dev/null
 assert_gone "queue ${QUEUE_URL} leaked" aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}"
+assert_gone "queue ${DLQ_URL} leaked" aws sqs get-queue-attributes --queue-url "${DLQ_URL}" --region "${REGION}"
+assert_gone "bucket ${BUCKET} leaked" aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
 assert_gone "topic ${TOPIC_ARN} leaked" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 assert_gone "function ${FN} leaked" aws lambda get-function --function-name "${FN}" --region "${REGION}"
 assert_gone "role ${ROLE} leaked" aws iam get-role --role-name "${ROLE}"

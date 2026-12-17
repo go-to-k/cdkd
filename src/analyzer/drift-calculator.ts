@@ -245,6 +245,10 @@ export function calculateResourceDrift(
  * cluster setting) is still compared, so a console-side change to it still
  * surfaces as drift.
  *
+ * The caller compares a key from this list anyway when the unset-at-capture
+ * predicate does (go-to-k/cdkd#8568, `unsetAtCaptureDriftKeys`): no sibling
+ * type writes it and AWS holds a non-empty, non-default value there.
+ *
  * A DECLARED key is compared, so a group's non-empty inline rule list is not
  * skipped here: the rules a sibling `AWS::EC2::SecurityGroupIngress` /
  * `SecurityGroupEgress` owns are dropped from it instead

@@ -234,8 +234,7 @@ of the report.
 
 | Difference | Why drift ignores it |
 | --- | --- |
-| A key your template did not declare, recorded empty | AWS or another resource fills it in later. |
-| A key a read left out because it was unset, now empty, at the schema default, or written by another resource | It is still unset, or another resource owns it. |
+| A key your template did not declare, recorded empty or left out because it was unset, now empty, at the schema default, or written by another resource | It is still unset, or another resource owns it. |
 | A NAT gateway's secondary private IP addresses when you specify only `SecondaryPrivateIpAddressCount` | AWS chooses the addresses. Drift compares the count and Cloud Control restores it on `--revert`. |
 | A NAT gateway's secondary address count when you specify only `SecondaryPrivateIpAddresses` | Drift compares the addresses you specified and Cloud Control restores them on `--revert`. |
 | A tag whose key starts with `aws:` | CDK and AWS add these. |
@@ -248,14 +247,25 @@ of the report.
 ### Keys recorded empty
 
 When cdkd recorded a key as empty (`[]`, `{}` or `null`) and your template
-never declared it, a later value there is not drift. Another resource or AWS
-fills such keys in after the deploy. Examples are a cluster's
-`CapacityProviders` and the rules of a security group that are declared as
-separate resources.
+never declared it, a later value there is drift, as for a key the read left
+out because it was unset ([cdkd drift](cli-drift.md#what-drift-compares)): a
+tag added to an untagged queue, a website or access logging turned on for a
+bucket, or a dead-letter queue attached to a queue. It is not drift when the
+value is still empty, the schema's own default, made only of read-only members
+or of AWS service tags, or when the key is one that another resource type
+writes onto this one (such as a cluster's `CapacityProviders`, a topic's
+`Subscription` or the rules of a security group declared as separate
+resources), wherever that resource lives. On a resource cdkd manages through
+its own SDK code, only the properties that type's read reports whenever they
+are set are compared this way; on one managed through Cloud Control, the
+properties of the type's schema.
+
+`cdkd drift --revert` writes the recorded empty value back, as it does for any
+recorded property, and the re-read after the revert checks that AWS took it.
 
 A later `cdkd deploy` that updates the resource in place, or a rollback that
-reverts it, reads such a key with the other writer's value. That key is still
-not compared while your template does not declare it, so removing the writer
+reverts it, can read such a key with another writer's value. That key is not
+compared while your template does not declare it, so removing the writer
 later (a CodeDeploy deployment group, a capacity provider, a `SubnetCidrBlock`)
 is not drift, and `cdkd drift --revert` does not write its value back.
 CloudFormation does not compare such keys either. A key that was left out of
@@ -264,22 +274,15 @@ one; any other key that appears there (a default AWS applies because of the
 update itself) is compared from then on. A snapshot an older cdkd recorded with
 the writer's value is cleared by `cdkd drift --accept` once the writer is gone.
 
-A key a read left out because it was not set follows a related
-but narrower rule ([cdkd drift](cli-drift.md#what-drift-compares)). A later
-value there is drift, except when it is empty, the schema's own default, made
-only of read-only members or of AWS service tags, or when the key is one that
-another resource type writes onto this one (such as a topic's `Subscription`
-or a cluster's `CapacityProviders`), wherever that resource lives.
-
 A key your template did not declare is still compared when cdkd recorded a
 real value for it, such as a default AWS applied. An IAM role's, user's or
 group's `ManagedPolicyArns`, `Policies`, `PermissionsBoundary` and `Groups`
-are compared even when recorded empty, since AWS fills none of them on its
-own; [cdkd drift](cli-drift.md) describes how.
+are compared even when recorded empty, by their own rule;
+[cdkd drift](cli-drift.md) describes how.
 
-Some keys are compared even when they were recorded empty, because no other
-resource and no AWS process fills them in. A value added to one of them
-outside cdkd is drift, and `cdkd drift --revert` clears it again:
+These keys are compared even when they were recorded empty, outside the rule
+above: a value added to one of them outside cdkd is drift, and
+`cdkd drift --revert` clears it again:
 
 | Resource type | Keys compared even when recorded empty |
 | --- | --- |
