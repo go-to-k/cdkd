@@ -131,8 +131,21 @@ export function permanentRevertFailures(stackName: string, region: string): numb
 }
 
 /**
- * go-to-k/cdkd#8488: record how a nested child's revert failed, before the
- * parent's row refuses: `failures` is the child replay's count.
+ * go-to-k/cdkd#8488: start a nested child's revert. Its records start clean
+ * (a row in two segments is reverted twice, and the first revert's refusals
+ * are not the second's), and the returned call records how it failed.
+ */
+export function trackNestedRevert(
+  childStackName: string,
+  region: string
+): (failures: number) => void {
+  forgetRevertRefusals(childStackName, region);
+  return (failures) => noteNestedRevertFailures(childStackName, region, failures);
+}
+
+/**
+ * Record how a nested child's revert failed, before the parent's row refuses:
+ * `failures` is the child replay's count.
  */
 export function noteNestedRevertFailures(
   childStackName: string,

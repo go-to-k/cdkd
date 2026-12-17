@@ -22,6 +22,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import {
   forgetRevertRefusals,
+  noteKeptForRefusedReaders,
   noteNestedRevertFailures,
   noteRevertFailure,
 } from '../../../src/deployment/rollback-executor/invalid-refusals.js';
@@ -266,7 +267,8 @@ describe('#8470 class: re-run advice only while a failure may clear', () => {
     await fc.assert(
       fc.asyncProperty(
         fc.array(outcome, { minLength: 0, maxLength: 3 }),
-        fc.array(outcome, { minLength: 1, maxLength: 3 }),
+        // `kept`: a created resource the child kept only for a refused reader.
+        fc.array(fc.constantFrom<Outcome | 'kept'>('ok', 'invalid', 'throttle', 'kept'), { minLength: 1, maxLength: 3 }),
         async (parentTables, childOps) => {
           forgetRevertRefusals(S, REGION);
           const ids = parentTables.map((_, i) => `Tbl${i}`);
@@ -292,7 +294,8 @@ describe('#8470 class: re-run advice only while a failure may clear', () => {
           // The child's replay as its writers leave it.
           const child = `${S}~Nested`;
           childOps.forEach((o, i) => {
-            if (o !== 'ok') noteRevertFailure(child, REGION, `C${i}`, o === 'invalid');
+            if (o === 'kept') noteKeptForRefusedReaders(child, REGION, `K${i}`);
+            else if (o !== 'ok') noteRevertFailure(child, REGION, `C${i}`, o === 'invalid');
           });
           const childFailures = childOps.filter((o) => o !== 'ok').length;
           noteNestedRevertFailures(child, REGION, childFailures);

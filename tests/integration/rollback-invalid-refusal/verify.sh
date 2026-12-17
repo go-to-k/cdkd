@@ -360,6 +360,13 @@ done
 expect_eq "keyspace ${NKEYSPACE} gone after destroy" "${gone}" "yes"
 assert_gone "state file ${NSTATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${NSTATE_KEY}"
+CHILD_STATE_KEY="cdkd/${NSTACK}~Child/${REGION}/state.json"
+assert_gone "nested child state ${CHILD_STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}"
+assert_gone "nested child journal still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${NSTACK}~Child/${REGION}/rollback-journal.json"
+aws s3 rm "s3://${STATE_BUCKET}/cdkd/${NSTACK}/" --recursive >/dev/null 2>&1 || true
+aws s3 rm "s3://${STATE_BUCKET}/cdkd/${NSTACK}~Child/" --recursive >/dev/null 2>&1 || true
 
 trap - EXIT INT TERM
 echo "[verify] PASS -- a revert AWS refused as an invalid request named cdkd deploy and --orphan, --orphan kept the key the table uses, and the nested refusal named the top-level deploy"

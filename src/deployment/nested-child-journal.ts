@@ -112,7 +112,7 @@ import {
 import { displayIdent, displaySafe, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { withRecordedDependencies } from './deploy-engine/record-shape.js';
 import { childStateSaver } from './nested-child-state-saver.js';
-import { noteNestedRevertFailures } from './rollback-executor/invalid-refusals.js';
+import { trackNestedRevert } from './rollback-executor/invalid-refusals.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import {
   ledgerForStack,
@@ -876,6 +876,7 @@ export async function revertNestedChildFromJournal(args: {
       nestedTemplates: undefined,
     };
 
+    const noteFailures = trackNestedRevert(childStackName, region); // go-to-k/cdkd#8488
     let failures = 0;
     let warnings = 0;
     // go-to-k/cdkd#4225: one record of completed writes across the segments.
@@ -937,7 +938,7 @@ export async function revertNestedChildFromJournal(args: {
       }
     }
     restoring = failures === 0;
-    noteNestedRevertFailures(childStackName, region, failures); // go-to-k/cdkd#8488
+    noteFailures(failures);
     // go-to-k/cdkd#6314: the dependency ids the child's success trimmed from
     // records no op rewrote, as the run first found them. Only once nothing failed, as the outputs: a record a failed op
     // left on the new template could otherwise close a cycle with one.

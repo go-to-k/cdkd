@@ -105,7 +105,7 @@ export function failedRollbackTail(
           wayOut.lines +
           rerunRollback(stackName);
   }
-  if (emulatorFailures.length === 0 && nested !== '' && permanent >= totalFailures) {
+  if (emulatorFailures.length === 0 && permanent > 0 && permanent >= totalFailures) {
     return '.' + nested + drop + refusedRevertsWayOut(stackName, []).deployLine;
   }
   if (emulatorFailures.length === 0) {

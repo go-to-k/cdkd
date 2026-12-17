@@ -604,6 +604,20 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     await expect(harness({ segments: [seg('run-1', ['Q', 'R'])] }).run('run-1')).rejects.toThrow(/2 of its operation/);
     expect(nestedRowsRefusedForGood('Parent', REGION)).toEqual([]);
 
+    // A second revert of the same child (its row in another segment) starts
+    // from its own records: the first one's refusal does not make a throttled
+    // second failure permanent.
+    forgetRevertRefusals('Parent', REGION);
+    replay.failuresFor.clear();
+    replay.failuresFor.add('Q');
+    replay.duringReplay = () => noteRevertFailure(CHILD, REGION, 'Q', true);
+    await expect(harness({ segments: [seg('run-1', ['Q'])] }).run('run-1')).rejects.toThrow(/failed to revert/);
+    replay.failuresFor.clear();
+    replay.failuresFor.add('R');
+    replay.duringReplay = undefined;
+    await expect(harness({ segments: [seg('run-1', ['R'])] }).run('run-1')).rejects.toThrow(/failed to revert/);
+    expect(nestedRowsRefusedForGood('Parent', REGION)).toEqual([]);
+
     // A later successful revert of the child clears it.
     replay.failuresFor.clear();
     replay.duringReplay = undefined;
