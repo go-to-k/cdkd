@@ -14,8 +14,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 - SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
 - Handled properties classified: **1629**
-- Named on the readback path: **1520**
-- Declared unreadable by `getDriftUnknownPaths`: **90**
+- Named on the readback path: **1526**
+- Declared unreadable by `getDriftUnknownPaths`: **84**
 - In the committed baseline (does NOT block CI): **19**
 - Classified though the schema capture does not list them: **12**
 - **Gaps (blocks CI): 0**
@@ -116,7 +116,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::EC2::VPNGatewayRoutePropagation` | `EC2VPNGatewayRoutePropagationProvider` | RouteTableIds, VpnGatewayId |  |
 | `AWS::ECR::Repository` | `ECRProvider` | EncryptionConfiguration, ImageScanningConfiguration, ImageTagMutability, ImageTagMutabilityExclusionFilters, LifecyclePolicy, RepositoryName, RepositoryPolicyText, Tags | EmptyOnDelete |
 | `AWS::ECS::Cluster` | `ECSProvider` | CapacityProviders, ClusterName, ClusterSettings, Configuration, DefaultCapacityProviderStrategy, ServiceConnectDefaults, Tags |  |
-| `AWS::ECS::Service` | `ECSProvider` | AvailabilityZoneRebalancing, CapacityProviderStrategy, Cluster, DeploymentConfiguration, DeploymentController, DesiredCount, EnableECSManagedTags, EnableExecuteCommand, HealthCheckGracePeriodSeconds, LaunchType, LoadBalancers, NetworkConfiguration, PlacementConstraints, PlacementStrategies, PlatformVersion, PropagateTags, SchedulingStrategy, ServiceName, ServiceRegistries, Tags, TaskDefinition | ForceNewDeployment, GatewayConnectors, Monitoring, Role, ServiceConnectConfiguration, VolumeConfigurations, VpcLatticeConfigurations |
+| `AWS::ECS::Service` | `ECSProvider` | AvailabilityZoneRebalancing, CapacityProviderStrategy, Cluster, DeploymentConfiguration, DeploymentController, DesiredCount, EnableECSManagedTags, EnableExecuteCommand, GatewayConnectors, HealthCheckGracePeriodSeconds, LaunchType, LoadBalancers, Monitoring, NetworkConfiguration, PlacementConstraints, PlacementStrategies, PlatformVersion, PropagateTags, Role, SchedulingStrategy, ServiceConnectConfiguration, ServiceName, ServiceRegistries, Tags, TaskDefinition, VolumeConfigurations, VpcLatticeConfigurations | ForceNewDeployment |
 | `AWS::ECS::TaskDefinition` | `ECSProvider` | ContainerDefinitions, Cpu, EnableFaultInjection, EphemeralStorage, ExecutionRoleArn, Family, IpcMode, Memory, NetworkMode, PidMode, PlacementConstraints, ProxyConfiguration, RequiresCompatibilities, RuntimePlatform, Tags, TaskRoleArn, TrustedExecutionConfiguration, Volumes |  |
 | `AWS::EFS::AccessPoint` | `EFSProvider` | AccessPointTags, FileSystemId, PosixUser, RootDirectory |  |
 | `AWS::EFS::FileSystem` | `EFSProvider` | AvailabilityZoneName, BackupPolicy, Encrypted, FileSystemPolicy, FileSystemProtection, FileSystemTags, KmsKeyId, LifecyclePolicies, PerformanceMode, ProvisionedThroughputInMibps, ThroughputMode |  |

@@ -780,16 +780,10 @@ describe('ECS Service config properties (#609)', () => {
     });
 
     it('declares the unreadable members as drift-unknown paths (no phantom drift)', () => {
+      // go-to-k/cdkd#8510: the deployment members are read; the revision
+      // members and Role are unread only where the template omits them.
       expect(provider.getDriftUnknownPaths(TYPE).sort()).toEqual(
-        [
-          'ForceNewDeployment',
-          'GatewayConnectors',
-          'Monitoring',
-          'Role',
-          'ServiceConnectConfiguration',
-          'VolumeConfigurations',
-          'VpcLatticeConfigurations',
-        ].sort()
+        ['ForceNewDeployment', 'GatewayConnectors', 'Monitoring', 'Role'].sort()
       );
       expect(provider.getDriftUnknownPaths('AWS::ECS::Cluster')).toEqual([]);
     });
