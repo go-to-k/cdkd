@@ -84,9 +84,9 @@ observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
 observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
 observed-restore/L:UnsettledRetryNeverInvents
 observed-restore/LL-prefix:RollbackRestoresPreDeploy"
-# late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464).
-CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR"
-BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RollbackRestores"
+# late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493).
+CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/LA-fwd late-apply/SR"
+BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores"
 # managed-stack-settle/CdkdManagedStackSettle.tla (#8173).
 CI_CONFIGS="$CI_CONFIGS managed-stack-settle/M"
 BUG_CONFIGS="$BUG_CONFIGS managed-stack-settle/M-prefix:NoFailedStackRecorded"

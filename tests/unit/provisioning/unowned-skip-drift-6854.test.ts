@@ -335,7 +335,8 @@ describe('DLM LifecyclePolicy: PolicyDetails compared as declared (#6854)', () =
     expect(provider.getDriftUnknownPaths(DLM, { State: 'ENABLED' })).toContain('PolicyDetails');
     expect(provider.getDriftUnknownPaths(DLM)).toContain('PolicyDetails');
     expect(provider.getDriftUnknownPaths(DLM, DLM_TEMPLATE)).not.toContain('PolicyDetails');
-    expect(provider.getDriftUnknownPaths(DLM, DLM_TEMPLATE)).toContain('DefaultPolicy');
+    // go-to-k/cdkd#8510: the read returns DefaultPolicy, so it is compared.
+    expect(provider.getDriftUnknownPaths(DLM, DLM_TEMPLATE)).not.toContain('DefaultPolicy');
   });
 
   describe('a default policy', () => {
