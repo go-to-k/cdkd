@@ -319,6 +319,7 @@ describe('confirmLateApplyRevert over a removal, branch by branch (go-to-k/cdkd#
     );
     expect(result.leftUnsettled).toBeUndefined();
     expect(result.effectiveProperties).toEqual(BASE);
+    expect(Object.hasOwn(result.effectiveProperties ?? {}, 'Extra')).toBe(false);
   });
 
   it('a re-send carries the live value on its previous side, so the patch removes it again', async () => {
