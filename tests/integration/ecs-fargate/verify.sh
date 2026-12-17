@@ -704,18 +704,18 @@ drift_service_paths() {
 }
 # The PRIMARY deployment's first client alias port, and its revision's resolution.
 live_sc_port_and_resolution() {
-  local svc primary rev
-  svc=$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" --output json)
-  primary=$(echo "${svc}" | jq -r '[.services[0].deployments[] | select(.status == "PRIMARY")] | if length == 1 then .[0].id | split("/") | last else "" end')
-  rev=$(echo "${svc}" | jq -r --arg p "${primary}" '[.services[0].currentServiceRevisions[]?.arn | select(endswith("/" + $p))] | first // ""')
+  local svc primary rev port resolution
+  svc=$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" --output json) || return 1
+  primary=$(echo "${svc}" | jq -r '[.services[0].deployments[] | select(.status == "PRIMARY")] | if length == 1 then .[0].id | split("/") | last else "" end') || return 1
+  rev=$(echo "${svc}" | jq -r --arg p "${primary}" '[.services[0].currentServiceRevisions[]?.arn | select(endswith("/" + $p))] | first // ""') || return 1
   if [ -z "${primary}" ] || [ -z "${rev}" ]; then
     echo "FAIL: go-to-k/cdkd#8510 -- no PRIMARY deployment / matching service revision on ${SERVICE_NAME}" >&2
-    exit 1
+    return 1
   fi
-  printf '%s|%s\n' \
-    "$(echo "${svc}" | jq -r '.services[0].deployments[] | select(.status == "PRIMARY") | .serviceConnectConfiguration.services[0].clientAliases[0].port')" \
-    "$(aws ecs describe-service-revisions --service-revision-arns "${rev}" --region "${REGION}" --output json \
-      | jq -r '.serviceRevisions[0].monitoring.metricConfigurations[0].resolutionSeconds')"
+  port=$(echo "${svc}" | jq -r '.services[0].deployments[] | select(.status == "PRIMARY") | .serviceConnectConfiguration.services[0].clientAliases[0].port') || return 1
+  resolution=$(aws ecs describe-service-revisions --service-revision-arns "${rev}" --region "${REGION}" --output json \
+    | jq -r '.serviceRevisions[0].monitoring.metricConfigurations[0].resolutionSeconds') || return 1
+  printf '%s|%s\n' "${port}" "${resolution}"
 }
 
 echo "==> Phase 1d: drift reports and reverts an out-of-band Service Connect / Monitoring change (go-to-k/cdkd#8510)"
