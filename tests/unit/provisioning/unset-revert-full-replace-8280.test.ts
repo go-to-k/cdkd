@@ -54,6 +54,26 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     kind: 'partial',
     why: 'irreversible: nothing is sent',
   },
+  'AWS::EMR::Cluster.Configurations': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.KerberosAttributes': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.MonitoringConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.PlacementGroupConfigs': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.SessionEnabled': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
   'AWS::KinesisFirehose::DeliveryStream.ElasticsearchDestinationConfiguration': {
     kind: 'partial',
     why: 'irreversible: nothing is sent',
