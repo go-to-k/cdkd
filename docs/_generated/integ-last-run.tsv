@@ -173,7 +173,7 @@ diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph 
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 diff-superseded-old-copy	2026-12-11T06:16:55Z	PASS	80	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
-dlm-lifecycle-policy	2026-12-07T06:48:21Z	PASS	165	verify.sh	rc ok, orph clean; event-based policy arm on #7811 699ff70df
+dlm-lifecycle-policy	2026-12-17T06:19:49Z	PASS	215	verify.sh	rc ok, orph clean
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-14T08:11:09Z	PASS	271	verify.sh	Issue 8303: both parents clean, rc ok, orph clean
 docdb-neptune	2026-12-03T13:10:28Z	PASS	5192	verify.sh	rc ok, orph clean (#7640 b3)
