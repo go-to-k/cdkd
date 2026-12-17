@@ -19,6 +19,7 @@
      src/deployment/rollback-executor/plan/classify.ts
      src/deployment/rollback-executor/replay-revert.ts
      src/deployment/rollback-executor/replay-retry.ts
+     src/deployment/rollback-executor/forward-removals.ts
      src/deployment/unsettled-convergence.ts
 
    ONE resource R routed through Cloud Control, ONE property P.  AWS holds
@@ -51,7 +52,7 @@
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
        the forward record is saved, the journal keeps the pre-deploy record).
-     Revert  (replay-revert.ts:787, desired = the restored record, previous
+     Revert  (replay-revert.ts:796, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
        (classify.ts:568); ClassifyGate = TRUE (main) keeps a record naming
@@ -183,7 +184,7 @@ Update(d, r, u, lagged, vis, pend) ==
   IN <<vis1, pend1, Rec(val1, uns1)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:201;
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:231;
 \* update.ts:136): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps
