@@ -286,7 +286,13 @@ describe('security group egress after a create (go-to-k/cdkd#8533)', () => {
   // A list holding an all-traffic `0.0.0.0/0` rule (cdkAllowAll,
   // exactIpv4Default) gains `::/0` from AWS itself when an IPv6 block arrives
   // later, as CloudFormation's group does; no later deploy writes the group.
-  it.each(['empty', 'cdkNoTraffic', 'cdkAllowAllDualStack', 'exactIpv6Default', 'httpsOnly'])(
+  it.each(
+    SHAPE_NAMES.filter(
+      (s) =>
+        SHAPES[s] !== undefined &&
+        !SHAPES[s].some((r) => r['IpProtocol'] === '-1' && r['CidrIp'] === '0.0.0.0/0')
+    )
+  )(
     '%s: an IPv6 block associated after the create adds no ::/0 rule',
     async (shape) => {
       use(false, 'answers');
