@@ -558,6 +558,18 @@ export class EMRClusterProvider implements ResourceProvider {
     return undeclaredPolicyKeys(properties);
   }
 
+  /**
+   * go-to-k/cdkd#8554: an undeclared policy is read on drift only
+   * (`readsUndeclaredPolicies`), so an in-place update's capture carries the
+   * one a drift baseline recorded (`drift --accept`) instead of dropping it.
+   */
+  getDriftOnlyReadKeys(
+    _resourceType: string,
+    properties: Record<string, unknown>
+  ): readonly string[] {
+    return undeclaredPolicyKeys(properties);
+  }
+
   /** See `emr-cluster/read-state.ts` `readUnsettled` (go-to-k/cdkd#6854). */
   readUnsettled(
     physicalId: string,

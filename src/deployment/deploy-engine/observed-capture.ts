@@ -1,5 +1,6 @@
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys } from './removal-shown-keys.js';
+import { withDriftOnlyKeysCarried } from '../../provisioning/drift-only-read-keys.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
@@ -299,8 +300,20 @@ export class ObservedCapture {
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         const prior = sent?.inPlace === true ? previous[logicalId] : undefined; // #8255
+        // go-to-k/cdkd#8554: a key this read never makes (drift-only) keeps
+        // the value the previous baseline recorded for it.
+        const read =
+          prior !== undefined && recapturedFrom === undefined
+            ? withDriftOnlyKeysCarried(
+                observed,
+                stampProviderOf(this.deps.providerRegistry, target)?.provider,
+                target.resourceType,
+                target.properties,
+                prior
+              )
+            : observed;
         target.observedProperties =
-          recapturedFrom !== undefined ? observed : markSameGenerationBag({ ...observed });
+          recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });
         // go-to-k/cdkd#8171: the keys cdkd sent that Cloud Control's model,
         // read right after, lacked: the proof a read model omits a key; no
         // other capture writes it (see `ResourceState.ccReadModelOmittedKeys`).
@@ -316,7 +329,7 @@ export class ObservedCapture {
         if (recapturedFrom === undefined) {
           const route = stampProviderOf(this.deps.providerRegistry, target);
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
-          stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(observed, target, prior));
+          stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(read, target, prior));
         }
         // NOTHING CLEARS `observedBaselineRefused` HERE, and that is a finding
         // rather than an omission (issue #2944). An explicit `delete` was

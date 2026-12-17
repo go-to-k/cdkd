@@ -115,6 +115,7 @@ const KEPT_ON_CLASS = new Set([
   'getDriftUnknownPaths',
   // go-to-k/cdkd#8554: a pure declaration, kept on the class.
   'getDriftAbsentMeansDefaultKeys',
+  'getDriftOnlyReadKeys',
   'canonicalizeDriftPair',
 ]);
 
