@@ -63,6 +63,9 @@ vi.mock('../../../src/provisioning/providers/fsx-filesystem/lifecycle.js', () =>
 vi.mock('../../../src/provisioning/providers/fsx-filesystem/read-state.js', () =>
   spied('../../../src/provisioning/providers/fsx-filesystem/read-state.js')
 );
+vi.mock('../../../src/provisioning/providers/fsx-filesystem/root-volume.js', () =>
+  spied('../../../src/provisioning/providers/fsx-filesystem/root-volume.js')
+);
 
 import { DeleteFileSystemCommand, DescribeFileSystemsCommand } from '@aws-sdk/client-fsx';
 import { FSxFileSystemProvider } from '../../../src/provisioning/providers/fsx-filesystem-provider.js';
@@ -75,6 +78,7 @@ import * as aliases from '../../../src/provisioning/providers/fsx-filesystem/ali
 import * as del from '../../../src/provisioning/providers/fsx-filesystem/delete.js';
 import * as lifecycle from '../../../src/provisioning/providers/fsx-filesystem/lifecycle.js';
 import * as readState from '../../../src/provisioning/providers/fsx-filesystem/read-state.js';
+import * as rootVolume from '../../../src/provisioning/providers/fsx-filesystem/root-volume.js';
 
 const MODULES: Record<string, Record<string, unknown>> = {
   core,
@@ -86,6 +90,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
   delete: del,
   lifecycle,
   'read-state': readState,
+  'root-volume': rootVolume,
 };
 
 /** [class method, companion module, companion function, declared parameter count] */
@@ -141,7 +146,14 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['canonicalizeWindowsAliases', 'read-state', 'canonicalizeWindowsAliases', 1],
   ['getDriftUnknownPaths', 'read-state', 'getDriftUnknownPaths', 1],
   ['getDriftUnorderedPaths', 'read-state', 'getDriftUnorderedPaths', 1],
-  ['readCurrentState', 'read-state', 'readCurrentState', 3],
+  ['readCurrentState', 'read-state', 'readCurrentState', 4],
+  ['canonicalizeDriftPair', 'read-state', 'canonicalizeDriftPair', 4],
+  [
+    'readOpenZFSRootVolumeConfiguration',
+    'root-volume',
+    'readOpenZFSRootVolumeConfiguration',
+    2,
+  ],
   ['import', 'read-state', 'importImpl', 1],
 ];
 
