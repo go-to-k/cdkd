@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
 
 // go-to-k/cdkd#8454: `GetFunction` returns a ZIP function's
 // `Code.SourceKMSKeyArn`, and the SDK read now maps it. Real `cdkd drift`,
@@ -215,8 +216,9 @@ afterEach(() => {
 });
 
 describe('AWS::CloudFront::CloudFrontOriginAccessIdentity CallerReference (go-to-k/cdkd#8448)', () => {
-  it('declares no drift-unknown path: the read returns every member it declared', () => {
-    expect(new CloudFrontOAIProvider().getDriftUnknownPaths).toBeUndefined();
+  it('declares no drift-unknown path: the read returns CallerReference', () => {
+    const provider: ResourceProvider = new CloudFrontOAIProvider();
+    expect(provider.getDriftUnknownPaths).toBeUndefined();
   });
 
   for (const withReference of [true, false]) {
