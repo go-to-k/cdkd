@@ -364,7 +364,14 @@ export async function readCurrentStateService(
   // pre-#613-fix templates that wrote the legacy `PlacementStrategy`
   // AND post-fix templates that use the CFn-canonical
   // `PlacementStrategies` both round-trip cleanly.
-  if (s.launchType === 'EC2' || s.launchType === 'EXTERNAL') {
+  // go-to-k/cdkd#8545: `PlacementStrategies` is a read-back key, so an empty
+  // one is emitted only where the template declares either spelling.
+  const declaresStrategy =
+    declaresKey(properties, 'PlacementStrategies') || declaresKey(properties, 'PlacementStrategy');
+  if (
+    (s.launchType === 'EC2' || s.launchType === 'EXTERNAL') &&
+    ((s.placementStrategy?.length ?? 0) > 0 || declaresStrategy)
+  ) {
     const strategy = camelToPascalCaseKeys(s.placementStrategy ?? []);
     result['PlacementStrategy'] = strategy;
     result['PlacementStrategies'] = strategy;

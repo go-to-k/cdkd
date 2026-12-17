@@ -150,6 +150,8 @@ interface Live {
   volumes: unknown[] | undefined;
   lattice: unknown[] | undefined;
   registries: unknown[] | undefined;
+  launchType: string;
+  strategy: unknown[] | undefined;
   controller: string | undefined;
 }
 const live = vi.hoisted(() => ({}) as Live);
@@ -160,6 +162,8 @@ function resetLive(): void {
   live.volumes = undefined;
   live.lattice = undefined;
   live.registries = undefined;
+  live.launchType = 'FARGATE';
+  live.strategy = undefined;
   live.controller = undefined;
 }
 
@@ -185,7 +189,8 @@ function describeServices(): Record<string, unknown> {
         clusterArn: CLUSTER_ARN,
         taskDefinition: live.taskDefinition,
         desiredCount: 0,
-        launchType: 'FARGATE',
+        launchType: live.launchType,
+        ...(live.launchType === 'EC2' && { placementStrategy: live.strategy ?? [] }),
         loadBalancers: [],
         placementConstraints: [],
         serviceRegistries: live.registries ?? [],
@@ -358,6 +363,22 @@ describe('AWS::ECS::Service undeclared deployment members (go-to-k/cdkd#8545)', 
       ServiceRegistries: [],
     })) as Record<string, unknown>;
     for (const key of LIST_KEYS) expect(read[key]).toEqual([]);
+  });
+
+  it('an EC2 service: an empty undeclared placement strategy is left out, a declared one reads []', async () => {
+    live.launchType = 'EC2';
+    const record = await capturedRecord();
+    expect(record.observedProperties).not.toHaveProperty('PlacementStrategies');
+    expect(record.observedProperties).not.toHaveProperty('PlacementStrategy');
+    expect(record.ccUnsetKeysAtCapture).toContain('PlacementStrategies');
+    const declared = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, {
+      ...TEMPLATE,
+      PlacementStrategies: [],
+    })) as Record<string, unknown>;
+    expect(declared['PlacementStrategies']).toEqual([]);
+    live.strategy = [{ type: 'spread', field: 'instanceId' }];
+    mockGetState.mockResolvedValue(stackOf(record));
+    expect(driftedPaths(await runDrift(['--json']))).toContain('PlacementStrategies');
   });
 
   it('a service registry added out of band is reported; its revert is refused (unmeasured)', async () => {
