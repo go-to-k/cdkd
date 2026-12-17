@@ -183,7 +183,7 @@ async function updateServiceInPlace(
       new ResourceUpdateNotSupportedError(
         resourceType,
         logicalId,
-        `drift --revert does not change a service's GatewayConnectors the template does not declare: a deploy keeps a connector the template stops declaring, so the recorded value may not be what cdkd set. Run ${cdkdRemedy('cdkd drift', '--accept')} to record what AWS holds, or change it with aws ecs update-service --gateway-connectors`
+        `drift --revert does not change a service's GatewayConnectors the template does not declare (a deploy keeps a connector the template stops declaring, so the recorded value may not be what cdkd set), so nothing on this service was reverted, its other drift (such as Monitoring) included. Change the connector with aws ecs update-service --gateway-connectors ... and re-run ${cdkdRemedy('cdkd drift', '--revert')}, or run ${cdkdRemedy('cdkd drift', '--accept')} to record what AWS holds (it also accepts the service's other drift)`
       )
     );
   }

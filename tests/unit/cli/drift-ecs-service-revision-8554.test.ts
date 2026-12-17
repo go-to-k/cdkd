@@ -370,7 +370,7 @@ describe('AWS::ECS::Service undeclared Monitoring / GatewayConnectors (go-to-k/c
     await runDrift(['--revert', '--yes']);
     expect(callsNamed('UpdateServiceCommand')).toEqual([]);
     expect(logged.lines.join('\n')).toMatch(
-      /does not change a service's GatewayConnectors the template does not declare.*cdkd drift.*--accept.*aws ecs update-service --gateway-connectors/s
+      /does not change a service's GatewayConnectors the template does not declare.*nothing on this service was reverted, its other drift \(such as Monitoring\) included.*aws ecs update-service --gateway-connectors.*re-run.*cdkd drift.*--revert.*cdkd drift.*--accept.*also accepts the service's other drift/s
     );
     expect(exitCode()).not.toBe(0);
     expect(live.connectors).toEqual([CONNECTOR]);
