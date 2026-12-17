@@ -3,8 +3,8 @@
     "types": 153,
     "noReadback": 1,
     "properties": 1627,
-    "read": 1517,
-    "unknown": 86,
+    "read": 1523,
+    "unknown": 80,
     "baseline": 24,
     "gap": 0,
     "outsideSchema": 12
@@ -3221,7 +3221,7 @@
         },
         {
           "property": "GatewayConnectors",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "HealthCheckGracePeriodSeconds",
@@ -3237,7 +3237,7 @@
         },
         {
           "property": "Monitoring",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "NetworkConfiguration",
@@ -3261,7 +3261,7 @@
         },
         {
           "property": "Role",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "SchedulingStrategy",
@@ -3269,7 +3269,7 @@
         },
         {
           "property": "ServiceConnectConfiguration",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "ServiceName",
@@ -3289,11 +3289,11 @@
         },
         {
           "property": "VolumeConfigurations",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "VpcLatticeConfigurations",
-          "status": "unknown"
+          "status": "read"
         }
       ],
       "unresolved": []
