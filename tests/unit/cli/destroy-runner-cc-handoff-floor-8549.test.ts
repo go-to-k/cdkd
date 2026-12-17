@@ -94,7 +94,7 @@ describe('destroy runner: deadline floor of a Cloud Control-routed delete (#8549
         'AWS::DynamoDB::Table',
         expect.objectContaining({ deletionPolicy: 'Delete' })
       );
-      const context = provider.getMinResourceTimeoutMs.mock.calls[0]![1] as {
+      const context = (provider.getMinResourceTimeoutMs.mock.calls[0] as unknown[])[1] as {
         removeProtection?: boolean;
       };
       expect(context.removeProtection === true).toBe(removeProtection);
