@@ -445,9 +445,10 @@ describe('AWS::ECS::Service undeclared Monitoring / GatewayConnectors (go-to-k/c
       // The restored record: no connector declared or recorded.
       const restored = await recordOf(TEMPLATE);
       expect(restored.observedProperties).not.toHaveProperty('GatewayConnectors');
-      // The forward deploy added it; its own capture read it.
+      // The forward deploy added it (a completed op: `op.properties` is what it
+      // wrote); its record carries no capture, as `update-in-place` writes it.
       live.connectors = [CONNECTOR];
-      const forward = await recordOf(DECLARED);
+      const forward = { ...restored, properties: DECLARED, observedProperties: undefined };
       // The revert's update() (a removal) sends no gatewayConnectors: AWS keeps it.
       const out = await withRefreshedObservedBaseline(restored, {
         provider: new ECSProvider(),
@@ -464,12 +465,44 @@ describe('AWS::ECS::Service undeclared Monitoring / GatewayConnectors (go-to-k/c
         capture: undefined,
         publicTokens: new Set(),
       } as never);
-      expect(out.observedProperties?.['GatewayConnectors']).toEqual(
-        forward.observedProperties!['GatewayConnectors']
-      );
-      expect(callsNamed('DescribeServiceRevisionsCommand').length).toBe(1); // the forward's declared read only
+      expect(out.observedProperties?.['GatewayConnectors']).toEqual(DECLARED.GatewayConnectors);
+      expect(callsNamed('DescribeServiceRevisionsCommand')).toEqual([]);
       mockGetState.mockResolvedValue(stackOf(out));
       expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+
+    it('a dropped declared-empty list carries [], which drift does not report', async () => {
+      const previous = await recordOf({ ...TEMPLATE, GatewayConnectors: [] });
+      expect(previous.observedProperties!['GatewayConnectors']).toEqual([]);
+      const captured = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, TEMPLATE, {
+        afterOwnWrite: true,
+      })) as Record<string, unknown>;
+      const carried = withDriftOnlyKeysCarried(captured, new ECSProvider(), TYPE, TEMPLATE, previous);
+      expect(carried['GatewayConnectors']).toEqual([]);
+      mockGetState.mockResolvedValue(
+        stackOf({ ...previous, properties: TEMPLATE, observedProperties: carried })
+      );
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+
+    it('a rollback of a FAILED op (attempted only) carries nothing: no evidence the connector landed', async () => {
+      const restored = await recordOf(TEMPLATE);
+      const out = await withRefreshedObservedBaseline(restored, {
+        provider: new ECSProvider(),
+        routedTo: 'sdk',
+        op: { logicalId: 'Svc', resourceType: TYPE, attemptedProperties: DECLARED },
+        desiredProps: TEMPLATE,
+        restored,
+        stateResources: {},
+        secrets: new Map(),
+        noEcho: { substituted: [] },
+        mask: (text: string) => text,
+        logger: { debug: () => {} },
+        inScope: <T>(fn: () => T) => fn(),
+        capture: undefined,
+        publicTokens: new Set(),
+      } as never);
+      expect(out.observedProperties).not.toHaveProperty('GatewayConnectors');
     });
 
     it('Monitoring is not kept on removal: a dropped declaration carries nothing', async () => {

@@ -70,8 +70,9 @@ function keptOnRemovalKeysOf(provider: unknown, resourceType: string): readonly 
  * `forward` bag (a rollback's reverted templates: a forward deploy that
  * declared the key wrote it, and the revert removed it). A key kept on
  * removal is taken also when one of those declared it, since no write removed
- * it: from `forwardObserved` (the reverted forward deploy's own capture, what
- * AWS held after it) when that holds the key, else from the previous
+ * it: from `forwardWritten` (the bag a reverted, COMPLETED forward op wrote,
+ * which the removal-keeping revert leaves in AWS; the service revision echoes
+ * a connector as sent) when that declares the key, else from the previous
  * baseline. `observed` by identity when nothing is carried. Pure.
  */
 export function withDriftOnlyKeysCarried(
@@ -86,7 +87,7 @@ export function withDriftOnlyKeysCarried(
       }
     | undefined,
   forward: readonly (Record<string, unknown> | undefined)[] = [],
-  forwardObserved?: Record<string, unknown>
+  forwardWritten?: Record<string, unknown>
 ): Record<string, unknown> {
   const baseline = previous?.observedProperties;
   if (baseline === undefined) return observed;
@@ -103,7 +104,7 @@ export function withDriftOnlyKeysCarried(
     if (hasOwnKey(observed, key)) continue;
     let source: Record<string, unknown> | undefined;
     if (before.every((keys) => keys.includes(key))) source = baseline;
-    else if (kept.includes(key)) source = has(forwardObserved, key) ? forwardObserved : baseline;
+    else if (kept.includes(key)) source = has(forwardWritten, key) ? forwardWritten : baseline;
     if (!has(source, key)) continue;
     if (out === observed) out = { ...observed };
     out[key] = structuredClone(source![key]);
