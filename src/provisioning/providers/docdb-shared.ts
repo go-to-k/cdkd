@@ -2,8 +2,8 @@
  * Helpers shared by the two DocumentDB providers, `DocDBProvider` (DB cluster
  * and instance) and `DocDBSubnetGroupProvider`. They became two classes when
  * `DocDBProvider` declared the provider-level `disableCcApiFallback` (issue
- * #3866); the cluster's closed Cloud Control route is now per type
- * (`SDK_PROVIDER_NON_PROVISIONABLE_TYPES`), and the instance has handlers.
+ * #3866). Both types have Cloud Control handlers today (the cluster since
+ * go-to-k/cdkd#8543), so no opt-out remains.
  */
 import {
   AddTagsToResourceCommand,

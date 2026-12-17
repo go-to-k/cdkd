@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-16T15:36:47.915Z",
+  "generatedAt": "2026-12-17T11:13:38.773Z",
   "summary": {
     "tier1Count": 153,
     "tier2Count": 1712,
@@ -2209,7 +2209,6 @@
     "AWS::CloudFormation::WaitCondition",
     "AWS::CloudFormation::WaitConditionHandle",
     "AWS::CloudWatch::AnomalyDetector",
-    "AWS::DocDB::DBCluster",
     "AWS::EC2::NetworkAclEntry",
     "AWS::EC2::VPNGatewayRoutePropagation",
     "AWS::ElasticLoadBalancingV2::ListenerCertificate",

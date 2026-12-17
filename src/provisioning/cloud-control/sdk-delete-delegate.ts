@@ -65,5 +65,13 @@ async function buildDelegate(family: SdkDeleteFamily, region: string): Promise<R
       return new (await import('../providers/elasticache-provider.js')).ElastiCacheProvider({
         region,
       });
+    case 'docdb':
+      return new (await import('../providers/docdb-provider.js')).DocDBProvider({ region });
+    case 'cognito':
+      return new (await import('../providers/cognito-provider.js')).CognitoUserPoolProvider({
+        region,
+      });
+    case 'elbv2':
+      return new (await import('../providers/elbv2-provider.js')).ELBv2Provider({ region });
   }
 }

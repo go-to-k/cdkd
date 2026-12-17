@@ -1725,6 +1725,7 @@
     {
       "resourceType": "AWS::DocDB::DBCluster",
       "integs": [
+        "cc-final-snapshot-handlers",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -1734,6 +1735,10 @@
         "local-aws-emulator"
       ],
       "signals": {
+        "cc-final-snapshot-handlers": [
+          "l1",
+          "literal"
+        ],
         "docdb-fix-forward-orphan": [
           "l1"
         ],
@@ -1789,6 +1794,7 @@
     {
       "resourceType": "AWS::DocDB::DBSubnetGroup",
       "integs": [
+        "cc-final-snapshot-handlers",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -1797,6 +1803,10 @@
         "lambda-esm-documentdb"
       ],
       "signals": {
+        "cc-final-snapshot-handlers": [
+          "l1",
+          "literal"
+        ],
         "docdb-fix-forward-orphan": [
           "l1"
         ],

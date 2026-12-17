@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-16",
+  "generatedAt": "2026-12-17",
   "createActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate","acm-pca:IssueCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:CreateCertificateAuthority","acm-pca:DescribeCertificateAuthority","acm-pca:GetCertificateAuthorityCsr","acm-pca:TagCertificateAuthority"],
@@ -579,6 +579,7 @@
     "AWS::DirectConnect::TransitVirtualInterface": ["directconnect:ConfirmTransitVirtualInterface","directconnect:CreateBGPPeer","directconnect:CreateTransitVirtualInterface","directconnect:DescribeVirtualInterfaces","directconnect:TagResource","sts:AssumeRole"],
     "AWS::DirectoryService::MicrosoftAD": ["ds:CreateAlias","ds:CreateMicrosoftAD","ds:DescribeDirectories","ds:DisableSso","ds:EnableSso","ec2:AuthorizeSecurityGroupEgress","ec2:AuthorizeSecurityGroupIngress","ec2:CreateNetworkInterface","ec2:CreateSecurityGroup","ec2:CreateTags","ec2:DescribeNetworkInterfaces","ec2:DescribeSubnets","ec2:DescribeVpcs","ec2:RevokeSecurityGroupEgress","ec2:RevokeSecurityGroupIngress"],
     "AWS::DirectoryService::SimpleAD": ["ds:AddTagsToResource","ds:CreateAlias","ds:CreateDirectory","ds:DescribeDirectories","ds:EnableSso","ds:ListTagsForResource","ec2:AuthorizeSecurityGroupEgress","ec2:AuthorizeSecurityGroupIngress","ec2:CreateNetworkInterface","ec2:CreateSecurityGroup","ec2:CreateTags","ec2:DescribeNetworkInterfaces","ec2:DescribeSubnets","ec2:DescribeTags","ec2:DescribeVpcs","ec2:RevokeSecurityGroupEgress","ec2:RevokeSecurityGroupIngress"],
+    "AWS::DocDB::DBCluster": ["kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:GenerateDataKey","rds:AddTagsToResource","rds:CreateDBCluster","rds:DescribeDBClusterSnapshots","rds:DescribeDBClusters","rds:ListTagsForResource","rds:ModifyDBCluster","rds:RemoveTagsFromResource","rds:RestoreDBClusterFromSnapshot","rds:RestoreDBClusterToPointInTime","secretsmanager:CreateSecret","secretsmanager:TagResource"],
     "AWS::DocDB::DBClusterParameterGroup": ["rds:AddTagsToResource","rds:CreateDBClusterParameterGroup","rds:DescribeDBClusterParameterGroups","rds:DescribeDBClusterParameters","rds:ListTagsForResource","rds:ModifyDBClusterParameterGroup"],
     "AWS::DocDB::DBInstance": ["rds:AddTagsToResource","rds:CreateDBInstance","rds:DescribeDBInstances"],
     "AWS::DocDB::DBSubnetGroup": ["rds:AddTagsToResource","rds:CreateDBSubnetGroup","rds:ListTagsForResource"],
@@ -784,7 +785,7 @@
     "AWS::ElasticLoadBalancingV2::Listener": ["cognito-idp:DescribeUserPoolClient","elasticloadbalancing:AddTags","elasticloadbalancing:CreateListener","elasticloadbalancing:DescribeListeners","elasticloadbalancing:ModifyListenerAttributes"],
     "AWS::ElasticLoadBalancingV2::ListenerRule": ["cognito-idp:DescribeUserPoolClient","elasticloadbalancing:AddTags","elasticloadbalancing:CreateRule","elasticloadbalancing:DescribeRules"],
     "AWS::ElasticLoadBalancingV2::LoadBalancer": ["ec2:DescribeIpamPools","ec2:GetSecurityGroupsForVpc","ec2:ValidateSecurityGroupQuotasForInterface","elasticloadbalancing:AddTags","elasticloadbalancing:CreateLoadBalancer","elasticloadbalancing:DescribeLoadBalancers","elasticloadbalancing:ModifyCapacityReservation","elasticloadbalancing:ModifyLoadBalancerAttributes","elasticloadbalancing:SetSecurityGroups"],
-    "AWS::ElasticLoadBalancingV2::TargetGroup": ["ec2:DescribeVpcs","elasticloadbalancing:AddTags","elasticloadbalancing:CreateTargetGroup","elasticloadbalancing:DescribeTargetGroups","elasticloadbalancing:DescribeTargetHealth","elasticloadbalancing:ModifyTargetGroupAttributes","elasticloadbalancing:RegisterTargets"],
+    "AWS::ElasticLoadBalancingV2::TargetGroup": ["ec2:DescribeVpcs","elasticloadbalancing:AddTags","elasticloadbalancing:CreateTargetGroup","elasticloadbalancing:DescribeTargetGroups","elasticloadbalancing:DescribeTargetHealth","elasticloadbalancing:ModifyTargetGroupAttributes","elasticloadbalancing:RegisterTargets","secretsmanager:CreateSecret"],
     "AWS::ElasticLoadBalancingV2::TrustStore": ["elasticloadbalancing:AddTags","elasticloadbalancing:CreateTrustStore","elasticloadbalancing:DescribeTrustStores","s3:GetObject","s3:GetObjectVersion"],
     "AWS::ElasticLoadBalancingV2::TrustStoreRevocation": ["elasticloadbalancing:AddTrustStoreRevocations","elasticloadbalancing:DescribeTrustStoreRevocations","s3:GetObject","s3:GetObjectVersion"],
     "AWS::Elasticsearch::Domain": ["acm:DescribeCertificate","es:AddTags","es:CreateElasticsearchDomain","es:DescribeElasticsearchDomain","es:ListTags"],

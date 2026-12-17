@@ -606,6 +606,11 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
     it.each([
       ['a standalone DBInstance', res({ provisionedBy: 'cc-api' })],
       ['a DBCluster', res({ resourceType: 'AWS::RDS::DBCluster', provisionedBy: 'cc-api' })],
+      // go-to-k/cdkd#8543: CloudFormation's default is Delete for it, so the policy is explicit.
+      [
+        'a DocDB cluster',
+        res({ resourceType: 'AWS::DocDB::DBCluster', provisionedBy: 'cc-api', deletionPolicy: 'Snapshot' }),
+      ],
     ])(
       'go-to-k/cdkd#7906: cc-api-routed %s: the identifier goes to the Cloud Control provider, which hands it to the SDK provider',
       async (_label, resource) => {
@@ -735,12 +740,15 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
     }
   );
 
-  it('cc-api-routed atomic type with no SDK hand-off (DocDB): per-resource refusal, no delete, state preserved', async () => {
+  // go-to-k/cdkd#8543: no snapshot-capable type lacks a hand-off any more (DocDB
+  // gained one), so the refusal is the record-dependent one.
+  it('cc-api-routed atomic record with no SDK hand-off (a Neptune cluster in a global cluster): per-resource refusal, no delete, state preserved', async () => {
     const state = makeState({
       Db: res({
-        resourceType: 'AWS::DocDB::DBCluster',
+        resourceType: 'AWS::Neptune::DBCluster',
         deletionPolicy: 'Snapshot',
         provisionedBy: 'cc-api',
+        properties: { GlobalClusterIdentifier: 'g1' },
       }),
     });
     const record = vi.fn();

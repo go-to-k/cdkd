@@ -668,13 +668,22 @@ describe('sibling messages in the rollback executor keep untrusted values off a 
   });
 
   it('the cc-routed final-snapshot refusal describes a payload logical id', async () => {
-    // A type with no SDK hand-off (go-to-k/cdkd#7906 sends RDS to its provider).
-    const type = 'AWS::DocDB::DBCluster';
+    // A record with no SDK hand-off: a Neptune cluster in a global cluster
+    // (go-to-k/cdkd#7906; every snapshot-capable type has one since #8543).
+    const type = 'AWS::Neptune::DBCluster';
     for (const payload of PAYLOADS) {
       const del = vi.fn();
       const { ctx, lines } = makeCtx({ delete: del });
       await replayRollback(
-        [{ logicalId: payload, changeType: 'CREATE', resourceType: type, physicalId: 'phys' }],
+        [
+          {
+            logicalId: payload,
+            changeType: 'CREATE',
+            resourceType: type,
+            physicalId: 'phys',
+            properties: { GlobalClusterIdentifier: 'g1' },
+          },
+        ],
         { [payload]: res({ resourceType: type, deletionPolicy: 'Snapshot', provisionedBy: 'cc-api' }) },
         'S',
         ctx
@@ -682,7 +691,7 @@ describe('sibling messages in the rollback executor keep untrusted values off a 
       expect(del).not.toHaveBeenCalled();
       const line = lines.find((l) => l.includes('managed via the Cloud Control API route'));
       expect(line).toContain(
-        'a logical id that is not a plain identifier (AWS::DocDB::DBCluster) has DeletionPolicy: Snapshot'
+        'a logical id that is not a plain identifier (AWS::Neptune::DBCluster) has DeletionPolicy: Snapshot'
       );
       expect(line).toContain('--skip-final-snapshot');
       withPasteDir((dir) => expectDescribedAndInert([line!], payload, dir));

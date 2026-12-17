@@ -45,6 +45,7 @@ vi.mock(
   '@aws-sdk/client-elasticache',
   fakeClientModule('@aws-sdk/client-elasticache', 'ElastiCacheClient')
 );
+vi.mock('@aws-sdk/client-docdb', fakeClientModule('@aws-sdk/client-docdb', 'DocDBClient'));
 
 vi.mock('../../../src/provisioning/providers/rds/read-replica.js', async (importOriginal) => {
   const actual =
@@ -131,6 +132,13 @@ const SDK_DELETE: Record<
     fault: 'CacheClusterNotFoundFault',
     snapshot: (id) => ({ CacheClusterId: 'db-1', FinalSnapshotIdentifier: id }),
   },
+  // go-to-k/cdkd#8543: DocumentDB's DeleteDBCluster takes the RDS-shaped members.
+  'AWS::DocDB::DBCluster': {
+    del: 'DeleteDBClusterCommand',
+    describe: 'DescribeDBClustersCommand',
+    fault: 'DBClusterNotFoundFault',
+    snapshot: RDS_SNAPSHOT,
+  },
 };
 
 function sent(name: string): Array<Record<string, unknown>> {
@@ -208,7 +216,7 @@ describe('CloudControlProvider.delete with a finalSnapshotIdentifier', () => {
   it.each([
     ['an RDS cluster recording an unresolved GlobalClusterIdentifier', 'AWS::RDS::DBCluster', { GlobalClusterIdentifier: { Ref: 'G' } }],
     ['a Neptune cluster in a global cluster', 'AWS::Neptune::DBCluster', { GlobalClusterIdentifier: 'g1' }],
-    ['a DocDB cluster (no hand-off)', 'AWS::DocDB::DBCluster', {}],
+    ['a DocDB cluster recording an unresolved GlobalClusterIdentifier', 'AWS::DocDB::DBCluster', { GlobalClusterIdentifier: { Ref: 'G' } }],
   ])('%s: fails closed before any AWS call', async (_label, type, properties) => {
     await expect(
       new CloudControlProvider().delete('Db', 'db-1', type, properties, {
@@ -222,17 +230,19 @@ describe('CloudControlProvider.delete with a finalSnapshotIdentifier', () => {
   });
 });
 
-describe('go-to-k/cdkd#7915: a Cloud Control-routed cache cluster leaves Cloud Control ONLY for the snapshot', () => {
+describe('go-to-k/cdkd#7915, #8543: a Cloud Control-routed cache or DocDB cluster leaves Cloud Control ONLY for the snapshot', () => {
   it.each([
-    ['DeletionPolicy: Delete', { deletionPolicy: 'Delete' as const }],
-    ['--skip-final-snapshot', { deletionPolicy: 'Snapshot' as const, skipFinalSnapshot: true }],
-  ])('%s: DeleteResource, no ElastiCache call (its handler takes no snapshot)', async (_l, ctx) => {
+    ['DeletionPolicy: Delete', 'AWS::ElastiCache::CacheCluster', { deletionPolicy: 'Delete' as const }],
+    ['--skip-final-snapshot', 'AWS::ElastiCache::CacheCluster', { deletionPolicy: 'Snapshot' as const, skipFinalSnapshot: true }],
+    ['DeletionPolicy: Delete', 'AWS::DocDB::DBCluster', { deletionPolicy: 'Delete' as const }],
+    ['--skip-final-snapshot', 'AWS::DocDB::DBCluster', { deletionPolicy: 'Snapshot' as const, skipFinalSnapshot: true }],
+  ])('%s, %s: DeleteResource, no SDK delete (its handler takes no snapshot)', async (_l, type, ctx) => {
     cloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) =>
       cmd.constructor.name === 'DeleteResourceCommand'
         ? Promise.resolve({ ProgressEvent: { RequestToken: 't', OperationStatus: 'SUCCESS' } })
         : Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS' } })
     );
-    await new CloudControlProvider().delete('Cache', 'db-1', 'AWS::ElastiCache::CacheCluster', {}, {
+    await new CloudControlProvider().delete('Cache', 'db-1', type, {}, {
       expectedRegion: REGION,
       ...ctx,
     });
@@ -241,7 +251,80 @@ describe('go-to-k/cdkd#7915: a Cloud Control-routed cache cluster leaves Cloud C
         (c) => (c[0] as { constructor: { name: string } }).constructor.name === 'DeleteResourceCommand'
       )
     ).toBe(true);
-    expect(sent('DeleteCacheClusterCommand')).toHaveLength(0);
+    expect(sent(SDK_DELETE[type]!.del)).toHaveLength(0);
+  });
+});
+
+describe('go-to-k/cdkd#8543: a DocDB final-snapshot hand-off checks the region first', () => {
+  it('a record of another region than the Cloud Control client: refused, no SDK delete', async () => {
+    await expect(
+      new CloudControlProvider().delete('Db', 'db-1', 'AWS::DocDB::DBCluster', {}, {
+        expectedRegion: 'us-west-2',
+        deletionPolicy: 'Snapshot',
+        finalSnapshotIdentifier: 'db-1-final-20261217-000000',
+      })
+    ).rejects.toThrow(/us-west-2/);
+    expect(sent('DeleteDBClusterCommand')).toHaveLength(0);
+  });
+});
+
+describe('go-to-k/cdkd#8543: --remove-protection hands a protected type to its SDK provider', () => {
+  const PROTECTED = [
+    'AWS::DocDB::DBCluster',
+    'AWS::Neptune::DBInstance',
+    'AWS::Cognito::UserPool',
+    'AWS::ElasticLoadBalancingV2::LoadBalancer',
+  ];
+
+  function arrange() {
+    const sdkDelete = vi.fn().mockResolvedValue(undefined);
+    const provider = new CloudControlProvider();
+    const delegateFor = vi
+      .spyOn(provider, 'sdkDeleteDelegateInCcRegion')
+      .mockResolvedValue({ delete: sdkDelete } as never);
+    cloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'DeleteResourceCommand'
+        ? Promise.resolve({ ProgressEvent: { RequestToken: 't', OperationStatus: 'SUCCESS' } })
+        : Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS' } })
+    );
+    const deleteResourceSent = () =>
+      cloudControlSend.mock.calls.some(
+        (c) => (c[0] as { constructor: { name: string } }).constructor.name === 'DeleteResourceCommand'
+      );
+    return { provider, sdkDelete, delegateFor, deleteResourceSent };
+  }
+
+  it.each(PROTECTED)('%s: the SDK provider deletes it, no DeleteResource', async (type) => {
+    const { provider, sdkDelete, delegateFor, deleteResourceSent } = arrange();
+    await provider.delete('R', 'r-1', type, {}, {
+      expectedRegion: REGION,
+      deletionPolicy: 'Delete',
+      removeProtection: true,
+    });
+    expect(delegateFor).toHaveBeenCalledWith(type, 'R', 'r-1');
+    expect(sdkDelete).toHaveBeenCalledTimes(1);
+    expect(sdkDelete.mock.calls[0]![4]).toMatchObject({ removeProtection: true });
+    expect(deleteResourceSent()).toBe(false);
+  });
+
+  it.each(PROTECTED)('%s without --remove-protection stays on DeleteResource', async (type) => {
+    const { provider, sdkDelete, deleteResourceSent } = arrange();
+    await provider.delete('R', 'r-1', type, {}, { expectedRegion: REGION, deletionPolicy: 'Delete' });
+    expect(sdkDelete).not.toHaveBeenCalled();
+    expect(deleteResourceSent()).toBe(true);
+  });
+
+  it('a DocDB cluster recording an unresolved GlobalClusterIdentifier stays on DeleteResource', async () => {
+    const { provider, sdkDelete, deleteResourceSent } = arrange();
+    await provider.delete(
+      'R',
+      'r-1',
+      'AWS::DocDB::DBCluster',
+      { GlobalClusterIdentifier: { Ref: 'G' } },
+      { expectedRegion: REGION, deletionPolicy: 'Delete', removeProtection: true }
+    );
+    expect(sdkDelete).not.toHaveBeenCalled();
+    expect(deleteResourceSent()).toBe(true);
   });
 });
 
@@ -249,6 +332,7 @@ describe('a cluster its record keeps on Cloud Control is refused BEFORE any dele
   const KEPT: Array<[string, string, Record<string, unknown>]> = [
     ['an RDS cluster recording an unresolved GlobalClusterIdentifier', 'AWS::RDS::DBCluster', { GlobalClusterIdentifier: { Ref: 'G' } }],
     ['a Neptune cluster in a global cluster', 'AWS::Neptune::DBCluster', { GlobalClusterIdentifier: 'g1' }],
+    ['a DocDB cluster recording an unresolved GlobalClusterIdentifier', 'AWS::DocDB::DBCluster', { GlobalClusterIdentifier: { Ref: 'G' } }],
   ];
 
   it.each(KEPT)('%s: the call-site helper refuses when it holds the record', async (_l, type, properties) => {
@@ -310,6 +394,8 @@ describe('a cluster its record keeps on Cloud Control is refused BEFORE any dele
     ['an RDS cluster with no global membership', 'AWS::RDS::DBCluster', {}],
     ['a Neptune cluster with no global membership', 'AWS::Neptune::DBCluster', {}],
     ['a Neptune cluster recording an empty GlobalClusterIdentifier', 'AWS::Neptune::DBCluster', { GlobalClusterIdentifier: '' }],
+    ['a DocDB cluster in a global cluster it can detach (a plain name)', 'AWS::DocDB::DBCluster', { GlobalClusterIdentifier: 'g1' }],
+    ['a DocDB cluster with no global membership', 'AWS::DocDB::DBCluster', {}],
   ])('%s gets the identifier', async (_l, type, properties) => {
     const deps = { options: {}, stackRegion: REGION, logger: logger() } as unknown as ReplacementDeps;
     await expect(

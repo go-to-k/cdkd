@@ -442,6 +442,51 @@ describe('DeployEngine - an update Cloud Control cannot apply (#8140)', () => {
   });
 });
 
+describe('go-to-k/cdkd#8543: a DocDB cluster turning RotateMasterUserPassword on through Cloud Control', () => {
+  const DOCDB = 'AWS::DocDB::DBCluster';
+  const BASE = { DBClusterIdentifier: 'c', MasterUsername: 'u', ManageMasterUserPassword: true };
+
+  it('is refused before any provider call, naming the cause and the next step', async () => {
+    const p = provider();
+    const stateBackend = backend({ R: record(DOCDB, BASE) });
+    const { engine } = makeEngine(p, stateBackend);
+    const error = await deployError(engine, template(DOCDB, { ...BASE, RotateMasterUserPassword: true }));
+    expect(error.code).toBe(CC_UPDATE_REFUSED_MEMBER);
+    expect(error.message).toContain(`R (${DOCDB}): RotateMasterUserPassword is declared`);
+    expect(error.message).toContain('rotate the managed secret with Secrets Manager');
+    expect(p['update']).not.toHaveBeenCalled();
+    expect(stateBackend.saveState).not.toHaveBeenCalled();
+  });
+
+  it('is refused on a later update while it stays declared (re-sent as write-only), "true" spelling included', async () => {
+    const { engine } = makeEngine(
+      provider(),
+      backend({ R: record(DOCDB, { ...BASE, RotateMasterUserPassword: 'true', BackupRetentionPeriod: 1 }) })
+    );
+    expect(
+      (
+        await deployError(
+          engine,
+          template(DOCDB, { ...BASE, RotateMasterUserPassword: 'true', BackupRetentionPeriod: 2 })
+        )
+      ).code
+    ).toBe(CC_UPDATE_REFUSED_MEMBER);
+  });
+
+  it('lets an update with RotateMasterUserPassword false or absent through, and the SDK route', async () => {
+    for (const rotate of [{ RotateMasterUserPassword: false }, {}]) {
+      const p = provider();
+      const { engine } = makeEngine(p, backend({ R: record(DOCDB, { ...BASE, BackupRetentionPeriod: 1 }) }));
+      await engine.deploy(STACK, template(DOCDB, { ...BASE, ...rotate, BackupRetentionPeriod: 2 }));
+      expect(p['update']).toHaveBeenCalledTimes(1);
+    }
+    const p = provider();
+    const { engine } = makeEngine(p, backend({ R: record(DOCDB, BASE) }), {}, 'sdk');
+    await engine.deploy(STACK, template(DOCDB, { ...BASE, RotateMasterUserPassword: true }));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('findCcUpdateRefusedMembers gates (#8140)', () => {
   const routeCc = () => true;
   const records = { R: record(EMR, CLUSTER) };

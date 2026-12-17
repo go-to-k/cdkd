@@ -23,10 +23,10 @@ export const CC_UNSUPPORTED_ACTION_ERROR_NAME = 'UnsupportedActionException';
  *
  * `CloudControlProvider.handleError` WRAPS the raw AWS rejection in a
  * `ProvisioningError` and interpolates `err.message` only; the exception name
- * is never copied into the wrapper's text. Measured 2026-09-04: `aws
- * cloudcontrol update-resource --type-name AWS::DocDB::DBCluster` answers
+ * is never copied into the wrapper's text. Measured (go-to-k/cdkd#8543): `aws
+ * cloudcontrol update-resource --type-name AWS::SNS::TopicPolicy` answers
  * `UnsupportedActionException` with the message `Resource type
- * AWS::DocDB::DBCluster does not support UPDATE action`, which does not repeat
+ * AWS::SNS::TopicPolicy does not support UPDATE action`, which does not repeat
  * the name. That is why the predicate's pre-#2520
  * `message.includes('UnsupportedActionException')` half matched nothing cdkd
  * produces, and why the structured read has to look one link down.
