@@ -55,8 +55,11 @@ export class DynamodbStreamsStack extends cdk.Stack {
     //
     // warmThroughput exercises the WarmThroughput property (issue #609) —
     // pre-warmed read/write capacity that rides DIRECTLY on CreateTable (the
-    // WarmThroughput input field), not a post-ACTIVE control-plane call. AWS
-    // enforces minimums of 12000 read units / 4000 write units per second.
+    // WarmThroughput input field), not a post-ACTIVE control-plane call. On a
+    // provisioned 5/5 table an undeclared warm throughput reads back 5/5, so
+    // 6/6 tells a delivered value from a dropped one. AWS bills the raise
+    // above the current warm value once per set: 12000/4000 here cost ~$4.16
+    // a run (aws-personal-infra#38); 6/6 costs a fraction of a cent.
     const table = new dynamodb.Table(this, 'EventsTable', {
       partitionKey: {
         name: 'id',
@@ -72,8 +75,8 @@ export class DynamodbStreamsStack extends cdk.Stack {
       },
       timeToLiveAttribute: 'expiresAt',
       warmThroughput: {
-        readUnitsPerSecond: 12000,
-        writeUnitsPerSecond: 4000,
+        readUnitsPerSecond: 6,
+        writeUnitsPerSecond: 6,
       },
     });
 
