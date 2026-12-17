@@ -75,7 +75,7 @@ export async function deleteResource(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  _properties?: Record<string, unknown>,
+  properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void> {
   // `--remove-protection` compensation (issue #1978). The sibling
@@ -120,7 +120,8 @@ export async function deleteResource(
       resourceType,
       context,
       flip,
-      progress
+      progress,
+      properties
     );
   } catch (error) {
     if (progress.stripped) markDeleteStarted(error);
@@ -275,7 +276,8 @@ export async function deleteGlobalTableResource(
   resourceType: string,
   context: DeleteContext | undefined,
   flip: ProtectionFlipRecord,
-  progress: DeleteProgress
+  progress: DeleteProgress,
+  properties?: Record<string, unknown>
 ): Promise<void> {
   // go-to-k/cdkd#2007: the table name can be secret-derived. The name is
   // masked as a VALUE too, so one below the substring floor is caught.
@@ -504,7 +506,12 @@ export async function deleteGlobalTableResource(
     }
     // go-to-k/cdkd#8541: a region an earlier attempt's batched drop removed
     // that this attempt no longer reads off the table still has its leftover
-    // targets deregistered.
+    // targets deregistered: this process's own record of it, and, for a run
+    // in a fresh process, each region the state record names that the live
+    // table no longer lists (behind the same retired-table check).
+    for (const region of recordedReplicaRegions(properties)) {
+      if (region !== currentRegion) targetsPending.add(region);
+    }
     for (const region of [...targetsPending]) {
       if (plan.replicaRegions.includes(region)) continue;
       await this.deregisterRemovedReplicaScalableTargets(physicalId, region, {
@@ -948,4 +955,13 @@ export async function deleteGlobalTableResource(
       indexNoun
     );
   }
+}
+
+/** go-to-k/cdkd#8541: the replica regions the state record names (`Replicas[].Region`). */
+function recordedReplicaRegions(properties: Record<string, unknown> | undefined): string[] {
+  const replicas = properties?.['Replicas'];
+  if (!Array.isArray(replicas)) return [];
+  return replicas
+    .map((replica) => (replica as { Region?: unknown } | null)?.Region)
+    .filter((region): region is string => typeof region === 'string' && region !== '');
 }

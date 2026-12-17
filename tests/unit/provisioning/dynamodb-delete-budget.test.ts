@@ -1044,7 +1044,7 @@ describe('every wait on the DELETE path draws from the allowance (issue #1955)',
       return p;
     })();
 
-    await expect(pending).rejects.toThrow(/Replica us-west-2 .* did not disappear within 1s/);
+    await expect(pending).rejects.toThrow(/Replica or witness us-west-2 .* did not disappear within 1s/);
     // BLOCKER 3(a): the count is the CLAMPED one, so the message has to say
     // which clock ended the wait. "did not disappear within 1s" alone reads as
     // an AWS failure after cdkd waited the whole allowance.
@@ -1089,7 +1089,7 @@ describe('every wait on the DELETE path draws from the allowance (issue #1955)',
       return p;
     })();
 
-    await expect(pending).rejects.toThrow(/Replica us-west-2/);
+    await expect(pending).rejects.toThrow(/Replica or witness us-west-2/);
     await expect(pending).rejects.not.toThrow(/Failed to describe/);
   });
 
@@ -1422,7 +1422,7 @@ describe('the allowance is enforced per POLL, not only at wait entry (issue #195
         'AWS::DynamoDB::GlobalTable',
         {}
       )
-    ).rejects.toThrow(/Replica us-west-2/);
+    ).rejects.toThrow(/Replica or witness us-west-2/);
 
     // Entry granted 20 polls; the real cost stopped it at ~3 (the pre-delete
     // describe, then two replica polls). WITHOUT the in-loop check this runs

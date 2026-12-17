@@ -69,23 +69,31 @@ targets_of() { # usage: targets_of <table> <region>
     --query 'ScalableTargets[].ScalableDimension' --output text | tr '\t' '\n' | sed '/^$/d'
 }
 
-# Out-of-band removal of every other replica and the witness of one MRSC
-# table, in ONE UpdateTable (a lone removal is refused), waiting until none is
-# listed. Returns non-zero when the table cannot be read (already gone).
-drop_replicas() { # usage: drop_replicas <table> <witness-region-or-empty>
-  local t="$1" w="$2" others left
+# Out-of-band removal of every other replica and every witness of one MRSC
+# table, all read live, in ONE UpdateTable (a lone removal is refused),
+# waiting until neither is listed. Returns non-zero when the table cannot be
+# read (already gone).
+drop_replicas() { # usage: drop_replicas <table>
+  local t="$1" others witnesses left
   others="$(aws dynamodb describe-table --table-name "${t}" --region "${REGION}" \
-    --query "Table.Replicas[?RegionName!='${REGION}'].RegionName" --output text 2>/dev/null)" || return 1
-  [ -n "${others}" ] && [ "${others}" != "None" ] || return 0
-  local updates=() r
-  for r in ${others}; do updates+=("Delete={RegionName=${r}}"); done
-  local witness_args=()
-  [ -n "${w}" ] && witness_args=(--global-table-witness-updates "Delete={RegionName=${w}}")
-  aws dynamodb update-table --table-name "${t}" --region "${REGION}" \
-    --replica-updates "${updates[@]}" "${witness_args[@]}" >/dev/null 2>&1
+    --query "Table.Replicas[?RegionName!='${REGION}' && ReplicaStatus!='DELETING'].RegionName" --output text 2>/dev/null)" || return 1
+  witnesses="$(aws dynamodb describe-table --table-name "${t}" --region "${REGION}" \
+    --query "Table.GlobalTableWitnesses[?WitnessStatus!='DELETING'].RegionName" --output text 2>/dev/null)" || return 1
+  [ "${others}" = "None" ] && others=""
+  [ "${witnesses}" = "None" ] && witnesses=""
+  local args=() r
+  if [ -n "${others}" ]; then
+    args+=(--replica-updates)
+    for r in ${others}; do args+=("Delete={RegionName=${r}}"); done
+  fi
+  if [ -n "${witnesses}" ]; then
+    args+=(--global-table-witness-updates)
+    for r in ${witnesses}; do args+=("Delete={RegionName=${r}}"); done
+  fi
+  [ "${#args[@]}" -gt 0 ] && aws dynamodb update-table --table-name "${t}" --region "${REGION}" "${args[@]}" >/dev/null 2>&1
   for _ in $(seq 1 60); do
     left="$(aws dynamodb describe-table --table-name "${t}" --region "${REGION}" \
-      --query "length(Table.Replicas[?RegionName!='${REGION}'] || \`[]\`)" --output text 2>/dev/null)" || return 1
+      --query "length(Table.Replicas[?RegionName!='${REGION}'] || \`[]\`) + length(Table.GlobalTableWitnesses || \`[]\`)" --output text 2>/dev/null)" || return 1
     [ "${left}" = "0" ] && return 0
     sleep 10
   done
@@ -93,9 +101,9 @@ drop_replicas() { # usage: drop_replicas <table> <witness-region-or-empty>
 
 # Out-of-band teardown of one MRSC table: its replicas and witness, then the
 # table, then each region's scaling targets. Best-effort.
-force_delete_table() { # usage: force_delete_table <table> <witness-region-or-empty>
+force_delete_table() { # usage: force_delete_table <table>
   local t="$1" r dim
-  drop_replicas "$1" "$2" || true
+  drop_replicas "$1" || true
   aws dynamodb delete-table --table-name "${t}" --region "${REGION}" >/dev/null 2>&1
   for r in "${REGIONS[@]}"; do
     for dim in $(targets_of "${t}" "${r}" 2>/dev/null); do
@@ -110,8 +118,8 @@ cleanup() {
   set +eu
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  force_delete_table "${THREE}" ""
-  force_delete_table "${WITNESS}" "us-west-2"
+  force_delete_table "${THREE}"
+  force_delete_table "${WITNESS}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true

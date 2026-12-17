@@ -523,6 +523,27 @@ describe('a delete re-entered after the batched drop (#8541)', () => {
   );
 });
 
+describe('a fresh process re-running a destroy the batched drop interrupted (#8541)', () => {
+  it.each(shapes().filter((s) => s.strong).map((s) => [s.label, s] as const))(
+    '%s: deregisters the targets left in every region the record names',
+    async (_label, shape) => {
+      seed({ shape, autoScaling: true, protectedReplicas: false, removeProtection: false });
+      // The earlier process's drop was accepted, then it died: the replicas
+      // and witness are gone, their regions' scaling targets are not.
+      for (const r of shape.replicas) if (r !== shape.home) h.world.tables.delete(r);
+      h.world.witnesses.clear();
+      h.ccRegion = shape.home;
+      h.ambientRegion = shape.home;
+      const record = { Replicas: shape.replicas.map((Region) => ({ Region })) };
+      await new CloudControlProvider().delete('Table', TABLE, TYPE, record, {
+        expectedRegion: shape.home,
+      });
+      expectEverythingGone();
+      expect(replicaDropCalls()).toEqual([]);
+    }
+  );
+});
+
 describe('a GlobalTable whose consistency mode cannot be read (#8541)', () => {
   it('keeps the Cloud Control delete', async () => {
     const shape = shapes().find((s) => s.strong)!;

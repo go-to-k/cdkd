@@ -371,7 +371,7 @@ export async function waitForReplicaGone(
   // and the interrupt arm throw.
   throw new ProvisioningError(
     maskSecrets(
-      `Replica ${region} for table ${maskSecrets(tableName)} did not disappear within ` +
+      `Replica or witness ${region} for table ${maskSecrets(tableName)} did not disappear within ` +
         `${wait.pollsRun}s${wait.note()}`
     ),
     'AWS::DynamoDB::GlobalTable',
