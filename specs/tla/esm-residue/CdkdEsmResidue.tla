@@ -58,11 +58,11 @@
               release (~3.5 min), so it is not modelled, as WaitGone's is not;
               past it the role's delete warns and goes on (RoleWaitsEni = FALSE
               behaviour); a Ctrl-C throws, the role kept.
-     DelSg    security-group.ts:508 on "dependent object",
+     DelSg    security-group.ts:509 on "dependent object",
               cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:82
               (CleanStranded: also an `available`, unattached interface made
               by Lambda's provisioning session, lambda-eni-cleanup.ts:38),
-              then sleep and retry, SgBudget attempts (security-group.ts:465,
+              then sleep and retry, SgBudget attempts (security-group.ts:466,
               10 on main; 6 here covers 2 * Bound ticks of AWS windows).
               Assumed: that budget (~225 s of sleeps on main) outlasts the MSK
               late release (~210 s measured), a thin margin; an in-stack MSK
