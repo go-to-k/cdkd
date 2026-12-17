@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { LockManager } from '../../../src/state/lock-manager.js';
-import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
 import type { StackState } from '../../../src/types/state.js';
 
@@ -35,10 +36,11 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
 import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
+import { getLogger } from '../../../src/utils/logger.js';
 
 await loadProviderClasses();
 
-function run(removeProtection: boolean) {
+function run(removeProtection: boolean, registry?: ProviderRegistry) {
   // The Cloud Control provider: a delete slower than the lowered timeout.
   const provider = {
     delete: vi.fn(() => new Promise((resolve) => setTimeout(resolve, 300))),
@@ -71,13 +73,13 @@ function run(removeProtection: boolean) {
       acquireLock: vi.fn().mockResolvedValue(true),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     } as unknown as LockManager,
-    providerRegistry: {
+    providerRegistry: (registry ?? {
       getProviderFor: vi.fn((q: { provisionedBy?: string }) =>
         q.provisionedBy === 'sdk'
           ? { provider: sdkProvider, provisionedBy: 'sdk' }
           : { provider, provisionedBy: 'cc-api' }
       ),
-    } as unknown as ProviderRegistry,
+    }) as unknown as ProviderRegistry,
     baseAwsClients: {} as unknown as AwsClients,
     baseRegion: 'us-east-1',
     stateBucket: 'state-bucket',
@@ -108,5 +110,23 @@ describe('destroy runner: deadline floor of a Cloud Control-routed delete (#8549
     expect(sdkProvider.getMinResourceTimeoutMs).not.toHaveBeenCalled();
     expect(result.deletedCount).toBe(0);
     expect(result.errorCount).toBe(1);
+  });
+
+  it('the floor lookup writes no routing line; the delete still logs its Cloud Control route', async () => {
+    // A real registry, so the routing debug lines come from getProviderFor.
+    const registry = new ProviderRegistry();
+    const { provider, sdkProvider, done } = run(true, registry);
+    registry.register('AWS::DynamoDB::Table', sdkProvider as unknown as ResourceProvider);
+    registry.cloudControlProvider = provider as unknown as typeof registry.cloudControlProvider;
+    const debug = getLogger().debug as ReturnType<typeof vi.fn>;
+    debug.mockClear();
+    const result = await done;
+    expect(sdkProvider.getMinResourceTimeoutMs).toHaveBeenCalled();
+    expect(result.deletedCount).toBe(1);
+    const lines = debug.mock.calls.map((c) => String(c[0]));
+    expect(lines).toContain(
+      'Routing AWS::DynamoDB::Table via Cloud Control (state-recorded provisionedBy=cc-api)'
+    );
+    expect(lines.filter((l) => l.includes('Using specific SDK provider'))).toEqual([]);
   });
 });

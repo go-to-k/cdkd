@@ -17,7 +17,9 @@
 #   2. Bare destroy (no flag). Assert: exit non-zero, all seven resources
 #      still exist, state file retained.
 #   3. Destroy with --remove-protection. Assert: exit 0, all seven
-#      resources gone, state file removed.
+#      resources gone, state file removed, and from the --verbose log that
+#      the table and the log group were lifted through the SDK hand-off and
+#      the five through the Cloud Control patch (#8560).
 #
 # go-to-k/cdkd#8549: a DynamoDB table and a log group are created in phase 1
 # through their SDK providers, unprotected, then
@@ -183,7 +185,7 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  rm -f destroy-blocked.log
+  rm -f destroy-blocked.log destroy-protect.log
   set -eu
 }
 
@@ -336,8 +338,13 @@ echo "    cdkd state retained after blocked destroy"
 
 # --- Phase 3: destroy --remove-protection ------------------------------
 echo "==> Phase 3: destroy --remove-protection (CC patch for the five, SDK hand-off for the table and log group, then deletes)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
-  --force --remove-protection
+# --verbose: the guard-lift lines asserted after the deletes are debug-level.
+if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    --force --remove-protection --verbose > destroy-protect.log 2>&1; then
+  echo "FAIL: destroy --remove-protection exited non-zero" >&2
+  tail -60 destroy-protect.log >&2
+  exit 1
+fi
 
 assert_gone "NeptuneGraph graph ${GRAPH_ID} still exists after destroy" \
   aws cloudcontrol get-resource --type-name "${GRAPH_TYPE}" --identifier "${GRAPH_ID}" --region "${REGION}"
@@ -354,6 +361,47 @@ assert_gone "DynamoDB table ${TABLE_ID} still exists after destroy" \
 assert_gone "log group ${LOG_ID} still exists after destroy" \
   aws cloudcontrol get-resource --type-name "${LOG_TYPE}" --identifier "${LOG_ID}" --region "${REGION}"
 echo "    all seven resources deleted"
+
+# go-to-k/cdkd#8560: WHICH route lifted each guard, read from the destroy log,
+# whose debug lines read "<time> DEBUG [<Provider>] <message>". The table and
+# the log group must be lifted by their SDK providers (the #8549 hand-off),
+# the five by the Cloud Control patch, which never runs for the table or the
+# log group (neither is in CC_PROTECTION_PROPERTIES). Usage:
+#   lift_line <provider> <logical id> <message the provider logs after the lift>
+# The message must END the line, so "on Graph" cannot match "on GraphX".
+# Sentinel: a line of the same provider carrying the logical id as a token of
+# its own (after a space; before a non-identifier character or the line end), so
+# "AWS::NeptuneGraph::Graph" is not "Graph". Present without the message, the
+# wording drifted (update the needle); absent, that provider never deleted the
+# resource. One awk pass, no early-exiting pipe (pipefail would read its
+# SIGPIPE as "absent").
+lift_line() {
+  local provider="$1" lid="$2" msg="$3" rc=0
+  awk -v want="[${provider}] ${msg}" -v tag="[${provider}] " -v lid="${lid}" '
+    { sub(/\r$/, "") }
+    length($0) >= length(want) && substr($0, length($0) - length(want) + 1) == want { found = 1 }
+    index($0, tag) && $0 ~ ("(^| )" lid "([^A-Za-z0-9_-]|$)") { seen = 1 }
+    END { exit found ? 0 : (seen ? 2 : 3) }
+  ' destroy-protect.log || rc=$?
+  case "${rc}" in
+    0) return 0 ;;
+    2) echo "FAIL: ${provider} logged ${lid} but not a line ending '${msg}': its wording drifted; update this needle" >&2 ;;
+    3) echo "FAIL: ${provider} never logged ${lid}: its guard was not lifted through ${provider}" >&2 ;;
+    *) echo "FAIL: lift_line: awk exited ${rc} reading destroy-protect.log" >&2 ;;
+  esac
+  grep -F -- "${lid}" destroy-protect.log | tail -20 >&2 || true
+  exit 1
+}
+lift_line DynamoDBTableProvider ProtTable \
+  "Disabled DeletionProtectionEnabled on DynamoDB table ProtTable, waiting for ACTIVE"
+lift_line LogsLogGroupProvider ProtLogGroup \
+  "Disabled DeletionProtectionEnabled on log group ProtLogGroup before delete"
+lift_line CloudControlProvider Graph "Disabled DeletionProtection on Graph"
+lift_line CloudControlProvider ProtectConfig "Disabled DeletionProtectionEnabled on ProtectConfig"
+lift_line CloudControlProvider PolicyStore "Disabled DeletionProtection on PolicyStore"
+lift_line CloudControlProvider RdsGlobal "Disabled DeletionProtection on RdsGlobal"
+lift_line CloudControlProvider DocdbGlobal "Disabled DeletionProtection on DocdbGlobal"
+echo "    the table and the log group were lifted by their SDK providers, the five by the Cloud Control patch"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"

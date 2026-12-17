@@ -3224,6 +3224,7 @@
         "cache-streaming",
         "cc-api-fallback",
         "cc-late-apply-rollback",
+        "cc-protection-flip",
         "cc-write-only-secret-version",
         "cdk-cross-account-lookup-role",
         "cognito",
