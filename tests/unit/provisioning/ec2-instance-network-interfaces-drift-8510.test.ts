@@ -274,19 +274,52 @@ describe('AWS::EC2::Instance NetworkInterfaces read back for drift (go-to-k/cdkd
   });
 
   it('refuses a drift --revert of a changed interface before any call (create-only)', async () => {
-    liveInstance([liveInterface({ Groups: [{ GroupId: 'sg-b' }] })]);
     const properties = { NetworkInterfaces: [FULL_ENTRY] };
+    liveInstance();
+    const observed = await read(properties);
+    // Control: the captured interface against an unchanged read is no change.
+    mockSend.mockClear();
+    await expect(
+      new EC2Provider().update('Inst', 'i-1', TYPE, observed, observed, {
+        desiredFromAwsReadback: true,
+        removedProperties: new Set(),
+      })
+    ).resolves.toBeDefined();
+    // Only the group set swapped out of band: the revert sends the capture back.
+    liveInstance([liveInterface({ Groups: [{ GroupId: 'sg-b' }] })]);
     const aws = await read(properties);
+    expect(aws['NetworkInterfaces']).not.toEqual(observed['NetworkInterfaces']);
+    expect({ ...aws, NetworkInterfaces: observed['NetworkInterfaces'] }).toEqual(observed);
     mockSend.mockClear();
     const error = await new EC2Provider()
-      .update('Inst', 'i-1', TYPE, { ...aws, NetworkInterfaces: [FULL_ENTRY] }, aws, {
+      .update('Inst', 'i-1', TYPE, observed, aws, {
         desiredFromAwsReadback: true,
+        removedProperties: new Set(),
       })
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ResourceUpdateNotSupportedError);
     expect(String(error)).toContain('NetworkInterfaces');
     expect(isRefusedBeforeApplying(error, 'Inst')).toBe(true);
     expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('reads only the declared addresses of an entry launching the rest by count', async () => {
+    liveInstance();
+    const properties = {
+      NetworkInterfaces: [
+        {
+          ...CDK_ENTRY,
+          PrivateIpAddresses: [{ PrivateIpAddress: '172.31.9.191', Primary: true }],
+          SecondaryPrivateIpAddressCount: 1,
+        },
+      ],
+    };
+    await expect(driftPaths(properties)).resolves.toEqual([]);
+    // Without the count, the read keeps the secondary address: drift.
+    const { SecondaryPrivateIpAddressCount: _c, ...noCount } = properties.NetworkInterfaces[0]!;
+    await expect(driftPaths({ NetworkInterfaces: [noCount] })).resolves.toEqual([
+      'NetworkInterfaces',
+    ]);
   });
 
   it('a spelling-only difference in an interface is no change to update()', async () => {

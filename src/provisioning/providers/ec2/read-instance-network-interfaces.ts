@@ -88,8 +88,17 @@ function interfaceAt(
   );
 }
 
-/** The live private addresses in CloudFormation's shape, in the declared order. */
-function privateAddresses(ni: InstanceNetworkInterface, declared: unknown): Bag[] {
+/**
+ * The live private addresses in CloudFormation's shape, in the declared order.
+ * An entry that also declares `SecondaryPrivateIpAddressCount` launched the
+ * rest by count, which that member compares, so only the declared addresses
+ * are read here; otherwise an address assigned out of band stays in the list.
+ */
+function privateAddresses(
+  ni: InstanceNetworkInterface,
+  declared: unknown,
+  onlyDeclared: boolean
+): Bag[] {
   const live = (ni.PrivateIpAddresses ?? []).flatMap((a) =>
     typeof a.PrivateIpAddress === 'string'
       ? [{ address: a.PrivateIpAddress, primary: a.Primary === true }]
@@ -101,7 +110,11 @@ function privateAddresses(ni: InstanceNetworkInterface, declared: unknown): Bag[
     (a) => a.address,
     declaredEntries.map((d) => (isBag(d) ? d['PrivateIpAddress'] : undefined))
   );
-  return ordered.map((a) => {
+  const declaredAddresses = new Set(
+    declaredEntries.map((d) => (isBag(d) ? d['PrivateIpAddress'] : undefined))
+  );
+  const kept = onlyDeclared ? ordered.filter((a) => declaredAddresses.has(a.address)) : ordered;
+  return kept.map((a) => {
     const match = declaredEntries.find((d) => isBag(d) && d['PrivateIpAddress'] === a.address) as
       | Bag
       | undefined;
@@ -116,7 +129,12 @@ function privateAddresses(ni: InstanceNetworkInterface, declared: unknown): Bag[
  * Each readable member's live value, by CloudFormation member name; undefined
  * for any other member (no live value to compare).
  */
-function liveMember(ni: InstanceNetworkInterface, member: string, declared: unknown): unknown {
+function liveMember(
+  ni: InstanceNetworkInterface,
+  member: string,
+  declared: unknown,
+  entry: Bag
+): unknown {
   switch (member) {
     case 'DeviceIndex':
       return ni.Attachment?.DeviceIndex;
@@ -137,7 +155,7 @@ function liveMember(ni: InstanceNetworkInterface, member: string, declared: unkn
         Array.isArray(declared) ? declared : undefined
       );
     case 'PrivateIpAddresses':
-      return privateAddresses(ni, declared);
+      return privateAddresses(ni, declared, entry['SecondaryPrivateIpAddressCount'] != null);
     case 'SecondaryPrivateIpAddressCount':
       return (ni.PrivateIpAddresses ?? []).filter((a) => a.Primary !== true).length;
     default:
@@ -197,7 +215,7 @@ export function readDeclaredNetworkInterfaces(
     for (const [member, value] of Object.entries(entry)) {
       if (value === undefined || value === null) continue;
       // `liveMember` has no arm for an UNREAD_NETWORK_INTERFACE_MEMBERS one.
-      const liveValue = liveMember(ni, member, value);
+      const liveValue = liveMember(ni, member, value, entry);
       if (liveValue !== undefined) read[member] = inDeclaredSpelling(value, liveValue);
     }
     out.push(read);
