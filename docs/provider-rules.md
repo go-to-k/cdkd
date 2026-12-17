@@ -2247,7 +2247,10 @@ Checklist when writing or reviewing an `update()`:
   deletes a member cluster. `update()` detaches on a template removal, refuses
   an add or change before any write unless the cluster is already part of the
   target, and leaves a rollback's removal alone: cdkd only ever accepted that
-  membership, never added it.
+  membership, never added it. `cdkd drift --revert` refuses before any write a
+  membership detached or moved out of band, a managed secret moved to another
+  KMS key, or a declared zone the cluster lost (go-to-k/cdkd#8510): no call
+  restores any of them.
   Real CloudFormation measurement, go-to-k/cdkd#5628 (us-east-1, engine 5.0.0,
   CloudTrail's request parameters of each handler call): an
   `AWS::DocDB::DBCluster` with `SnapshotIdentifier` calls
