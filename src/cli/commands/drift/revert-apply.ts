@@ -389,20 +389,30 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // cyclic / non-comparable bag) must not be caught by the outer
     // handler and re-reported as `AWS update failed`, flipping a
     // succeeded revert to exit 2.
+    // go-to-k/cdkd#8533: the drifted baseline keys the provider's pair
+    // canonicalizer rewrote, which the revert just sent; only once the revert
+    // landed whole. Redacted and written with a narrowing below. In its own
+    // try: a canonicalizer that reads AWS and throws must not cost the
+    // provider's narrowing.
+    let pairDelta: Record<string, unknown> = {};
+    if (revertPartial === undefined) {
+      try {
+        pairDelta = await pairRewrittenBaselineKeys(
+          provider,
+          outcome.resourceType,
+          stateResource,
+          outcome.awsProperties,
+          outcome.changes.map((change) => change.path)
+        );
+      } catch (pairErr) {
+        logger.warn(
+          `  ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): reverted, but ` +
+            `its drift baseline was not updated to what the revert sent — ` +
+            `${maskSecretsInText(describeAwsFailure(pairErr).detail, secrets)}`
+        );
+      }
+    }
     try {
-      // go-to-k/cdkd#8533: the drifted baseline keys the provider's pair
-      // canonicalizer rewrote, which the revert just sent; only once the
-      // revert landed whole. Redacted and written with a narrowing below.
-      const pairDelta =
-        revertPartial === undefined
-          ? await pairRewrittenBaselineKeys(
-              provider,
-              outcome.resourceType,
-              stateResource,
-              outcome.awsProperties,
-              outcome.changes.map((change) => change.path)
-            )
-          : {};
       if (updateResult?.effectiveProperties || Object.keys(pairDelta).length > 0) {
         // go-to-k/cdkd#8427: a filled write-only member is one the read never
         // returns, so it never enters a baseline from a provider's echo.

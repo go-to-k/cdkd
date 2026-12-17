@@ -186,6 +186,25 @@ describe('cdkd drift --revert records a pair-canonicalized baseline key (go-to-k
     expect(savedObserved()).toEqual({ Items: ['a'], Other: 'kept' });
   });
 
+  it('a pair canonicalizer that throws after the revert keeps the provider narrowing', async () => {
+    const provider = fakeProvider(async () => ({
+      physicalId: 'q-1',
+      wasReplaced: false,
+      effectiveProperties: { Items: ['a'], Other: 'narrowed' },
+    }));
+    const canonicalize = provider.canonicalizeDriftPair.getMockImplementation()!;
+    provider.canonicalizeDriftPair.mockImplementation(async (...args) => {
+      // Detection and the revert's desired bag; the post-revert call throws.
+      if (provider.update.mock.calls.length > 0) throw new Error('kms:DescribeKey denied');
+      return canonicalize(...args);
+    });
+    mockProvider.mockReturnValue(provider);
+    mockGetState.mockImplementation(async () => stateOf(legacyRecord()));
+    await runRevert();
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect(savedObserved()).toEqual({ Items: ['a', 'legacy'], Other: 'narrowed' });
+  });
+
   it('a failed revert records nothing', async () => {
     const provider = fakeProvider(async () => {
       throw new Error('AccessDenied');

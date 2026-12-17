@@ -17,8 +17,8 @@ import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 
 /**
- * Per drifted top-level key the canonicalizer changed on the baseline side,
- * its canonicalized value (`undefined` where it dropped the key). Empty when
+ * Per drifted top-level key the canonicalizer changed (never dropped) on the
+ * baseline side, its canonicalized value. Empty when
  * the provider has no pair canonicalizer, the record no observed baseline, or
  * nothing changed. Computed from the STORED baseline, so a value comes from
  * the record itself unless the canonicalizer copies one from the read; the
@@ -43,7 +43,10 @@ export async function pairRewrittenBaselineKeys(
   const out: Record<string, unknown> = {};
   for (const key of drifted) {
     if (!Object.hasOwn(baseline, key)) continue;
-    const next = Object.hasOwn(pair.baseline, key) ? pair.baseline[key] : undefined;
+    // A key the canonicalizer dropped whole is left as recorded: deleting it
+    // would read as unset at capture, which nothing here proved.
+    if (!Object.hasOwn(pair.baseline, key) || pair.baseline[key] === undefined) continue;
+    const next = pair.baseline[key];
     if (!isDeepStrictEqual(baseline[key], next)) out[key] = next;
   }
   return out;
