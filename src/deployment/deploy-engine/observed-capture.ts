@@ -1,7 +1,7 @@
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys } from './removal-shown-keys.js';
 import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js'; // #8554
-import { settleOwnWriteRead } from '../observed-capture-missed.js'; // #8569
+import { settleOwnWriteRead, type OwnWriteRead } from '../observed-capture-missed.js'; // #8569
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
@@ -130,10 +130,7 @@ export class ObservedCapture {
   readonly ownWriteCaptures: Map<string, { own: OwnWriteSent; task: Promise<unknown> }> = new Map();
 
   /** go-to-k/cdkd#8569: each read right after an own write, and whether it missed. */
-  readonly ownWriteReads = new Map<
-    string,
-    { task: Promise<unknown>; missed: { value: boolean } }
-  >();
+  readonly ownWriteReads = new Map<string, OwnWriteRead>();
 
   /**
    * The bags a masked-baseline re-capture produced (issue #3595). Each is the
@@ -277,7 +274,6 @@ export class ObservedCapture {
       const observed = resolved[i];
       const target = stateResources[logicalId];
       const ownRead = ownReads.get(logicalId);
-      // #8569: a missed own-write read is marked; any installed baseline clears it.
       if (target && ownRead?.task === entries[i]![1] && observed === undefined) {
         settleOwnWriteRead(this.deps.logger, logicalId, target, ownRead.missed.value);
       } else if (target && observed !== undefined) delete target.observedCaptureMissed;

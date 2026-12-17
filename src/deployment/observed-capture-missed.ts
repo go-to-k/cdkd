@@ -12,6 +12,16 @@ import type { ResourceState } from '../types/state.js';
 import { displaySafe, safeMsg } from '../utils/display-safe.js';
 
 /**
+ * One read right after cdkd's own write, and whether it missed (found the
+ * resource missing, or threw). The drain marks a missed read's record; any
+ * baseline it installs clears the marker.
+ */
+export interface OwnWriteRead {
+  task: Promise<unknown>;
+  missed: { value: boolean };
+}
+
+/**
  * Whether drift may compare this record only against its template: the
  * marker is set AND no writer has installed a baseline since. Any writer that
  * installs one (a later capture, `cdkd state refresh-observed`,
