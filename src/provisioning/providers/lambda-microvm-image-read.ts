@@ -122,7 +122,8 @@ function baseImageVersionRead(live: string | undefined, declared: Bag): string |
  * block (`{}`, `Disabled: false`) builds on the default log group, so it reads
  * back as declared while the image logs to CloudWatch: a template baseline,
  * and a baseline completed from it, compare equal. A switch to another log
- * group under such a declaration is not reported (declared shape only).
+ * group under such a declaration is not reported (declared shape only), nor,
+ * on a template baseline, a switch to `Disabled` under a declared `{}`.
  */
 function loggingRead(live: GetMicrovmImageVersionOutput['logging'], declared: unknown): unknown {
   if (live === undefined) return undefined;
