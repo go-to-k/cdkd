@@ -50,6 +50,16 @@ export const SERVICE_DEPLOYMENT_KEYS: readonly string[] = [
   'VpcLatticeConfigurations',
 ];
 
+/**
+ * `DescribeServices` lists the read leaves out while empty and undeclared, as
+ * the deployment members above (go-to-k/cdkd#8545); read-back keys already.
+ */
+export const SERVICE_LIST_READBACK_KEYS: readonly string[] = [
+  'LoadBalancers',
+  'PlacementConstraints',
+  'ServiceRegistries',
+];
+
 /** Read from the service revision, and only when the template declares them. */
 export const SERVICE_REVISION_KEYS: readonly string[] = ['Monitoring', 'GatewayConnectors'];
 
@@ -327,9 +337,9 @@ export function withoutServiceConnectFills(value: unknown, declared: unknown): u
  * members ECS fills are dropped where the template omits them, a baseline
  * captured before this read returned them takes the declared value, and a
  * member this read could not answer (no PRIMARY deployment, a failed revision
- * read) is not compared on that read. An undeclared deployment member a
- * baseline captured as cleared (`{Enabled: false}` / `[]`, the read before
- * go-to-k/cdkd#8545) that the read now leaves out as unset takes that
+ * read) is not compared on that read. An undeclared deployment member (or
+ * {@link SERVICE_LIST_READBACK_KEYS} list) a baseline captured as cleared
+ * (`{Enabled: false}` / `[]`, the read before go-to-k/cdkd#8545) that the read now leaves out as unset takes that
  * spelling on the AWS side: both say unset.
  */
 export function canonicalizeServiceDriftPair(
@@ -338,7 +348,7 @@ export function canonicalizeServiceDriftPair(
   properties: Bag | undefined
 ): { baseline: Bag; aws: Bag } {
   let read = aws;
-  for (const key of SERVICE_DEPLOYMENT_KEYS) {
+  for (const key of [...SERVICE_DEPLOYMENT_KEYS, ...SERVICE_LIST_READBACK_KEYS]) {
     if (declaresKey(properties, key) || Object.hasOwn(read, key)) continue;
     if (Object.hasOwn(baseline, key) && isClearedSpelling(key, baseline[key])) {
       read = { ...read, [key]: baseline[key] };

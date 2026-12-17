@@ -25,6 +25,7 @@ import { undeclaredDriftKeys } from '../../drift-declared-projection.js';
 import {
   SERVICE_DECLARED_ONLY_KEYS,
   canonicalizeServiceDriftPair,
+  declaresKey,
   deploymentConfigsToCfn,
   primaryDeploymentOf,
   readDeclaredRevisionConfigs,
@@ -318,7 +319,15 @@ export async function readCurrentStateService(
   if (s.networkConfiguration) {
     result['NetworkConfiguration'] = camelToPascalCaseKeys(s.networkConfiguration);
   }
-  result['LoadBalancers'] = camelToPascalCaseKeys(s.loadBalancers ?? []);
+  // go-to-k/cdkd#8545: these three are read-back keys, so each is left out
+  // while unset unless the template declares it (`[]` then): a capture lists
+  // it unset and drift compares one set out of band.
+  const putList = (key: string, list: unknown[] | undefined): void => {
+    if ((list?.length ?? 0) > 0 || declaresKey(properties, key)) {
+      result[key] = camelToPascalCaseKeys(list ?? []);
+    }
+  };
+  putList('LoadBalancers', s.loadBalancers);
   // Class 1: LaunchType vs CapacityProviderStrategy are mutually exclusive
   // on the AWS API side. UpdateService rejects when both arrive together
   // (e.g. `launchType=FARGATE` + `capacityProviderStrategy=[]`). Skip the
@@ -341,7 +350,7 @@ export async function readCurrentStateService(
       DEPLOYMENT_CONFIG_PRESERVE_KEYS_CAMEL
     );
   }
-  result['PlacementConstraints'] = camelToPascalCaseKeys(s.placementConstraints ?? []);
+  putList('PlacementConstraints', s.placementConstraints);
   // Class 1: PlacementStrategy is EC2-only. Emitting `[]` on a Fargate
   // service means `cdkd drift --revert` pushes `placementStrategy: []` to
   // UpdateService, which AWS rejects with "Placement strategies are not
@@ -366,7 +375,7 @@ export async function readCurrentStateService(
     result['PlacementStrategy'] = strategy;
     result['PlacementStrategies'] = strategy;
   }
-  result['ServiceRegistries'] = camelToPascalCaseKeys(s.serviceRegistries ?? []);
+  putList('ServiceRegistries', s.serviceRegistries);
   // go-to-k/cdkd#8510: ServiceConnectConfiguration / VolumeConfigurations /
   // VpcLatticeConfigurations from the PRIMARY deployment (none: not read);
   // Monitoring / GatewayConnectors from its service revision, only when

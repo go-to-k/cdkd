@@ -131,6 +131,9 @@ const DEPLOYMENT_KEYS = [
   'VolumeConfigurations',
   'VpcLatticeConfigurations',
 ] as const;
+/** `DescribeServices` lists the read now leaves out while empty and undeclared. */
+const LIST_KEYS = ['LoadBalancers', 'PlacementConstraints', 'ServiceRegistries'] as const;
+const REGISTRY_ARN = `arn:aws:servicediscovery:us-east-1:${ACCOUNT}:service/srv-1`;
 
 /** A template that declares none of the three. */
 const TEMPLATE: Record<string, unknown> = {
@@ -146,6 +149,7 @@ interface Live {
   sc: Record<string, unknown> | undefined;
   volumes: unknown[] | undefined;
   lattice: unknown[] | undefined;
+  registries: unknown[] | undefined;
   controller: string | undefined;
 }
 const live = vi.hoisted(() => ({}) as Live);
@@ -155,6 +159,7 @@ function resetLive(): void {
   live.sc = undefined;
   live.volumes = undefined;
   live.lattice = undefined;
+  live.registries = undefined;
   live.controller = undefined;
 }
 
@@ -181,6 +186,9 @@ function describeServices(): Record<string, unknown> {
         taskDefinition: live.taskDefinition,
         desiredCount: 0,
         launchType: 'FARGATE',
+        loadBalancers: [],
+        placementConstraints: [],
+        serviceRegistries: live.registries ?? [],
         ...(live.controller !== undefined && { deploymentController: { type: live.controller } }),
         // CODE_DEPLOY / EXTERNAL run task sets: no deployments.
         deployments: codeDeploy
@@ -334,8 +342,32 @@ const SET_OUT_OF_BAND: Record<(typeof DEPLOYMENT_KEYS)[number], () => void> = {
 describe('AWS::ECS::Service undeclared deployment members (go-to-k/cdkd#8545)', () => {
   it('the read leaves each out while unset, and the capture lists it unset', async () => {
     const record = await capturedRecord();
-    for (const key of DEPLOYMENT_KEYS) expect(record.observedProperties).not.toHaveProperty(key);
-    expect(record.ccUnsetKeysAtCapture).toEqual(expect.arrayContaining([...DEPLOYMENT_KEYS]));
+    for (const key of [...DEPLOYMENT_KEYS, ...LIST_KEYS]) {
+      expect(record.observedProperties).not.toHaveProperty(key);
+    }
+    expect(record.ccUnsetKeysAtCapture).toEqual(
+      expect.arrayContaining([...DEPLOYMENT_KEYS, ...LIST_KEYS])
+    );
+  });
+
+  it('a declared empty list still reads []', async () => {
+    const read = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, {
+      ...TEMPLATE,
+      LoadBalancers: [],
+      PlacementConstraints: [],
+      ServiceRegistries: [],
+    })) as Record<string, unknown>;
+    for (const key of LIST_KEYS) expect(read[key]).toEqual([]);
+  });
+
+  it('a service registry added out of band is reported; its revert is refused (unmeasured)', async () => {
+    const record = await capturedRecord();
+    live.registries = [{ registryArn: REGISTRY_ARN }];
+    mockGetState.mockResolvedValue(stackOf(record));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['ServiceRegistries']);
+    await runDrift(['--revert', '--yes']);
+    expect(callsNamed('UpdateServiceCommand')).toEqual([]);
+    expect(exitCode()).not.toBe(0);
   });
 
   it('a declared member the deployment holds none of still reads cleared', async () => {
@@ -394,6 +426,9 @@ describe('AWS::ECS::Service undeclared deployment members (go-to-k/cdkd#8545)', 
       ServiceConnectConfiguration: { Enabled: false },
       VolumeConfigurations: [],
       VpcLatticeConfigurations: [],
+      LoadBalancers: [],
+      PlacementConstraints: [],
+      ServiceRegistries: [],
     };
     const record = await capturedRecord(legacy);
     mockGetState.mockResolvedValue(stackOf(record));

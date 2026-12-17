@@ -177,16 +177,24 @@ fi
 # and a baseline holding it never listed the key unset; a record captured with
 # it absent now lists it, so drift compares it once it is set.
 # drift_svc_paths prints the service's drifted top-level keys, sorted,
-# comma-joined ("" when clean); an exit other than drift's verdicts fails.
+# comma-joined ("" when clean); an exit other than drift's verdicts, or a
+# payload in which the service is neither drifted nor clean (not compared),
+# fails.
 drift_svc_paths() {
   local out rc
   out="$(mktemp)"
   set +e
-  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json >"${out}"
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${out}"
   rc=$?
   set -e
   if [ "${rc}" != "0" ] && [ "${rc}" != "1" ] && [ "${rc}" != "2" ]; then
     echo "FAIL: go-to-k/cdkd#8545 -- cdkd drift --json exited ${rc}" >&2
+    cat "${out}" >&2
+    rm -f "${out}"
+    exit 1
+  fi
+  if [ "$(jq '[.[] | (.drifted[]?, .clean[]?) | select(.type == "AWS::ECS::Service")] | length' "${out}")" != "1" ]; then
+    echo "FAIL: go-to-k/cdkd#8545 -- drift did not compare the service exactly once" >&2
     cat "${out}" >&2
     rm -f "${out}"
     exit 1
@@ -211,10 +219,10 @@ case ",${P2B_BEFORE}," in
     exit 1
     ;;
 esac
-NS_ARN="$(aws servicediscovery list-namespaces --region "${REGION}" --output json \
-  | jq -r '[.Namespaces[] | select(.Name == "cdkd-ecs-default-dc-8545") | .Arn] | if length == 1 then .[0] else "" end')"
-if [ -z "${NS_ARN}" ]; then
-  echo "FAIL: go-to-k/cdkd#8545 -- the stack's namespace cdkd-ecs-default-dc-8545 is not listed exactly once" >&2
+NS_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.outputs.NamespaceArn // empty')"
+NS_ID="${NS_ARN##*/}"
+if [ -z "${NS_ARN}" ] || [ -z "${NS_ID}" ]; then
+  echo "FAIL: go-to-k/cdkd#8545 -- the state records no NamespaceArn output" >&2
   exit 1
 fi
 aws ecs update-service --cluster "${CLUSTER}" --service "${SVC}" --region "${REGION}" \
@@ -233,7 +241,7 @@ case ",${P2B_DRIFTED}," in
     ;;
 esac
 echo "    OK: drift reports ${P2B_DRIFTED}"
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --revert --yes
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
 if [ "$(primary_sc)" != "absent" ]; then
   echo "FAIL: go-to-k/cdkd#8545 -- after drift --revert the PRIMARY deployment's Service Connect is '$(primary_sc)', expected absent" >&2
   exit 1
@@ -259,5 +267,9 @@ fi
 echo "    cluster ${CLUSTER} deleted (${STATUS})"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
+# go-to-k/cdkd#8545: the namespace Phase 2b enabled Service Connect in (ECS
+# registered a Cloud Map service there) is gone too.
+assert_gone "namespace ${NS_ID} (Phase 2b) still exists after destroy" aws servicediscovery get-namespace --id "${NS_ID}" --region "${REGION}"
+echo "    namespace ${NS_ID} deleted"
 
 echo "[verify] PASS — a service whose template omits DesiredCount is created with 1, and an update omitting it keeps the live count"

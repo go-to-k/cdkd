@@ -108,9 +108,8 @@ describe('ECSProvider.readCurrentState', () => {
       DesiredCount: 2,
       LaunchType: 'FARGATE',
       EnableExecuteCommand: true,
-      LoadBalancers: [],
-      PlacementConstraints: [],
-      ServiceRegistries: [],
+      // go-to-k/cdkd#8545: LoadBalancers / PlacementConstraints /
+      // ServiceRegistries are left out while empty and undeclared.
       // issue #609: DescribeServices omits `deploymentController` for the
       // default ECS controller, so an absent field MEANS ECS — the reader
       // emits the CFn shape either way so an explicit `{Type: ECS}` template
