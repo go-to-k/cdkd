@@ -25,7 +25,7 @@
      src/deployment/child-of-recreated-parent.ts
 
    Code map:
-     Sweep        delete.ts:39 (SDK route) and cloud-control/delete.ts:497
+     Sweep        delete.ts:39 (SDK route) and cloud-control/delete.ts:492
                   (Cloud Control route), each before the topic's delete:
                   every listed subscription is unsubscribed
                   (unsubscribe-before-delete.ts:137), the listing is read again
