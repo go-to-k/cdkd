@@ -57,7 +57,7 @@ export function settleOwnWriteRead(
   logger.warn(
     safeMsg`${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): cdkd could not read it back right after writing it, ` +
       `so it has no drift baseline; 'cdkd drift' reports it as not fully compared until ` +
-      `${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} or the stack's next deploy ` +
+      safeMsg`${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} or the stack's next deploy ` +
       `captures one.`
   );
 }
