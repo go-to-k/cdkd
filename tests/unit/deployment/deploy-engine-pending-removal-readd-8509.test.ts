@@ -44,6 +44,8 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import type { CloudFormationTemplate, UpdateContext } from '../../../src/types/resource.js';
 import { withPendingRemovalReadds } from '../../../src/deployment/deploy-engine/update-in-place/pending-removal-readds.js';
+import { stampRemovalShownKeys } from '../../../src/deployment/deploy-engine/removal-shown-keys.js';
+import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::KinesisFirehose::DeliveryStream';
@@ -204,6 +206,7 @@ describe('a Cloud Control deploy re-adding a property a pending removal may undo
     properties: { DeliveryStreamName: 'stream' },
     // The removal's read-back still showed Note.
     observedProperties: { DeliveryStreamName: 'stream', [TYPE_NOTE]: 'a' },
+    ccRemovalShownKeys: [TYPE_NOTE],
   } as Partial<ResourceState>;
 
   it('names it unsettled and its absence not held', async () => {
@@ -215,6 +218,7 @@ describe('a Cloud Control deploy re-adding a property a pending removal may undo
 
   it.each([
     ['the snapshot does not hold it (the removal read back applied)', { ...lagged, observedProperties: { DeliveryStreamName: 'stream' } }, 'cc-api'],
+    ['no removal named it: AWS held it before the template first declared it (a default, an out-of-band value)', { ...lagged, ccRemovalShownKeys: undefined }, 'cc-api'],
     ['the record was read through the SDK provider', { ...lagged, provisionedBy: 'sdk' }, 'cc-api'],
     ['the update routes through the SDK provider', lagged, 'sdk'],
     ['the Cloud Control read model omits the key', { ...lagged, ccReadModelOmittedKeys: [TYPE_NOTE] }, 'cc-api'],
@@ -233,14 +237,15 @@ describe('withPendingRemovalReadds (go-to-k/cdkd#8509)', () => {
       resourceType: TYPE,
       provisionedBy: 'cc-api',
       properties: { A: 1 },
-      observedProperties: { A: 1, B: 'b', Tags: [{ Key: 'k', Value: 'v' }] },
+      observedProperties: { A: 1, B: 'b', C: 'default', Tags: [{ Key: 'k', Value: 'v' }] },
+      ccRemovalShownKeys: ['B', 'Tags'],
       attributes: {},
       dependencies: [],
       ...extra,
     }) as ResourceState;
 
-  it('adds only a re-added key the record omits and the snapshot holds, never Tags', () => {
-    const out = withPendingRemovalReadds(new Set(['X']), record({}), { A: 1, B: 'b', Tags: [{ Key: 'k', Value: 'v' }] }, 'cc-api');
+  it('adds only a re-added key a removal named and the snapshot holds, never Tags nor a never-declared default', () => {
+    const out = withPendingRemovalReadds(new Set(['X']), record({}), { A: 1, B: 'b', C: 'set', Tags: [{ Key: 'k', Value: 'v' }] }, 'cc-api');
     expect([...out.unsettled].sort()).toEqual(['B', 'X']);
     expect([...(out.context.restoredReadModelKeys ?? [])]).toEqual(['B']);
   });
@@ -254,5 +259,30 @@ describe('withPendingRemovalReadds (go-to-k/cdkd#8509)', () => {
     none(withPendingRemovalReadds(new Set(), record({ properties: { A: 1, B: 'b' } }), { A: 1, B: 'b' }, 'cc-api'));
     none(withPendingRemovalReadds(new Set(), record({ unsettledProperties: ['B'] }), { A: 1, B: 'b' }, 'cc-api') as never);
     none(withPendingRemovalReadds(new Set(), record({}), { A: 1, B: 'b' }, 'sdk'));
+  });
+});
+
+describe('stampRemovalShownKeys (go-to-k/cdkd#8509)', () => {
+  const target = (type: string, properties: Record<string, unknown>): ResourceState =>
+    ({ physicalId: 'p', resourceType: type, properties, attributes: {}, dependencies: [] }) as ResourceState;
+
+  it('names a removed key the read still holds; nothing for a key never declared, read empty, or kept by design', () => {
+    const prior = target(TYPE, { A: 1, B: 'b', E: 'e' });
+    const t = target(TYPE, { A: 1 });
+    stampRemovalShownKeys(t, prior, { A: 1, B: 'b', E: '', D: 'default' });
+    expect(t.ccRemovalShownKeys).toEqual(['B']);
+    const [keptType, rows] = [...CC_TOP_LEVEL_REMOVALS].find(([, r]) =>
+      Object.values(r).some((row) => row.verdict === 'kept-cfn-parity')
+    )!;
+    const keptKey = Object.entries(rows).find(([, row]) => row.verdict === 'kept-cfn-parity')![0];
+    const k = target(keptType, {});
+    stampRemovalShownKeys(k, target(keptType, { [keptKey]: 'v' }), { [keptKey]: 'v' });
+    expect(k.ccRemovalShownKeys).toBeUndefined();
+  });
+
+  it('drops a stale list when nothing applies, and with no prior record', () => {
+    const t = { ...target(TYPE, {}), ccRemovalShownKeys: ['Old'] };
+    stampRemovalShownKeys(t, undefined, { Old: 'x' });
+    expect(t.ccRemovalShownKeys).toBeUndefined();
   });
 });

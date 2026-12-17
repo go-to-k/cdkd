@@ -627,3 +627,39 @@ describe('a generated sample of the population through both entry points (#8171)
     expect(p['update']!.mock.calls.length).toBe(0);
   });
 });
+
+describe('the removed-key list a lagging read-back writes (ccRemovalShownKeys, go-to-k/cdkd#8509)', () => {
+  const savedRecord = (b: Backend): ResourceState => {
+    for (const call of b.saveState.mock.calls.slice().reverse()) {
+      for (const arg of call) {
+        const r = (arg as { resources?: Record<string, ResourceState> })?.resources?.['R'];
+        if (r !== undefined) return r;
+      }
+    }
+    throw new Error('no saved record R');
+  };
+  const removeUsers = async (readback: Record<string, unknown>): Promise<ResourceState> => {
+    const p = provider();
+    p['readCurrentState'] = vi.fn().mockResolvedValue(readback);
+    p['update'] = vi.fn((_id: string, physicalId: string) =>
+      Promise.resolve({ physicalId, wasReplaced: false, attributes: {}, sentTopLevelKeys: [] })
+    );
+    const b = backend({
+      R: record(MFA, { ...MFA_BASE }, { observedProperties: { ...MFA_READBACK, Users: ['u'] } }),
+    });
+    await makeEngine(p, b, { captureObservedState: true }).deploy(
+      STACK,
+      template(MFA, { VirtualMfaDeviceName: 'mfa' })
+    );
+    expect(p['update']).toHaveBeenCalledTimes(1);
+    return savedRecord(b);
+  };
+
+  it('names a key the in-place update removed that the read right after still shows', async () => {
+    expect((await removeUsers({ ...MFA_READBACK, Users: ['u'] })).ccRemovalShownKeys).toEqual(['Users']);
+  });
+
+  it('names nothing once the read shows the removal', async () => {
+    expect((await removeUsers({ ...MFA_READBACK })).ccRemovalShownKeys).toBeUndefined();
+  });
+});

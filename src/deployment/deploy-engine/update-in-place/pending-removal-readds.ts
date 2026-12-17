@@ -11,12 +11,14 @@
  * while AWS has none.
  *
  * The evidence is the record itself, with no AWS call: the template declares
- * a key the record's properties omit while its Cloud Control snapshot still
- * holds it (`snapshotReadModelKeys`). Only then is the key named unsettled, so
- * the update re-sends it and confirms it over the late-apply window, reading
- * the key missing as not held (`UpdateContext.restoredReadModelKeys`). A
- * removal CloudFormation keeps by design costs one confirmation when the same
- * property is re-added; an ordinary deploy pays nothing.
+ * a key the removing update's capture listed as still shown
+ * (`ResourceState.ccRemovalShownKeys`, `deploy-engine/removal-shown-keys.ts`)
+ * and the record's Cloud Control snapshot still holds (`snapshotReadModelKeys`).
+ * A key AWS held by default or out of band before the template first declared
+ * it is in no such list. Only then is the key named unsettled, so the update
+ * re-sends it and confirms it over the late-apply window, reading the key
+ * missing as not held (`UpdateContext.restoredReadModelKeys`). Only that
+ * re-add waits; an ordinary deploy pays nothing.
  */
 import type { ResourceState } from '../../../types/state.js';
 import { MERGE_SEMANTICS_KEYS } from '../../unsettled-convergence.js';
@@ -35,8 +37,13 @@ export function withPendingRemovalReadds(
   if (route !== 'cc-api') return { unsettled, context: {} };
   const recorded = record.properties ?? {};
   const readKeys = snapshotReadModelKeys(record);
+  const shown = new Set(record.ccRemovalShownKeys ?? []);
   const readds = [...readKeys].filter(
-    (name) => !MERGE_SEMANTICS_KEYS.has(name) && desired[name] != null && recorded[name] == null
+    (name) =>
+      shown.has(name) &&
+      !MERGE_SEMANTICS_KEYS.has(name) &&
+      desired[name] != null &&
+      recorded[name] == null
   );
   if (readds.length === 0) return { unsettled, context: {} };
   return {
