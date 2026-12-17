@@ -88,6 +88,7 @@ const CASES: Array<[string, Bag | undefined, Bag, string[] | undefined]> = [
   ['kept while the read still shows the forward value', { ...BASE, Note: 'kept' }, FORWARD, ['Note']],
   ['cleared once the read shows the restored snapshot value', { ...BASE, Note: 'kept' }, { ...BASE, Note: 'kept' }, undefined],
   ['cleared once the read shows nothing there', { ...BASE, Note: 'kept' }, BASE, undefined],
+  ['proven by the call when the read shows an out-of-band value, neither forward nor snapshot', { ...BASE, Note: 'kept' }, { ...BASE, Note: 'oob' }, undefined],
   ['proven by the call with no snapshot of the name, as before', BASE, FORWARD, undefined],
   ['proven by the call with a redacted snapshot', { ...BASE, Note: '***' }, FORWARD, undefined],
 ];
@@ -129,8 +130,32 @@ describe('a rollback revert of a removal compares the read with the restored sna
   });
 });
 
+describe('a kept removal keeps the restored snapshot as its drift baseline (go-to-k/cdkd#8464)', () => {
+  it('the record holds the snapshot value, not the unconfirmed read the refresh took', async () => {
+    const f = aws(FORWARD, FORWARD);
+    const ops = [
+      {
+        logicalId: 'S',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: 'phys',
+        previousState: { ...restoredRecord({ ...BASE, Note: 'kept' }), unsettledProperties: ['Note'] },
+      } as unknown as CompletedOperation,
+    ];
+    const state = { S: res({ properties: { ...FORWARD } }) };
+    await replayRollback(ops, state, 'stack', ctxWith(f.update, f.hooks));
+    expect(state.S.unsettledProperties).toEqual(['Note']);
+    expect(state.S.observedProperties?.['Note']).toBe('kept');
+  });
+});
+
 describe('the shared proof over a removed name with a restored snapshot (go-to-k/cdkd#8464)', () => {
-  const proof = (provider: ResourceProvider, live: Bag, restoredObserved?: Bag) =>
+  const proof = (
+    provider: ResourceProvider,
+    live: Bag,
+    restoredObserved?: Bag,
+    forwardProperties: Bag = live
+  ) =>
     unsettledAfterUpdate({
       provider: Object.assign(Object.create(provider) as ResourceProvider, {
         readCurrentState: async () => live,
@@ -142,6 +167,7 @@ describe('the shared proof over a removed name with a restored snapshot (go-to-k
       names: new Set(['Note']),
       desired: { ...BASE },
       restoredObserved,
+      forwardProperties,
     });
   const sdk = {} as ResourceProvider;
 
@@ -153,6 +179,10 @@ describe('the shared proof over a removed name with a restored snapshot (go-to-k
     const verdict = (v: boolean) => ({ unsettledValueSettled: () => v }) as unknown as ResourceProvider;
     await expect(proof(verdict(true), FORWARD, { Note: 'kept' })).resolves.toEqual([]);
     await expect(proof(verdict(false), { Note: 'kept' }, { Note: 'kept' })).resolves.toEqual(['Note']);
+  });
+
+  it('no forward value of the name (the forward update did not send it) proves it by the call', async () => {
+    await expect(proof(sdk, FORWARD, { Note: 'kept' }, BASE)).resolves.toEqual([]);
   });
 
   it('a member the read adds beyond the snapshot is not the snapshot', async () => {

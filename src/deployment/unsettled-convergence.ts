@@ -338,9 +338,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * under drift's comparator (`Tags`: a desired tag missing from the resource). A name
  * the read does not report (a write-only property) is proven by the call that
  * sent it. A name `desired` omits is proven by the provider's removal verdict
- * (go-to-k/cdkd#8453); else, on a rollback revert, by the read holding the
- * restored snapshot value (`restoredObserved`, go-to-k/cdkd#8464); else by the
- * call. A failed read keeps every name.
+ * (go-to-k/cdkd#8453); else, on a rollback revert, kept while the read still
+ * shows the forward value (`forwardProperties`) rather than the restored
+ * snapshot (`restoredObserved`, go-to-k/cdkd#8464); else proven by the call. A
+ * failed read keeps every name.
  */
 export async function unsettledAfterUpdate(
   args: Identity & {
@@ -349,6 +350,8 @@ export async function unsettledAfterUpdate(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     /** go-to-k/cdkd#8464: a rollback revert's `restoredObservedProperties`. */
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
+    /** go-to-k/cdkd#8464: the bag the reverted forward update sent. */
+    forwardProperties?: Readonly<Record<string, unknown>> | undefined;
   }
 ): Promise<string[]> {
   return (await unsettledAfterUpdateWithItems(args)).kept;
@@ -368,6 +371,8 @@ export async function unsettledAfterUpdateWithItems(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     /** go-to-k/cdkd#8464: a rollback revert's `restoredObservedProperties`. */
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
+    /** go-to-k/cdkd#8464: the bag the reverted forward update sent. */
+    forwardProperties?: Readonly<Record<string, unknown>> | undefined;
   }
 ): Promise<{ kept: string[]; heldItems: Map<string, ReadonlySet<string>> }> {
   const heldItems = new Map<string, ReadonlySet<string>>();
@@ -382,6 +387,8 @@ async function keptAfterUpdate(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     /** go-to-k/cdkd#8464: a rollback revert's `restoredObservedProperties`. */
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
+    /** go-to-k/cdkd#8464: the bag the reverted forward update sent. */
+    forwardProperties?: Readonly<Record<string, unknown>> | undefined;
   },
   heldItems: Map<string, ReadonlySet<string>>
 ): Promise<string[]> {
@@ -465,16 +472,18 @@ async function keptAfterUpdate(
         }
         // go-to-k/cdkd#8464: a rollback revert restoring a record that omits
         // the name may have SENT the value AWS held after that record's deploy
-        // (a keep-on-removal restore, `s3-bucket/accelerate-restore.ts`), so
-        // the read is compared with that value, not proven by the call. A
-        // Cloud Control update confirmed its removals itself
-        // (`cloud-control/late-apply-settle.ts`).
+        // (a keep-on-removal restore, `s3-bucket/accelerate-restore.ts`), so a
+        // read still showing the FORWARD value, not that snapshot, is no
+        // proof. Any other read (an out-of-band value the revert sent nothing
+        // over) is proven by the call, as before: keeping it would make the
+        // next deploy's retry overwrite it. A Cloud Control update confirmed
+        // its removals itself (`cloud-control/late-apply-settle.ts`).
         if (removed === undefined && !(provider instanceof CloudControlProvider)) {
           const restored = usableRestoredValue(args.restoredObserved, name);
-          if (
-            restored !== undefined &&
+          const forward = args.forwardProperties?.[name];
+          const same = (value: unknown): boolean =>
             calculateResourceDrift(
-              canonical({ [name]: restored }),
+              canonical({ [name]: value }),
               canonical({ [name]: live[name] }),
               {
                 ignorePaths,
@@ -482,8 +491,8 @@ async function keptAfterUpdate(
                 resourceType: args.resourceType,
                 unionWalkObjects: true,
               }
-            ).length > 0
-          ) {
+            ).length === 0;
+          if (restored !== undefined && forward !== undefined && same(forward) && !same(restored)) {
             kept.push(name);
           }
         }
@@ -552,6 +561,8 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     /** go-to-k/cdkd#8464: a rollback revert's `restoredObservedProperties`. */
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
+    /** go-to-k/cdkd#8464: the bag the reverted forward update sent. */
+    forwardProperties?: Readonly<Record<string, unknown>> | undefined;
   },
   warn: (message: string) => void
 ): Promise<R> {
@@ -560,7 +571,12 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
   warn(
     safeMsg`${args.logicalId} (${args.resourceType}): the update succeeded, but AWS does not yet show the requested ${kept.join(', ')}; cdkd keeps ${kept.length === 1 ? 'it' : 'them'} unsettled and converges again on the next deploy.`
   );
-  const withNames = withUnsettledProperties(record, kept);
+  const withNames = withRestoredSnapshotOfKept(
+    withUnsettledProperties(record, kept),
+    kept,
+    args.desired,
+    args.restoredObserved
+  );
   // go-to-k/cdkd#5498: only the kept keys' attempted names, never the others'.
   // `withUnsettledItems` writes a path only under a name the record holds.
   // go-to-k/cdkd#8453: plus the items a kept removal still reads back with.
@@ -568,6 +584,32 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
     withUnsettledItems(withNames, args.attemptedItems ?? new Map()),
     heldItems
   );
+}
+
+/**
+ * go-to-k/cdkd#8464: `record` with each kept name the revert REMOVED holding
+ * the restored snapshot's value in `observedProperties`, not the read the
+ * revert's refresh took: AWS has not shown that read settled, and a later
+ * convergence restoring from the snapshot must restore what AWS held before
+ * the failed deploy. Only a record that has a snapshot, and only a usable value.
+ */
+function withRestoredSnapshotOfKept<R extends ResourceState>(
+  record: R,
+  kept: readonly string[],
+  desired: Record<string, unknown>,
+  restored: Readonly<Record<string, unknown>> | undefined
+): R {
+  const observed = record.observedProperties;
+  if (observed === undefined) return record;
+  let out: Record<string, unknown> | undefined;
+  for (const name of kept) {
+    if (desired[name] !== undefined) continue;
+    const value = usableRestoredValue(restored, name);
+    if (value === undefined) continue;
+    out ??= { ...observed };
+    out[name] = value;
+  }
+  return out === undefined ? record : { ...record, observedProperties: out };
 }
 
 /**

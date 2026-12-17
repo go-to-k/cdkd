@@ -9,9 +9,12 @@
  *
  * - Cloud Control: `confirmLateApplyRevert` (#8098's confirmation, which used
  *   to skip every name the desired side omits);
- * - every other route: the shared post-update proof `unsettledAfterUpdate`.
+ * - every other route: the shared post-update proof `unsettledAfterUpdate`,
+ *   where a revert's read still showing the forward value (not the snapshot
+ *   it may have sent) is no proof, and any other read is proven by the call.
  *
- * Model: specs/tla/late-apply/CdkdLateApply.tla (LA-removal-prefix.cfg).
+ * Models: specs/tla/late-apply/ (LA-removal-prefix.cfg) and
+ * specs/tla/observed-restore/ (the revert's proof of an undeclared P).
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -59,7 +62,12 @@ const READS = {
 } as const;
 type Read = keyof typeof READS;
 
+/** What the reverted forward update sent for P. */
+const FORWARDS = { none: undefined, scalar: 'forward', object: { A: 1, B: 2 } } as const;
+type Forward = keyof typeof FORWARDS;
+
 const scenario = fc.record({
+  forward: fc.constantFrom(...(Object.keys(FORWARDS) as Forward[])),
   replaying: fc.boolean(),
   snapshot: fc.constantFrom(...(Object.keys(SNAPSHOTS) as Snapshot[])),
   read: fc.constantFrom(...(Object.keys(READS) as Read[])),
@@ -79,6 +87,10 @@ const showsNothing = (read: Read): boolean =>
 /** Whether `read` is exactly the usable snapshot value a revert could have sent. */
 const showsSnapshot = (read: Read, snapshot: Snapshot): boolean =>
   (snapshot === 'usable' && read === 'kept') || (snapshot === 'usableObject' && read === 'keptObject');
+
+/** Whether `read` is the value the reverted forward update sent. */
+const showsForward = (read: Read, forward: Forward): boolean =>
+  (forward === 'scalar' && read === 'old') || (forward === 'object' && read === 'keptObjectPlus');
 
 describe('a removed unsettled property settles only on a read showing what was sent (go-to-k/cdkd#8464)', () => {
   it('Cloud Control: the confirmation holds a removal exactly when the read shows it gone or the restored snapshot', async () => {
@@ -121,9 +133,9 @@ describe('a removed unsettled property settles only on a read showing what was s
     );
   });
 
-  it('any other route: the proof never settles a held value no verdict or snapshot accounts for', async () => {
+  it("any other route: a revert's read still showing the forward value, not the snapshot, is never settled by the call", async () => {
     await fc.assert(
-      fc.asyncProperty(scenario, async ({ replaying, snapshot, read, verdict }) => {
+      fc.asyncProperty(scenario, async ({ replaying, snapshot, read, verdict, forward }) => {
         const restored = replaying ? restoredOf(snapshot) : undefined;
         const provider = {
           readCurrentState: async () => liveOf(read),
@@ -138,6 +150,8 @@ describe('a removed unsettled property settles only on a read showing what was s
           names: new Set([P]),
           desired: {},
           restoredObserved: restored,
+          forwardProperties:
+            FORWARDS[forward] === undefined ? {} : { [P]: structuredClone(FORWARDS[forward]) },
         });
         const settled = !kept.includes(P);
         const usable = snapshot === 'usable' || snapshot === 'usableObject';
@@ -147,11 +161,14 @@ describe('a removed unsettled property settles only on a read showing what was s
         } else if (verdict !== undefined) {
           // The provider knows what its removal leaves.
           expect(settled).toBe(verdict);
-        } else if (replaying && usable) {
-          // The revert may have sent the snapshot: only it settles.
+        } else if (replaying && usable && showsForward(read, forward)) {
+          // The revert may have sent the snapshot over the forward value: a
+          // read still showing the forward value is no proof.
           expect(settled).toBe(showsSnapshot(read, snapshot));
         } else {
-          // No snapshot to compare: proven by the call, as before.
+          // An out-of-band value, or no snapshot / forward value to compare:
+          // proven by the call, as before (keeping it would make the next
+          // deploy's retry overwrite an out-of-band value).
           expect(settled).toBe(true);
         }
       }),
