@@ -63,6 +63,7 @@ import type { ResourceState } from '../../../types/state.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { withDeclaredAtMaskedPlaceholders } from '../../../provisioning/cloud-control/read-masked-members.js';
 import type { getLogger } from '../../../utils/logger.js';
 
 /** What {@link reconcileImportedProperties} decided for one record. */
@@ -131,13 +132,15 @@ export async function reconcileImportedProperties(args: {
   }
   const unrecorded: PendingChangeOutcome['unrecorded'] = [];
   const candidate: Record<string, unknown> = structuredClone(declared);
+  // go-to-k/cdkd#8506: a member the read returns masked keeps the template's value.
+  const recordable = withDeclaredAtMaskedPlaceholders(resourceType, observed, declared);
   const pending: string[] = [];
   for (const key of [...differing].sort()) {
     if (secretBearingKey(resource, observed, key)) {
       unrecorded.push({ key, reason: 'secret' });
       continue;
     }
-    if (hasOwnKey(observed, key)) candidate[key] = structuredClone(observed[key]);
+    if (hasOwnKey(recordable, key)) candidate[key] = structuredClone(recordable[key]);
     else delete candidate[key];
     pending.push(key);
   }
