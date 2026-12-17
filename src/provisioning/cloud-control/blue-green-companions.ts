@@ -9,13 +9,14 @@ import type {
 /**
  * go-to-k/cdkd#8558: what deleting an `AWS::RDS::Deployment` (a blue/green
  * deployment) leaves. Measured on Cloud Control, the route cdkd deletes it
- * through (a MySQL instance, us-east-1):
+ * through, and on a CloudFormation stack delete (a MySQL instance, us-east-1):
  *
  * - before a switchover, the handler sends `DeleteBlueGreenDeployment` with
  *   `DeleteTarget`, and the green copy goes with it: nothing is left;
- * - after a switchover, the handler sends it without `DeleteTarget`, and the
- *   old blue instance, which the switchover renamed (`<name>-old1`), stays
- *   and keeps billing. The deployment's `SwitchoverDetails` name it as the
+ * - after a switchover, RDS refuses `DeleteTarget`
+ *   (`InvalidBlueGreenDeploymentStateFault`), the handler resends without it,
+ *   and the old blue instance, which the switchover renamed (`<name>-old1`),
+ *   stays and keeps billing. The deployment's `SwitchoverDetails` name it as the
  *   source member.
  *
  * The old instance holds the data from before the switchover, so it is named
@@ -113,9 +114,9 @@ export const BLUE_GREEN_ROWS: Readonly<Record<string, DeleteCompanionRow>> = {
       `the old blue instances a switchover renamed with an -old suffix ` +
       `(${hint`aws rds describe-db-instances --region ${region}`.render()})`,
     evidence:
-      '#8558: Cloud Control delete before a switchover sent DeleteBlueGreenDeployment ' +
-      'DeleteTarget=true and the green instance went; after one it sent DeleteTarget=false ' +
-      'and the renamed <name>-old1 instance stayed',
+      '#8558: before a switchover the Cloud Control delete sent DeleteBlueGreenDeployment ' +
+      'DeleteTarget=true and the green instance went; after one, Cloud Control and ' +
+      'CloudFormation deletes both left the renamed <name>-old1 instance',
     namesSameServiceCopy: true,
     survivorsMayBeTheUsers: true,
   },
