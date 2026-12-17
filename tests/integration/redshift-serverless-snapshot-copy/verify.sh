@@ -106,6 +106,14 @@ cleanup() {
     destroy_rc=$?
     set -e
   fi
+  # A run stopped between the snapshot and its copy: the copy can still show
+  # up after the source is gone, so give it a few minutes before deleting it.
+  if ! (gone_probe aws redshift-serverless get-snapshot --snapshot-name "${SNAP}" --region "${REGION}"); then
+    for _ in $(seq 1 16); do
+      (gone_probe aws redshift-serverless get-snapshot --snapshot-name "${COPY}" --region "${DEST}") || break
+      sleep 15
+    done
+  fi
   delete_snapshot "${SNAP}" "${REGION}" || true
   delete_snapshot "${COPY}" "${DEST}" || true
   if [ "${destroy_rc}" -eq 0 ]; then
