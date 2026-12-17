@@ -11,6 +11,8 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 type Handler = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => unknown;
 
 const calls = vi.hoisted(() => [] as string[]);
+/** The calls made under a live abort signal (the read's deadline). */
+const signalled = vi.hoisted(() => new Set<string>());
 const mockCloudControlSend = vi.hoisted(() => vi.fn());
 const redshift = vi.hoisted(() => new Map<string, Handler>());
 const serverless = vi.hoisted(() => new Map<string, Handler>());
@@ -40,6 +42,7 @@ function regional(handlers: Map<string, Handler>) {
     }
     send(cmd: { constructor: { name: string }; input: Record<string, unknown> }, options?: { abortSignal?: AbortSignal }) {
       calls.push(`${cmd.constructor.name}@${this.region}`);
+      if (options?.abortSignal !== undefined) signalled.add(`${cmd.constructor.name}@${this.region}`);
       // A read under an already-aborted signal is a read that never ran.
       if (options?.abortSignal?.aborted === true) return Promise.reject(new Error('aborted'));
       const handler = handlers.get(this.region);
@@ -105,6 +108,7 @@ describe('Redshift cluster delete names the cross-region snapshot copies (#8557)
   beforeEach(() => {
     vi.clearAllMocks();
     calls.length = 0;
+    signalled.clear();
     redshift.clear();
     cc();
   });
@@ -153,6 +157,8 @@ describe('Redshift cluster delete names the cross-region snapshot copies (#8557)
     await provider().delete('Cluster', 'rs1', CLUSTER, { DestinationRegion: 'us-west-2' });
     expect(at('DescribeClustersCommand@us-east-1')).toBeLessThan(at('DeleteResourceCommand'));
     expect(at('DescribeClusterSnapshotsCommand@us-west-2')).toBeGreaterThan(at('DeleteResourceCommand'));
+    // The after-delete listing runs under the report's deadline.
+    expect(signalled.has('DescribeClusterSnapshotsCommand@us-west-2')).toBe(true);
     const text = warnings().find((w) => w.includes('may have created'))!;
     // An automated copy is named, never with a delete AWS refuses.
     expect(text).toContain(
@@ -191,6 +197,38 @@ describe('Redshift cluster delete names the cross-region snapshot copies (#8557)
     expect(calls).toContain('DescribeClusterSnapshotsCommand@us-west-2');
     expect(warnings().filter((w) => w.includes('Redshift'))).toEqual([]);
   });
+
+  it('a cluster already gone before the read names nothing and says nothing', async () => {
+    redshift.set('us-east-1', () => {
+      throw Object.assign(new Error('gone'), { name: 'ClusterNotFoundFault' });
+    });
+    await provider().delete('Cluster', 'rs1', CLUSTER, { DestinationRegion: 'us-west-2' });
+    expect(warnings().filter((w) => w.includes('Redshift'))).toEqual([]);
+  });
+
+  it('a listing that fails after the delete says how to find the copies', async () => {
+    cluster('us-west-2');
+    redshift.set('us-west-2', () => {
+      throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+    });
+    await provider().delete('Cluster', 'rs1', CLUSTER, { DestinationRegion: 'us-west-2' });
+    const text = warnings().join('\n');
+    expect(text).toContain('could not list what Redshift left');
+    expect(text).toContain(
+      'aws redshift describe-cluster-snapshots --cluster-identifier CLUSTER_ID --region DESTINATION_REGION'
+    );
+  });
+
+  it('an automated copy of a cluster whose retention is unread still says it expires', async () => {
+    redshift.set('us-east-1', () => ({
+      Clusters: [{ ClusterCreateTime: CREATED, ClusterSnapshotCopyStatus: { DestinationRegion: 'us-west-2' } }],
+    }));
+    redshift.set('us-west-2', () => ({
+      Snapshots: [{ SnapshotIdentifier: 'copy:auto', SnapshotType: 'automated', SourceRegion: 'us-east-1', ClusterCreateTime: CREATED }],
+    }));
+    await provider().delete('Cluster', 'rs1', CLUSTER, { DestinationRegion: 'us-west-2' });
+    expect(warnings().join('\n')).toContain('Redshift deletes it when the copy retention period ends');
+  });
 });
 
 describe('Redshift Serverless namespace delete names the copied snapshots (#8557)', () => {
@@ -199,6 +237,7 @@ describe('Redshift Serverless namespace delete names the copied snapshots (#8557
   beforeEach(() => {
     vi.clearAllMocks();
     calls.length = 0;
+    signalled.clear();
     serverless.clear();
     cc();
     serverless.set('us-east-1', (cmd) => {
@@ -233,6 +272,7 @@ describe('Redshift Serverless namespace delete names the copied snapshots (#8557
     expect(at('GetNamespaceCommand@us-east-1')).toBeLessThan(at('DeleteResourceCommand'));
     expect(at('ListSnapshotCopyConfigurationsCommand@us-east-1')).toBeLessThan(at('DeleteResourceCommand'));
     expect(at('ListSnapshotsCommand@us-west-2')).toBeGreaterThan(at('DeleteResourceCommand'));
+    expect(signalled.has('ListSnapshotsCommand@us-west-2')).toBe(true);
     expect(calls).toContain('ListSnapshotsCommand@eu-west-1');
     const text = warnings().find((w) => w.includes('may have created'))!;
     expect(text).toContain('aws redshift-serverless delete-snapshot --snapshot-name copy:snap1 --region us-west-2');
@@ -258,5 +298,76 @@ describe('Redshift Serverless namespace delete names the copied snapshots (#8557
     });
     expect(calls.some((c) => c.startsWith('ListSnapshotsCommand'))).toBe(false);
     expect(warnings().filter((w) => w.includes('Redshift'))).toEqual([]);
+  });
+
+  it('pages the copy configurations and each region\'s snapshots, naming each copy in its own region', async () => {
+    serverless.set('us-east-1', (cmd) => {
+      if (cmd.constructor.name === 'GetNamespaceCommand') return { namespace: { namespaceId: ID } };
+      return cmd.input['nextToken'] === undefined
+        ? { snapshotCopyConfigurations: [{ destinationRegion: 'us-west-2' }], nextToken: 'c2' }
+        : { snapshotCopyConfigurations: [{ destinationRegion: 'eu-west-1' }] };
+    });
+    const arn = (r: string) => `arn:aws:redshift-serverless:${r}:123456789012:namespace/${ID}`;
+    serverless.set('us-west-2', (cmd) =>
+      cmd.input['nextToken'] === undefined
+        ? { snapshots: [{ snapshotName: 'copy:a', namespaceArn: arn('us-west-2') }], nextToken: 's2' }
+        : { snapshots: [{ snapshotName: 'copy:b', namespaceArn: arn('us-west-2') }] }
+    );
+    serverless.set('eu-west-1', () => ({ snapshots: [{ snapshotName: 'copy:c', namespaceArn: arn('eu-west-1') }] }));
+    await provider().delete('Ns', 'ns1', NAMESPACE, {
+      SnapshotCopyConfigurations: [{ DestinationRegion: 'us-west-2' }],
+    });
+    const text = warnings().find((w) => w.includes('may have created'))!;
+    expect(text).toContain('delete-snapshot --snapshot-name copy:a --region us-west-2');
+    expect(text).toContain('delete-snapshot --snapshot-name copy:b --region us-west-2');
+    expect(text).toContain('delete-snapshot --snapshot-name copy:c --region eu-west-1');
+  });
+
+  it('a namespace already gone before the read names nothing and says nothing', async () => {
+    serverless.set('us-east-1', () => {
+      throw Object.assign(new Error('gone'), { name: 'ResourceNotFoundException' });
+    });
+    await provider().delete('Ns', 'ns1', NAMESPACE, {
+      SnapshotCopyConfigurations: [{ DestinationRegion: 'us-west-2' }],
+    });
+    expect(warnings().filter((w) => w.includes('Redshift'))).toEqual([]);
+  });
+
+  it('a listing that fails after the delete says how to find the copies', async () => {
+    serverless.set('us-west-2', () => {
+      throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+    });
+    await provider().delete('Ns', 'ns1', NAMESPACE, {
+      SnapshotCopyConfigurations: [{ DestinationRegion: 'us-west-2' }],
+    });
+    const text = warnings().join('\n');
+    expect(text).toContain('could not list what Redshift Serverless left');
+    expect(text).toContain('aws redshift-serverless list-snapshots --namespace-name NAMESPACE --region DESTINATION_REGION');
+  });
+});
+
+describe('the after-delete listing runs under a deadline (#8557)', () => {
+  it('aborts a hanging listing at the deadline and rejects', async () => {
+    const { withReadDeadline } = await import('../../../src/provisioning/cloud-control/companion-read-deadline.js');
+    let seen: AbortSignal | undefined;
+    const hang = (signal: AbortSignal) => {
+      seen = signal;
+      return new Promise<never>(() => {});
+    };
+    await expect(withReadDeadline(hang, 20)).rejects.toThrow('the read did not answer within 0.02s');
+    expect(seen?.aborted).toBe(true);
+  });
+
+  it('passes a live signal to a read that answers, and aborts it once done', async () => {
+    const { withReadDeadline } = await import('../../../src/provisioning/cloud-control/companion-read-deadline.js');
+    let seen: AbortSignal | undefined;
+    await expect(
+      withReadDeadline(async (signal) => {
+        seen = signal;
+        expect(signal.aborted).toBe(false);
+        return 7;
+      }, 1000)
+    ).resolves.toBe(7);
+    expect(seen?.aborted).toBe(true);
   });
 });

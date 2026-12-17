@@ -36,6 +36,7 @@ import {
 } from './efs-replica-companions.js';
 import { BLUE_GREEN_ROWS } from './blue-green-companions.js';
 import { SNAPSHOT_COPY_ROWS } from './snapshot-copy-companions.js';
+import { withReadDeadline } from './companion-read-deadline.js';
 
 /**
  * What an ORDINARY delete leaves in AWS that the service created on the
@@ -106,12 +107,12 @@ export interface CompanionSink {
   /** An ordering the commands need, said once below the list. */
   order?: string;
   /** Survivors read only once the delete succeeded (replaces `survivors`). */
-  after?: () => Promise<readonly DeleteSurvivor[]>;
+  after?: (signal?: AbortSignal) => Promise<readonly DeleteSurvivor[]>;
 }
 
 export interface CapturedCompanions {
   /** Survivors known before the delete, or read once it succeeded. */
-  survivors: () => Promise<readonly DeleteSurvivor[]>;
+  survivors: (signal?: AbortSignal) => Promise<readonly DeleteSurvivor[]>;
   unidentified?: readonly string[];
   billing: string;
   order?: string;
@@ -818,7 +819,7 @@ export async function reportDeleteCompanions(
   const captured = capture.captured;
   let survivors: readonly DeleteSurvivor[];
   try {
-    survivors = await captured.survivors();
+    survivors = await withReadDeadline((s) => captured.survivors(s), COMPANION_READ_TIMEOUT_MS);
   } catch (error) {
     logger.warn(
       safeMsg`Deleted ${logicalId} (${resourceType}), but could not list what ${service} left ` +
@@ -918,7 +919,7 @@ export async function reportFailedDeleteCompanions(
   const captured = capture.captured;
   let survivors: readonly DeleteSurvivor[];
   try {
-    survivors = await captured.survivors();
+    survivors = await withReadDeadline((s) => captured.survivors(s), COMPANION_READ_TIMEOUT_MS);
   } catch {
     survivors = [];
   }

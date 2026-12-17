@@ -143,6 +143,20 @@ describe('RDS blue/green deployment delete names the old blue members (#8558)', 
     expect(members.map((m) => `${m.kind}:${m.id}`)).toEqual(['db:aur-1-old1', 'cluster:aur-old1']);
   });
 
+  it('a read that fails before the delete says how to find the old instances', async () => {
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+      const name = cmd.constructor.name;
+      if (name === 'GetResourceCommand') return Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+      if (name === 'DeleteResourceCommand') return Promise.resolve({ ProgressEvent: { RequestToken: 't' } });
+      return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS', Operation: 'DELETE' } });
+    });
+    await provider().delete('Bg', ARN, TYPE, {});
+    const text = warnings().join('\n');
+    expect(text).toContain('could not read beforehand what RDS created');
+    expect(text).toContain('the old blue instances a switchover renamed with an -old suffix');
+    expect(text).toContain('aws rds describe-db-instances --region us-east-1');
+  });
+
   it('a malformed or missing member ARN names nothing', () => {
     expect(oldBlueMembers({ Status: 'SWITCHOVER_COMPLETED', SwitchoverDetails: [{ SourceMember: 'not-an-arn' }, {}] })).toEqual([]);
     expect(oldBlueMembers({ Status: 'SWITCHOVER_COMPLETED' })).toEqual([]);

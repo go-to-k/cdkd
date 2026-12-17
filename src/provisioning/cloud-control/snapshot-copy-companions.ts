@@ -52,10 +52,10 @@ export interface SnapshotCopyCapture {
   regions: string[];
   /**
    * Lists the copies once the delete succeeded (copies still in flight are
-   * listed too). Never under the pre-delete read's signal: that one is
-   * aborted when the read ends.
+   * listed too), under the report's own deadline signal: never the
+   * pre-delete read's, which is aborted when that read ends.
    */
-  after: () => Promise<SnapshotCopySurvivor[]>;
+  after: (signal?: AbortSignal) => Promise<SnapshotCopySurvivor[]>;
 }
 
 function str(value: unknown): string | undefined {
@@ -125,7 +125,7 @@ export async function readClusterSnapshotCopy(
   const cmd = pasteableAwsCommand(deps.mask);
   return {
     regions: [destination],
-    after: async () => {
+    after: async (signal) => {
       const survivors: SnapshotCopySurvivor[] = [];
       let marker: string | undefined;
       do {
@@ -133,7 +133,8 @@ export async function readClusterSnapshotCopy(
           new DescribeClusterSnapshotsCommand({
             ClusterIdentifier: clusterIdentifier,
             ...(marker !== undefined && { Marker: marker }),
-          })
+          }),
+          opts(signal)
         )) as {
           Snapshots?: Array<{
             SnapshotIdentifier?: string;
@@ -168,7 +169,9 @@ export async function readClusterSnapshotCopy(
                 }
           );
         }
-        marker = str(page.Marker);
+        // A repeated marker would loop forever: stop on it.
+        const next = str(page.Marker);
+        marker = next !== marker ? next : undefined;
       } while (marker !== undefined);
       return survivors;
     },
@@ -217,14 +220,15 @@ export async function readNamespaceSnapshotCopy(
       const region = str(c.destinationRegion);
       if (region !== undefined) regions.add(region);
     }
-    nextToken = str(page.nextToken);
+    const next = str(page.nextToken);
+    nextToken = next !== nextToken ? next : undefined;
   } while (nextToken !== undefined);
   if (regions.size === 0) return undefined;
   const cmd = pasteableAwsCommand(deps.mask);
   const sorted = [...regions].sort();
   return {
     regions: sorted,
-    after: async () => {
+    after: async (signal) => {
       const survivors: SnapshotCopySurvivor[] = [];
       for (const region of sorted) {
         let token: string | undefined;
@@ -233,7 +237,8 @@ export async function readNamespaceSnapshotCopy(
             new ListSnapshotsCommand({
               namespaceName,
               ...(token !== undefined && { nextToken: token }),
-            })
+            }),
+            opts(signal)
           )) as {
             snapshots?: Array<{ snapshotName?: string; namespaceArn?: string }>;
             nextToken?: string;
@@ -251,7 +256,8 @@ export async function readNamespaceSnapshotCopy(
               ],
             });
           }
-          token = str(page.nextToken);
+          const next = str(page.nextToken);
+          token = next !== token ? next : undefined;
         } while (token !== undefined);
       }
       return survivors;
