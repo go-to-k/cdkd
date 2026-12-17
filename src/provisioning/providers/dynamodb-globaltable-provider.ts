@@ -1,7 +1,6 @@
 import type { Logger } from '../../types/config.js';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { ApplicationAutoScalingClient } from '@aws-sdk/client-application-auto-scaling';
 import { getLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -18,7 +17,7 @@ import type {
   RefuseCreateAfterReadsContext,
   UpdateContext,
 } from '../../types/resource.js';
-import type { CredentialConfig } from '../../utils/ambient-client-defaults.js';
+import { clientDefaultsFor, type CredentialConfig } from '../../utils/ambient-client-defaults.js';
 import {
   getCreateClient,
   getMinResourceTimeoutMs,
@@ -361,21 +360,26 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
   ]);
 
   /**
-   * `options.region` pins the provider to that region (go-to-k/cdkd#8541):
-   * the Cloud Control route hands a multi-Region strong consistency table's
-   * delete to a provider built in the region its recorded-region pre-flight
-   * vetted, as `sdk-delete-delegate.ts` does for RDS.
+   * `region` pins the local client instead of the shared ambient one: the
+   * Cloud Control `--remove-protection` delete hand-off (go-to-k/cdkd#8549)
+   * passes its OWN client's region, the one its recorded-region pre-flight
+   * vetted. Every local-region client is `dynamoDBClient` or built in its
+   * region (`getCreateClient`, `getLocalAutoScalingClient`); replica clients
+   * name their replica's region.
    */
   constructor(options?: { region?: string }) {
     const awsClients = getAwsClients();
-    this.dynamoDBClient =
-      options?.region !== undefined
-        ? new DynamoDBClient({ ...ambientClientDefaults(), region: options.region })
-        : awsClients.dynamoDB;
     // A test double may carry no `credentialConfig`: degrade to `{}`, as
     // `ambientCredentialConfig` does.
     this.credentialConfig =
       (awsClients as { credentialConfig?: CredentialConfig }).credentialConfig ?? {};
+    this.dynamoDBClient =
+      options?.region !== undefined
+        ? new DynamoDBClient({
+            ...clientDefaultsFor(this.credentialConfig),
+            region: options.region,
+          })
+        : awsClients.dynamoDB;
   }
 
   getCreateClient(...args: Parameters<typeof getCreateClient>) {

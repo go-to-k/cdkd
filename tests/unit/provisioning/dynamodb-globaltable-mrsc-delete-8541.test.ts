@@ -602,6 +602,35 @@ describe('a recorded replica region holding an unrelated ACTIVE table of the sam
   });
 });
 
+describe('a protected strong table under --remove-protection on the Cloud Control route (#8541, #8549)', () => {
+  it.each(shapes().filter((s) => s.strong).map((s) => [s.label, s] as const))(
+    '%s: one delegate flips every replica\'s protection off, then drops them in one call',
+    async (_label, shape) => {
+      seed({ shape, autoScaling: true, protectedReplicas: true, removeProtection: true });
+      h.ccRegion = shape.home;
+      h.ambientRegion = shape.home;
+      h.ccSend = (command: unknown) =>
+        Promise.reject(new Error(`unexpected Cloud Control call ${(command as object).constructor.name}`));
+      const provider = new CloudControlProvider();
+      await provider.delete(
+        'Table',
+        TABLE,
+        TYPE,
+        { MultiRegionConsistency: 'STRONG', Replicas: shape.replicas.map((Region) => ({ Region })) },
+        { expectedRegion: shape.home, removeProtection: true }
+      );
+      expectEverythingGone();
+      expect(replicaDropCalls()).toHaveLength(1);
+      const flips = h.world.calls.filter(
+        (c) => c.command === 'UpdateTableCommand' && c.input['DeletionProtectionEnabled'] === false
+      );
+      // Every copy's guard went off: each other replica and the home table.
+      expect(new Set(flips.map((c) => c.region))).toEqual(new Set(shape.replicas));
+      expect(provider.sdkDeleteDelegates.get('dynamodb-globaltable')).toBeDefined();
+    }
+  );
+});
+
 describe('a GlobalTable whose consistency mode cannot be read (#8541)', () => {
   it('keeps the Cloud Control delete', async () => {
     const shape = shapes().find((s) => s.strong)!;

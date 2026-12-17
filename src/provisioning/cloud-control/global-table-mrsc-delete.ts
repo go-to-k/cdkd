@@ -24,8 +24,10 @@ export const MODEL_DEPENDENT_SDK_DELETES: ReadonlyMap<string, string> = new Map(
 ]);
 
 /**
- * The SDK provider a Cloud Control-routed `AWS::DynamoDB::GlobalTable` delete
- * goes to, or `undefined` to keep `DeleteResource`.
+ * Whether a Cloud Control-routed `AWS::DynamoDB::GlobalTable` delete goes to
+ * its SDK provider (`delegate`, the shared region-pinned one from
+ * `sdk-delete-delegate.ts`, whose client this reads through), else keeps
+ * `DeleteResource`.
  *
  * Every such record is a table with an SDK-unwired property, and the
  * multi-Region strong consistency keys are the usual one. Its registry
@@ -50,22 +52,13 @@ export const MODEL_DEPENDENT_SDK_DELETES: ReadonlyMap<string, string> = new Map(
  * arm owns the region check), and a describe that fails (the delete reports
  * AWS's own refusal, if any).
  */
-export async function globalTableDeleteDelegate(
+export async function isStrongGlobalTable(
   this: CloudControlProvider,
-  resourceType: string,
+  delegate: DynamoDBGlobalTableProvider,
   logicalId: string,
   physicalId: string,
   properties?: Record<string, unknown>
-): Promise<DynamoDBGlobalTableProvider | undefined> {
-  if (resourceType !== GLOBAL_TABLE_TYPE) return undefined;
-  // The shared region-pinned delegate (`sdk-delete-delegate.ts`): built in the
-  // region the recorded-region pre-flight vetted, and kept across calls, so a
-  // re-entered delete keeps its allowance, protection flips and dropped regions.
-  const delegate = (await this.sdkDeleteDelegateInCcRegion(
-    resourceType,
-    logicalId,
-    physicalId
-  )) as DynamoDBGlobalTableProvider;
+): Promise<boolean> {
   let table;
   try {
     table = (
@@ -78,7 +71,7 @@ export async function globalTableDeleteDelegate(
           safeMsg`Cloud Control: ${describeAwsFailure(error).summary}`
       );
     }
-    return undefined;
+    return false;
   }
   const strong =
     table?.MultiRegionConsistency === 'STRONG' ||
@@ -86,5 +79,5 @@ export async function globalTableDeleteDelegate(
     properties?.['MultiRegionConsistency'] === 'STRONG' ||
     (Array.isArray(properties?.['GlobalTableWitnesses']) &&
       (properties['GlobalTableWitnesses'] as unknown[]).length > 0);
-  return strong && table !== undefined ? delegate : undefined;
+  return strong && table !== undefined;
 }

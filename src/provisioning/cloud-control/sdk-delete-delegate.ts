@@ -73,9 +73,17 @@ async function buildDelegate(family: SdkDeleteFamily, region: string): Promise<R
       });
     case 'elbv2':
       return new (await import('../providers/elbv2-provider.js')).ELBv2Provider({ region });
+    case 'dynamodb-table':
+      return new (await import('../providers/dynamodb-table-provider.js')).DynamoDBTableProvider({
+        region,
+      });
     case 'dynamodb-globaltable':
       return new (
         await import('../providers/dynamodb-globaltable-provider.js')
       ).DynamoDBGlobalTableProvider({ region });
+    case 'logs-loggroup':
+      return new (await import('../providers/logs-loggroup-provider.js')).LogsLogGroupProvider({
+        region,
+      });
   }
 }
