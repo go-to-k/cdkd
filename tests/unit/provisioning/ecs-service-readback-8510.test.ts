@@ -183,6 +183,14 @@ describe('canonicalizeServiceDriftPair', () => {
       props
     );
     expect(pair.baseline['ServiceConnectConfiguration']).toEqual(pair.aws['ServiceConnectConfiguration']);
+    const asText = { ServiceConnectConfiguration: { Enabled: 'false', Namespace: 'ns.local' } };
+    const textPair = canonicalizeServiceDriftPair(
+      { ServiceConnectConfiguration: asText.ServiceConnectConfiguration },
+      { ServiceConnectConfiguration: { Enabled: false } },
+      asText
+    );
+    expect(textPair.aws['ServiceConnectConfiguration']).toEqual({ Enabled: false });
+    expect(textPair.baseline['ServiceConnectConfiguration']).toEqual({ Enabled: false });
     // Enabled out of band is still reported.
     const enabled = canonicalizeServiceDriftPair(
       {},
@@ -236,6 +244,20 @@ describe('ECSProvider service readback calls (go-to-k/cdkd#8510)', () => {
     expect(read).not.toHaveProperty('GatewayConnectors');
     expect(mockSend).toHaveBeenCalledTimes(1);
     expect(warned.join('\n')).toMatch(/GatewayConnectors not read \(no current service revision/);
+  });
+
+  it('never reads another deployment\'s revision for a PRIMARY deployment that matches none', async () => {
+    mockSend.mockResolvedValueOnce(
+      service({
+        deployments: [{ id: 'ecs-svc/9', status: 'PRIMARY' }],
+        currentServiceRevisions: [{ arn: 'arn:aws:ecs:us-east-1:1:service-revision/c1/svc/8' }],
+      })
+    );
+    const read = (await new ECSProvider().readCurrentState(`${CLUSTER}|svc`, 'Svc', TYPE, {
+      Monitoring: { MetricConfigurations: [] },
+    })) as Record<string, unknown>;
+    expect(read).not.toHaveProperty('Monitoring');
+    expect(mockSend).toHaveBeenCalledTimes(1);
   });
 
   it('reads the only current revision of a service with no PRIMARY deployment (CODE_DEPLOY task sets)', async () => {

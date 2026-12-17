@@ -141,9 +141,12 @@ export async function readDeclaredRevisionConfigs(
     ? currentRevisions?.find((r) => r.arn?.split('/').pop() === deploymentId)?.arn
     : undefined;
   const revisionArn =
-    matched ?? (currentRevisions?.length === 1 ? currentRevisions[0]?.arn : undefined);
+    matched ??
+    (primary === undefined && currentRevisions?.length === 1
+      ? currentRevisions[0]?.arn
+      : undefined);
   if (revisionArn === undefined) {
-    return notRead('no current service revision matches the primary deployment');
+    return notRead("no current service revision is the primary deployment's, nor the only one");
   }
   let revision: { monitoring?: unknown; gatewayConnectors?: unknown[] | undefined } | undefined;
   try {
@@ -281,8 +284,13 @@ export function canonicalizeServiceDriftPair(
     const value = bag['ServiceConnectConfiguration'];
     // A disabled Service Connect reads `{Enabled: false}` alone (measured):
     // a declared disabled one compares on `Enabled` only.
-    if (declared['Enabled'] === false && isBag(value) && value['Enabled'] === false) {
-      return Object.keys(value).length === 1
+    // A template may spell the flag as the string "false" (CFn accepts it).
+    if (
+      String(declared['Enabled']) === 'false' &&
+      isBag(value) &&
+      String(value['Enabled']) === 'false'
+    ) {
+      return Object.keys(value).length === 1 && value['Enabled'] === false
         ? bag
         : { ...bag, ServiceConnectConfiguration: { Enabled: false } };
     }
