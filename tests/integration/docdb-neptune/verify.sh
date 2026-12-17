@@ -127,6 +127,10 @@ NEPTUNE_CLUSTER_ID=""
 # cdkd's destroy cannot remove them: cleanup deletes them FIRST, or the retry
 # destroy below cannot delete their clusters. Set just before each create.
 OOB_DOCDB_INSTANCE_ID=""
+# Step 3b3's (go-to-k/cdkd#8510) byte copy of the state object it edits; the
+# cleanup trap puts it back on any exit while it is set.
+STATE_8510_ORIG=""
+STATE_8510_EDIT=""
 OOB_NEPTUNE_INSTANCE_ID=""
 # Step 3g's captured destroy output; removed by cleanup too, since a signal
 # landing mid-destroy never reaches the step's own `rm`.
@@ -253,12 +257,25 @@ deployment_event_keys() {
   printf '%s' "${listed}" | jq -r '.Contents // [] | .[].Key | select(endswith(".jsonl"))' | LC_ALL=C sort
 }
 
+# Step 3b3 (go-to-k/cdkd#8510): put back the state object it edited, byte for
+# byte, and drop both copies. A no-op once restored.
+restore_state_8510() {
+  if [ -n "${STATE_8510_ORIG}" ] && [ -s "${STATE_8510_ORIG}" ]; then
+    aws s3 cp "${STATE_8510_ORIG}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null || return 1
+  fi
+  [ -n "${STATE_8510_ORIG}" ] && rm -f "${STATE_8510_ORIG}"
+  [ -n "${STATE_8510_EDIT}" ] && rm -f "${STATE_8510_EDIT}"
+  STATE_8510_ORIG=""
+  STATE_8510_EDIT=""
+}
+
 # On any failure exit, re-attempt destroy so we never leak DocDB /
 # Neptune clusters. Best-effort DeletionProtection flip-offs first: an
 # aborted run can die with the baseline (step-2) protection still live,
 # which would refuse the delete otherwise (#1160 fixture shape).
 cleanup() {
   rc=$?
+  restore_state_8510 || true
   [ -n "${DESTROY_3G_LOG}" ] && rm -f "${DESTROY_3G_LOG}"
   [ -n "${EVENT_KEYS_3G}" ] && rm -f "${EVENT_KEYS_3G}"
   [ -n "${EVENTS_3G}" ] && rm -f "${EVENTS_3G}"
@@ -820,6 +837,80 @@ for logical in DocdbCluster DocdbInstance DocdbManagedCluster DocdbManagedInstan
 done
 echo "[verify] step 3b2 ok: the DocDB properties changed in place, the secret rotated once, and drift reads them clean (#2762)"
 echo "[verify] step 3b2 ok: the backfilled Neptune properties changed in place, and drift reads a stable baseline and an out-of-band log type (#2762)"
+
+# go-to-k/cdkd#8510: drift against the TEMPLATE baseline (the record of a
+# deploy whose capture failed or was skipped, or of `cdkd import`). The three
+# clusters' observedProperties are dropped from a copy of the state, so drift
+# compares the declared AvailabilityZones (two; AWS reports a third) and the
+# declared MasterUserSecretKmsKeyId (an alias ARN; AWS reports the key ARN,
+# resolved through KMS DescribeKey) with the live read. The state object is put
+# back byte for byte after, and by the cleanup trap on any exit.
+echo "[verify] step 3b3: drift against the template baseline (#8510)"
+STATE_8510_ORIG="$(mktemp)"
+STATE_8510_EDIT="$(mktemp)"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_8510_ORIG}" --region "${REGION}" >/dev/null
+# Not vacuous: each record has a baseline to drop and declares what is compared.
+for logical in DocdbCluster NeptuneCluster DocdbManagedCluster; do
+  if [ "$(jq -r --arg l "${logical}" '.resources[$l].observedProperties | type' "${STATE_8510_ORIG}")" != "object" ]; then
+    echo "[verify] FAIL: #8510: ${logical} has no observedProperties to drop" >&2
+    exit 1
+  fi
+done
+for logical in DocdbCluster NeptuneCluster; do
+  if [ "$(jq -r --arg l "${logical}" '.resources[$l].properties.AvailabilityZones | length' "${STATE_8510_ORIG}")" != "2" ]; then
+    echo "[verify] FAIL: #8510: ${logical} does not record two declared zones" >&2
+    exit 1
+  fi
+done
+case "$(jq -r '.resources.DocdbManagedCluster.properties.MasterUserSecretKmsKeyId // ""' "${STATE_8510_ORIG}")" in
+  arn:*:kms:*:alias/*) ;;
+  *)
+    echo "[verify] FAIL: #8510: DocdbManagedCluster does not record its key as an alias ARN" >&2
+    exit 1
+    ;;
+esac
+# The paths this step is about, per cluster, comma-joined; FAILs when drift
+# did not compare one of them (a failed read lands in notCompared).
+drift_8510_paths() {
+  local json logical seen
+  json=$(${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json || true)
+  for logical in DocdbCluster NeptuneCluster DocdbManagedCluster; do
+    seen=$(echo "${json}" | jq -r --arg l "${logical}" '[.[] | ((.clean // []) + (.drifted // []))[] | select(.logicalId == $l)] | length > 0' || echo false)
+    if [ "${seen}" != "true" ]; then
+      echo "[verify] FAIL: #8510: cdkd drift did not compare ${logical}: ${json}" >&2
+      return 1
+    fi
+  done
+  echo "${json}" | jq -r '[.[].drifted[] | select(.logicalId == "DocdbCluster" or .logicalId == "NeptuneCluster" or .logicalId == "DocdbManagedCluster")
+    | .logicalId as $l | .changes[]?.path | select(test("^(AvailabilityZones|MasterUserSecretKmsKeyId)")) | "\($l):\(.)"] | sort | join(",")'
+}
+# (a) The declared values: the two zones within the live three, the alias the
+# live key. Before #8510 these paths were never compared, so (a) alone passes
+# vacuously there; (b) is what fails on that code.
+jq 'del(.resources.DocdbCluster.observedProperties, .resources.NeptuneCluster.observedProperties, .resources.DocdbManagedCluster.observedProperties)' \
+  "${STATE_8510_ORIG}" > "${STATE_8510_EDIT}"
+aws s3 cp "${STATE_8510_EDIT}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
+DRIFT_8510=$(drift_8510_paths) || exit 1
+if [ -n "${DRIFT_8510}" ]; then
+  echo "[verify] FAIL: #8510: the declared zones / alias read as drift against the template baseline: '${DRIFT_8510}'" >&2
+  exit 1
+fi
+# (b) A declared zone the cluster does not hold, and a key alias naming another
+# key (the AWS managed Secrets Manager key), must read as drift.
+jq 'del(.resources.DocdbCluster.observedProperties, .resources.NeptuneCluster.observedProperties, .resources.DocdbManagedCluster.observedProperties)
+  | .resources.DocdbCluster.properties.AvailabilityZones = [.resources.DocdbCluster.properties.AvailabilityZones[0], "us-east-1-cdkd-8510-absent"]
+  | .resources.NeptuneCluster.properties.AvailabilityZones = [.resources.NeptuneCluster.properties.AvailabilityZones[0], "us-east-1-cdkd-8510-absent"]
+  | .resources.DocdbManagedCluster.properties.MasterUserSecretKmsKeyId = "alias/aws/secretsmanager"' \
+  "${STATE_8510_ORIG}" > "${STATE_8510_EDIT}"
+aws s3 cp "${STATE_8510_EDIT}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
+DRIFT_8510=$(drift_8510_paths) || exit 1
+WANT_8510="DocdbCluster:AvailabilityZones,DocdbManagedCluster:MasterUserSecretKmsKeyId,NeptuneCluster:AvailabilityZones"
+if [ "${DRIFT_8510}" != "${WANT_8510}" ]; then
+  echo "[verify] FAIL: #8510: a lost zone / another key read as '${DRIFT_8510}', want '${WANT_8510}'" >&2
+  exit 1
+fi
+restore_state_8510
+echo "[verify] step 3b3 ok: drift compares the declared zones and the secret key's alias against the template baseline (#8510)"
 
 echo "[verify] step 3c: CDKD_TEST_REMOVAL=true redeploy (DROP the #1160 / #5004 fields)"
 REMOVAL_3C_LOG="$(mktemp)"

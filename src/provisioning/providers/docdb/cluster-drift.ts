@@ -177,7 +177,8 @@ export const GLOBAL_CLUSTER_REVERT_REFUSED = `drift --revert cannot restore Glob
 export async function canonicalizeDocDBClusterPair(
   this: DocDBProvider,
   baseline: Record<string, unknown>,
-  aws: Record<string, unknown>
+  aws: Record<string, unknown>,
+  properties?: Record<string, unknown>
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
   let live = aws;
   const setLive = (key: string, value: unknown): void => {
@@ -198,7 +199,14 @@ export async function canonicalizeDocDBClusterPair(
   }
   const key = baseline['MasterUserSecretKmsKeyId'];
   const liveKey = aws['MasterUserSecretKmsKeyId'];
-  if (typeof key === 'string' && typeof liveKey === 'string' && key !== liveKey) {
+  // Only a key drift compares (declared beside ManageMasterUserPassword: true)
+  // is worth a KMS lookup, or a warning about it.
+  if (
+    typeof key === 'string' &&
+    typeof liveKey === 'string' &&
+    key !== liveKey &&
+    !undeclaredDocDBClusterKeys(properties).includes('MasterUserSecretKmsKeyId')
+  ) {
     if (sameKmsKey(key, liveKey) || (await this.resolvesToKmsKey(key, liveKey))) {
       setLive('MasterUserSecretKmsKeyId', key);
     }

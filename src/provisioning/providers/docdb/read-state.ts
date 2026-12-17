@@ -58,10 +58,11 @@ export async function canonicalizeDriftPair(
   this: DocDBProvider,
   resourceType: string,
   baseline: Record<string, unknown>,
-  aws: Record<string, unknown>
+  aws: Record<string, unknown>,
+  properties?: Record<string, unknown>
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
   if (resourceType !== 'AWS::DocDB::DBCluster') return { baseline, aws };
-  return canonicalizeDocDBClusterPair.call(this, baseline, aws);
+  return canonicalizeDocDBClusterPair.call(this, baseline, aws, properties);
 }
 
 /**

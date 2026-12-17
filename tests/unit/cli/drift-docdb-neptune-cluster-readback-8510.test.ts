@@ -535,6 +535,18 @@ describe('AWS::DocDB::DBCluster members the reads return (go-to-k/cdkd#8510)', (
     expect(kmsSend).not.toHaveBeenCalled();
   });
 
+  it('an alias recorded without ManageMasterUserPassword: true asks KMS nothing and warns nothing', async () => {
+    (live.cluster['MasterUserSecret'] as Record<string, unknown>)['KmsKeyId'] = OTHER_KEY_ARN;
+    for (const extra of [{}, current({ MasterUserSecretKmsKeyId: 'alias/gone' })]) {
+      mockGetState.mockResolvedValue(
+        stack(DOCDB, { MasterUserSecretKmsKeyId: 'alias/gone' }, extra)
+      );
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    }
+    expect(kmsSend).not.toHaveBeenCalled();
+    expect(logged.lines.join('\n')).not.toMatch(/Could not resolve the declared KMS alias/);
+  });
+
   it('a blank global cluster or key is undeclared: nothing listed, nothing compared', async () => {
     member();
     mockGetState.mockResolvedValue(docdb({ GlobalClusterIdentifier: '', MasterUserSecretKmsKeyId: '' }));
