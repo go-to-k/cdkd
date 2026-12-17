@@ -4269,6 +4269,8 @@
     "--ipam-pool-ids",
     "--ipam-scope-id",
     "--ipam-scope-ids",
+    "--ipv6-address-count",
+    "--ipv6-addresses",
     "--ipv6-cidr-block",
     "--item",
     "--job-definition",
