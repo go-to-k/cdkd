@@ -3,9 +3,9 @@
     "types": 153,
     "noReadback": 1,
     "properties": 1627,
-    "read": 1489,
+    "read": 1494,
     "unknown": 114,
-    "baseline": 24,
+    "baseline": 19,
     "gap": 0,
     "outsideSchema": 12
   },
@@ -6253,8 +6253,7 @@
         },
         {
           "property": "ManageMasterUserPassword",
-          "status": "baseline",
-          "reason": "no Describe field; its effect is MasterUserSecret, which is read back"
+          "status": "read"
         },
         {
           "property": "MasterUserAuthenticationType",
@@ -6266,8 +6265,7 @@
         },
         {
           "property": "MasterUserPassword",
-          "status": "baseline",
-          "reason": "write-only in the CloudFormation registry schema: AWS never returns it"
+          "status": "unknown"
         },
         {
           "property": "MasterUserSecret",
@@ -6396,7 +6394,7 @@
         },
         {
           "property": "AutomaticBackupReplicationKmsKeyId",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "AutomaticBackupReplicationRegion",
@@ -6516,13 +6514,11 @@
         },
         {
           "property": "ManageMasterUserPassword",
-          "status": "baseline",
-          "reason": "no Describe field; its effect is MasterUserSecret, which is read back"
+          "status": "read"
         },
         {
           "property": "MasterUserAuthenticationType",
-          "status": "baseline",
-          "reason": "no DescribeDBInstances member (the DBCluster getDriftUnknownPaths declares the same key unread)"
+          "status": "unknown"
         },
         {
           "property": "MasterUsername",
@@ -6530,8 +6526,7 @@
         },
         {
           "property": "MasterUserPassword",
-          "status": "baseline",
-          "reason": "write-only in the CloudFormation registry schema: AWS never returns it"
+          "status": "unknown"
         },
         {
           "property": "MasterUserSecret",

@@ -363,7 +363,7 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
         arm({ replicatingTo: 'us-west-2', encrypted: true });
         const error = await revert().catch((e: unknown) => e);
         expect(String((error as Error).message)).toMatch(
-          /cannot restart the automated backup replication.*AutomaticBackupReplicationKmsKeyId is write-only.*Nothing was stopped or started.*start-db-instance-automated-backups-replication --region us-west-2/
+          /cannot restart the automated backup replication.*holds no AutomaticBackupReplicationKmsKeyId in that region.*Nothing was stopped or started.*start-db-instance-automated-backups-replication --region us-west-2/
         );
         expect(String((error as Error).message)).not.toMatch(/run cdkd deploy to restore/);
         // Terminal: a retry could never have a key to send either.

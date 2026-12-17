@@ -63,6 +63,7 @@ import {
   liveReplicaSource,
   withPreviousReplicaSource,
 } from './read-replica.js';
+import { refuseUnrestorableReplicaSource } from './instance-revert-refusals.js';
 import {
   SNAPSHOT_RESTORE_KEYS,
   changedCreateTimeKeys,
@@ -204,6 +205,15 @@ export async function updateDBInstance(
     declaresPointInTimeRestore(previousProperties) || declaresPointInTimeRestore(properties)
       ? ({ kind: 'unchanged', keys: [], removed: [] } as const)
       : replicaSourceChange(properties, previousProperties);
+  // go-to-k/cdkd#8510: a revert of a promoted replica, before any write.
+  if (context?.desiredFromAwsReadback === true && sourceChange.kind === 'immutable') {
+    const own = { region: await this.getClient().config.region() };
+    refuseUnrestorableReplicaSource(sourceChange, properties, previousProperties, own, {
+      resourceType,
+      logicalId,
+      physicalId,
+    });
+  }
   // go-to-k/cdkd#5640: an added or changed restore snapshot or point-in-time
   // key is refused before any change; a removed one changes nothing, and none
   // is ever sent. CloudFormation's handler calls such a change immutable and
