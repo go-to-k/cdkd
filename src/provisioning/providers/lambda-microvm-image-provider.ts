@@ -579,7 +579,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
    * image with no active version or one mid-build), and `Tags`
    * from `ListTags` (the authoritative tag source; the `tags` field of the
    * Get responses is not guaranteed populated). `properties` (the template)
-   * scopes the members AWS fills in (`lambda-microvm-image-read.ts`).
+   * shapes a declared member AWS fills in (`lambda-microvm-image-read.ts`).
    *
    * Returns `RESOURCE_NOT_FOUND` when the image is gone.
    */
