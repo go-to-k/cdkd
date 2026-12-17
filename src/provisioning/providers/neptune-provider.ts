@@ -84,6 +84,7 @@ import {
 import {
   getDriftUnknownPaths,
   getDriftUnorderedPaths,
+  canonicalizeDriftPair,
   canonicalizeDriftProperties,
   canonicalizeUnsettledProperties,
   readUnsettled,
@@ -812,8 +813,16 @@ export class NeptuneProvider implements ResourceProvider {
     return sleep.call(this, ms);
   }
 
-  getDriftUnknownPaths(resourceType: string): string[] {
-    return getDriftUnknownPaths.call(this, resourceType);
+  getDriftUnknownPaths(resourceType: string, properties?: Record<string, unknown>): string[] {
+    return getDriftUnknownPaths.call(this, resourceType, properties);
+  }
+
+  canonicalizeDriftPair(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return canonicalizeDriftPair.call(this, resourceType, baseline, aws);
   }
 
   getDriftUnorderedPaths(resourceType: string): string[] {

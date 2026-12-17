@@ -10,30 +10,56 @@ import {
   associatedRolesReadback,
   canonicalAssociatedRoles,
 } from '../db-associated-roles.js';
-import { holdsPendingValue, isUnmovingDbStatus, stringList } from './shared.js';
+import {
+  holdsPendingValue,
+  ignoredRestoreKeys,
+  isUnmovingDbStatus,
+  readClusterRestore,
+  stringList,
+} from './shared.js';
+import { liveZonesNamed } from '../docdb/cluster-drift.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
  * What no read answers for drift. `DBInstanceParameterGroupName` and
- * `AllowMajorVersionUpgrade` are write-only per-call flags.
- * `AvailabilityZones` is create-only, and DescribeDBClusters reports the
- * zones AWS placed the cluster in, which need not be the declared list. The
- * restore keys are write-only: nothing reports what a cluster was made from.
+ * `AllowMajorVersionUpgrade` are write-only per-call flags. The restore keys
+ * are write-only: nothing reports what a cluster was made from.
+ * `AvailabilityZones` is read back and compared only where `properties`
+ * declares it (go-to-k/cdkd#8510): Neptune adds a zone to a declared list and
+ * fills one on every cluster, and a point-in-time restore does not apply it.
  */
-export function getDriftUnknownPaths(this: NeptuneProvider, resourceType: string): string[] {
+export function getDriftUnknownPaths(
+  this: NeptuneProvider,
+  resourceType: string,
+  properties?: Record<string, unknown>
+): string[] {
   if (resourceType === 'AWS::Neptune::DBCluster') {
     return [
-      'AvailabilityZones',
       'DBInstanceParameterGroupName',
       'RestoreToTime',
       'RestoreType',
       'SnapshotIdentifier',
       'SourceDBClusterIdentifier',
       'UseLatestRestorableTime',
+      ...(zonesDeclared(properties) ? [] : ['AvailabilityZones']),
     ];
   }
   if (resourceType === 'AWS::Neptune::DBInstance') return ['AllowMajorVersionUpgrade'];
   return [];
+}
+
+/** Whether a bag declares zones a create applied (not a point-in-time restore's). */
+function zonesDeclared(properties: Record<string, unknown> | undefined): boolean {
+  const zones = properties?.['AvailabilityZones'];
+  if (!Array.isArray(zones) || zones.length === 0) return false;
+  try {
+    return !ignoredRestoreKeys(readClusterRestore(properties!, '', '')).includes(
+      'AvailabilityZones'
+    );
+  } catch {
+    // A malformed restore key: no deploy recorded one.
+    return true;
+  }
 }
 
 /**
@@ -42,8 +68,27 @@ export function getDriftUnknownPaths(this: NeptuneProvider, resourceType: string
  */
 export function getDriftUnorderedPaths(this: NeptuneProvider, resourceType: string): string[] {
   return resourceType === 'AWS::Neptune::DBCluster'
-    ? ['AssociatedRoles', 'EnableCloudwatchLogsExports', 'VpcSecurityGroupIds']
+    ? ['AssociatedRoles', 'EnableCloudwatchLogsExports', 'VpcSecurityGroupIds', 'AvailabilityZones']
     : [];
+}
+
+/**
+ * go-to-k/cdkd#8510: the live zone list keeps the zones the baseline names
+ * (`liveZonesNamed`), on the AWS side only. A baseline captured before the
+ * read mapped the zones lacks the key, so it reports none until the next
+ * capture records them (go-to-k/cdkd#8456).
+ */
+export async function canonicalizeDriftPair(
+  this: NeptuneProvider,
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  if (resourceType !== 'AWS::Neptune::DBCluster') return { baseline, aws };
+  const zones = liveZonesNamed(baseline['AvailabilityZones'], aws['AvailabilityZones']);
+  return zones === undefined
+    ? { baseline, aws }
+    : { baseline, aws: { ...aws, AvailabilityZones: zones } };
 }
 
 /**
@@ -308,6 +353,11 @@ export async function readCurrentStateDBCluster(
   // band must read as a change against the recorded list.
   result['EnableCloudwatchLogsExports'] = cluster.EnabledCloudwatchLogsExports ?? [];
   result['AssociatedRoles'] = associatedRolesReadback(cluster.AssociatedRoles);
+  // go-to-k/cdkd#8510: the zones (Neptune adds a third to a declared two,
+  // measured); drift compares them only where the template declares them.
+  if (cluster.AvailabilityZones !== undefined && cluster.AvailabilityZones.length > 0) {
+    result['AvailabilityZones'] = [...cluster.AvailabilityZones];
+  }
   if (cluster.DBClusterArn) await this.attachTags(result, cluster.DBClusterArn);
   return result;
 }
