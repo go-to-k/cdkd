@@ -183,7 +183,8 @@ export const NESTED_MEMBER_MEASURED_APART: ReadonlyArray<[string, ReadonlySet<st
   ['AWS::SageMaker::InferenceComponent', new Set(['RuntimeConfig', 'Specifications'])],
   // An LDAP broker's `LdapServerMetadata` left out beside a changed
   // Configuration or EngineVersion: succeeded, kept (us-east-1, #8485).
-  ['AWS::AmazonMQ::Broker', new Set(['LdapServerMetadata'])], // `MetadataConfiguration` left out beside a changed LifecycleConfiguration:
+  ['AWS::AmazonMQ::Broker', new Set(['LdapServerMetadata'])],
+  // `MetadataConfiguration` left out beside a changed LifecycleConfiguration:
   // succeeded, metadata configuration kept (us-east-1, #8485).
   ['AWS::S3::Bucket', new Set(['MetadataConfiguration'])],
 ];
