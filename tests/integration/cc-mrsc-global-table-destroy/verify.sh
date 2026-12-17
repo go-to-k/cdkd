@@ -85,7 +85,7 @@ drop_replicas() { # usage: drop_replicas <table> <witness-region-or-empty>
     --replica-updates "${updates[@]}" "${witness_args[@]}" >/dev/null 2>&1
   for _ in $(seq 1 60); do
     left="$(aws dynamodb describe-table --table-name "${t}" --region "${REGION}" \
-      --query 'length(Table.Replicas || `[]`)' --output text 2>/dev/null)" || return 1
+      --query "length(Table.Replicas[?RegionName!='${REGION}'] || \`[]\`)" --output text 2>/dev/null)" || return 1
     [ "${left}" = "0" ] && return 0
     sleep 10
   done
@@ -149,6 +149,11 @@ for pair in "${THREE}:us-east-1" "${THREE}:us-east-2" "${THREE}:us-west-2" "${WI
   n="$(targets_of "${t}" "${r}" | wc -l | tr -d ' ')"
   [ "${n}" = "2" ] || { echo "FAIL: Phase 1: expected 2 scaling targets for ${t} in ${r}, got ${n}" >&2; exit 1; }
 done
+# The route under test: both records go through Cloud Control, so the
+# destroy exercises its hand-off to the SDK delete.
+routes="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -r '[.resources.ThreeReplicas.provisionedBy, .resources.WitnessTable.provisionedBy] | join(",")')"
+[ "${routes}" = "cc-api,cc-api" ] || { echo "FAIL: Phase 1: routes are '${routes}', expected cc-api,cc-api" >&2; exit 1; }
 echo "    OK: both tables STRONG, replicas, witness and scaling targets in place"
 
 echo "==> Phase 2: destroy (refused for MRSC before #8541)"
