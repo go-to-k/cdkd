@@ -172,6 +172,36 @@ export function showsRemoved(
 }
 
 /**
+ * {@link showsDesired} for a declared name, on a rollback revert also:
+ *
+ * - shown when the read equals the restored snapshot's value for a key that
+ *   snapshot is trusted for (`UpdateContext.restoredReadModelKeys`), a read
+ *   respelling the sent value (a YAML document read back as JSON) included;
+ * - NOT shown when the read lacks a key the restored snapshot proves the
+ *   Cloud Control read returns (`UpdateContext.restoredReadModelKeys`): its
+ *   absence is a write still pending (a forward removal landing late,
+ *   go-to-k/cdkd#8493), not a key the read model omits.
+ */
+function showsSent(
+  name: string,
+  sent: unknown,
+  live: Record<string, unknown>,
+  context: UpdateContext | undefined
+): boolean {
+  if (context?.replayingState === true) {
+    const trusted = context.restoredReadModelKeys?.has(name) === true;
+    // `sameUncutValue` is never true across a mask or a secret reference.
+    const restored = context.restoredObservedProperties?.[name];
+    if (trusted && live[name] !== undefined && sameUncutValue(restored, live[name])) return true;
+    if (live[name] === undefined && trusted) {
+      // An empty sent value is one a read model may leave out.
+      if (!holdsNothing(sent)) return false;
+    }
+  }
+  return showsDesired(sent, live[name]);
+}
+
+/**
  * go-to-k/cdkd#8464: the previous side a re-send takes when removals are
  * confirmed: a removal the read does not show yet holds the live value, so
  * the patch carries its `remove` again; one it shows is left out, so no
@@ -242,7 +272,7 @@ export async function confirmLateApplyRevert(
               ? !segmentTagsHeld(previous?.[name], desired[name], live[name])
               : removals.has(name)
                 ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsDesired(desired[name], live[name])
+                : !showsSent(name, desired[name], live, context)
           );
     const t = now();
     if (off.length === 0) {
