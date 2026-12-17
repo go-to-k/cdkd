@@ -17,9 +17,13 @@ import { refusedAsInvalidRequest } from '../../../src/deployment/rollback-execut
 import {
   forgetRevertRefusals,
   keptForRefusedReaders,
+  nestedRowsRefusedForGood,
   noteKeptForRefusedReaders,
   noteRevertFailure,
+  refusedHolders,
+  refusedReadersWayOut,
   revertsRefusedAsInvalid,
+  trackNestedRevert,
 } from '../../../src/deployment/rollback-executor/invalid-refusals.js';
 import { failedRollbackTail } from '../../../src/cli/commands/rollback/render.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
@@ -51,6 +55,13 @@ const keyspacesRefusal = (): Error =>
     'InvalidRequest',
     'UPDATE'
   );
+
+/** A nested child's revert as `revertNestedChildFromJournal` records it (#8488). */
+function childRevert(child: string, failures: number, ...refusedIds: string[]): void {
+  const done = trackNestedRevert(child, 'us-east-1');
+  for (const id of refusedIds) noteRevertFailure(child, 'us-east-1', id, true);
+  done(failures);
+}
 
 describe('refusedAsInvalidRequest (#8470)', () => {
   it('a Cloud Control InvalidRequest is refused as invalid', () => {
@@ -144,6 +155,55 @@ describe('the failed rollback tail (#8470)', () => {
     forgetRevertRefusals('Sx~Nested', 'us-east-1');
   });
 
+  // go-to-k/cdkd#8488: the nested row fails because its child's revert did.
+  it("a nested row whose child failed only on refused reverts: no re-run, the top-level deploy named", () => {
+    childRevert('S~Nested', 1, 'Tbl');
+    const tail = failedRollbackTail('S', 'us-east-1', [], 1);
+    expect(tail).toMatch(/^\. In nested stack S~Nested, AWS refused the revert of Tbl as an invalid request/);
+    expect(tail).not.toMatch(/re-run the rollback|Re-run with:|--orphan/);
+    expect(tail).toMatch(/\nFix forward with: cdkd deploy S$/);
+    expect(nestedRowsRefusedForGood('S', 'us-east-1')).toEqual([]);
+  });
+
+  it('a nested row whose child also failed otherwise keeps the re-run', () => {
+    childRevert('S~Nested', 2, 'Tbl');
+    expect(nestedRowsRefusedForGood('S', 'us-east-1')).toEqual([]);
+    expect(failedRollbackTail('S', 'us-east-1', [], 1)).toMatch(/\nRe-run with: cdkd rollback S$/);
+  });
+
+  it("a grandchild's refusal reaches the top through its row in the child", () => {
+    // The child's revert runs the grandchild's inside it.
+    const child = trackNestedRevert('S~N', 'us-east-1');
+    childRevert('S~N~G', 1, 'Tbl');
+    child(1);
+    expect(nestedRowsRefusedForGood('S~N', 'us-east-1')).toEqual(['G']);
+    expect(nestedRowsRefusedForGood('S', 'us-east-1')).toEqual(['N']);
+    expect(failedRollbackTail('S', 'us-east-1', [], 1)).not.toMatch(/re-run the rollback/);
+  });
+
+  // #8489 review: a row in two segments is reverted twice in one run.
+  it('a nested row reverted twice: only what each revert noted counts, and the verdict accumulates', () => {
+    childRevert('S~Nested', 1, 'Tbl');
+    childRevert('S~Nested', 0);
+    expect(nestedRowsRefusedForGood('S', 'us-east-1')).toEqual(['Nested']);
+    let tail = failedRollbackTail('S', 'us-east-1', [], 1);
+    expect(tail).toMatch(/In nested stack S~Nested, AWS refused the revert of Tbl/);
+    expect(tail).not.toMatch(/re-run the rollback/);
+
+    childRevert('S~Nested', 1, 'Tbl');
+    childRevert('S~Nested', 1, 'Tbl');
+    expect(failedRollbackTail('S', 'us-east-1', [], 2)).not.toMatch(/re-run the rollback/);
+
+    // The first refusal does not make a second revert's other failure permanent,
+    // and once one may clear the row stays clearable.
+    childRevert('S~Nested', 1, 'Tbl');
+    childRevert('S~Nested', 1);
+    childRevert('S~Nested', 1, 'Tbl');
+    expect(nestedRowsRefusedForGood('S', 'us-east-1')).toEqual([]);
+    tail = failedRollbackTail('S', 'us-east-1', [], 3);
+    expect(tail).toMatch(/\nRe-run with: cdkd rollback S$/);
+  });
+
   it('a later failure of another kind, or a success, clears the record; each run starts clean', () => {
     noteRevertFailure('S', 'us-east-1', 'Tbl', true);
     noteRevertFailure('S', 'us-east-1', 'Tbl', false);
@@ -232,6 +292,43 @@ describe('a created resource kept for a reader AWS refused as invalid (#8470)', 
     expect(failedRollbackTail('S', 'us-east-1', [], result.failures)).not.toMatch(/re-run the rollback/);
     expect(revertsRefusedAsInvalid('S', 'us-east-1')).toEqual([]);
     expect(keptForRefusedReaders('S', 'us-east-1')).toEqual([]);
+  });
+
+  it('#8488: a created resource kept only for a nested row whose child failed for good promises no re-run', async () => {
+    childRevert('S~Nested', 1, 'Tbl');
+    const h = run(keyspacesRefusal);
+    h.ops.splice(1, 1, {
+      logicalId: 'Nested',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::CloudFormation::Stack',
+      physicalId: 'S~Nested',
+      previousState: { physicalId: 'S~Nested', resourceType: 'AWS::CloudFormation::Stack', properties: {}, attributes: {}, dependencies: [] } as ResourceState,
+    } as CompletedOperation);
+    delete h.state['Tbl'];
+    h.state['Nested'] = { physicalId: 'S~Nested', resourceType: 'AWS::CloudFormation::Stack', properties: { Parameters: { KeyId: { Ref: KEY } } }, attributes: {}, dependencies: ['Key'] } as ResourceState;
+    // The nested row's revert fails as the child's refusal makes it (not an AWS refusal).
+    h.update.mockImplementation((() => Promise.reject(new Error('Cannot revert nested stack S~Nested (row Nested): 1 of its operation(s) failed to revert'))) as never);
+    const result = await replayRollback(h.ops, h.state, 'S', h.ctx, {});
+    expect(h.del).not.toHaveBeenCalled();
+    expect(result.failures).toBe(2);
+    expect(warned()).toMatch(/Not deleting created Key yet: Nested did not revert/);
+    expect(warned()).not.toMatch(/reverts that resource first/);
+    expect(warned()).toMatch(/Inside nested stack Nested, AWS refused a revert as an invalid request, which a re-run sends again, so re-running the rollback cannot delete it: fix forward with `cdkd deploy` of the top-level stack\./);
+    expect(keptForRefusedReaders('S', 'us-east-1')).toEqual(['Key']);
+    expect(failedRollbackTail('S', 'us-east-1', [], result.failures)).not.toMatch(/re-run the rollback/);
+  });
+
+  it('refusedHolders: refused and nested-for-good holders together are all refused; the way out names both', () => {
+    noteRevertFailure('S', 'us-east-1', 'Tbl', true);
+    childRevert('S~Nested', 0);
+    expect(refusedHolders('S', 'us-east-1', ['Tbl', 'Nested'], 'Key').onlyRefused).toBe(false);
+    childRevert('S~Nested', 1, 'X');
+    const h = refusedHolders('S', 'us-east-1', ['Tbl', 'Nested'], 'Key');
+    expect(h).toEqual({ refused: ['Tbl'], nestedRows: ['Nested'], onlyRefused: true });
+    const text = refusedReadersWayOut({}, h.refused, h.onlyRefused, h.nestedRows);
+    expect(text).toMatch(/AWS refused the revert of Tbl as an invalid request, which a re-run sends again, so re-running/);
+    expect(text).toMatch(/ Inside nested stack Nested, AWS refused a revert as an invalid request, which a re-run sends again: fix forward/);
+    expect(refusedReadersWayOut({}, [], false, [])).toBe('');
   });
 
   it('`--revert-failed`: a failed UPDATE whose revert AWS refuses as invalid is recorded too', async () => {

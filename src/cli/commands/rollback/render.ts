@@ -35,8 +35,8 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { customResourcesFailedWithoutApp } from '../../../local/custom-resource-runtime-gate.js';
 import {
   forgetRevertRefusals,
-  keptForRefusedReaders,
   nestedRevertsRefusedAsInvalid,
+  permanentRevertFailures,
   revertsRefusedAsInvalid,
 } from '../../../deployment/rollback-executor/invalid-refusals.js';
 import { dropFailedHint } from '../../../deployment/rollback-executor/journaled-orphans.js';
@@ -88,7 +88,8 @@ export function failedRollbackTail(
   // only while some other failure may still clear.
   // Read once: the records are this run's, so the tail consumes them.
   const refused = revertsRefusedAsInvalid(stackName, region);
-  const permanent = refused.length + keptForRefusedReaders(stackName, region).length;
+  // A nested row counts when its child failed only on such refusals (#8488).
+  const permanent = permanentRevertFailures(stackName, region);
   // A nested child's revert records under the child's key; its op is the
   // parent's nested row, so only the deploy forward is named for it.
   const nested = nestedRefusalsProse(nestedRevertsRefusedAsInvalid(stackName, region));
@@ -103,6 +104,9 @@ export function failedRollbackTail(
           drop +
           wayOut.lines +
           rerunRollback(stackName);
+  }
+  if (emulatorFailures.length === 0 && permanent > 0 && permanent >= totalFailures) {
+    return '.' + nested + drop + refusedRevertsWayOut(stackName, []).deployLine;
   }
   if (emulatorFailures.length === 0) {
     return (

@@ -266,7 +266,12 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     const orphaned = new Set(readers?.settledOrphaned ?? []);
     const leftByOrphan = holders.filter((id) => orphaned.has(id));
     // go-to-k/cdkd#8470: as `replayDelete`'s keep, for a reader AWS refused as invalid.
-    const { refused, onlyRefused } = refusedHolders(stackName, ctx.region, holders, op.logicalId);
+    const { refused, nestedRows, onlyRefused } = refusedHolders(
+      stackName,
+      ctx.region,
+      holders,
+      op.logicalId
+    );
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +
@@ -284,7 +289,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
               ? `State and the rollback journal keep the new resource.`
               : `State and the rollback journal keep the new resource; re-running ` +
                 `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
-          (refused.length > 0 ? refusedReadersWayOut(ctx, refused, onlyRefused) : ''),
+          refusedReadersWayOut(ctx, refused, onlyRefused, nestedRows),
         'ROLLBACK_NEW_COPY_IN_USE'
       )
     );

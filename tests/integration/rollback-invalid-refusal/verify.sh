@@ -16,6 +16,19 @@
 #      Key is kept for it (#8469), exit 2, the journal gone.
 #   5. Destroy; the keyspace is gone and Key is pending deletion.
 #
+# Then the same refusal inside a nested stack (issue #8488; stack
+# CdkdRollbackInvalidRefusalNested, nested row `Child` holding keyspace `Ks`
+# and table `Tbl`):
+#   6. Baseline deploy.
+#   7. `CDKD_TEST_UPDATE=fail deploy --no-rollback`: the child's Tbl gets column
+#      `tags`, then the parent's `Failing` queue's create fails.
+#   8. `cdkd rollback --force`: Keyspaces refuses the child's column drop, the
+#      nested row fails, exit 2, and the tail names the child's refusal and a
+#      deploy of the top-level stack, never "re-run the rollback to retry".
+#   9. The named way out, `CDKD_TEST_UPDATE=forward deploy`, succeeds and
+#      settles the journal.
+#  10. Destroy; the keyspace is gone.
+#
 # Region: AWS_REGION (default us-east-1).
 # SAFETY NOTE: every delete is scoped to this fixture's stack name, its fixed
 # keyspace name, and the key id its own state recorded.
@@ -64,6 +77,8 @@ cd "$(dirname "$0")"
 
 STACK="CdkdRollbackInvalidRefusalExample"
 KEYSPACE="cdkd_integ_rollback_invalid"
+NSTACK="CdkdRollbackInvalidRefusalNested"
+NKEYSPACE="cdkd_integ_rollback_invalid_n"
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
@@ -96,6 +111,16 @@ cleanup() {
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
     --region "${REGION}" --yes >/dev/null 2>&1 || true
   aws keyspaces delete-keyspace --keyspace-name "${KEYSPACE}" >/dev/null 2>&1 || true
+  case "${NSTACK}" in
+    CdkdRollbackInvalidRefusal?*)
+      node "${LOCAL_DIST}" state destroy "${NSTACK}" --state-bucket "${STATE_BUCKET:-}" \
+        --region "${REGION}" --yes >/dev/null 2>&1 || true
+      aws keyspaces delete-keyspace --keyspace-name "${NKEYSPACE}" >/dev/null 2>&1 || true
+      aws s3 rm "s3://${STATE_BUCKET}/cdkd/" --recursive --exclude '*' \
+        --include "${NSTACK}/*" --include "${NSTACK}~*" >/dev/null 2>&1 || true
+      ;;
+    *) echo "WARN: teardown sweep refused -- stack '${NSTACK}' is outside this fixture's scope" >&2 ;;
+  esac
   if [ -n "${KEY_ID}" ]; then
     aws kms schedule-key-deletion --key-id "${KEY_ID}" --pending-window-in-days 7 >/dev/null 2>&1 || true
   fi
@@ -113,6 +138,11 @@ if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_
 fi
 if ! gone_probe aws keyspaces get-keyspace --keyspace-name "${KEYSPACE}"; then
   echo "[verify] FAIL: keyspace ${KEYSPACE} already exists before the run -- nothing was touched" >&2
+  exit 1
+fi
+
+if ! gone_probe aws keyspaces get-keyspace --keyspace-name "${NKEYSPACE}"; then
+  echo "[verify] FAIL: keyspace ${NKEYSPACE} already exists before the run -- nothing was touched" >&2
   exit 1
 fi
 
@@ -256,6 +286,87 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 assert_gone "journal ${JOURNAL_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
+echo "[verify] phase 5 ok"
+
+# ---------------------------------------------------------------------------
+# PHASES 6-10: the same refusal inside a nested stack (#8488)
+# ---------------------------------------------------------------------------
+NJOURNAL_KEY="cdkd/${NSTACK}/${REGION}/rollback-journal.json"
+NSTATE_KEY="cdkd/${NSTACK}/${REGION}/state.json"
+nested_columns() {
+  aws keyspaces get-table --keyspace-name "${NKEYSPACE}" --table-name items \
+    --query "join(' ', sort(schemaDefinition.allColumns[].name || \`[]\`))" --output text
+}
+
+echo "[verify] phase 6: baseline deploy ${NSTACK}"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${NSTACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes </dev/null
+expect_eq "nested baseline: Tbl's columns" "$(nested_columns)" "id name score"
+echo "[verify] phase 6 ok"
+
+echo "[verify] phase 7: CDKD_TEST_UPDATE=fail deploy ${NSTACK} --no-rollback (expected to fail)"
+set +e
+nd_out=$(CDKD_TEST_UPDATE=fail node "${LOCAL_DIST}" deploy "${NSTACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --no-rollback </dev/null 2>&1)
+nd_rc=$?
+set -e
+echo "${nd_out}" | sed 's/\x1b\[[0-9;]*m//g; s/^/  /'
+if [ "${nd_rc}" -eq 0 ]; then
+  echo "[verify] FAIL: the failing nested deploy SUCCEEDED; the Failing queue's create should fail" >&2
+  exit 1
+fi
+expect_eq "after the failing nested deploy: Tbl's columns" "$(nested_columns)" "id name score tags"
+aws s3api head-object --bucket "${STATE_BUCKET}" --key "${NJOURNAL_KEY}" >/dev/null \
+  || { echo "[verify] FAIL: the --no-rollback nested deploy kept no journal" >&2; exit 1; }
+echo "[verify] phase 7 ok"
+
+echo "[verify] phase 8: cdkd rollback ${NSTACK} --force (the child's revert refused for good)"
+set +e
+nr_out=$(node "${LOCAL_DIST}" rollback "${NSTACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force </dev/null 2>&1)
+nr_rc=$?
+set -e
+nr_plain="$(printf '%s' "${nr_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${nr_plain}" | sed 's/^/  /'
+# Sentinels: the failure summary and AWS's own refusal (independent markers).
+expect_line "no nested failure summary (wording drift?)" "Rollback completed with [0-9]+ failed operation" "${nr_plain}"
+expect_line "Keyspaces did not refuse the child's column drop" "Drop column is not supported" "${nr_plain}"
+expect_line "the tail does not name the child's refusal" \
+  "In nested stack ${NSTACK}~Child, AWS refused the revert of Tbl as an invalid request" "${nr_plain}"
+expect_no_line "the nested tail still says re-run the rollback" "re-run the rollback to retry" "${nr_plain}"
+expect_no_line "the nested tail still prints a re-run command" "Re-run with:" "${nr_plain}"
+expect_line "no deploy-forward command for the top-level stack" "^Fix forward with: .*cdkd deploy .*${NSTACK}" "${nr_plain}"
+expect_eq "cdkd rollback exit code (nested failure)" "${nr_rc}" "2"
+aws s3api head-object --bucket "${STATE_BUCKET}" --key "${NJOURNAL_KEY}" >/dev/null \
+  || { echo "[verify] FAIL: the failed nested rollback dropped its journal" >&2; exit 1; }
+echo "[verify] phase 8 ok"
+
+echo "[verify] phase 9: the named way out, CDKD_TEST_UPDATE=forward deploy ${NSTACK}"
+CDKD_TEST_UPDATE=forward node "${LOCAL_DIST}" deploy "${NSTACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes </dev/null
+expect_eq "after the deploy forward: Tbl's columns" "$(nested_columns)" "id name score tags"
+assert_gone "the deploy forward left the nested journal behind" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${NJOURNAL_KEY}"
+echo "[verify] phase 9 ok"
+
+echo "[verify] phase 10: destroy ${NSTACK}"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${NSTACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force </dev/null
+gone=no
+for _ in $(seq 1 60); do
+  if gone_probe aws keyspaces get-keyspace --keyspace-name "${NKEYSPACE}"; then gone=yes; break; fi
+  sleep 5
+done
+expect_eq "keyspace ${NKEYSPACE} gone after destroy" "${gone}" "yes"
+assert_gone "state file ${NSTATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${NSTATE_KEY}"
+CHILD_STATE_KEY="cdkd/${NSTACK}~Child/${REGION}/state.json"
+assert_gone "nested child state ${CHILD_STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}"
+assert_gone "nested child journal still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${NSTACK}~Child/${REGION}/rollback-journal.json"
+aws s3 rm "s3://${STATE_BUCKET}/cdkd/${NSTACK}/" --recursive >/dev/null 2>&1 || true
+aws s3 rm "s3://${STATE_BUCKET}/cdkd/${NSTACK}~Child/" --recursive >/dev/null 2>&1 || true
 
 trap - EXIT INT TERM
-echo "[verify] PASS -- a revert AWS refused as an invalid request named cdkd deploy and --orphan, and --orphan kept the key the table uses"
+echo "[verify] PASS -- a revert AWS refused as an invalid request named cdkd deploy and --orphan, --orphan kept the key the table uses, and the nested refusal named the top-level deploy"
