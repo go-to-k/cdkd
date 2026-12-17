@@ -98,6 +98,12 @@
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
          unapplied member (update.ts:884) instead of keeping it.
+     A6  DetectRemoval = TRUE in LA.cfg is ASSUMED, not main: #7099's
+         detector leaves a removal out, as CloudFormation keeps some removed
+         values by design.  With it FALSE (LA-detect-removal-prefix.cfg) a
+         forward removal whose read-back lags is recorded applied, the
+         rollback's re-add is a handler no-op, and the removal lands after it
+         -- RollbackRestores; tracked in #8493.
 
    REMOVAL ON AN SDK ROUTE (#8453).  The same proof runs after an SDK
    provider's update (S3: `DeleteBucketLifecycle`, an empty notification Put),
@@ -117,11 +123,23 @@
                    rollback's revert is RollbackRestores' business.
      SR.cfg holds it; SR-prefix.cfg (ProveRemoval FALSE) violates it: P
      unsettled, the template removes it, the read still shows the old value,
-     and the record says P is removed and settled. *)
+     and the record says P is removed and settled.
+
+   REMOVAL ON THE CLOUD CONTROL ROUTE (#8464).  The Cloud Control provider
+   gives no removal verdict (ProveRemoval FALSE there), its detector and
+   re-sender leave a removal out, and #8098's confirmation skipped it too, so a
+   removed unsettled P was proven by the call.  ConfirmRemoval = TRUE (main)
+   confirms it like any other unsettled name.
+     LA.cfg holds with it; LA-removal-prefix.cfg (ConfirmRemoval FALSE)
+     violates RecordTruthful: a forward write of P is pending while the read
+     already shows P gone (Removed), the template removes P, the patch is
+     empty (the record and the read agree), the record says P removed and
+     settled, and the pending write lands. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
-          Detect, Removed, InitUnsettled, ProveRemoval
+          Detect, Removed, InitUnsettled, ProveRemoval, ConfirmRemoval,
+          DetectRemoval
 
 None == "none"
 Rec(v, u) == [val |-> v, uns |-> u]
@@ -137,12 +155,16 @@ vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh>>
 \* pending write too) and writes only when that changes something.
 Update(d, r, u, lagged, vis, pend) ==
   LET settled == IF u THEN vis ELSE r.val                \* the convergence read
-      sends == (Resend /\ u) \/ settled # d
+      \* The re-sender adds only a name the desired side declares: a removal
+      \* is sent only as the generator's `remove` (unapplied-update.ts:209).
+      sends == (Resend /\ u /\ d # Removed) \/ settled # d
       writes == sends /\ vis # d                          \* the handler's no-op
       vis1 == IF writes /\ ~lagged THEN d ELSE vis
       pend1 == IF writes /\ lagged THEN d ELSE IF writes THEN None ELSE pend
       read == vis1                                       \* the read-back
-      flagged == Detect /\ sends /\ read = settled /\ read # d
+      \* Main's detector leaves a removal out (unapplied-update.ts:22);
+      \* DetectRemoval = TRUE is assumption A6.
+      flagged == Detect /\ (DetectRemoval \/ d # Removed) /\ sends /\ read = settled /\ read # d
       val1 == IF flagged THEN settled ELSE d
       \* #8453: before the fix a removed name was proven by the call.
       uns1 == (MarkUnsettled /\ flagged) \/ (u /\ read # d /\ (ProveRemoval \/ d # Removed))
@@ -154,11 +176,14 @@ Update(d, r, u, lagged, vis, pend) ==
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps
 \* P unsettled; a deploy warns and records P unsettled (a value AWS never
-\* applies must not fail every later deploy).
+\* applies must not fail every later deploy).  A removal (d = Removed) is
+\* confirmed only with ConfirmRemoval = TRUE (main, #8464): held once the read
+\* shows it gone; before, the confirmation skipped every name the desired side
+\* omits (late-apply-settle.ts, confirmableRemovals).
 \* <<visible', pending', record', succeeded>>.
 CUpdate(d, r, u, lagged, ok, revert, vis, pend) ==
   LET up == Update(d, r, u, lagged, vis, pend) IN
-  IF ~(Confirm /\ Resend /\ u) THEN <<up[1], up[2], up[3], TRUE>>
+  IF ~(Confirm /\ Resend /\ u /\ (d # Removed \/ ConfirmRemoval)) THEN <<up[1], up[2], up[3], TRUE>>
   ELSE IF ok THEN <<d, None, Rec(d, FALSE), TRUE>>
   ELSE IF revert THEN <<up[1], up[2], [r EXCEPT !.uns = TRUE], FALSE>>
   ELSE <<up[1], up[2], [up[3] EXCEPT !.uns = TRUE], TRUE>>
