@@ -100,10 +100,22 @@
          unapplied member (update.ts:884) instead of keeping it.
      A6  DetectRemoval = TRUE in LA.cfg is ASSUMED, not main: #7099's
          detector leaves a removal out, as CloudFormation keeps some removed
-         values by design.  With it FALSE (LA-detect-removal-prefix.cfg) a
-         forward removal whose read-back lags is recorded applied, the
-         rollback's re-add is a handler no-op, and the removal lands after it
-         -- RollbackRestores; tracked in #8493.
+         values by design.  LA-fwd.cfg drops the assumption and checks
+         RollbackRestores alone (holds with #8493's fix); with it off,
+         LA-detect-removal-prefix.cfg violates RecordTruthful: a DEPLOY
+         re-adding P while an earlier deploy's removal is still pending is
+         a handler no-op and the removal lands after it (tracked in #8509).
+     A7  The restored record holds a snapshot showing P whenever it declares
+         P, so the confirmation of a re-add reads a missing P as not held
+         (late-apply-settle.ts, showsSent; #8493).
+
+   FORWARD REMOVAL ON THE CLOUD CONTROL ROUTE (#8493).  A forward removal
+   whose read-back lags is recorded applied (A6); the rollback's re-add was a
+   handler no-op and the removal landed after it.  ConfirmForwardRemoval =
+   TRUE (main): a Cloud Control revert names a property the forward update
+   removed unsettled (rollback-executor/forward-removals.ts), so it is re-sent
+   and confirmed.  LA-fwd.cfg (the removal-blind detector of main) holds
+   RollbackRestores with it; LA-fwd-prefix.cfg (FALSE) violates it.
 
    REMOVAL ON AN SDK ROUTE (#8453).  The same proof runs after an SDK
    provider's update (S3: `DeleteBucketLifecycle`, an empty notification Put),
@@ -139,7 +151,7 @@ EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
           Detect, Removed, InitUnsettled, ProveRemoval, ConfirmRemoval,
-          DetectRemoval
+          DetectRemoval, ConfirmForwardRemoval
 
 None == "none"
 Rec(v, u) == [val |-> v, uns |-> u]
@@ -193,7 +205,10 @@ CUpdate(d, r, u, lagged, ok, revert, vis, pend) ==
 Revert(prev, cur, lagged, ok, vis, pend) ==
   IF cur.val = prev.val /\ (~ClassifyGate \/ ~cur.uns)
   THEN <<vis, pend, prev, TRUE>>                          \* skip-already-done
-  ELSE CUpdate(prev.val, cur, cur.uns \/ prev.uns, lagged, ok, TRUE, vis, pend)
+  ELSE CUpdate(prev.val, cur,
+               cur.uns \/ prev.uns
+                 \/ (ConfirmForwardRemoval /\ cur.val = Removed /\ prev.val # Removed),
+               lagged, ok, TRUE, vis, pend)
 
 \* ------------------------------------------------- spec
 Init ==

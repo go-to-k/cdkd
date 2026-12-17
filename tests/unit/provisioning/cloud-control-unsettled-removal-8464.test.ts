@@ -415,3 +415,66 @@ describe('which removals are confirmed, and what shows one (go-to-k/cdkd#8464)',
     ).toBe(false);
   });
 });
+
+describe('a revert re-adding a property the forward update removed (go-to-k/cdkd#8493)', () => {
+  /** The revert as `replay-revert.ts` sends it: the restored snapshot, plus the names. */
+  const revertWith = (provider: CloudControlProvider, names: string[], observed?: Bag) =>
+    updateWithRollbackRetry(
+      provider,
+      [
+        'Mw',
+        'w',
+        TYPE,
+        WITH,
+        BASE,
+        {
+          replayingState: true,
+          ...(names.length > 0 && { unsettledProperties: new Set(names) }),
+          ...(observed !== undefined && { restoredObservedProperties: observed }),
+        },
+      ],
+      'Mw',
+      logger,
+      undefined,
+      new Map(),
+      (text) => text
+    );
+
+  /** The forward update removes Extra; its write lags and #7099's detector leaves a removal out. */
+  async function removeLagging(): Promise<{ aws: EventualAws; provider: CloudControlProvider }> {
+    const aws = new EventualAws(WITH);
+    aws.serve();
+    const provider = newProvider();
+    await provider.update('Mw', 'w', TYPE, BASE, WITH);
+    expect(aws.pending).toEqual(BASE);
+    return { aws, provider };
+  }
+
+  it('named unsettled for the revert, the re-add is confirmed past the late removal', async () => {
+    const { aws, provider } = await removeLagging();
+    await revertWith(provider, ['Extra'], { ...WITH });
+    aws.land();
+    expect(aws.visible).toEqual(WITH);
+  });
+
+  it('witness: not named unsettled, the re-add is a handler no-op and the removal lands after it', async () => {
+    const { aws, provider } = await removeLagging();
+    await revertWith(provider, [], { ...WITH });
+    aws.land();
+    expect(aws.visible).toEqual(BASE);
+  });
+
+  it('an empty snapshot value is one a read model may omit: a missing key still reads as shown', async () => {
+    const { aws, provider } = await removeLagging();
+    await revertWith(provider, ['Extra'], { ...WITH, Extra: '' });
+    aws.land();
+    expect(aws.visible).toEqual(BASE);
+  });
+
+  it('witness: with no snapshot holding the key, a missing key still reads as shown (#8098)', async () => {
+    const { aws, provider } = await removeLagging();
+    await revertWith(provider, ['Extra']);
+    aws.land();
+    expect(aws.visible).toEqual(BASE);
+  });
+});

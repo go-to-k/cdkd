@@ -62,6 +62,7 @@ import { keepRecordedCcRemovals } from './replay-cc-removal-keep.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { unsettledContextOf } from '../../state/unsettled-properties.js';
+import { withForwardRemovals } from './forward-removals.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 
 /**
@@ -577,6 +578,14 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     warn: (message) => keptWarnings.push(message),
     viaCloudControl: revertVia !== 'sdk',
   });
+  // go-to-k/cdkd#5380, #8493: what either record names unsettled, plus what
+  // the forward update removed on a Cloud Control revert, is converged.
+  const converge = withForwardRemovals(
+    unsettledContextOf(current, restored),
+    restored.properties,
+    current.properties,
+    revertVia
+  );
   // Re-resolve the redacted secret expressions in BOTH sides of the diff
   // to the concrete secret for the provider call (GHSA fix): a patch-based
   // provider diffs previous-vs-desired, so an unresolved expression on
@@ -784,7 +793,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
           // go-to-k/cdkd#5380: what either record names unsettled is
           // converged against AWS, since the record built below clears it.
-          ...unsettledContextOf(current, restored),
+          ...converge,
           // go-to-k/cdkd#6309: each side typed by the record that wrote it.
           typedPayloadLeaves: restored.typedPayloadLeaves,
           previousTypedPayloadLeaves: current.typedPayloadLeaves,
@@ -856,10 +865,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       physicalId: current.physicalId,
       resourceType: op.resourceType,
       recordedProperties: current.properties ?? {},
-      names: unsettledContextOf(current, restored).unsettledProperties ?? new Set(),
+      names: converge.unsettledProperties ?? new Set(),
       desired: desiredProps ?? {},
-      ...(unsettledContextOf(current, restored).unsettledItems !== undefined && {
-        attemptedItems: unsettledContextOf(current, restored).unsettledItems,
+      ...(converge.unsettledItems !== undefined && {
+        attemptedItems: converge.unsettledItems,
       }),
       // go-to-k/cdkd#8464: the snapshot the revert may have sent from, and
       // what the forward update sent.

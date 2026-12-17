@@ -172,6 +172,28 @@ export function showsRemoved(
 }
 
 /**
+ * {@link showsDesired} for a declared name, except that on a rollback revert a
+ * key the read lacks is NOT shown when the restored snapshot holds it: that
+ * snapshot proves the read model returns the key, so its absence is a write
+ * still pending (a forward removal landing late, go-to-k/cdkd#8493), not a key
+ * the read model omits.
+ */
+function showsSent(
+  name: string,
+  sent: unknown,
+  live: Record<string, unknown>,
+  context: UpdateContext | undefined
+): boolean {
+  if (live[name] === undefined && context?.replayingState === true) {
+    const restored = context.restoredObservedProperties;
+    // An empty value is one a read model may leave out.
+    if (restored !== undefined && !holdsNothing(restored[name]) && !holdsNothing(sent))
+      return false;
+  }
+  return showsDesired(sent, live[name]);
+}
+
+/**
  * go-to-k/cdkd#8464: the previous side a re-send takes when removals are
  * confirmed: a removal the read does not show yet holds the live value, so
  * the patch carries its `remove` again; one it shows is left out, so no
@@ -242,7 +264,7 @@ export async function confirmLateApplyRevert(
               ? !segmentTagsHeld(previous?.[name], desired[name], live[name])
               : removals.has(name)
                 ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsDesired(desired[name], live[name])
+                : !showsSent(name, desired[name], live, context)
           );
     const t = now();
     if (off.length === 0) {
