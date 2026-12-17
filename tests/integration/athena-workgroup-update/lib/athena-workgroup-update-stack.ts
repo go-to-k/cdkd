@@ -26,7 +26,10 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
  * (also CDKD_TEST_ENGINE=declare): the template declares `EngineVersion`.
  * Phase 4 (CDKD_TEST_UPDATE=true again): the template REMOVES it; Cloud
  * Control still needs the read-only leaf, while CloudFormation resets
- * `SelectedEngineVersion` to `AUTO`. The workgroup's fixed name lets
+ * `SelectedEngineVersion` to `AUTO`. Phase 4b (also CDKD_TEST_DESC_BUMP=true):
+ * only the description changes. `WorkGroupConfiguration` is write-only only
+ * through nested members this template never sets, so the unchanged block
+ * stays out of the patch and AWS keeps it (go-to-k/cdkd#8485). The workgroup's fixed name lets
  * verify.sh read it back across the updates.
  */
 export class AthenaWorkgroupUpdateStack extends cdk.Stack {
@@ -43,7 +46,12 @@ export class AthenaWorkgroupUpdateStack extends cdk.Stack {
 
     const workGroup = new athena.CfnWorkGroup(this, 'WorkGroup', {
       name: `${this.stackName}-wg`,
-      description: updated ? 'cdkd athena workgroup update (updated)' : 'cdkd athena workgroup update (base)',
+      description:
+        process.env.CDKD_TEST_DESC_BUMP === 'true'
+          ? 'cdkd athena workgroup update (description only)'
+          : updated
+            ? 'cdkd athena workgroup update (updated)'
+            : 'cdkd athena workgroup update (base)',
       recursiveDeleteOption: true,
       workGroupConfiguration: {
         enforceWorkGroupConfiguration: !updated,
