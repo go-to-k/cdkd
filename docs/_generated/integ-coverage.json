@@ -9469,6 +9469,7 @@
         "cache-streaming",
         "cc-write-only-create-only",
         "destroy-nested-cross-region",
+        "drift-revert-firehose",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-ondemand",
         "getatt-cache-kinesis-lambda-ec2",
@@ -9494,6 +9495,9 @@
         "destroy-nested-cross-region": [
           "l2",
           "literal"
+        ],
+        "drift-revert-firehose": [
+          "l2"
         ],
         "dynamodb-globaltable-replica-settings": [
           "l2",

@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as firehose from 'aws-cdk-lib/aws-kinesisfirehose';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
@@ -26,6 +27,10 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
  * `none` declares no destination at all, which CloudFormation fails ("At
  * least one destination or source configuration update must be provided"),
  * so cdkd must refuse it and keep the `back/` destination.
+ *
+ * - `Source`: a one-shard Kinesis stream `LegacyRole` may read, for the verify
+ *   script's out-of-band re-create of `Legacy` as a Kinesis-source stream
+ *   (go-to-k/cdkd#8448).
  *
  * `CDKD_TEST_SPLUNK=1` (go-to-k/cdkd#7734) adds `Splunk` and `HttpEndpoint`,
  * a Splunk- and an HTTP-endpoint-destination stream backing up to the same
@@ -53,6 +58,12 @@ export class DriftRevertFirehoseStack extends cdk.Stack {
       assumedBy: new iam.ServicePrincipal('firehose.amazonaws.com'),
     });
     bucket.grantReadWrite(legacyRole);
+    const source = new kinesis.Stream(this, 'Source', {
+      shardCount: 1,
+      encryption: kinesis.StreamEncryption.UNENCRYPTED,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    source.grantRead(legacyRole);
     const destSwitch = process.env.CDKD_TEST_DEST_SWITCH;
     const legacyDest = {
       bucketArn: bucket.bucketArn,
