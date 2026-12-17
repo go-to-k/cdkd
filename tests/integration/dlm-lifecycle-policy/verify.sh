@@ -20,6 +20,10 @@
 #   1c. Change a declared member of each policy out of band (RetainRule.Count,
 #      CreateInterval): drift must name both, `drift --revert` must restore
 #      them in place, and drift must be clean again (issue #6854).
+#   1d. Point the default policy's state record at INSTANCE (AWS refuses an
+#      out-of-band type change): drift must name DefaultPolicy, its revert
+#      must be refused with AWS untouched, and drift must be clean once the
+#      record is put back (issue #8510).
 #   2. Re-deploy with CDKD_TEST_UPDATE=true: description change + State
 #      ENABLED -> DISABLED (UpdateLifecyclePolicy), tag value change AND tag
 #      removal (TagResource / UntagResource — the #981 regression class).
@@ -93,6 +97,8 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
+  # Phase 1d's local state copies (issue #8510), on every exit and signal.
+  rm -f "${STATE_1D_ORIG:-}" "${STATE_1D_EDIT:-}" "${DRIFT_1D_ERR:-}"
   if [ -x "${LOCAL_DIST}" ] || [ -f "${LOCAL_DIST}" ]; then
     if [ -n "${STATE_BUCKET:-}" ]; then
       node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --yes >/dev/null 2>&1
@@ -289,6 +295,57 @@ drift_rc=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || drift_rc=$?
 [ "${drift_rc}" -eq 0 ] || { echo "FAIL: expected zero drift after the revert, drift exited ${drift_rc}" >&2; exit 1; }
 echo "    reverted in place (Count 1, CreateInterval 2), drift clean again"
+
+# --- Phase 1d: DefaultPolicy is compared (issue #8510) ----------------------
+# GetLifecyclePolicy returns a default policy's type (PolicyDetails.ResourceType)
+# and cdkd reads it back as DefaultPolicy, so drift compares it. AWS refuses an
+# out-of-band change of the type ("cannot be updated: ResourceTypes"), so the
+# record is what names the other type here, as a `--resource` import of the
+# other type's default policy would leave it: drift must name DefaultPolicy,
+# `drift --revert` must refuse it before any write (no replacement, AWS still
+# VOLUME), and drift must be clean again once the record is put back.
+echo "==> Phase 1d: a record naming the other default-policy type is DefaultPolicy drift, and its revert is refused (#8510)"
+STATE_1D_ORIG="$(mktemp)"
+STATE_1D_EDIT="$(mktemp)"
+DRIFT_1D_ERR="$(mktemp)"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_1D_ORIG}" --region "${REGION}" >/dev/null
+jq --arg pid "${DEFAULT_POLICY_ID_P1}" '
+  .resources |= with_entries(
+    if .value.physicalId == $pid then
+      .value.properties.DefaultPolicy = "INSTANCE"
+      | (if (.value.observedProperties | type) == "object"
+         then .value.observedProperties.DefaultPolicy = "INSTANCE" else . end)
+    else . end)' "${STATE_1D_ORIG}" >"${STATE_1D_EDIT}"
+[ "$(jq --arg pid "${DEFAULT_POLICY_ID_P1}" -r '[.resources[] | select(.physicalId == $pid) | .properties.DefaultPolicy] | join(",")' "${STATE_1D_EDIT}")" = "INSTANCE" ] || {
+  echo "FAIL: #8510 premise: could not point the default policy's record at INSTANCE" >&2; exit 1; }
+aws s3 cp "${STATE_1D_EDIT}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
+drift_rc=0
+DRIFT_1D="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>"${DRIFT_1D_ERR}")" || drift_rc=$?
+# A malformed report takes the FAIL branch below (which puts the record back), never a `set -e` abort.
+PATHS_1D="$(printf '%s' "${DRIFT_1D}" | jq -c '[.[].drifted[] | select(.type == "AWS::DLM::LifecyclePolicy") | .changes[].path] | sort' 2>/dev/null)" || PATHS_1D=""
+if [ "${drift_rc}" -ne 1 ] || [ "${PATHS_1D}" != '["DefaultPolicy"]' ]; then
+  echo "FAIL: expected drift (exit 1) naming DefaultPolicy alone (#8510), drift exited ${drift_rc} with ${PATHS_1D}" >&2
+  cat "${DRIFT_1D_ERR}" >&2
+  aws s3 cp "${STATE_1D_ORIG}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
+  exit 1
+fi
+echo "    DefaultPolicy reported as drift"
+revert_rc=0
+REVERT_1D="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes 2>&1)" || revert_rc=$?
+aws s3 cp "${STATE_1D_ORIG}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
+TYPE_1D="$(aws dlm get-lifecycle-policy --policy-id "${DEFAULT_POLICY_ID_P1}" --region "${REGION}" \
+  --query 'Policy.PolicyDetails.ResourceType' --output text)"
+if [ "${revert_rc}" -eq 0 ] || ! grep -qF 'cannot be updated in place, so reverting it would replace it' <<<"${REVERT_1D}" || \
+   [ "${TYPE_1D}" != "VOLUME" ] || [ "$(policy_id_from_state DefaultPolicyId)" != "${DEFAULT_POLICY_ID_P1}" ]; then
+  echo "FAIL: drift --revert of DefaultPolicy must be refused before any write (#8510): rc ${revert_rc}, AWS type ${TYPE_1D}" >&2
+  printf '%s\n' "${REVERT_1D}" >&2
+  exit 1
+fi
+drift_rc=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || drift_rc=$?
+[ "${drift_rc}" -eq 0 ] || { echo "FAIL: expected zero drift once the record is put back (#8510), drift exited ${drift_rc}" >&2; exit 1; }
+rm -f "${STATE_1D_ORIG}" "${STATE_1D_EDIT}" "${DRIFT_1D_ERR}"
+echo "    revert refused, policy untouched (VOLUME), drift clean once the record is put back"
 
 # --- Phase 2: in-place update (state/description/tags) ------------------
 echo "==> Phase 2: re-deploy with CDKD_TEST_UPDATE=true (DISABLED, tag change + removal)"
