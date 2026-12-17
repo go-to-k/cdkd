@@ -50,7 +50,6 @@ import {
   ccDeleteMayHaveActed,
 } from './delete-guards.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
-import { CloudControlOperationFailedError } from './shared.js';
 import {
   UNSETTLED_DELETE_DELAY_MS,
   UNSETTLED_DELETE_RESENDS,
@@ -62,17 +61,9 @@ import {
 } from './handler-settle.js';
 import { clientCertificateRefusal } from './apigw-stage-referent.js';
 import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
-import { getAccountInfo } from '../../deployment/intrinsic-function-resolver.js';
-import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snapshot.js';
-import {
-  IPAM_CIDR_HAS_ALLOCATIONS,
-  ipamPoolCidrReleaseBudgetMs,
-  ipamPoolIdOfPoolCidr,
-  MAX_IPAM_RECHECKS,
-  waitForLingeringIpamAllocations,
-  type IpamReleaseVerdict,
-} from '../ipam-pool-cidr-release.js';
+import { ipamPoolCidrReleaseBudgetMs, MAX_IPAM_RECHECKS } from '../ipam-pool-cidr-release.js';
+import { awaitIpamPoolCidrRelease, isCidrHasAllocationsRefusal } from './delete-ipam-release.js';
 
 /**
  * go-to-k/cdkd#7394: types whose Cloud Control identifier is also the SDK
@@ -909,64 +900,6 @@ export async function deleteThroughCloudControl(
       }
     }
   }
-}
-
-/**
- * go-to-k/cdkd#5975: the handler's own refusal of a pool CIDR delete while
- * the CIDR has allocations. Read off the FAILED operation only: the message
- * also carries the logical id, which cannot spell this sentence.
- */
-function isCidrHasAllocationsRefusal(error: unknown): boolean {
-  return (
-    error instanceof CloudControlOperationFailedError &&
-    error.ccOperation === 'DELETE' &&
-    error.message.includes(IPAM_CIDR_HAS_ALLOCATIONS)
-  );
-}
-
-/**
- * go-to-k/cdkd#5975: the release wait {@link waitForLingeringIpamAllocations}
- * describes, for a refused `AWS::EC2::IPAMPoolCidr` delete. Anything that
- * keeps it from reading (an identifier of another shape, a region mismatch, an
- * unknown account, a spent budget) answers `'none'`, so the caller fails with
- * the handler's refusal, as before.
- */
-async function awaitIpamPoolCidrRelease(
-  this: CloudControlProvider,
-  logicalId: string,
-  physicalId: string,
-  resourceType: string,
-  budgetMs: number,
-  afterRelease: boolean,
-  allowRecheck: boolean
-): Promise<IpamReleaseVerdict> {
-  const poolId = ipamPoolIdOfPoolCidr(physicalId);
-  if (poolId === undefined || budgetMs <= 0) return 'none';
-  let ec2: EC2Client;
-  let accountId: string;
-  let region: string;
-  try {
-    ec2 = await this.ec2ClientInCcRegion(resourceType, logicalId, physicalId);
-    region = canonicalizeRegion((await ec2.config.region()).trim());
-    accountId = (await getAccountInfo(region)).accountId;
-  } catch (error) {
-    this.logger.debug(
-      safeMsg`${logicalId}: cannot read IPAM pool ${poolId}'s allocations, so the pool CIDR delete is not retried: ${describeAwsFailure(error).detail}`
-    );
-    return 'none';
-  }
-  return waitForLingeringIpamAllocations({
-    ec2,
-    poolId,
-    accountId,
-    region,
-    resourceType,
-    logger: this.logger,
-    maxWaitMs: budgetMs,
-    afterRelease,
-    allowRecheck,
-    sleep: (ms) => this.sleep(ms),
-  });
 }
 
 /**

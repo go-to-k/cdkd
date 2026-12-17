@@ -59,7 +59,7 @@ cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32
 cc-cognito-removals	2026-12-15T09:52:58Z	PASS	561	verify.sh	rc ok, orph clean
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone
 cc-elbv2-attributes	2026-12-16T03:18:24Z	PASS	696	verify.sh	dc8dcfbd7 plus final snapshot, us-east-1, SDK/CC/template all 48 attributes and 3 identities unchanged per arm, template unmanaged HTTP2=false kept, 7 deleted, 0 errors, 0 orphans
-cc-final-snapshot-handlers	2026-12-13T16:12:54Z	PASS	1193	verify.sh	rc ok, orph clean, #8247 stateful candidates
+cc-final-snapshot-handlers	2026-12-17T13:10:47Z	PASS	1242	verify.sh	rc ok, orph clean, #8543 DocDB arms
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean

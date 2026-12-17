@@ -27,9 +27,8 @@ import {
 } from './replacement.js';
 import { carriedSupersededRetrier } from './superseded-retry.js';
 import { carriedNotHeldByConsumers, markHeldForConsumers } from './consumer-held-superseded.js';
+import { lambdaVpcNames, namesVpcTarget } from '../../analyzer/lambda-vpc-deps.js';
 import {
-  lambdaVpcNames,
-  namesVpcTarget,
   namesRetainedTarget,
   projectCleanupTarget,
   retainedReferences,

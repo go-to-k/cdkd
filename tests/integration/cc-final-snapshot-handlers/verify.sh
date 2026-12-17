@@ -167,14 +167,38 @@ delete_docdb_snapshot() { ( # usage: <snapshot id>
     && echo "    cleanup: deleted snapshot $1"
 ) }
 
-# Delete DocumentDB cluster $1 by name, protection lifted first. Best effort,
-# for a run that lost its state.
+# Delete DocumentDB cluster $1 by name, protection lifted first, for a run
+# that lost its state. Stops early ONLY on DBClusterNotFoundFault; any other
+# read failure, or a cluster still standing after the attempts, is a WARN
+# naming the cluster rather than a silent pass.
 delete_docdb_cluster() { ( # usage: <cluster id>
   set +eu
-  aws docdb modify-db-cluster --db-cluster-identifier "$1" --no-deletion-protection \
-    --apply-immediately --region "${REGION}" >/dev/null 2>&1 || return 0
-  aws docdb delete-db-cluster --db-cluster-identifier "$1" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
-  aws rds wait db-cluster-deleted --db-cluster-identifier "$1" --region "${REGION}" >/dev/null 2>&1
+  local out status
+  for attempt in 1 2 3; do
+    if ! out=$(aws docdb describe-db-clusters --db-cluster-identifier "$1" \
+      --region "${REGION}" --query 'DBClusters[0].Status' --output text 2>&1); then
+      grep -q 'DBClusterNotFoundFault' <<<"${out}" && return 0
+      echo "    WARN: cleanup could not read DocumentDB cluster $1 (attempt ${attempt}): ${out}" >&2
+      sleep 10
+      continue
+    fi
+    status="${out}"
+    if [ "${status}" != "deleting" ]; then
+      aws rds wait db-cluster-available --db-cluster-identifier "$1" --region "${REGION}" >/dev/null 2>&1
+      aws docdb modify-db-cluster --db-cluster-identifier "$1" --no-deletion-protection \
+        --apply-immediately --region "${REGION}" >/dev/null 2>&1
+      aws docdb delete-db-cluster --db-cluster-identifier "$1" --skip-final-snapshot \
+        --region "${REGION}" >/dev/null 2>&1
+    fi
+    aws rds wait db-cluster-deleted --db-cluster-identifier "$1" --region "${REGION}" >/dev/null 2>&1
+  done
+  if ! out=$(aws docdb describe-db-clusters --db-cluster-identifier "$1" \
+    --region "${REGION}" --query 'DBClusters[0].Status' --output text 2>&1); then
+    grep -q 'DBClusterNotFoundFault' <<<"${out}" && return 0
+    echo "    WARN: cleanup could not confirm DocumentDB cluster $1 is gone: ${out}" >&2
+    return 0
+  fi
+  echo "    WARN: DocumentDB cluster $1 still exists after cleanup (status ${out}); delete it by hand" >&2
 ) }
 
 # Delete ElastiCache snapshot $1 once it is available (no waiter: poll up to
@@ -238,7 +262,7 @@ cleanup() {
   aws docdb delete-db-subnet-group --db-subnet-group-name "${DOCDB_SUBNETS}" --region "${REGION}" >/dev/null 2>&1
   # This run's snapshots of the three (the leak under test, or a teardown's).
   if [ -n "${RUN_START}" ]; then
-    for pair in "rds ${AURORA_ID}" "neptune ${NEPTUNE_ID}" "docdb ${PROTDOCDB_ID}"; do
+    for pair in "rds ${AURORA_ID}" "neptune ${NEPTUNE_ID}" "docdb ${PROTDOCDB_ID}" "docdb ${SNAPDOCDB_ID}"; do
       set -- ${pair}
       if ! SNAPS=$(this_run_rds_cluster_snapshots "$1" "$2"); then
         echo "    WARN: cleanup could not list the manual snapshots of $2; check for a leftover by hand" >&2
