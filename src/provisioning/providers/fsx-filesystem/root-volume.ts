@@ -21,6 +21,7 @@ import {
   type OpenZFSVolumeConfiguration,
 } from '@aws-sdk/client-fsx';
 import { hasOwnKey } from '../../../utils/own-keys.js';
+import { coerceCfnBoolean } from '../../config-shape.js';
 import { putIfDefined } from './shared.js';
 
 type Bag = Record<string, unknown>;
@@ -173,7 +174,8 @@ export function withRootVolumeBaseline(
 /** A scalar as `update()` would send it: a numeric or boolean string as its value. */
 function scalar(value: unknown): unknown {
   if (typeof value !== 'string') return value;
-  if (value === 'true' || value === 'false') return value === 'true';
+  const bool = coerceCfnBoolean(value);
+  if (bool !== undefined) return bool;
   return value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : value;
 }
 

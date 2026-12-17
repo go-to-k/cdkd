@@ -502,10 +502,15 @@ wait_root_compression_8510() { # usage: wait_root_compression_8510 <type> [max-s
   while :; do
     got="$(aws fsx describe-volumes --region "${REGION}" --volume-ids "${ROOTVOL_OUT}" \
       --query 'Volumes[0].OpenZFSConfiguration.DataCompressionType' --output text)" || return 1
+    # Every action's status (`None` when the volume lists none); one still
+    # PENDING or IN_PROGRESS means the update has not settled.
     busy="$(aws fsx describe-volumes --region "${REGION}" --volume-ids "${ROOTVOL_OUT}" \
-      --query 'length(Volumes[0].AdministrativeActions[?Status==`PENDING` || Status==`IN_PROGRESS`] || `[]`)' --output text)" || return 1
-    [ "${got}" = "$1" ] && [ "${busy}" = "0" ] && return 0
-    [ "${SECONDS}" -lt "${deadline}" ] || { echo "    root volume compression '${got}', ${busy} action(s) running, wanted '$1'" >&2; return 1; }
+      --query 'Volumes[0].AdministrativeActions[].Status' --output text)" || return 1
+    case " ${busy} " in
+      *PENDING*|*IN_PROGRESS*) ;;
+      *) [ "${got}" = "$1" ] && return 0 ;;
+    esac
+    [ "${SECONDS}" -lt "${deadline}" ] || { echo "    root volume compression '${got}', action statuses '${busy}', wanted '$1'" >&2; return 1; }
     sleep 15
   done
 }
