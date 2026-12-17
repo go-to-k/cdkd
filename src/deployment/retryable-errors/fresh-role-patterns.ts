@@ -156,6 +156,14 @@ export const FRESH_ROLE_UNNAMED_REFUSALS: readonly string[] = [
   // second sentence, which no single-sentence shape spans.
   'Insufficient privileges for accessing data in S3',
   'Insufficient privileges for put metric to cloudwatch',
+  // CodeBuild `CreateProject` with a `VpcConfig` checks the role's EC2
+  // permissions once the role itself is assumable, and refuses a policy written
+  // seconds earlier with "Not authorized to perform DescribeSecurityGroups"
+  // (InvalidInputException, issue #8534). The table's lowercase
+  // `not authorized to perform` misses the sentence-initial capital, so the
+  // retry ended on this wording mid-propagation. A role that genuinely lacks
+  // the permission only burns the bounded retries.
+  'Not authorized to perform ',
 ];
 
 /**

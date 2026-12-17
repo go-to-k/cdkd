@@ -232,6 +232,8 @@ const MEASURED: readonly MeasuredConsumer[] = [
     paths: 'BuildBatchConfig.ServiceRole ResourceAccessRole ServiceRole Triggers.PullRequestBuildPolicy.ApproverRoles[]',
     anchors: ['Trusted Entity'],
     cadence: 'iam',
+    // #8534: a `VpcConfig` project, its EC2 policy written seconds after the role.
+    refusals: ['Not authorized to perform DescribeSecurityGroups'],
   },
   // The instance profile of `JobFlowRole`, propagating to EMR.
   {
