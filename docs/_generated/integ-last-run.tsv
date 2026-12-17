@@ -176,8 +176,8 @@ diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad1
 diff-superseded-old-copy	2026-12-11T06:16:55Z	PASS	80	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
 dlm-lifecycle-policy	2026-12-17T06:19:49Z	PASS	215	verify.sh	rc ok, orph clean
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
-docdb-global-cluster	2026-12-14T08:11:09Z	PASS	271	verify.sh	Issue 8303: both parents clean, rc ok, orph clean
-docdb-neptune	2026-12-03T13:10:28Z	PASS	5192	verify.sh	rc ok, orph clean (#7640 b3)
+docdb-global-cluster	2026-12-17T08:31:04Z	PASS	316	verify.sh	Issue 8510 (PR 8520): rc ok, orph clean
+docdb-neptune	2026-12-17T08:31:04Z	PASS	5220	verify.sh	Issue 8510 (PR 8520): rc ok, orph clean
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean

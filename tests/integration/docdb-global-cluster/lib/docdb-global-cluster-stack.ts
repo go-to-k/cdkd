@@ -12,6 +12,9 @@ import type { Construct } from 'constructs';
  *
  * - `Cluster` in `Global` stays a member to the end, so the destroy detaches it.
  * - `ClusterB` in `Global2` is the removal subject.
+ * - `ClusterC` in `Global3` is the drift subject (go-to-k/cdkd#8510): verify.sh
+ *   detaches it out of band, and `cdkd drift` must report the declared
+ *   membership it no longer holds.
  *
  * Modes (verify.sh sets them monotonically):
  * - CDKD_TEST_UPDATE=true: `BackupRetentionPeriod` 1 -> 2 on both, membership
@@ -59,6 +62,7 @@ export class DocdbGlobalClusterStack extends cdk.Stack {
     };
     const global1 = globalCluster('Global', 'cdkd-integ-docdb-global-5628');
     const global2 = globalCluster('Global2', 'cdkd-integ-docdb-global2-5628');
+    const global3 = globalCluster('Global3', 'cdkd-integ-docdb-global3-8510');
 
     // MasterUsername: DocDB reserves `admin`; MasterUserPassword: 8-100 chars,
     // no `/`, `"`, `@` (the docdb-neptune fixture's literal).
@@ -90,11 +94,13 @@ export class DocdbGlobalClusterStack extends cdk.Stack {
       'cdkd-integ-docdb-global-member-b-5628',
       isRemoval && !isReadd ? undefined : global2.ref
     );
+    const clusterC = cluster('ClusterC', 'cdkd-integ-docdb-global-member-c-8510', global3.ref);
     // A mode that drops or swaps the Ref drops the implicit dependency the
-    // destroy order needs: keep each cluster deleted before both global clusters.
-    for (const c of [clusterA, clusterB]) {
+    // destroy order needs: keep each cluster deleted before every global cluster.
+    for (const c of [clusterA, clusterB, clusterC]) {
       c.addDependency(global1);
       c.addDependency(global2);
+      c.addDependency(global3);
     }
   }
 }
