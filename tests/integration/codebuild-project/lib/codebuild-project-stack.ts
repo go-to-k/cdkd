@@ -4,6 +4,7 @@ import * as codecommit from 'aws-cdk-lib/aws-codecommit';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import type { Construct } from 'constructs';
 
 /**
@@ -192,6 +193,29 @@ export class CodeBuildProjectStack extends cdk.Stack {
       // Phase 2 is a true removal (go-to-k/cdkd#1160).
       cfnProject.addPropertyDeletionOverride('EncryptionKey');
     }
+
+    // go-to-k/cdkd#8510: a second project pulling a custom image with a
+    // registry credential, in BOTH phases. Drift compares
+    // `Environment.RegistryCredential`; verify.sh changes it out of band and
+    // asserts drift reports it and `drift --revert` puts it back. The image is
+    // never pulled: the project never runs a build.
+    const registrySecret = new secretsmanager.Secret(this, 'RegistrySecret', {
+      secretStringValue: cdk.SecretValue.unsafePlainText('{"username":"u","password":"never-used"}'),
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    new codebuild.Project(this, 'RegistryProject', {
+      projectName: `${cdk.Stack.of(this).stackName}-registry`,
+      buildSpec: codebuild.BuildSpec.fromObject({
+        version: '0.2',
+        phases: { build: { commands: ['echo cdkd-integ'] } },
+      }),
+      environment: {
+        buildImage: codebuild.LinuxBuildImage.fromDockerRegistry('public.ecr.aws/docker/library/alpine:3.20', {
+          secretsManagerCredentials: registrySecret,
+        }),
+        computeType: codebuild.ComputeType.SMALL,
+      },
+    });
 
     new cdk.CfnOutput(this, 'ProjectName', { value: project.projectName });
   }
