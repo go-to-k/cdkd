@@ -836,8 +836,15 @@ export interface ResourceProvider {
    * REQUIRED of every SDK provider with `readCurrentState`
    * (`tests/unit/provisioning/sdk-readback-keys-population-8234.test.ts`).
    * Pure and synchronous: no AWS call.
+   *
+   * @param observed when given, the observed read the capture is about to
+   *   record; a provider may withhold keys the read could not have seen (a
+   *   MicroVM image read mid-build, go-to-k/cdkd#8527). Drift calls without it.
    */
-  getDriftReadbackKeys?(resourceType: string): readonly string[];
+  getDriftReadbackKeys?(
+    resourceType: string,
+    observed?: Readonly<Record<string, unknown>>
+  ): readonly string[];
 
   /**
    * Top-level keys whose ABSENCE from an `observedProperties` baseline records

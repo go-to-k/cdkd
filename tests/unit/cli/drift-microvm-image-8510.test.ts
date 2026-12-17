@@ -589,14 +589,29 @@ describe("a MicroVM image's undeclared build members on drift (go-to-k/cdkd#8527
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
   });
 
-  it('a capture mid-build compares no AWS-filled member, and still reports a member added out of band', async () => {
-    live.state = 'CREATING';
+  for (const state of ['CREATING', 'UPDATING']) {
+    it(`a capture of an image ${state} lists no build key unset and compares none`, async () => {
+      // An out-of-band rebuild running while the capture reads (state
+      // refresh-observed, import, drift --accept): the read sees no version.
+      rebuild(WRITE_ONLY_ADDED);
+      live.state = state;
+      const resource = await captured(bare());
+      expect(resource.observedProperties).toEqual({ Name: 'img', Tags: [{ Key: 'env', Value: 'dev' }] });
+      expect(resource.ccUnsetKeysAtCapture ?? []).toEqual([]);
+      live.state = 'UPDATED';
+      mockGetState.mockResolvedValue(stack(resource));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+  }
+
+  it('a capture that read a version lists each build key the image does not hold', async () => {
     const resource = await captured(bare());
-    expect(resource.observedProperties).toEqual({ Name: 'img', Tags: [{ Key: 'env', Value: 'dev' }] });
-    live.state = 'CREATED';
-    mockGetState.mockResolvedValue(stack(resource));
-    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
-    rebuild({ description: 'set out of band', resources: [{ minimumMemoryInMiB: 8192 }] });
-    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Description']);
+    expect(resource.ccUnsetKeysAtCapture).toEqual([
+      'AdditionalOsCapabilities',
+      'Description',
+      'EnvironmentVariables',
+      'Hooks',
+      'KmsKeyIdentifier',
+    ]);
   });
 });

@@ -79,13 +79,19 @@ function unsetKeysOf(
 /**
  * The keys an SDK provider declares its `readCurrentState` reports whenever
  * set, for `resourceType` (go-to-k/cdkd#8234); `undefined` when the provider
- * declares none or returns a non-list. Pure.
+ * declares none or returns a non-list. `observed`: the read a capture is
+ * about to record, which lets the provider withhold keys that read could not
+ * have seen (go-to-k/cdkd#8527); drift passes none. Pure.
  */
 export function readbackKeysOf(
   provider: Pick<ResourceProvider, 'getDriftReadbackKeys'> | undefined,
-  resourceType: string
+  resourceType: string,
+  observed?: Readonly<Record<string, unknown>>
 ): readonly string[] | undefined {
-  const keys = provider?.getDriftReadbackKeys?.(resourceType);
+  const keys =
+    observed === undefined
+      ? provider?.getDriftReadbackKeys?.(resourceType)
+      : provider?.getDriftReadbackKeys?.(resourceType, observed);
   return Array.isArray(keys)
     ? keys.filter((key): key is string => typeof key === 'string')
     : undefined;
@@ -121,7 +127,7 @@ export function stampCcUnsetKeysAtCapture(
       : routedTo === 'cc-api'
         ? ccUnsetKeysAtCapture(record.resourceType, record.observedProperties, record.properties)
         : unsetKeysOf(
-            readbackKeysOf(provider, record.resourceType),
+            readbackKeysOf(provider, record.resourceType, record.observedProperties),
             record.observedProperties,
             record.properties
           );

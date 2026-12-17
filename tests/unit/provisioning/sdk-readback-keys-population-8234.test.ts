@@ -108,6 +108,17 @@ function declared(provider: ResourceProvider, type: string): readonly string[] {
   return provider.getDriftReadbackKeys!(type);
 }
 
+describe('a capture only withholds declared keys (#8527)', () => {
+  it.each(READERS)('%s', (type, provider) => {
+    if (typeof provider.getDriftReadbackKeys !== 'function') return;
+    const all = declared(provider, type);
+    for (const observed of [{}, { Name: 'x' }]) {
+      const listed = provider.getDriftReadbackKeys(type, observed);
+      expect(listed.filter((key) => !all.includes(key))).toEqual([]);
+    }
+  });
+});
+
 describe('the population (#8234)', () => {
   it('covers every SDK provider with a read-back', () => {
     // A literal floor, so an emptied registry cannot pass every case vacuously.
@@ -165,7 +176,10 @@ describe('a declared key unset at capture and set out of band is drift on the SD
       provisionedBy: 'sdk',
     };
     stampCcUnsetKeysAtCapture(record, provider);
-    expect(record.ccUnsetKeysAtCapture).toEqual([...new Set(declared(provider, type))].sort());
+    // The keys a capture of this (empty) read lists: a provider may withhold
+    // keys the read could not have seen (go-to-k/cdkd#8527).
+    const listed = provider.getDriftReadbackKeys!(type, record.observedProperties);
+    expect(record.ccUnsetKeysAtCapture).toEqual([...new Set(listed)].sort());
     // A provider whose pair canonicalizer reads AWS (GlobalTable's replica
     // reads) cannot run offline: it is compared without that one hook, and
     // only the types named here may need it, so a new throw fails loudly.
@@ -192,7 +206,7 @@ describe('a declared key unset at capture and set out of band is drift on the SD
       }
     };
     const missed: string[] = [];
-    for (const key of declared(provider, type)) {
+    for (const key of listed) {
       if (exempt.has(key)) continue;
       const paths = await compare({ [key]: SENTINEL });
       if (!paths.includes(key)) missed.push(key);

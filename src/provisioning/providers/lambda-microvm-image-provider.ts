@@ -47,15 +47,13 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { markRedactedCause, relayedNameCollision } from '../../deployment/retryable-errors.js';
 import { refuseUnreadableMicrovmImageShape } from './lambda-microvm-image-shape.js';
 import {
-  MICROVM_READ_WHENEVER_SET_KEYS,
+  microvmReadbackKeys,
   microvmBuildConfigFromVersion,
   canonicalizeMicrovmDriftPair,
 } from './lambda-microvm-image-read.js';
 import { coerceCfnBoolean } from '../config-shape.js';
 import { readUnlessReported } from '../reported-mode.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
-
-const READBACK_KEYS: readonly string[] = ['Name', 'Tags', ...MICROVM_READ_WHENEVER_SET_KEYS];
 
 /**
  * AWS Lambda MicroVM Image Provider
@@ -567,9 +565,9 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
-  getDriftReadbackKeys(_resourceType: string): readonly string[] {
-    return READBACK_KEYS;
+  /** go-to-k/cdkd#8234 / #8527: see `microvmReadbackKeys`. */
+  getDriftReadbackKeys(_type: string, observed?: Record<string, unknown>): readonly string[] {
+    return microvmReadbackKeys(observed);
   }
 
   /**

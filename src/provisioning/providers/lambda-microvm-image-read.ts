@@ -69,6 +69,19 @@ export const MICROVM_READ_WHENEVER_SET_KEYS = [
   'KmsKeyIdentifier',
 ] as const;
 
+/**
+ * The provider's read-back keys (go-to-k/cdkd#8234): `Name`, `Tags` and
+ * {@link MICROVM_READ_WHENEVER_SET_KEYS}. A capture whose read holds no
+ * `BaseImageArn` (a required member every version read returns) read no
+ * version (the image mid-build, an out-of-band `UPDATING` included), so it
+ * could not have seen the build keys: they are withheld from its unset list,
+ * and drift compares them on that record only after a capture that read one.
+ */
+export function microvmReadbackKeys(observed?: Readonly<Bag>): readonly string[] {
+  if (observed !== undefined && !declares(observed, 'BaseImageArn')) return ['Name', 'Tags'];
+  return ['Name', 'Tags', ...MICROVM_READ_WHENEVER_SET_KEYS];
+}
+
 function isBag(value: unknown): value is Bag {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
