@@ -165,7 +165,7 @@ describe('AWS::EMR::Cluster read in the CloudFormation shape (go-to-k/cdkd#8448)
       ListInstanceGroupsCommand: { InstanceGroups: [measuredMaster] },
     };
     const state = await read();
-    expect(state['KerberosAttributes']).toEqual({ Realm: 'EC2.INTERNAL', ADDomainJoinUser: 'joiner' });
+    expect(state['KerberosAttributes']).toEqual({ Realm: 'EC2.INTERNAL' });
     expect(JSON.stringify(state)).not.toContain(KDC_PASSWORD);
     expect(JSON.stringify(state)).not.toContain('********');
   });

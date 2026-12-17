@@ -161,19 +161,14 @@ export function inRecordedOrder(read: Bag[], recorded: unknown): Bag[] {
 }
 
 /**
- * The cluster's `KerberosAttributes` without a credential: `Realm` and
- * `ADDomainJoinUser` only. `DescribeCluster` returns the `KdcAdminPassword`
- * as a mask (measured) and may return the other two passwords; none is ever
- * read into a baseline, compared or printed (`getDriftUnknownPaths` names
- * them).
+ * The cluster's `KerberosAttributes` as its `Realm` only. `DescribeCluster`
+ * returns the `KdcAdminPassword` as a mask (measured); the schema makes the
+ * other members write-only, and none was measured on a read. None is read
+ * into a baseline, compared or printed ({@link KERBEROS_UNREAD_PATHS}).
  */
 export function kerberosAttributesOf(attributes: KerberosAttributes | undefined): Bag | undefined {
-  if (attributes === undefined) return undefined;
-  const out = definedOnly({
-    Realm: attributes.Realm,
-    ADDomainJoinUser: attributes.ADDomainJoinUser,
-  }) as Bag;
-  return Object.keys(out).length > 0 ? out : undefined;
+  if (attributes?.Realm === undefined) return undefined;
+  return { Realm: attributes.Realm };
 }
 
 /** The cluster's `PlacementGroups` as CFn's `PlacementGroupConfigs`, or `undefined` when EMR reports none. */
@@ -187,9 +182,10 @@ export function placementGroupConfigsOf(
   );
 }
 
-/** The `KerberosAttributes` members no read may return into a baseline. */
-export const KERBEROS_PASSWORD_PATHS: readonly string[] = [
+/** The `KerberosAttributes` members never read into a baseline: the credentials and the write-only join user. */
+export const KERBEROS_UNREAD_PATHS: readonly string[] = [
   'KerberosAttributes.ADDomainJoinPassword',
+  'KerberosAttributes.ADDomainJoinUser',
   'KerberosAttributes.CrossRealmTrustPrincipalPassword',
   'KerberosAttributes.KdcAdminPassword',
 ];

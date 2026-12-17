@@ -2181,6 +2181,7 @@ describe('EMRClusterProvider readCurrentState (reverse-mapping)', () => {
         'BootstrapActions',
         'Instances.HadoopVersion',
         'KerberosAttributes.ADDomainJoinPassword',
+        'KerberosAttributes.ADDomainJoinUser',
         'KerberosAttributes.CrossRealmTrustPrincipalPassword',
         'KerberosAttributes.KdcAdminPassword',
         'ManagedScalingPolicy',

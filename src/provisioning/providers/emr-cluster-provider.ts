@@ -84,7 +84,7 @@ import {
   reverseInstanceGroup,
   reverseInstanceFleet,
 } from './emr-cluster/read-state.js';
-import { completeEmrDriftBaseline, KERBEROS_PASSWORD_PATHS } from './emr-cluster/readback.js';
+import { completeEmrDriftBaseline, KERBEROS_UNREAD_PATHS } from './emr-cluster/readback.js';
 import { toSdkInstanceGroupAutoScalingPolicy } from '../emr-configuration.js';
 export {
   resetEMRClusterCreateRetryStateForTests,
@@ -556,8 +556,9 @@ export class EMRClusterProvider implements ResourceProvider {
       'AdditionalInfo',
       'Instances.HadoopVersion',
       // Credentials: DescribeCluster returns the KDC password masked
-      // (measured), and a credential is never read into a baseline.
-      ...KERBEROS_PASSWORD_PATHS,
+      // (measured), and a credential is never read into a baseline; the
+      // schema makes the join user write-only.
+      ...KERBEROS_UNREAD_PATHS,
       // Not read: ListBootstrapActions / ListSteps (go-to-k/cdkd#8448).
       'BootstrapActions',
       'Steps',
