@@ -891,12 +891,15 @@ export async function planGlobalClusterUpdate(
     }
   }
   // go-to-k/cdkd#8448: a revert of a membership AWS no longer holds (a detach
-  // out of band, which drift now reports) is refused like a forward add:
+  // out of band, which drift now reports) is refused before any write:
   // keeping the previous side would record the read's absence and hide it.
+  // Its message names the revert's own remedies: the template still matches
+  // the record, so a deploy plans no change (go-to-k/cdkd#7362).
+  const revertRefusal = `drift --revert cannot restore GlobalClusterIdentifier: cdkd never adds an existing DB cluster to a global cluster, so a cluster detached out of band stays detached. Replace the cluster (for example with a new DBClusterIdentifier), or record the live membership with cdkd drift --accept`;
   if (!stateBorne || context?.desiredFromAwsReadback === true) {
     throw markNonRetryable(
       new ProvisioningError(
-        `${resourceType} ${logicalId}: ${readable ? GLOBAL_CLUSTER_CHANGE_REFUSED : 'GlobalClusterIdentifier must be a string'}${unreadable}`,
+        `${resourceType} ${logicalId}: ${readable ? (stateBorne ? revertRefusal : GLOBAL_CLUSTER_CHANGE_REFUSED) : 'GlobalClusterIdentifier must be a string'}${unreadable}`,
         resourceType,
         logicalId,
         physicalId

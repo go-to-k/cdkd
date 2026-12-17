@@ -388,7 +388,7 @@ describe('AWS::RDS::DBCluster members DescribeDBClusters returns (go-to-k/cdkd#8
     );
     await runDrift(['--revert', '--yes']);
     expect(sent('ModifyDBClusterCommand')).toEqual([]);
-    expect(logged.lines.join('\n')).toMatch(/GlobalClusterIdentifier cannot be added or changed/);
+    expect(logged.lines.join('\n')).toMatch(/cannot restore GlobalClusterIdentifier.*cdkd drift --accept/);
     expect(exitCode()).not.toBe(0);
     // Nothing recorded the read's absence: the next run still reports it.
     const written = saved.mock.calls.map((call) => call[2] as StackState);
