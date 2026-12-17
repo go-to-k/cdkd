@@ -126,6 +126,12 @@ for v in json.load(sys.stdin).get("resources", {}).values():
       aws lambda-microvms delete-microvm-image --image-identifier "${leftover_arn}" --region "${REGION}" >/dev/null 2>&1 || true
     fi
   done
+  # The build log group Lambda writes per image name (a cdkd destroy leaves it):
+  # by exact name, a missing one ignored.
+  for name in "${IMAGE_NAME}" "${SECRET_IMAGE_NAME}"; do
+    aws logs delete-log-group --log-group-name "/aws/lambda-microvms/${name}" \
+      --region "${REGION}" >/dev/null 2>&1 || true
+  done
   # The image key, should the `state destroy` above have failed to retire it.
   # Printed, not swallowed, so a surviving key is visible.
   if [ -n "${KEY_ARN}" ]; then
@@ -566,6 +572,20 @@ echo "    secret-named image + state removed"
 
 # Remove the code artifact we uploaded in Phase 0 (not a cdkd-managed resource).
 aws s3 rm "s3://${STATE_BUCKET}/${ARTIFACT_KEY}" --region "${REGION}" >/dev/null
+
+# The build log groups Lambda wrote for each image name (not stack resources):
+# delete by exact name, a missing one ignored, then assert both gone.
+for name in "${IMAGE_NAME}" "${SECRET_IMAGE_NAME}"; do
+  del_out=""
+  if ! del_out="$(aws logs delete-log-group --log-group-name "/aws/lambda-microvms/${name}" \
+    --region "${REGION}" 2>&1)"; then
+    grep -q "ResourceNotFoundException" <<<"${del_out}" \
+      || { echo "FAIL: could not delete build log group /aws/lambda-microvms/${name}: ${del_out}" >&2; exit 1; }
+  fi
+  assert_gone "build log group /aws/lambda-microvms/${name} still exists" \
+    aws logs describe-log-streams --log-group-name "/aws/lambda-microvms/${name}" --region "${REGION}" --max-items 1
+done
+echo "    build log groups removed"
 
 # Success path: every image and the state are asserted gone above. Delete the
 # secret while the trap is still armed (a failed delete then gets the trap's

@@ -172,7 +172,7 @@ describe('MicroVM image build configuration read-back (#8510)', () => {
 
   it('projects the default CloudWatch logging onto the declared Logging', async () => {
     answer(image(), MINIMAL_VERSION);
-    expect((await read({ ...required(), Logging: {} }))['Logging']).toEqual({ Disabled: false });
+    expect((await read({ ...required(), Logging: {} }))['Logging']).toEqual({});
     for (const declared of [{ Disabled: false }, { Disabled: 'false' }]) {
       expect((await read({ ...required(), Logging: declared }))['Logging']).toEqual(declared);
     }
@@ -259,6 +259,29 @@ describe('a baseline captured before the read returned the build configuration (
     const { baseline } = await provider.canonicalizeDriftPair(TYPE, legacy(), aws, declared);
     expect(baseline['KmsKeyIdentifier']).toBe(KEY);
     expect(baseline['EnvironmentVariables']).toEqual([{ Key: 'T', Value: 'plain' }]);
+  });
+
+  it('completes EnvironmentVariables entry by entry, so a plain variable changed is still drift', async () => {
+    const declared = {
+      ...required(),
+      EnvironmentVariables: [
+        { Key: 'A', Value: '1' },
+        { Key: 'T', Value: '{{resolve:secretsmanager:s}}' },
+        { Key: 'GONE', Value: '{{resolve:secretsmanager:g}}' },
+      ],
+    };
+    const aws = {
+      ...live(),
+      EnvironmentVariables: [
+        { Key: 'A', Value: '2' },
+        { Key: 'T', Value: 'resolved' },
+      ],
+    };
+    const { baseline } = await provider.canonicalizeDriftPair(TYPE, legacy(), aws, declared);
+    expect(baseline['EnvironmentVariables']).toEqual([
+      { Key: 'A', Value: '1' },
+      { Key: 'T', Value: 'resolved' },
+    ]);
   });
 
   it('compares no build member on a read that read no version (mid-build)', async () => {

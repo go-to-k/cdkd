@@ -385,6 +385,22 @@ describe("a MicroVM image's build configuration on drift (go-to-k/cdkd#8510)", (
     expect(sent('TagResourceCommand')).toEqual([{ Resource: ARN, Tags: { env: 'dev' } }]);
   });
 
+  it('a declared `Logging: {}` is clean on every baseline (default log group)', async () => {
+    const declared = { ...template(), Logging: {} };
+    for (const [label, record] of Object.entries(recordFor)) {
+      mockGetState.mockResolvedValue(stack(await record(declared)));
+      expect(driftedPaths(await runDrift(['--json'])), label).toEqual([]);
+    }
+  });
+
+  it('a declared `Logging: {}` disabled out of band is drift on an observed baseline', async () => {
+    const resource = await captured({ ...template(), Logging: {} });
+    live.config = built({ ...createRequest(), logging: { disabled: {} } });
+    live.version++;
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Logging.Disabled']);
+  });
+
   it('an image declaring only the required members is clean on every baseline', async () => {
     const bare = { Name: 'img', BaseImageArn: BASE, BuildRoleArn: ROLE, CodeArtifact: { Uri: URI } };
     live.config = built({ baseImageArn: BASE, buildRoleArn: ROLE, codeArtifact: { uri: URI } });

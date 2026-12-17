@@ -17,6 +17,10 @@ import type { GetMicrovmImageVersionOutput } from '@aws-sdk/client-lambda-microv
 import { DescribeKeyCommand, KMSClient } from '@aws-sdk/client-kms';
 import { coerceCfnBoolean } from '../config-shape.js';
 import { projectDeclaredDriftPair } from '../drift-declared-projection.js';
+import {
+  isMaskLeaf,
+  mentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { ambientCredentialConfig, clientDefaultsFor } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { getLogger } from '../../utils/logger.js';
@@ -116,8 +120,9 @@ function baseImageVersionRead(live: string | undefined, declared: Bag): string |
  * declares: a `CloudWatch` block's undeclared members are AWS's defaults, and
  * a declared `Logging` that names neither `Disabled: true` nor a `CloudWatch`
  * block (`{}`, `Disabled: false`) builds on the default log group, so it reads
- * back as `{Disabled: false}` (the declared spelling) while the image logs to
- * CloudWatch.
+ * back as declared while the image logs to CloudWatch: a template baseline,
+ * and a baseline completed from it, compare equal. A switch to another log
+ * group under such a declaration is not reported (declared shape only).
  */
 function loggingRead(live: GetMicrovmImageVersionOutput['logging'], declared: unknown): unknown {
   if (live === undefined) return undefined;
@@ -136,10 +141,7 @@ function loggingRead(live: GetMicrovmImageVersionOutput['logging'], declared: un
     return { CloudWatch: full };
   }
   const declaredCloudWatch = declared['CloudWatch'];
-  if (!isBag(declaredCloudWatch)) {
-    // A `Disabled` member, so a later `Disabled: true` differs from the capture.
-    return { Disabled: Object.hasOwn(declared, 'Disabled') ? declared['Disabled'] : false };
-  }
+  if (!isBag(declaredCloudWatch)) return structuredClone(declared);
   const projected: Bag = {};
   for (const key of ['LogGroup', 'LogStream']) {
     if (declaredCloudWatch[key] !== undefined && declaredCloudWatch[key] !== null) {
@@ -252,7 +254,9 @@ async function withMicrovmBuildBaseline(
   aws: Bag,
   properties: Bag
 ): Promise<Bag> {
-  let out = projectDeclaredDriftPair(MICROVM_BUILD_CFN_KEYS, baseline, aws, properties).baseline;
+  const env = legacyEnvironmentBaseline(baseline, aws, properties);
+  const seeded = env === undefined ? baseline : { ...baseline, EnvironmentVariables: env };
+  let out = projectDeclaredDriftPair(MICROVM_BUILD_CFN_KEYS, seeded, aws, properties).baseline;
   const recorded = out['KmsKeyIdentifier'];
   const live = aws['KmsKeyIdentifier'];
   if (
@@ -266,6 +270,34 @@ async function withMicrovmBuildBaseline(
     if (key !== undefined) out = { ...out, KmsKeyIdentifier: key };
   }
   return out;
+}
+
+/**
+ * A legacy baseline's `EnvironmentVariables` from the template, entry by entry
+ * (`Key`): a declared value holding a `{{resolve:` reference or a mask takes
+ * the live value of that variable (dropped when none is live), every other
+ * entry the declared one, so a change to a plain variable is still reported.
+ * `undefined` when the baseline holds the key or no entry needs the live
+ * value (`projectDeclaredDriftPair` completes the rest).
+ */
+function legacyEnvironmentBaseline(
+  baseline: Bag,
+  aws: Bag,
+  properties: Bag
+): unknown[] | undefined {
+  const declared = properties['EnvironmentVariables'];
+  if (Object.hasOwn(baseline, 'EnvironmentVariables') || !Array.isArray(declared)) return undefined;
+  const unsent = (v: unknown): boolean =>
+    typeof v === 'string' && (isMaskLeaf(v) || mentionsDynamicReference(v));
+  if (!declared.some((e) => isBag(e) && unsent(e['Value']))) return undefined;
+  const live = new Map<unknown, unknown>();
+  if (Array.isArray(aws['EnvironmentVariables'])) {
+    for (const e of aws['EnvironmentVariables']) if (isBag(e)) live.set(e['Key'], e['Value']);
+  }
+  return declared.flatMap((e) => {
+    if (!isBag(e) || !unsent(e['Value'])) return [structuredClone(e)];
+    return live.has(e['Key']) ? [{ ...e, Value: live.get(e['Key']) }] : [];
+  });
 }
 
 /** A KMS key ARN, the spelling `GetMicrovmImageVersion` reads back. */
