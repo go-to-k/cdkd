@@ -173,31 +173,35 @@ describe('a declared key unset at capture and set out of band is drift on the SD
     ]);
     // The captured read: empty, unless the provider withholds keys from an
     // empty read (one that could not have seen them, go-to-k/cdkd#8527); then
-    // a read holding every required member, which every full read returns.
+    // the smallest one that lists every declared key: one required member,
+    // which every full read returns.
     const all = [...new Set(declared(provider, type))].sort();
-    const full = Object.fromEntries(
-      (TOP_LEVEL_REQUIRED.get(type) ?? []).map((key) => [key, `${SENTINEL}-required`])
-    );
     const listsAll = (observed: Record<string, unknown>) =>
       [...new Set(provider.getDriftReadbackKeys!(type, observed))].sort().join() === all.join();
-    const observed = listsAll({}) ? {} : full;
-    expect(listsAll(observed), `${type}: no captured read lists every declared key`).toBe(true);
+    const candidates: Array<Record<string, unknown>> = [
+      {},
+      ...(TOP_LEVEL_REQUIRED.get(type) ?? []).map((key) => ({ [key]: `${SENTINEL}-required` })),
+    ];
+    const observed = candidates.find(listsAll);
+    expect(observed, `${type}: no captured read lists every declared key`).toBeDefined();
     const record: ResourceState = {
       physicalId: 'id-8234',
       resourceType: type,
       properties: {},
-      observedProperties: observed,
+      observedProperties: observed!,
       provisionedBy: 'sdk',
     };
     stampCcUnsetKeysAtCapture(record, provider);
-    const listed = all.filter((key) => !Object.hasOwn(observed, key));
+    const listed = all.filter((key) => !Object.hasOwn(observed!, key));
+    // Never shrinks silently: only a key the captured read holds is left out.
+    expect(listed.length).toBe(all.length - Object.keys(observed!).filter((k) => all.includes(k)).length);
     expect(record.ccUnsetKeysAtCapture).toEqual(listed);
     // A provider whose pair canonicalizer reads AWS (GlobalTable's replica
     // reads) cannot run offline: it is compared without that one hook, and
     // only the types named here may need it, so a new throw fails loudly.
     let threw = false;
     const compare = async (changed: Record<string, unknown>): Promise<string[]> => {
-      const aws = { ...observed, ...changed };
+      const aws = { ...observed!, ...changed };
       const run = (p: ResourceProvider) =>
         computeDriftChanges({
           resource: record,
@@ -229,7 +233,7 @@ describe('a declared key unset at capture and set out of band is drift on the SD
     // (one the captured read holds is compared as recorded).
     const undeclared = (TOP_LEVEL_PROPERTIES.get(type) ?? []).filter(
       (key) =>
-        !declared(provider, type).includes(key) && !exempt.has(key) && !Object.hasOwn(observed, key)
+        !declared(provider, type).includes(key) && !exempt.has(key) && !Object.hasOwn(observed!, key)
     );
     for (const key of undeclared) {
       expect(await compare({ [key]: SENTINEL }), `${type}.${key} undeclared`).not.toContain(key);
