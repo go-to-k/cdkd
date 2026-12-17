@@ -58,7 +58,7 @@ import {
   readTableCurrentState,
   readTableMaintenance,
   readUnsettled,
-  withTableStorageClassBaseline,
+  canonicalizeDriftPair,
 } from './s3-tables/read-state.js';
 import { importImpl, importTableBucket, importNamespace, importTable } from './s3-tables/import.js';
 import {
@@ -187,10 +187,7 @@ export class S3TablesProvider implements ResourceProvider {
     aws: Record<string, unknown>,
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-    return Promise.resolve({
-      baseline: withTableStorageClassBaseline(resourceType, baseline, aws, properties),
-      aws,
-    });
+    return canonicalizeDriftPair.call(this, resourceType, baseline, aws, properties);
   }
 
   /**

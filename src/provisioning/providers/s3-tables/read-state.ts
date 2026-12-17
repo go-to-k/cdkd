@@ -424,6 +424,20 @@ export function withTableStorageClassBaseline(
   return { ...baseline, [key]: structuredClone(declared) };
 }
 
+/** `S3TablesProvider.canonicalizeDriftPair`: the baseline completed, the readback as read. */
+export function canonicalizeDriftPair(
+  this: S3TablesProvider,
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties?: Record<string, unknown>
+): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  return Promise.resolve({
+    baseline: withTableStorageClassBaseline(resourceType, baseline, aws, properties),
+    aws,
+  });
+}
+
 function isPlainStorageClass(value: unknown): value is { StorageClass: string } {
   return (
     typeof value === 'object' &&
