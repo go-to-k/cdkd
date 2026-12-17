@@ -215,7 +215,7 @@ dynamodb-gsi-update	2026-12-15T15:20:43Z	PASS	5521	verify.sh	us-east-1; destroy 
 dynamodb-ondemand	2026-12-15T13:58:40Z	PASS	606	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged; fixture KMS key pending deletion
 dynamodb-sse	2026-12-15T14:23:30Z	PASS	61	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-stream-filter	2026-12-15T14:24:53Z	PASS	135	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
-dynamodb-streams	2026-12-15T17:02:58Z	PASS	306	verify.sh	us-east-1; stream enable, replacement, drift revert and member removal passed; destroys 10 and 5 deleted/0 errors, 0 orphans, KMS key pending deletion; dedicated state bucket removed
+dynamodb-streams	2026-12-17T06:07:00Z	PASS	347	verify.sh	us-east-1; WarmThroughput 6/6 on the provisioned 5/5 table (was 12000/4000); destroys 10 and 5 deleted/0 errors, 0 orphans
 dynamodb-table-policy-baseline	2026-12-15T14:28:45Z	PASS	155	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-tableclass-switch	2026-12-15T14:33:26Z	PASS	201	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-ttl-attr-change	2026-12-15T14:21:15Z	PASS	1964	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
