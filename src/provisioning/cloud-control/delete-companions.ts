@@ -13,6 +13,8 @@ import {
 } from '../providers/rds/replicated-backups.js';
 import { DescribeMountTargetsCommand, EFSClient } from '@aws-sdk/client-efs';
 import { LambdaClient, ListLayerVersionsCommand } from '@aws-sdk/client-lambda';
+import { RedshiftClient } from '@aws-sdk/client-redshift';
+import { RedshiftServerlessClient } from '@aws-sdk/client-redshift-serverless';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -32,6 +34,7 @@ import {
   everyDestinationDeclared,
   readEfsReplication,
 } from './efs-replica-companions.js';
+import { SNAPSHOT_COPY_ROWS } from './snapshot-copy-companions.js';
 
 /**
  * What an ORDINARY delete leaves in AWS that the service created on the
@@ -68,6 +71,9 @@ export interface DeleteCompanionClients {
   rds: () => Sender;
   /** ECR in `region` (a replication destination may be another region). */
   ecrIn: (region: string) => Sender;
+  /** Redshift and Redshift Serverless in `region` (a snapshot copy's region too). */
+  redshiftIn: (region: string) => Sender;
+  redshiftServerlessIn: (region: string) => Sender;
 }
 
 export interface DeleteCompanionDeps {
@@ -672,6 +678,7 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
     routedToCloudControlBy: ['Domain', 'DBSecurityGroups', 'TdeCredentialArn'],
     namesSameServiceCopy: true,
   },
+  ...SNAPSHOT_COPY_ROWS,
 };
 
 /**
@@ -954,6 +961,11 @@ export async function defaultDeleteCompanionDeps(
     let client: T | undefined;
     return () => (client ??= make());
   };
+  const perRegion = <T>(make: (r: string) => T): ((r: string) => T) => {
+    const byRegion = new Map<string, T>();
+    return (r) => byRegion.get(r) ?? byRegion.set(r, make(r)).get(r)!;
+  };
+  const config = (r: string) => ({ ...ambientClientDefaults(), credentials, region: r });
   return {
     region,
     clients: {
@@ -965,17 +977,9 @@ export async function defaultDeleteCompanionDeps(
       ec2: lazy(() => new EC2Client({ ...ambientClientDefaults(), credentials, region })),
       efs: lazy(() => new EFSClient({ ...ambientClientDefaults(), credentials, region })),
       rds: lazy(() => new RDSClient({ ...ambientClientDefaults(), credentials, region })),
-      ecrIn: (() => {
-        const byRegion = new Map<string, ECRClient>();
-        return (r: string) => {
-          let client = byRegion.get(r);
-          if (client === undefined) {
-            client = new ECRClient({ ...ambientClientDefaults(), credentials, region: r });
-            byRegion.set(r, client);
-          }
-          return client;
-        };
-      })(),
+      ecrIn: perRegion((r) => new ECRClient(config(r))),
+      redshiftIn: perRegion((r) => new RedshiftClient(config(r))),
+      redshiftServerlessIn: perRegion((r) => new RedshiftServerlessClient(config(r))),
     },
   };
 }

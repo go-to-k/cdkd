@@ -116,7 +116,14 @@ describe('same-service copy population (#8546)', () => {
   });
 
   it('every type measured leaving its copy is a row that names it', () => {
-    for (const type of ['AWS::EFS::FileSystem', 'AWS::ECR::ReplicationConfiguration', 'AWS::RDS::DBInstance']) {
+    for (const type of [
+      'AWS::EFS::FileSystem',
+      'AWS::ECR::ReplicationConfiguration',
+      'AWS::RDS::DBInstance',
+      // go-to-k/cdkd#8557: the copied snapshots stay in the destination region.
+      'AWS::Redshift::Cluster',
+      'AWS::RedshiftServerless::Namespace',
+    ]) {
       expect(copyRows.has(type), type).toBe(true);
     }
     expect(DELETE_COMPANION_ROWS['AWS::EFS::FileSystem']!.warnIfDeleteFails).toBe(true);
@@ -130,7 +137,7 @@ describe('same-service copy population (#8546)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBeLessThanOrEqual(5);
+    expect(baseline.length).toBeLessThanOrEqual(3);
   });
 
   it("a cross-service verdict is a type #8232's population decides", () => {

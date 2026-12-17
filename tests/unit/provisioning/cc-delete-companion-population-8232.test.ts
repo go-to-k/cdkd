@@ -87,7 +87,7 @@ describe('ordinary-delete companion population (#8232)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBeLessThanOrEqual(97);
+    expect(baseline.length).toBeLessThanOrEqual(96);
   });
 
   it('no type is both a row and leaves nothing', () => {

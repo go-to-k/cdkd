@@ -14,14 +14,6 @@ AWS::ODB::AutonomousDatabase
 # AWS::RDS::Deployment: a blue/green deployment's target copies the source;
 # which of them the delete removes is unmeasured (go-to-k/cdkd#8558).
 AWS::RDS::Deployment
-# AWS::Redshift::Cluster: DestinationRegion / EnableSnapshotCopy copy
-# snapshots to another region; the copies' fate after the delete is
-# unmeasured (go-to-k/cdkd#8557).
-AWS::Redshift::Cluster
-# AWS::RedshiftServerless::Namespace: SnapshotCopyConfigurations copy
-# snapshots to another region; the delete holds no removal of them
-# (go-to-k/cdkd#8557).
-AWS::RedshiftServerless::Namespace
 # AWS::SecurityLake::DataLake: ReplicationConfiguration replicates the data
 # lake to other regions (an account-level service, not measured;
 # go-to-k/cdkd#8558).
