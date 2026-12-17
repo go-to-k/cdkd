@@ -199,7 +199,7 @@ describe('Cloud Control delete of an EFS replication source names the destinatio
     expect(text).toContain('aws efs describe-file-systems --region us-east-2');
   });
 
-  it('a failed attempt warns once, naming the destination; its successful retry warns as a delete', async () => {
+  it('a failed attempt warns once, naming the destination; its successful retry points at that list', async () => {
     cc(1);
     await expect(provider.delete('Src', SOURCE, EFS, {})).rejects.toThrow();
     let warned = replicaWarnings();
@@ -210,10 +210,13 @@ describe('Cloud Control delete of an EFS replication source names the destinatio
     // the first read, and its success says the destination is left.
     mockEfsSend.mockRejectedValue(notFound('ReplicationNotFound'));
     await provider.delete('Src', SOURCE, EFS, {});
+    // Named once: the success says the delete is done and points at the list.
+    expect(replicaWarnings()).toHaveLength(1);
+    const success = warnSpy.mock.calls.map((c) => String(c[0])).filter((w) => w.includes('on a retry'));
+    expect(success).toHaveLength(1);
+    expect(success[0]).toContain(`Deleted Src (${EFS}) on a retry`);
+    expect(success[0]).toContain('as named in the warning of the failed attempt above');
     warned = replicaWarnings();
-    expect(warned).toHaveLength(2);
-    expect(warned[1]).toContain(`Deleted Src (${EFS})`);
-    expect(warned[1]).toContain(`aws efs delete-file-system --file-system-id ${DEST} --region us-east-2`);
     expect(calls.filter((c) => c === 'DescribeReplicationConfigurationsCommand')).toHaveLength(1);
   });
 

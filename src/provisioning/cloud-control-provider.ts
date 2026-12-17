@@ -56,6 +56,7 @@ import {
   DELETE_COMPANION_ROWS,
   defaultDeleteCompanionDeps,
   reportDeleteCompanions,
+  reportDeleteCompanionsNamedEarlier,
   type CompanionCapture,
   COMPANION_RETRY_REUSE_MS,
 } from './cloud-control/delete-companions.js';
@@ -468,7 +469,7 @@ export class CloudControlProvider implements ResourceProvider {
     this.pendingDeleteCompanions.delete(key);
     let companions: CompanionCapture | undefined;
     // go-to-k/cdkd#8546: set once a failed attempt warned, so no failed attempt
-    // warns twice; a later success still warns.
+    // warns twice and a later success points at that list instead of repeating it.
     let warned = false;
     if (kept !== undefined && Date.now() - kept.failedAt <= COMPANION_RETRY_REUSE_MS) {
       companions = kept.capture;
@@ -530,7 +531,8 @@ export class CloudControlProvider implements ResourceProvider {
       throw error;
     }
     if (companions !== undefined) {
-      await reportDeleteCompanions(companions, resourceType, logicalId, this.logger);
+      if (warned) reportDeleteCompanionsNamedEarlier(resourceType, logicalId, this.logger);
+      else await reportDeleteCompanions(companions, resourceType, logicalId, this.logger);
     }
     return result;
   }

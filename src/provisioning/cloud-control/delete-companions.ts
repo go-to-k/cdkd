@@ -7,7 +7,10 @@ import {
 } from '@aws-sdk/client-ec2';
 import { ECRClient } from '@aws-sdk/client-ecr';
 import { DescribeDBInstancesCommand, RDSClient, type DBInstance } from '@aws-sdk/client-rds';
-import { replicatedBackupsOf } from '../providers/rds/replicated-backups.js';
+import {
+  declaresBackupReplication,
+  replicatedBackupsOf,
+} from '../providers/rds/replicated-backups.js';
 import { DescribeMountTargetsCommand, EFSClient } from '@aws-sdk/client-efs';
 import { LambdaClient, ListLayerVersionsCommand } from '@aws-sdk/client-lambda';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
@@ -139,6 +142,12 @@ export interface DeleteCompanionRow {
    * #8546 population (`scripts/delete-copy-population.ts`).
    */
   namesSameServiceCopy?: true;
+  /**
+   * The survivors may be the user's own (an ECR destination repository of the
+   * same name receives the copies too): the warning never says the service
+   * created them, and asks to check each before deleting it.
+   */
+  survivorsMayBeTheUsers?: true;
 }
 
 function isNotFound(error: unknown): boolean {
@@ -522,10 +531,14 @@ async function efsReplicaCompanions(
  */
 async function rdsReplicatedBackupCompanions(
   physicalId: string,
-  _properties: Record<string, unknown> | undefined,
+  properties: Record<string, unknown> | undefined,
   deps: DeleteCompanionDeps,
   sink: CompanionSink
 ): Promise<void> {
+  // Only a record declaring a replication region pays the describe, as on the
+  // SDK route (`instance-delete.ts`): an ordinary delete makes no extra call.
+  // A replication started outside the template is not read here.
+  if (!declaresBackupReplication(properties)) return;
   let response: { DBInstances?: DBInstance[] };
   try {
     response = (await send(
@@ -644,6 +657,9 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
       '#8546: Cloud Control delete put an empty configuration; the replicated repository and its image stayed',
     // The delete only empties the configuration: a failed attempt changed nothing.
     namesSameServiceCopy: true,
+    // Nothing records when replication began, so a same-named repository
+    // cannot be told from one replication created.
+    survivorsMayBeTheUsers: true,
   },
   'AWS::RDS::DBInstance': {
     service: 'RDS',
@@ -806,6 +822,17 @@ export async function reportDeleteCompanions(
     return;
   }
   const lines = survivorLines(survivors, unidentified);
+  if (row.survivorsMayBeTheUsers === true) {
+    logger.warn(
+      safeMsg`Deleted ${logicalId} (${resourceType}), but resources ${service} may have created ` +
+        safeMsg`for it stay in AWS, as CloudFormation's delete leaves them; cdkd does not delete ` +
+        safeMsg`them, and ${captured.billing}. Each may also be one of yours: check it before ` +
+        safeMsg`deleting it:\n` +
+        safeMsg`${asIsMessage(lines.join('\n'))}` +
+        (captured.order !== undefined ? safeMsg`\n  ${captured.order}` : '')
+    );
+    return;
+  }
   logger.warn(
     safeMsg`Deleted ${logicalId} (${resourceType}), but ${service} created resources for it that ` +
       safeMsg`the delete leaves in AWS, as CloudFormation's delete does; cdkd does not delete them, ` +
@@ -813,6 +840,24 @@ export async function reportDeleteCompanions(
       // Each line is built by `safeMsg` above; only cdkd's own breaks join them.
       safeMsg`${asIsMessage(lines.join('\n'))}` +
       (captured.order !== undefined ? safeMsg`\n  ${captured.order}` : '')
+  );
+}
+
+/**
+ * go-to-k/cdkd#8546: the success of a retry whose failed attempt already
+ * named the survivors: says the delete is done and points at that list,
+ * rather than printing it twice.
+ */
+export function reportDeleteCompanionsNamedEarlier(
+  resourceType: string,
+  logicalId: string,
+  logger: Logger
+): void {
+  const row = DELETE_COMPANION_ROWS[resourceType];
+  if (row === undefined) return;
+  logger.warn(
+    safeMsg`Deleted ${logicalId} (${resourceType}) on a retry; what ${row.service} created for it ` +
+      safeMsg`stays in AWS, as named in the warning of the failed attempt above.`
   );
 }
 

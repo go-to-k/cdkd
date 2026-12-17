@@ -130,14 +130,31 @@ describe('ECR replication configuration delete names the replicated repositories
     ecrByRegion.set('us-west-2', repos('app/web', 'other', 'unrelated'));
     await provider.delete('Repl', REGISTRY, ECR, {});
     expect(calls.indexOf('DescribeRepositoriesCommand@us-west-2')).toBeLessThan(calls.indexOf('DeleteResourceCommand'));
-    const text = warnings().find((w) => w.includes('leaves in AWS'))!;
-    expect(text).toContain('aws ecr delete-repository --repository-name app/web --force --region us-west-2');
+    const text = warnings().find((w) => w.includes('may have created'))!;
+    expect(text).toContain('aws ecr delete-repository --repository-name app/web --region us-west-2');
+    expect(text).not.toContain('--force');
+    expect(text).not.toContain('ECR created resources');
+    expect(text).toContain('which may have been created by replication: check before deleting');
     // Not replicated (filter), or not in the destination.
     expect(text).not.toContain('--repository-name other');
     expect(text).not.toContain('app/api');
-    expect(text).toContain('a repository of yours with that name receives them too');
+    expect(text).toContain('a repository of yours with that name receives the copies too');
     // The registry (an account id) is never printed.
     expect(text).not.toContain(REGISTRY);
+  });
+
+  it('a rule without a filter names a pre-existing same-named destination only cautiously, never with --force', async () => {
+    // Another stack's repository in the destination region that shares a name
+    // with a source repository: it cannot be told from a replicated one.
+    cc(ecrModel([{ Region: 'us-west-2', RegistryId: REGISTRY }]));
+    ecrByRegion.set('us-west-1', repos('shared/name'));
+    ecrByRegion.set('us-west-2', repos('shared/name'));
+    await provider.delete('Repl', REGISTRY, ECR, {});
+    const text = warnings().join('\n');
+    expect(text).toContain('ECR repository shared/name in us-west-2, which may have been created by replication');
+    expect(text).toContain('Each may also be one of yours: check it before deleting it');
+    expect(text).not.toContain('--force');
+    expect(text).not.toContain('ECR created resources for it');
   });
 
   it("names another account's destination as not identified, without its account id", async () => {
@@ -182,10 +199,19 @@ describe('RDS instance delete names the replicated automated backups (#8546)', (
     cc();
     const provider = new CloudControlProvider();
     (provider as unknown as { sleep: () => Promise<void> }).sleep = () => Promise.resolve();
-    await provider.delete('Db', 'db1', RDS, {});
+    await provider.delete('Db', 'db1', RDS, { AutomaticBackupReplicationRegion: 'us-east-2' });
     expect(calls.indexOf('DescribeDBInstancesCommand')).toBeLessThan(calls.indexOf('DeleteResourceCommand'));
     const text = warnings().find((w) => w.includes('leaves in AWS'))!;
     expect(text).toContain(`aws rds delete-db-instance-automated-backup --db-instance-automated-backups-arn ${BACKUP_ARN} --region us-east-2`);
+  });
+
+  it('on the Cloud Control route: a record declaring no replication region makes no extra read', async () => {
+    mockRdsSend.mockResolvedValue(described);
+    cc();
+    const provider = new CloudControlProvider();
+    (provider as unknown as { sleep: () => Promise<void> }).sleep = () => Promise.resolve();
+    await provider.delete('Db', 'db1', RDS, {});
+    expect(calls).not.toContain('DescribeDBInstancesCommand');
   });
 
   it('on the SDK route: a record declaring a replication region is read once before the delete and warned after it', async () => {

@@ -11,8 +11,10 @@ import { pasteableAwsCommand, type PasteableAwsCommand } from '../replacement-pr
  * Read before the delete, while the rules still say where replication went:
  * every source repository a rule's filters match, then which of those names
  * exist in each destination region of the SAME registry. A repository of the
- * user's own with the same name also receives the copies, so each is named
- * with "if nothing else uses it", never as certainly ECR's. A destination in
+ * user's own with the same name also receives the copies, and nothing
+ * records when replication began (to compare with a repository's
+ * `createdAt`), so each is named as one replication MAY have created, to
+ * check before deleting, and its command never carries `--force`. A destination in
  * another account's registry cannot be read with this identity: it is named
  * as not identified, with how to find it.
  */
@@ -120,11 +122,12 @@ export async function ecrReplicaSurvivors(
       if (!present.has(name)) continue;
       findings.survivors.push({
         what:
-          `ECR repository ${name} in ${region}, where replication copied the images pushed to it ` +
-          `(a repository of yours with that name receives them too)`,
-        commands: [
-          cmd`aws ecr delete-repository --repository-name ${name} --force --region ${region}`,
-        ],
+          `ECR repository ${name} in ${region}, which may have been created by replication: ` +
+          `check before deleting (a repository of yours with that name receives the copies too, ` +
+          `and the command refuses one that still holds images)`,
+        // Never `--force`: it would delete every image of a repository that
+        // is not replication's.
+        commands: [cmd`aws ecr delete-repository --repository-name ${name} --region ${region}`],
       });
     }
   }
