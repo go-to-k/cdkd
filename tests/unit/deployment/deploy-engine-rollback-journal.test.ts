@@ -24,6 +24,13 @@ import {
   retractCreatedResource,
 } from '../../../src/provisioning/created-resource-sink.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor.js';
+import {
+  forgetRevertRefusals,
+  keptForRefusedReaders,
+  noteKeptForRefusedReaders,
+  noteRevertFailure,
+  revertsRefusedAsInvalid,
+} from '../../../src/deployment/rollback-executor/invalid-refusals.js';
 import { markWaitAbandoned } from '../../../src/provisioning/wait-abandoned.js';
 import { ProvisioningError, ResourceTimeoutError } from '../../../src/utils/error-handler.js';
 
@@ -390,6 +397,35 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       "B (AWS::S3::Bucket): the failed CREATE recorded no physical id, so 'cdkd rollback --revert-failed' " +
         'cannot address it — if it was partially created in AWS, delete it manually.'
     );
+  });
+
+  // go-to-k/cdkd#8470: the refused-revert record is advice for THIS rollback,
+  // so an automatic rollback forgets an earlier one's records in the process
+  // (its nested children's too) before it replays, and no other stack's.
+  it("an automatic rollback starts from no earlier rollback's refused reverts", async () => {
+    noteRevertFailure(stackName, 'us-east-1', 'Stale', true);
+    noteKeptForRefusedReaders(stackName, 'us-east-1', 'StaleKey');
+    noteRevertFailure(`${stackName}~Child`, 'us-east-1', 'StaleNested', true);
+    noteRevertFailure(stackName, 'us-west-2', 'OtherRegion', true);
+    noteRevertFailure('other-stack', 'us-east-1', 'OtherStack', true);
+    const changes = new Map([
+      ['A', makeChange('A')],
+      ['B', makeChange('B')],
+    ]);
+    const engine = buildEngine({ changes, deps: { A: [], B: [] }, failOn: new Set(['B']), currentEtag: 'e0' });
+    try {
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      expect(journal.appendRollbackJournalSegment.mock.calls[0]![2].reason).toBe('auto-rollback-started');
+      expect(revertsRefusedAsInvalid(stackName, 'us-east-1')).toEqual([]);
+      expect(keptForRefusedReaders(stackName, 'us-east-1')).toEqual([]);
+      expect(revertsRefusedAsInvalid(`${stackName}~Child`, 'us-east-1')).toEqual([]);
+      expect(revertsRefusedAsInvalid(stackName, 'us-west-2')).toEqual(['OtherRegion']);
+      expect(revertsRefusedAsInvalid('other-stack', 'us-east-1')).toEqual(['OtherStack']);
+    } finally {
+      for (const [s, r] of [[stackName, 'us-east-1'], [stackName, 'us-west-2'], ['other-stack', 'us-east-1']] as const) {
+        forgetRevertRefusals(s, r);
+      }
+    }
   });
 
   // go-to-k/cdkd#7367: a construct rename keeps an explicit name under a new
