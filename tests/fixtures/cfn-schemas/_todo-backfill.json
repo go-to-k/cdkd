@@ -27,6 +27,10 @@
       "CrossRegionCopyConfiguration",
       "PolicyClass"
     ],
+    "AWS::ElasticLoadBalancingV2::TargetGroup": [
+      "QuicCidEncryption",
+      "QuicCidEncryptionEnabled"
+    ],
     "AWS::RDS::DBCluster": [
       "EnableInternetAccessGateway",
       "EnableVPCNetworking"

@@ -647,6 +647,10 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
       ['DefaultActions.JwtValidationConfig', ['Issuer', 'JwksEndpoint']],
       ['DefaultActions.JwtValidationConfig.AdditionalClaims', ['Format', 'Name', 'Values']],
       ['DefaultActions.RedirectConfig', ['StatusCode']],
+      [
+        'MutualAuthentication.ClientCertificateIdentityFilters',
+        ['Action', 'Field', 'MatchType', 'Value'],
+      ],
       ['Tags', ['Key', 'Value']],
     ]),
   ],

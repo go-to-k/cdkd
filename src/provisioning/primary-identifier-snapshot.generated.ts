@@ -381,7 +381,6 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
   ['AWS::Cassandra::Keyspace', ['/properties/KeyspaceName']],
   ['AWS::Cassandra::Table', ['/properties/KeyspaceName', '/properties/TableName']],
   ['AWS::Cassandra::Type', ['/properties/KeyspaceName', '/properties/TypeName']],
-  ['AWS::CDK::Metadata', ['/properties/Id']],
   ['AWS::CE::AnomalyMonitor', ['/properties/MonitorArn']],
   ['AWS::CE::AnomalySubscription', ['/properties/SubscriptionArn']],
   ['AWS::CE::CostCategory', ['/properties/Arn']],
@@ -1352,6 +1351,8 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
   ['AWS::IAM::UserPolicy', ['/properties/PolicyName', '/properties/UserName']],
   ['AWS::IAM::UserToGroupAddition', ['/properties/Id']],
   ['AWS::IAM::VirtualMFADevice', ['/properties/SerialNumber']],
+  ['AWS::IAM::WorkloadIdentityProvider', ['/properties/Arn']],
+  ['AWS::IAM::WorkloadIdentityTemplate', ['/properties/Arn']],
   ['AWS::IdentityStore::Group', ['/properties/GroupId', '/properties/IdentityStoreId']],
   [
     'AWS::IdentityStore::GroupMembership',

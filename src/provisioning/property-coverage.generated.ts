@@ -1926,8 +1926,11 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
         'UnhealthyThresholdCount',
         'VpcId',
       ]),
-      sdkUnwired: new Map<string, string>(),
-      createOnlyDrops: new Set<string>(),
+      sdkUnwired: new Map<string, string>([
+        ['QuicCidEncryption', 'not yet implemented by cdkd'],
+        ['QuicCidEncryptionEnabled', 'not yet implemented by cdkd'],
+      ]),
+      createOnlyDrops: new Set<string>(['QuicCidEncryptionEnabled']),
       readOnly: new Set<string>([
         'LoadBalancerArns',
         'TargetGroupArn',
