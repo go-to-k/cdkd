@@ -243,7 +243,7 @@ ecs-gateway-role-propagation	2026-12-12T04:43:24Z	PASS	95	verify.sh	rc ok, orph 
 ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-service-circuit-breaker-rollback	2026-11-29T10:48:51Z	PASS	160	verify.sh	rc ok, orph clean; own state bucket (cdkd rollback), #7278
 ecs-service-default-desired-count	2026-12-17T17:55:21Z	PASS	746	verify.sh	rc ok, orph clean, #8567 rerun after primary-deployment fix
-ecs-service-gateway-connectors	2026-12-17T17:55:21Z	PASS	1007	verify.sh	rc ok, orph clean, #8567 rerun after primary-deployment fix
+ecs-service-gateway-connectors	2026-12-17T18:18:00Z	PASS	927	verify.sh	rc ok, orph clean; rerun after refusal-message change
 ecs-service-update-props	2026-12-12T05:20:51Z	PASS	1323	verify.sh	#8092 PR #8112 sha cbd2d69fb; rc ok, orph clean
 ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 efs-immutable-replacement	2026-12-15T13:42:43Z	PASS	84	verify.sh	862a2ecf9 rc ok, orph clean
