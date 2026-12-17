@@ -227,7 +227,7 @@ ec2-instance	2026-12-11T01:57:52Z	PASS	937	verify.sh	rc ok, orph clean (#8026 re
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance-volume-attachment-drift	2026-12-17T01:38:15Z	PASS	1920	verify.sh	rc ok, orph clean
 ec2-route-targets	2026-12-13T20:23:32Z	PASS	743	verify.sh	rc ok, orph clean
-ec2-sg-ipv6-default-egress	2026-12-17T10:35:06Z	PASS	165	verify.sh	PR8538 1c1a4a767 us-east-1 rc ok, orph clean
+ec2-sg-ipv6-default-egress	2026-12-17T10:53:11Z	PASS	165	verify.sh	PR8538 3e3a8ac84 us-east-1 rc ok, orph clean
 ec2-sg-source-group-name	2026-11-29T12:57:59Z	PASS	58	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-subnet-dns64	2026-11-29T10:52:25Z	PASS	287	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-vpc	2026-12-15T16:44:52Z	PASS	320	verify.sh	rc ok, orph clean, us-east-1
