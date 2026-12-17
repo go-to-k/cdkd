@@ -160,7 +160,8 @@ describe('MicroVM image build configuration read-back (#8510)', () => {
       Resources: [{ MinimumMemoryInMiB: 4096 }],
       Hooks: { Port: 9000, MicrovmHooks: {} },
     });
-    expect(got['BaseImageVersion']).toBe('4.3');
+    // The major alone: UpdateMicrovmImage refuses '4.3', and a revert sends the read.
+    expect(got['BaseImageVersion']).toBe('4');
     expect(got['Logging']).toEqual({ Disabled: true });
     expect(got['Resources']).toEqual([{ MinimumMemoryInMiB: 2048 }]);
     expect(got['Hooks']).toEqual({

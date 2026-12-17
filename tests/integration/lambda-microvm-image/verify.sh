@@ -319,6 +319,9 @@ keys = ["baseImageArn", "baseImageVersion", "buildRoleArn", "codeArtifact", "log
         "environmentVariables", "kmsKeyIdentifier"]
 req = {k: v[k] for k in keys if v.get(k) is not None}
 req["imageIdentifier"] = v["imageArn"]
+# The read returns the minor built on ("4.3"); UpdateMicrovmImage takes the major.
+if "baseImageVersion" in req:
+    req["baseImageVersion"] = req["baseImageVersion"].split(".")[0]
 req["description"] = "changed out of band (#8510)"
 req["resources"] = [{"minimumMemoryInMiB": 2048}]
 print(json.dumps(req))

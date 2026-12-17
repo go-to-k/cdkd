@@ -106,13 +106,16 @@ export function microvmBuildConfigFromVersion(
  * AWS resolves a declared major version (`4`) to the minor it built on
  * (`4.3`), and keeps it until the next build: that is the declared value. A
  * declared major means "any minor of it", so a rebuild on another minor of the
- * same major is not reported.
+ * same major is not reported. Any other live value reads back as its major,
+ * the only spelling `UpdateMicrovmImage` accepts (measured: `4.3` is refused).
  */
 function baseImageVersionRead(live: string | undefined, declared: Bag): string | undefined {
   if (live === undefined) return undefined;
   const want = declared['BaseImageVersion'];
   if (typeof want === 'string' && want !== '' && live.startsWith(`${want}.`)) return want;
-  return live;
+  // Otherwise the major alone: UpdateMicrovmImage refuses a minor ("Expected
+  // a single major version number"), and a revert sends what was read.
+  return live.split('.')[0];
 }
 
 /**

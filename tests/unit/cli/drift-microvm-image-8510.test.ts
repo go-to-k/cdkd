@@ -140,7 +140,10 @@ function built(request: Bag): Bag {
     }
   }
   const version = request['baseImageVersion'];
-  out['baseImageVersion'] = version === undefined || version === '4' ? '4.3' : version;
+  if (typeof version === 'string' && version.includes('.')) {
+    throw new Error(`Invalid baseMicroVMImageVersion: ${version}. Expected a single major version number`);
+  }
+  out['baseImageVersion'] = version === undefined || version === '4' ? '4.3' : `${version}.1`;
   out['logging'] ??= { cloudWatch: { logGroup: '/aws/lambda-microvms/img' } };
   out['egressNetworkConnectors'] ??= [EGRESS];
   out['cpuConfigurations'] ??= [{ architecture: 'ARM_64' }];
@@ -383,6 +386,23 @@ describe("a MicroVM image's build configuration on drift (go-to-k/cdkd#8510)", (
     await runDrift(['--revert', '--yes']);
     expect(sent('UpdateMicrovmImageCommand')).toEqual([]);
     expect(sent('TagResourceCommand')).toEqual([{ Resource: ARN, Tags: { env: 'dev' } }]);
+  });
+
+  it('a base major changed out of band, then accepted, reverts other drift with the major alone', async () => {
+    const resource = await captured(template());
+    live.config = built({ ...createRequest(), baseImageVersion: '5' });
+    live.version++;
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['BaseImageVersion']);
+    await runDrift(['--accept', '--yes']);
+    const accepted = saved.mock.calls.at(-1)![2] as StackState;
+    expect(accepted.resources['Image']!.observedProperties!['BaseImageVersion']).toBe('5');
+    live.config = built({ ...createRequest(), baseImageVersion: '5', description: 'changed' });
+    live.version++;
+    mockGetState.mockResolvedValue(stack(accepted.resources['Image']!));
+    await runDrift(['--revert', '--yes']);
+    const [update] = sent('UpdateMicrovmImageCommand');
+    expect(update).toMatchObject({ baseImageVersion: '5', description: 'd' });
   });
 
   it('a declared `Logging: {}` is clean on every baseline (default log group)', async () => {
