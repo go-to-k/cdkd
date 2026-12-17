@@ -199,8 +199,8 @@ export class CodeBuildProjectStack extends cdk.Stack {
     // `Environment.RegistryCredential`; verify.sh changes it out of band and
     // asserts drift reports it and `drift --revert` puts it back. The image is
     // never pulled: the project never runs a build.
+    // A generated value: the credential is never used, only its ARN is read.
     const registrySecret = new secretsmanager.Secret(this, 'RegistrySecret', {
-      secretStringValue: cdk.SecretValue.unsafePlainText('{"username":"u","password":"never-used"}'),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     new codebuild.Project(this, 'RegistryProject', {

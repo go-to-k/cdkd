@@ -29,11 +29,11 @@ export function canonicalizeDriftPair(
   resourceType: string,
   baseline: Record<string, unknown>,
   aws: Record<string, unknown>,
-  properties: Record<string, unknown> = {}
+  template: Record<string, unknown> = {}
 ): { baseline: Record<string, unknown>; aws: Record<string, unknown> } {
   if (resourceType !== TYPE) return { baseline, aws };
   const triggers = withoutUnmanagedTriggers(
-    withSecondaryAuthFromTemplate(withoutUnsentBatchReportMode(baseline), properties),
+    withSecondaryAuthFromTemplate(withoutUnsentBatchReportMode(baseline), template),
     aws
   );
   return canonicalizeS3LogsEncryption(triggers.baseline, triggers.aws);
@@ -51,10 +51,10 @@ export function canonicalizeDriftPair(
  */
 function withSecondaryAuthFromTemplate(
   bag: Record<string, unknown>,
-  properties: Record<string, unknown>
+  template: Record<string, unknown>
 ): Record<string, unknown> {
   const recorded = bag['SecondarySources'];
-  const declared = properties['SecondarySources'];
+  const declared = template['SecondarySources'];
   if (!Array.isArray(recorded) || !Array.isArray(declared)) return bag;
   let changed = false;
   const completed = recorded.map((element: unknown) => {

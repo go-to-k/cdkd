@@ -336,17 +336,17 @@ export class CodeBuildProvider implements ResourceProvider {
     resourceType: string,
     baseline: Record<string, unknown>,
     aws: Record<string, unknown>,
-    properties?: Record<string, unknown>
+    template?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-    return Promise.resolve(canonicalizeDriftPair(resourceType, baseline, aws, properties));
+    return Promise.resolve(canonicalizeDriftPair(resourceType, baseline, aws, template));
   }
 
   /** go-to-k/cdkd#8510: `Triggers` defaults and an OAuth `Resource`, see `codebuild/drift.ts`. */
   canonicalizeDriftProperties(
     resourceType: string,
-    properties: Record<string, unknown>
+    side: Record<string, unknown>
   ): Record<string, unknown> {
-    return canonicalizeDriftProperties(resourceType, properties);
+    return canonicalizeDriftProperties(resourceType, side);
   }
 
   /**
