@@ -392,11 +392,13 @@ assert_drift_clean "phase 3"
 
 # --- Phase 3b: the managed master password turned off out of band (go-to-k/cdkd#8535) ---
 echo "==> Phase 3b: turn the managed master password off out of band"
-OOB_PASSWORD="Cdkd$(openssl rand -hex 16)"
-aws rds modify-db-instance --db-instance-identifier "${INSTANCE_ID}" --region "${REGION}" \
-  --no-manage-master-user-password --master-user-password "${OOB_PASSWORD}" \
-  --apply-immediately >/dev/null
-unset OOB_PASSWORD
+# The password goes through a private file, never argv.
+OOB_INPUT="$(umask 077 && mktemp)"
+printf '{"DBInstanceIdentifier":"%s","ManageMasterUserPassword":false,"MasterUserPassword":"Cdkd%s","ApplyImmediately":true}' \
+  "${INSTANCE_ID}" "$(openssl rand -hex 16)" >"${OOB_INPUT}"
+aws rds modify-db-instance --region "${REGION}" --cli-input-json "file://${OOB_INPUT}" >/dev/null \
+  || { rm -f "${OOB_INPUT}"; echo "FAIL (phase 3b): could not turn the managed password off" >&2; exit 1; }
+rm -f "${OOB_INPUT}"
 SECRET="unread"
 STATUS="unread"
 for _ in $(seq 1 60); do
