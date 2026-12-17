@@ -563,6 +563,13 @@ if [ "${CAPTURED_8448_CLASS}" != "INTELLIGENT_TIERING" ]; then
   rm -f "${ORIG_8448_STATE}"
   exit 1
 fi
+fail_8448() { # usage: fail_8448 <message> [<output>]: restore the state, then fail
+  aws s3 cp "${ORIG_8448_STATE}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null || true
+  rm -f "${ORIG_8448_STATE}"
+  echo "FAIL: $1" >&2
+  [ -z "${2:-}" ] || printf '%s\n' "$2" >&2
+  exit 1
+}
 seed_8448_state() { # usage: seed_8448_state <jq filter over the original state>
   local seeded
   seeded="$(mktemp)"
@@ -576,9 +583,7 @@ DRIFT_8448_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_
 DRIFT_8448_RC=$?
 set -e
 if [ "${DRIFT_8448_RC}" -ne 1 ] || ! grep -q "StorageClassConfiguration" <<<"${DRIFT_8448_OUT}"; then
-  echo "FAIL: cdkd drift exited ${DRIFT_8448_RC} against a baseline naming STANDARD while AWS holds INTELLIGENT_TIERING, expected 1 naming StorageClassConfiguration (issue #8448):" >&2
-  printf '%s\n' "${DRIFT_8448_OUT}" >&2
-  exit 1
+  fail_8448 "cdkd drift exited ${DRIFT_8448_RC} against a baseline naming STANDARD while AWS holds INTELLIGENT_TIERING, expected 1 naming StorageClassConfiguration (issue #8448):" "${DRIFT_8448_OUT}"
 fi
 echo "    OK: a storage class differing from the baseline is reported as drift (issue #8448)"
 set +e
@@ -586,16 +591,25 @@ REVERT_8448_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-
 REVERT_8448_RC=$?
 set -e
 if [ "${REVERT_8448_RC}" -eq 0 ] || ! grep -q "create-only property StorageClassConfiguration drifted" <<<"${REVERT_8448_OUT}"; then
-  echo "FAIL: cdkd drift --revert exited ${REVERT_8448_RC}, expected a non-zero exit refusing the create-only StorageClassConfiguration (issue #8448):" >&2
-  printf '%s\n' "${REVERT_8448_OUT}" >&2
-  exit 1
+  fail_8448 "cdkd drift --revert exited ${REVERT_8448_RC}, expected a non-zero exit refusing the create-only StorageClassConfiguration (issue #8448):" "${REVERT_8448_OUT}"
 fi
 REVERTED_8448_CLASS="$(aws s3tables get-table-storage-class --region "${REGION}" --table-bucket-arn "${TABLE_BUCKET_ARN}" --namespace cdkd_integ_ns --name "${ICEBERG_TABLE_NAME}" --query 'storageClassConfiguration.storageClass' --output text)"
 if [ "${REVERTED_8448_CLASS}" != "INTELLIGENT_TIERING" ]; then
-  echo "FAIL: IcebergTable storage class is '${REVERTED_8448_CLASS}' after the refused revert, expected 'INTELLIGENT_TIERING' (issue #8448)" >&2
-  exit 1
+  fail_8448 "IcebergTable storage class is '${REVERTED_8448_CLASS}' after the refused revert, expected 'INTELLIGENT_TIERING' (issue #8448)"
 fi
 echo "    OK: the revert of a drifted storage class is refused and AWS is unchanged (issue #8448)"
+# A pre-read baseline is completed from the declared class: declared STANDARD
+# while AWS holds INTELLIGENT_TIERING is still reported.
+seed_8448_state 'del(.resources.IcebergTable.observedProperties.StorageClassConfiguration)
+  | .resources.IcebergTable.properties.StorageClassConfiguration.StorageClass = "STANDARD"'
+set +e
+LEGACY_8448_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+LEGACY_8448_RC=$?
+set -e
+if [ "${LEGACY_8448_RC}" -ne 1 ] || ! grep -q "StorageClassConfiguration" <<<"${LEGACY_8448_OUT}"; then
+  fail_8448 "cdkd drift exited ${LEGACY_8448_RC} on a baseline without the storage class and a declared STANDARD while AWS holds INTELLIGENT_TIERING, expected 1 naming StorageClassConfiguration (issue #8448: the pre-read baseline was not completed from the template):" "${LEGACY_8448_OUT}"
+fi
+echo "    OK: a pre-read baseline is completed from the declared storage class (issue #8448)"
 seed_8448_state 'del(.resources.IcebergTable.observedProperties.StorageClassConfiguration)'
 assert_no_drift "Phase 1a' with a baseline captured before the storage class was read (issue #8448)"
 aws s3 cp "${ORIG_8448_STATE}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null

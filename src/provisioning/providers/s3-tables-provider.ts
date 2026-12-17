@@ -75,8 +75,8 @@ const TABLE_BUCKET_READBACK_KEYS = [
   'Tags',
   'UnreferencedFileRemoval',
 ] as const;
-// A Table's `StorageClassConfiguration` is read on every table, so never
-// captured unset; a baseline lacking it predates the read
+// A Table's `StorageClassConfiguration` is read on every existing table, so
+// never captured unset; a baseline lacking it predates the read
 // (`canonicalizeDriftPair`, go-to-k/cdkd#8448).
 const TABLE_READBACK_KEYS = [
   'Compaction',
