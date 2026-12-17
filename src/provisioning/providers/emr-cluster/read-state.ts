@@ -347,6 +347,10 @@ type PolicyRead = false | 'declared' | 'undeclared';
  * the rollback replay's refresh) nor any other deploy-time read, which pass
  * no drift baseline. So `deploy` makes no extra call: its capture records no
  * undeclared policy, which `getDriftAbsentMeansDefaultKeys` compares as unset.
+ * EMR gives a cluster created through the API without a policy none: both
+ * `Get*Policy` calls answer empty, with no error (measured us-east-1,
+ * 2026-12-17, on five API-created clusters; the console, not the API, adds
+ * its default auto-termination policy).
  */
 export function readsUndeclaredPolicies(
   context: ReadCurrentStateContext | undefined
