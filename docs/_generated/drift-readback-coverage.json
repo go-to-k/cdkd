@@ -3874,7 +3874,7 @@
         },
         {
           "property": "BootstrapActions",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Configurations",
@@ -3962,7 +3962,7 @@
         },
         {
           "property": "Steps",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Tags",

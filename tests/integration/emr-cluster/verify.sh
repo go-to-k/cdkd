@@ -739,7 +739,7 @@ read_back_drift_paths() { # usage: read_back_drift_paths <logical-id>
   rm -f "${err}"
   printf '%s' "${out}" | jq -c --arg id "$1" \
     '[.[].drifted[] | select(.logicalId == $id) | .changes[].path
-      | select(test("^(Instances|Configurations|Applications|KerberosAttributes|PlacementGroupConfigs|MonitoringConfiguration|SessionEnabled)(\\.|$)"))]'
+      | select(test("^(Instances|Configurations|Applications|KerberosAttributes|PlacementGroupConfigs|MonitoringConfiguration|SessionEnabled|Steps|BootstrapActions)(\\.|$)"))]'
 }
 master_group_id() { # usage: master_group_id <cluster-id>
   list_instance_groups_json "$1" | jq -r '[.[] | select(.InstanceGroupType == "MASTER") | .Id] | first // empty'
@@ -769,6 +769,15 @@ for lid in "$(cluster_logical_id)" "${SESSION_LID}"; do
     exit 1
   fi
 done
+# go-to-k/cdkd#8510: ListSteps lists every step submitted after creation; only
+# the declared `cdkd-integ-step` is compared, matched by name to the oldest
+# step of that name, so a later step (here under the declared name, with
+# other args) is no drift. Steps are immutable on AWS (no API edits or
+# deletes one), so the declared step cannot be drifted out of band; the
+# unit tests cover a declared step the read lacks.
+aws emr add-steps --cluster-id "${CID_P1}" --region "${REGION}" --steps \
+  'Type=CUSTOM_JAR,Name=cdkd-integ-step,ActionOnFailure=CONTINUE,Jar=command-runner.jar,Args=[echo,cdkd-integ-8510-later]' \
+  >/dev/null || { echo "FAIL [8510]: add-steps on ${CID_P1} failed" >&2; exit 1; }
 set_master_marker "${CID_P1}" "oob-8448" || exit 1
 RB_AFTER="$(read_back_drift_paths "$(cluster_logical_id)")" || exit 1
 if [ "${RB_AFTER}" != '["Instances.MasterInstanceGroup.Configurations"]' ]; then
@@ -798,7 +807,7 @@ if [ "${RB_RESTORED}" != "[]" ]; then
   echo "FAIL [8448]: drift still reported after restoring the master group's configurations: ${RB_RESTORED}" >&2
   exit 1
 fi
-echo "    clean after deploy; out-of-band reconfiguration reported at Instances.MasterInstanceGroup.Configurations, its revert refused before any write; clean once restored"
+echo "    clean after deploy; out-of-band reconfiguration reported at Instances.MasterInstanceGroup.Configurations (a later step under the declared step's name not reported), its revert refused before any write; clean once restored"
 
 # --- Phase 2: in-place update ------------------------------------------
 echo "==> Phase 2: re-deploy with CDKD_TEST_UPDATE=true (step concurrency, auto-termination, tags)"

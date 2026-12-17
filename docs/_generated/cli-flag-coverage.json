@@ -4643,6 +4643,7 @@
     "--status",
     "--status-code",
     "--status-filter",
+    "--steps",
     "--storage-lens-configuration",
     "--stream-arn",
     "--stream-mode-details",
