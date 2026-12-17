@@ -240,7 +240,7 @@ describe('a baseline captured before the read returned the build configuration (
     expect((await provider.canonicalizeDriftPair(TYPE, bare, live(), {})).baseline).toBe(bare);
   });
 
-  it('leaves out a member the readback lacks, or a declared dynamic reference', async () => {
+  it('takes a declared member the readback lacks (a removal), and the live value for a dynamic reference', async () => {
     const declared = {
       ...required(),
       KmsKeyIdentifier: KEY,
@@ -248,8 +248,8 @@ describe('a baseline captured before the read returned the build configuration (
     };
     const aws = { ...live(), EnvironmentVariables: [{ Key: 'T', Value: 'plain' }] };
     const { baseline } = await provider.canonicalizeDriftPair(TYPE, legacy(), aws, declared);
-    expect(baseline).not.toHaveProperty('KmsKeyIdentifier');
-    expect(baseline).not.toHaveProperty('EnvironmentVariables');
+    expect(baseline['KmsKeyIdentifier']).toBe(KEY);
+    expect(baseline['EnvironmentVariables']).toEqual([{ Key: 'T', Value: 'plain' }]);
   });
 
   it('resolves a declared alias ARN to the key ARN the readback spells', async () => {

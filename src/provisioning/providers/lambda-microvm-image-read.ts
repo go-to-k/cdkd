@@ -16,6 +16,7 @@
 import type { GetMicrovmImageVersionOutput } from '@aws-sdk/client-lambda-microvms';
 import { DescribeKeyCommand, KMSClient } from '@aws-sdk/client-kms';
 import { coerceCfnBoolean } from '../config-shape.js';
+import { projectDeclaredDriftPair } from '../drift-declared-projection.js';
 import { ambientCredentialConfig, clientDefaultsFor } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { getLogger } from '../../utils/logger.js';
@@ -204,11 +205,12 @@ function upperFirstKeysDeep(value: unknown): unknown {
 
 /**
  * go-to-k/cdkd#8510: `baseline` completed at each build member it lacks with
- * the template's value, where the template declares one and the readback
- * (`aws`) holds the member: a baseline captured before the read returned the
- * build configuration lacks every member, and drift compares no top-level key
- * the baseline lacks. A declared value holding a dynamic reference is left
- * out (the readback holds the resolved value).
+ * the template's value, where the template declares one: a baseline captured
+ * before the read returned the build configuration lacks every member, and
+ * drift compares no top-level key the baseline lacks. `projectDeclaredDriftPair`
+ * does it (a declared value holding a `{{resolve:` reference or a mask takes
+ * the readback's value instead); only its baseline is used, the readback being
+ * projected by the read itself.
  *
  * A `KmsKeyIdentifier` alias ARN (completed here, or held by a template-born
  * baseline) reads back as the key ARN it names (measured us-east-1,
@@ -225,14 +227,7 @@ export async function withMicrovmBuildBaseline(
   properties: Bag | undefined
 ): Promise<Bag> {
   if (resourceType !== 'AWS::Lambda::MicrovmImage' || properties === undefined) return baseline;
-  let out = baseline;
-  for (const key of MICROVM_BUILD_CFN_KEYS) {
-    if (declares(baseline, key) || !declares(aws, key) || !declares(properties, key)) continue;
-    const value = properties[key];
-    if (JSON.stringify(value).includes('{{resolve:')) continue;
-    if (out === baseline) out = { ...baseline };
-    out[key] = structuredClone(value);
-  }
+  let out = projectDeclaredDriftPair(MICROVM_BUILD_CFN_KEYS, baseline, aws, properties).baseline;
   const recorded = out['KmsKeyIdentifier'];
   const live = aws['KmsKeyIdentifier'];
   if (
