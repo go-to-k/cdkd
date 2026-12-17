@@ -10,7 +10,7 @@
 # for the array / object paths a type's one-path property-shape verdict covers unprobed.
 # Measuring one deletes its line and lowers the ceiling (here and CEILING in the test). A line is
 # added only for an entry no measurement reaches today, raising both in the same reviewed PR.
-# Ceiling: 5077
+# Ceiling: 5082
 nested-required AWS::CustomerProfiles::IntentDefinition 61d84f0cbdd2
 nested-required AWS::DeviceFarm::DevicePool d7a6a0490a2e
 nested-required AWS::DeviceFarm::InstanceProfile d7a6a0490a2e
@@ -22,6 +22,8 @@ nested-required AWS::EVS::Environment 573e44c373c9
 nested-required AWS::EventsV2::Subscriber fb06c3675499
 nested-required AWS::GameLiftStreams::Application 9d5ef57d37d4
 nested-required AWS::GameLiftStreams::StreamGroup 6dbfd59ab13f
+nested-required AWS::IAM::WorkloadIdentityProvider 7c1a7d3542ef
+nested-required AWS::IAM::WorkloadIdentityTemplate c65c4189aa95
 nested-required AWS::ImageBuilder::Image 60982d135baf
 nested-required AWS::IoTManagedIntegrations::AccountAssociation d7a6a0490a2e
 nested-required AWS::IoTManagedIntegrations::CloudConnector 9d3d81153217
@@ -3767,6 +3769,8 @@ property-shape AWS::DeviceFarm::TestGridProject e44782ac06fc
 property-shape AWS::DeviceFarm::VPCEConfiguration a4bb196ca8d6
 property-shape AWS::GameLiftStreams::Application 9d2a57785b64
 property-shape AWS::GameLiftStreams::StreamGroup f318eaeaab3b
+property-shape AWS::IAM::WorkloadIdentityProvider 4dfd6a096b11
+property-shape AWS::IAM::WorkloadIdentityTemplate 9ee54207bd1e
 property-shape AWS::IoTManagedIntegrations::AccountAssociation 42280a4dffe1
 property-shape AWS::IoTManagedIntegrations::CloudConnector 0c3ef5831d02
 property-shape AWS::IoTManagedIntegrations::CredentialLocker 5ae0101f70cf
@@ -4050,7 +4054,6 @@ property-shape-unprobed AWS::Connect::Prompt 1 b4b29323506a
 property-shape-unprobed AWS::Connect::Queue 6 d00a6fce1540
 property-shape-unprobed AWS::Connect::QuickConnect 6 9caee4f3fea2
 property-shape-unprobed AWS::Connect::RoutingProfile 10 24d8f864e2ce
-property-shape-unprobed AWS::Connect::Rule 50 e1e8314d5f1d
 property-shape-unprobed AWS::Connect::SecurityProfile 17 d44d7e506e8f
 property-shape-unprobed AWS::Connect::TaskTemplate 19 db03e2d28ab1
 property-shape-unprobed AWS::Connect::TestCase 4 0902dafbef5c
@@ -5078,6 +5081,8 @@ undeclared AWS::DeviceFarm::Upload cc14221874cb
 undeclared AWS::DeviceFarm::VPCEConfiguration b660b0c0070b
 undeclared AWS::GameLiftStreams::Application 84e2056a1958
 undeclared AWS::GameLiftStreams::StreamGroup a54a6187c992
+undeclared AWS::IAM::WorkloadIdentityProvider de5aa387dd65
+undeclared AWS::IAM::WorkloadIdentityTemplate a7afa7d58bb4
 undeclared AWS::IoTManagedIntegrations::AccountAssociation ea862800c1ff
 undeclared AWS::IoTManagedIntegrations::CloudConnector 493743425476
 undeclared AWS::IoTManagedIntegrations::CredentialLocker 76cacb9a1a07

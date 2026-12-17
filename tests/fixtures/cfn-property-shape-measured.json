@@ -818,6 +818,8 @@
     "AWS::IAM::User": {"path":"Groups","expected":"array","refused":true},
     "AWS::IAM::UserPolicy": {"path":"PolicyDocument","expected":"object","refused":true},
     "AWS::IAM::VirtualMFADevice": {"path":"Tags","expected":"array","refused":true},
+    "AWS::IAM::WorkloadIdentityProvider": {"unrecognized":true},
+    "AWS::IAM::WorkloadIdentityTemplate": {"unrecognized":true},
     "AWS::IdentityStore::GroupMembership": {"path":"MemberId","expected":"object","refused":true},
     "AWS::IdentityStore::User": {"path":"Addresses","expected":"array","refused":true},
     "AWS::ImageBuilder::Component": {"path":"LatestVersion","expected":"object","refused":false},

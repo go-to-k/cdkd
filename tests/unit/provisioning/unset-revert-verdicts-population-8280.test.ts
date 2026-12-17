@@ -45,9 +45,9 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8460: +4 cc-api keys a schema refresh added beside unmeasured siblings (DLM
 // LifecyclePolicy CrossRegionCopyConfiguration and create-only PolicyClass, RDS
 // DBCluster EnableInternetAccessGateway and EnableVPCNetworking).
-const BASELINE_PAIRS = 12175;
+const BASELINE_PAIRS = 12192;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = 'af715f70dfcc9e5e5c682aec0bb5c21ca8e092bfaaf2ee60c13d939373755264';
+const BASELINE_DIGEST = '5a6c121e74220b07abc36ea698f9c458fd18ad8fb5e494e5ce82fa2f30c7ed0b';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

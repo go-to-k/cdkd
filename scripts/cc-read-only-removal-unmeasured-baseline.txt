@@ -30,8 +30,6 @@ AWS::FSx::FileCache.LustreConfiguration LogConfiguration MountName
 AWS::FraudDetector::Detector.AssociatedModels *.Arn
 AWS::GameLift::ContainerFleet.Locations *.PlayerGatewayStatus
 AWS::GameLift::Fleet.Locations *.PlayerGatewayStatus
-AWS::Glue::Catalog.CreateDatabaseDefaultPermissions *.Permissions *.Principal *.Principal.DataLakePrincipalIdentifier
-AWS::Glue::Catalog.CreateTableDefaultPermissions *.Permissions *.Principal *.Principal.DataLakePrincipalIdentifier
 AWS::Glue::Catalog.FederatedCatalog SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.CrawlerArn SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error.ErrorCode SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error.ErrorMessage SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Status SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.CrawlerArn SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error.ErrorCode SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error.ErrorMessage SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Status
 AWS::IoTFleetWise::SignalCatalog.NodeCounts TotalActuators TotalAttributes TotalBranches TotalNodes TotalSensors
 AWS::Lightsail::Container.PrivateRegistryAccess EcrImagePullerRole.PrincipalArn

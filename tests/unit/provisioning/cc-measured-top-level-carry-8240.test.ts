@@ -43,7 +43,7 @@ describe('measured top-level block removals (#8240)', () => {
       }
     }
     expect(unresolved.sort()).toEqual(baseline('cc-read-only-removal-unmeasured-baseline.txt'));
-    expect(unresolved.length).toBeLessThanOrEqual(66);
+    expect(unresolved.length).toBeLessThanOrEqual(64);
     // Other measured outcomes (including refusals and omitted removals)
     // belong to their observed shapes. A new descendant needs a fresh A/B.
     expect(measured.sort()).toEqual([
