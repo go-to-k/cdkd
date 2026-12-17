@@ -56,6 +56,7 @@ describe('same-service copy population (#8546)', () => {
       'AWS::Synthetics::Canary',
       'AWS::RDS::DBInstance',
       'AWS::ECR::ReplicationConfiguration',
+      'AWS::RedshiftServerless::Namespace',
     ]) {
       expect(population.has(type), type).toBe(true);
     }
@@ -65,6 +66,7 @@ describe('same-service copy population (#8546)', () => {
     expect(isCopyAction('elasticfilesystem:CreateReplicationConfiguration')).toBe(true);
     expect(isCopyAction('kms:ReplicateKey')).toBe(true);
     expect(isCopyAction('ec2:CopySnapshot')).toBe(true);
+    expect(isCopyAction('redshift-serverless:CreateSnapshotCopyConfiguration')).toBe(true);
     expect(isCopyAction('elasticfilesystem:DescribeReplicationConfigurations')).toBe(false);
     expect(isCopyAction('rds:DescribeGlobalClusters')).toBe(false);
     expect(isCopyAction('dynamodb:CreateTable')).toBe(false);
@@ -95,7 +97,7 @@ describe('same-service copy population (#8546)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBeLessThanOrEqual(3);
+    expect(baseline.length).toBeLessThanOrEqual(4);
   });
 
   it("a cross-service verdict is a type #8232's population decides", () => {

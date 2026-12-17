@@ -212,6 +212,16 @@ describe('Cloud Control delete of an EFS replication source names the destinatio
     expect(replicaWarnings()).toHaveLength(1);
   });
 
+  it("the delete's masker gates every command it prints (a refused value withholds the command)", async () => {
+    cc();
+    await provider.delete('Src', SOURCE, EFS, {}, {
+      maskSecrets: (t: string) => t.split(DEST).join('***'),
+    } as never);
+    const text = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toContain('[command withheld');
+    expect(text).not.toContain(`delete-file-system --file-system-id ${DEST}`);
+  });
+
   it('a failed pre-delete read never blocks the delete and says how to find the destination', async () => {
     mockEfsSend.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }));
     cc();
@@ -278,6 +288,28 @@ describe('SDK delete of an EFS file system that deletes its replication names th
     expect(warned).toHaveLength(1);
     expect(warned[0]).toContain('did not finish');
     expect(warned[0]).toContain(DEST);
+  });
+
+  it('never says EFS created a destination set up outside the template, and its gated commands too', async () => {
+    efs(1);
+    await new EFSProvider().delete('Src', SOURCE, EFS, {}, {
+      maskSecrets: (t: string) => t.split(DEST).join('***'),
+    } as never);
+    const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warned).toContain('If EFS created it for this replication');
+    expect(warned).toContain('[command withheld');
+    expect(warned).not.toContain(`delete-file-system --file-system-id ${DEST}`);
+  });
+
+  it('a warning that cannot be built never fails a finished delete', async () => {
+    efs(1);
+    const provider = new EFSProvider();
+    const client = provider.getClient() as unknown as { config: { region: () => never } };
+    client.config.region = () => {
+      throw new Error('no region');
+    };
+    await expect(provider.delete('Src', SOURCE, EFS, {})).resolves.toBeUndefined();
+    expect(calls.filter((c) => c === 'DeleteFileSystemCommand')).toHaveLength(2);
   });
 
   it('says nothing for an ordinary delete with no replication', async () => {

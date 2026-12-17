@@ -99,6 +99,7 @@ delete_oz_replica() {
 cleanup() {
   local destroy_rc=0
   trap - EXIT INT TERM
+  [ -z "${DESTROY_LOG:-}" ] || rm -f "${DESTROY_LOG}"
   if [ "${STACK_PHASE}" = before ]; then
     assert_empty
     return

@@ -13,5 +13,8 @@ AWS::ECR::ReplicationConfiguration
 # AWS::RDS::DBInstance: AutomaticBackupReplicationRegion replicates automated
 # backups to another region (SDK route).
 AWS::RDS::DBInstance
+# AWS::RedshiftServerless::Namespace: SnapshotCopyConfigurations copy
+# snapshots to another region; the delete holds no removal of them.
+AWS::RedshiftServerless::Namespace
 # AWS::Synthetics::Canary: Replicas copies the canary to other regions.
 AWS::Synthetics::Canary

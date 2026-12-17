@@ -9,7 +9,8 @@
  * a type is in the population when its CREATE handler holds an action that
  * copies (`Replicate*`, `Copy*`) or that creates, puts, adds, associates,
  * starts, updates or enables something named a replica, a replication, a
- * multi-region or global resource, or a cross-region one. The verbs are a
+ * copy (`CreateSnapshotCopyConfiguration`), a multi-region or global
+ * resource, or a cross-region one. The verbs are a
  * candidate filter, not proof: a matched type may be a declared copy itself,
  * or name a replication it does not copy, so every type needs a verdict.
  *
@@ -22,7 +23,7 @@
 
 const COPY_VERB = /^(?:Replicate|Copy)/;
 const WRITE_VERB = /^(?:Create|Put|Add|Associate|Start|Update|Enable)/;
-const COPY_NOUN = /Replica|Replicat|MultiRegion|Global|CrossRegion/;
+const COPY_NOUN = /Replica|Copy|MultiRegion|Global|CrossRegion/;
 
 /** Whether one IAM action (`service:Action`) may make a copy. */
 export function isCopyAction(action: string): boolean {
@@ -177,6 +178,10 @@ export const DELETE_COPY_VERDICTS: Readonly<
   'AWS::OpenSearchService::ReplicationPeer': {
     kind: 'not-a-copy',
     evidence: 'a peering between declared domains; its delete holds es:RemoveReplicationPeer',
+  },
+  'AWS::Redshift::SnapshotCopyGrant': {
+    kind: 'not-a-copy',
+    evidence: 'a KMS grant that lets Redshift copy snapshots; copies nothing itself',
   },
   'AWS::RDS::CustomDBEngineVersion': {
     kind: 'cross-service',

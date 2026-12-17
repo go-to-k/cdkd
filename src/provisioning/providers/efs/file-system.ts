@@ -33,8 +33,8 @@ import {
   enclosingDeadlineRemainingMs,
 } from '../../../deployment/resource-deadline.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
-  EFS_REPLICA_BILLING,
   efsReplicaOrder,
   efsReplicaSurvivors,
 } from '../../cloud-control/efs-replica-companions.js';
@@ -604,26 +604,39 @@ async function warnReplicaLeft(
   context: DeleteContext | undefined,
   failed = false
 ): Promise<void> {
-  const region =
-    (await this.getClient()
-      .config.region()
-      .catch(() => undefined)) ?? '<region>';
-  const found = efsReplicaSurvivors(read, physicalId, undefined, region, context?.maskSecrets);
-  if (found.survivors.length === 0 && found.unidentified.length === 0) return;
-  const lines = [
-    ...found.survivors.map(
-      (s) =>
-        safeMsg`  - ${s.what}:` + s.commands.map((c) => safeMsg`\n      ${c.render()}`).join('')
-    ),
-    ...found.unidentified.map((u) => safeMsg`  - not identified: ${u}`),
-  ];
-  this.logger.warn(
-    (failed
-      ? safeMsg`The delete of ${logicalId} (AWS::EFS::FileSystem) did not finish, after cdkd deleted its replication configuration`
-      : safeMsg`Deleted ${logicalId} (AWS::EFS::FileSystem) after deleting its replication configuration`) +
-      safeMsg`, as CloudFormation's delete does, which leaves the destination file system in AWS; ` +
-      safeMsg`cdkd does not delete it, and ${EFS_REPLICA_BILLING}. Delete it yourself if nothing ` +
-      safeMsg`else uses it:\n${asIsMessage(lines.join('\n'))}` +
-      (found.survivors.length > 0 ? safeMsg`\n  ${efsReplicaOrder(found.survivors)}` : '')
-  );
+  // Never throws: a warning must not turn a finished delete into a failed one,
+  // nor replace a failed delete's own error.
+  try {
+    let region = '<region>';
+    try {
+      region = (await this.getClient().config.region()) ?? region;
+    } catch {
+      // `<region>` withholds the commands rather than print a wrong one.
+    }
+    const found = efsReplicaSurvivors(read, physicalId, undefined, region, context?.maskSecrets);
+    if (found.survivors.length === 0 && found.unidentified.length === 0) return;
+    const lines = [
+      ...found.survivors.map(
+        (s) =>
+          safeMsg`  - ${s.what}:` + s.commands.map((c) => safeMsg`\n      ${c.render()}`).join('')
+      ),
+      ...found.unidentified.map((u) => safeMsg`  - not identified: ${u}`),
+    ];
+    // The replication was set up outside the template, so its destination
+    // may be a file system the user made: never said to be EFS's.
+    this.logger.warn(
+      (failed
+        ? safeMsg`The delete of ${logicalId} (AWS::EFS::FileSystem) did not finish, after cdkd deleted its replication configuration`
+        : safeMsg`Deleted ${logicalId} (AWS::EFS::FileSystem) after deleting its replication configuration`) +
+        safeMsg` (set up outside the template), as CloudFormation's delete does, which leaves the ` +
+        safeMsg`destination file system in AWS; cdkd does not delete it, and it keeps billing for ` +
+        safeMsg`the data it stores. If EFS created it for this replication and nothing else uses it, ` +
+        safeMsg`delete it yourself:\n${asIsMessage(lines.join('\n'))}` +
+        (found.survivors.length > 0 ? safeMsg`\n  ${efsReplicaOrder(found.survivors)}` : '')
+    );
+  } catch (error) {
+    this.logger.debug(
+      safeMsg`Could not name the replication destination of ${logicalId}: ${describeAwsFailure(error).summary}`
+    );
+  }
 }
