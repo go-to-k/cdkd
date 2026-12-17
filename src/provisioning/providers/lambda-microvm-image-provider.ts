@@ -51,6 +51,7 @@ import {
   canonicalizeMicrovmDriftPair,
 } from './lambda-microvm-image-read.js';
 import { coerceCfnBoolean } from '../config-shape.js';
+import { readUnlessReported } from '../reported-mode.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
 
 const READBACK_KEYS: readonly string[] = ['Name', 'Tags'];
@@ -593,8 +594,9 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       );
       // While a build runs (a `--no-wait` deploy's capture) the active version
       // is the one being replaced, so no build configuration is reported.
-      const building = resp.state === 'CREATING' || resp.state === 'UPDATING';
-      const version = building ? undefined : resp.latestActiveImageVersion;
+      const settled =
+        readUnlessReported(resp.state, 'CREATING') && readUnlessReported(resp.state, 'UPDATING');
+      const version = settled ? resp.latestActiveImageVersion : undefined;
       // A version gone alone (DeleteMicrovmImageVersion) is read as no version;
       // the image gone between the calls makes ListTags not-found too.
       const [build, tagsResp] = await Promise.all([
