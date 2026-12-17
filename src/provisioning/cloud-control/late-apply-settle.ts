@@ -174,7 +174,8 @@ export function showsRemoved(
 /**
  * {@link showsDesired} for a declared name, on a rollback revert also:
  *
- * - shown when the read equals the restored snapshot's value, a read
+ * - shown when the read equals the restored snapshot's value for a key that
+ *   snapshot is trusted for (`UpdateContext.restoredReadModelKeys`), a read
  *   respelling the sent value (a YAML document read back as JSON) included;
  * - NOT shown when the read lacks a key the restored snapshot proves the
  *   Cloud Control read returns (`UpdateContext.restoredReadModelKeys`): its
@@ -188,16 +189,11 @@ function showsSent(
   context: UpdateContext | undefined
 ): boolean {
   if (context?.replayingState === true) {
+    const trusted = context.restoredReadModelKeys?.has(name) === true;
+    // `sameUncutValue` is never true across a mask or a secret reference.
     const restored = context.restoredObservedProperties?.[name];
-    if (
-      live[name] !== undefined &&
-      !holdsNothing(restored) &&
-      !isRedactedRecordedValue(restored) &&
-      sameUncutValue(restored, live[name])
-    ) {
-      return true;
-    }
-    if (live[name] === undefined && context.restoredReadModelKeys?.has(name) === true) {
+    if (trusted && live[name] !== undefined && sameUncutValue(restored, live[name])) return true;
+    if (live[name] === undefined && trusted) {
       // An empty sent value is one a read model may leave out.
       if (!holdsNothing(sent)) return false;
     }

@@ -197,6 +197,12 @@ describe('withForwardRemovals (go-to-k/cdkd#8493)', () => {
     const observed = { ...WITH, Empty: '', Omitted: 'o' };
     const cc = rec(WITH, { provisionedBy: 'cc-api', observedProperties: observed, ccReadModelOmittedKeys: ['Omitted'] });
     expect([...(withForwardRemovals({}, cc, BASE, 'cc-api').restoredReadModelKeys ?? [])].sort()).toEqual(['DeliveryStreamName', 'Note']);
+    const heldUnsettled = rec(WITH, {
+      provisionedBy: 'cc-api',
+      observedProperties: observed,
+      unsettledProperties: ['Note'],
+    });
+    expect(withForwardRemovals({}, heldUnsettled, BASE, 'cc-api').restoredReadModelKeys?.has('Note')).toBe(false);
     const sdk = rec(WITH, { provisionedBy: 'sdk', observedProperties: observed });
     expect(withForwardRemovals({}, sdk, BASE, 'cc-api').restoredReadModelKeys).toBeUndefined();
   });

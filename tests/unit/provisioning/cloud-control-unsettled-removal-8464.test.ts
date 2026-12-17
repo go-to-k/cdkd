@@ -371,12 +371,26 @@ describe('confirmLateApplyRevert over a removal, branch by branch (go-to-k/cdkd#
         replayingState: true,
         unsettledProperties: new Set(['Extra']),
         restoredObservedProperties: { Extra: { a: 1 } },
+        restoredReadModelKeys: new Set(['Extra']),
       },
       read: async () => ({ ...BASE, Extra: { a: 1 } }),
     });
     const result = await confirmLateApplyRevert(input);
     expect(result.leftUnsettled).toBeUndefined();
     expect(input.resend).not.toHaveBeenCalled();
+  });
+
+  it('an untrusted snapshot key is not taken as shown on equality', async () => {
+    const input = base({
+      desired: { ...BASE, Extra: 'a: 1' },
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Extra']),
+        restoredObservedProperties: { Extra: { a: 1 } },
+      },
+      read: async () => ({ ...BASE, Extra: { a: 1 } }),
+    });
+    await expect(confirmLateApplyRevert(input)).rejects.toThrow(/did not hold the sent Extra/);
   });
 
   it('a missing key a read-model key proves is not held on a revert, unless the sent value is empty', async () => {

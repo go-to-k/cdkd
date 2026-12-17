@@ -18,6 +18,7 @@
  */
 import type { ResourceState } from '../../types/state.js';
 import { MERGE_SEMANTICS_KEYS } from '../unsettled-convergence.js';
+import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 
 /** The revert's unsettled context, as `unsettledContextOf` returns it. */
 interface UnsettledContext {
@@ -55,7 +56,12 @@ export function withForwardRemovals<C extends UnsettledContext>(
   // The snapshot proves what the Cloud Control read returns only when that
   // read wrote it (an SDK-provisioned record's comes from the SDK reader).
   const observed = restored.provisionedBy === 'cc-api' ? restored.observedProperties : undefined;
-  const omitted = new Set(restored.ccReadModelOmittedKeys ?? []);
+  // A name the restored record itself held unsettled: its snapshot may be a
+  // read that lagged.
+  const omitted = new Set([
+    ...(restored.ccReadModelOmittedKeys ?? []),
+    ...unsettledPropertiesOf(restored),
+  ]);
   const readKeys = Object.entries(observed ?? {})
     .filter(([name, value]) => !omitted.has(name) && holdsSomething(value))
     .map(([name]) => name);
