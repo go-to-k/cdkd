@@ -156,7 +156,9 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     // no default namespace.
     [
       'AWS::ECS::Cluster',
-      { ServiceConnectDefaults: { ...M_8448, verdict: 'reset-by-value', value: { Namespace: '' } } },
+      {
+        ServiceConnectDefaults: { ...M_8448, verdict: 'reset-by-value', value: { Namespace: '' } },
+      },
     ],
     // The period exists only while rotation is on, so it appears with
     // `EnableKeyRotation` drifting to true; that key's own revert sends
