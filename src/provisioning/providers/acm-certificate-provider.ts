@@ -288,16 +288,16 @@ export class ACMCertificateProvider implements ResourceProvider {
   }
 
   /**
-   * Paths `readCurrentState` cannot return: `DescribeCertificate` lists each
-   * domain's validation entry without the Route 53 zone CloudFormation wrote
-   * its record into (go-to-k/cdkd#8510). `ValidationMethod` and the rest of
-   * `DomainValidationOptions` are read back where declared, except one whose
-   * declared value carries a dynamic reference: state records the reference
-   * and a deploy's capture reads it resolved, so the two reads would differ
-   * ({@link referencedValidationKeys}).
+   * Paths `cdkd drift` cannot compare: `ValidationMethod` /
+   * `DomainValidationOptions` whose declared value carries a dynamic reference
+   * (state records the reference, a deploy's capture reads it resolved, so the
+   * two reads would differ; {@link referencedValidationKeys}). Otherwise both
+   * are read back where declared (go-to-k/cdkd#8510); an entry's
+   * `HostedZoneId`, which `DescribeCertificate` never returns, is stripped by
+   * {@link canonicalizeDriftPair} instead.
    */
   getDriftUnknownPaths(_resourceType: string, properties?: Record<string, unknown>): string[] {
-    return ['DomainValidationOptions.*.HostedZoneId', ...referencedValidationKeys(properties)];
+    return referencedValidationKeys(properties);
   }
 
   /**

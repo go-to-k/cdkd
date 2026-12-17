@@ -1970,10 +1970,8 @@ describe('ACMCertificateProvider', () => {
   });
 
   describe('getDriftUnknownPaths', () => {
-    it('declares only the validation entries\' HostedZoneId drift-unknown (go-to-k/cdkd#8510)', () => {
-      expect(provider.getDriftUnknownPaths('AWS::CertificateManager::Certificate')).toEqual([
-        'DomainValidationOptions.*.HostedZoneId',
-      ]);
+    it('declares nothing drift-unknown for a literal template (go-to-k/cdkd#8510)', () => {
+      expect(provider.getDriftUnknownPaths('AWS::CertificateManager::Certificate')).toEqual([]);
     });
   });
 

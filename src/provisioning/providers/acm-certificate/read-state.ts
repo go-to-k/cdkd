@@ -161,6 +161,11 @@ function declaredValidation(
       );
       if (found === undefined) return out;
       const entry: Bag = { DomainName: name };
+      // A declared ValidationDomain the entry does not carry yet is not
+      // comparable, like a domain not listed yet: the key is left out.
+      if (hasOwnKey(want, 'ValidationDomain') && typeof found.ValidationDomain !== 'string') {
+        return out;
+      }
       if (hasOwnKey(want, 'ValidationDomain') && typeof found.ValidationDomain === 'string') {
         // Compared without case, as DomainName is: the declared spelling of
         // the same name is kept.
@@ -192,8 +197,14 @@ function declaredValidation(
  * read leaves one out only where it cannot compare it (the template does not
  * declare it usably, or ACM has not listed every declared domain yet), so a
  * baseline holding it (the template itself, on a record with no capture) is
- * not reported as a removal. Returns `baseline` by identity when nothing
- * applies; never mutates it.
+ * not reported as a removal.
+ *
+ * Each `DomainValidationOptions` entry's `HostedZoneId` leaves the baseline:
+ * `DescribeCertificate` never returns it, so the read cannot compare it. It is
+ * stripped here rather than declared drift-unknown, because a declared
+ * unknown nested write-only member is what `drift --revert` fills in from the
+ * template and announces, and ACM's update never sends the list. Returns
+ * `baseline` by identity when nothing applies; never mutates it.
  */
 function withValidationBaseline(
   resourceType: string,
@@ -219,10 +230,25 @@ function withValidationBaseline(
   complete('DomainValidationOptions', declaredOptions(properties));
   unread('ValidationMethod');
   unread('DomainValidationOptions');
-  return out;
+  return withoutHostedZoneIds(out);
 }
 
-/** `ACMCertificateProvider.canonicalizeDriftPair`: the baseline completed, the readback as read. */
+/** `bag` with no `HostedZoneId` in its `DomainValidationOptions` entries; identity when none holds one. */
+function withoutHostedZoneIds(bag: Bag): Bag {
+  const options = bag['DomainValidationOptions'];
+  if (!Array.isArray(options) || !options.some((o) => isBag(o) && hasOwnKey(o, 'HostedZoneId'))) {
+    return bag;
+  }
+  const stripped = options.map((o) => {
+    if (!isBag(o) || !hasOwnKey(o, 'HostedZoneId')) return o;
+    const rest: Bag = { ...o };
+    delete rest['HostedZoneId'];
+    return rest;
+  });
+  return { ...bag, DomainValidationOptions: stripped };
+}
+
+/** `ACMCertificateProvider.canonicalizeDriftPair`: the baseline completed and stripped, the readback as read. */
 export function canonicalizeDriftPair(
   this: ACMCertificateProvider,
   resourceType: string,

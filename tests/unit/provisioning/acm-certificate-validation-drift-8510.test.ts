@@ -36,13 +36,19 @@ import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-cha
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { getSettledWriteOnlyPropertyPaths } from '../../../src/provisioning/write-only-properties.js';
+import {
+  sdkRevertFillPaths,
+  sdkRevertWriteOnlyNames,
+} from '../../../src/cli/commands/drift/write-only-gaps.js';
 
 /**
  * go-to-k/cdkd#8510: `ValidationMethod` and `DomainValidationOptions` were
  * declared drift-unknown although `DescribeCertificate` returns both, per
  * domain. They are now read back where the template declares them, compared
- * by `cdkd drift` (only `HostedZoneId`, which the read never returns, stays
- * unknown), completed on a baseline captured before the read, and a revert of
+ * by `cdkd drift` (an entry's `HostedZoneId`, which the read never returns, is
+ * stripped from the baseline), completed on a baseline captured before the
+ * read, and a revert of
  * either is refused before any write: neither can change on a certificate.
  */
 
@@ -150,6 +156,16 @@ describe('ACM certificate ValidationMethod / DomainValidationOptions drift (go-t
       ]);
     });
 
+    it('leaves DomainValidationOptions out while a declared ValidationDomain is not listed yet', async () => {
+      primeRead([liveEntry(APEX, { ValidationDomain: undefined })]);
+
+      const out = await read(provider, {
+        DomainValidationOptions: [{ DomainName: APEX, ValidationDomain: 'example.com' }],
+      });
+
+      expect(out).not.toHaveProperty('DomainValidationOptions');
+    });
+
     it('reports a ValidationDomain other than the declared one', async () => {
       primeRead([liveEntry(APEX, { ValidationDomain: 'other.example.com' })]);
 
@@ -230,8 +246,8 @@ describe('ACM certificate ValidationMethod / DomainValidationOptions drift (go-t
       }
     });
 
-    it('declares only HostedZoneId drift-unknown', () => {
-      expect(provider.getDriftUnknownPaths(TYPE)).toEqual(['DomainValidationOptions.*.HostedZoneId']);
+    it('declares nothing drift-unknown for a literal template', () => {
+      expect(provider.getDriftUnknownPaths(TYPE, declaredDns)).toEqual([]);
     });
   });
 
@@ -330,10 +346,7 @@ describe('ACM certificate ValidationMethod / DomainValidationOptions drift (go-t
       };
 
       it('is drift-unknown for that resource, and not read from the recorded reference', async () => {
-        expect(provider.getDriftUnknownPaths(TYPE, recorded)).toEqual([
-          'DomainValidationOptions.*.HostedZoneId',
-          'DomainValidationOptions',
-        ]);
+        expect(provider.getDriftUnknownPaths(TYPE, recorded)).toEqual(['DomainValidationOptions']);
         expect(
           provider.getDriftUnknownPaths(TYPE, { ValidationMethod: `{{resolve:ssm:vm}}` })
         ).toContain('ValidationMethod');
@@ -414,11 +427,19 @@ describe('ACM certificate ValidationMethod / DomainValidationOptions drift (go-t
       expect(out.baseline).toEqual({
         DomainName: APEX,
         ValidationMethod: 'DNS',
-        DomainValidationOptions: declaredDns.DomainValidationOptions,
+        DomainValidationOptions: [{ DomainName: APEX }, { DomainName: ALT }],
       });
-      expect(out.baseline['DomainValidationOptions']).not.toBe(declared.DomainValidationOptions);
       expect(baseline).toEqual({ DomainName: APEX });
       expect(declared).toEqual(declaredDns);
+    });
+
+    it('strips each entry\'s HostedZoneId from a baseline holding one, without mutating it', async () => {
+      const baseline = structuredClone(declaredDns);
+      const aws = { ValidationMethod: 'DNS', DomainValidationOptions: [{ DomainName: APEX }, { DomainName: ALT }] };
+      const out = await provider.canonicalizeDriftPair(TYPE, baseline, aws, declaredDns);
+      expect(out.baseline['DomainValidationOptions']).toEqual([{ DomainName: APEX }, { DomainName: ALT }]);
+      expect(out.aws).toBe(aws);
+      expect(baseline).toEqual(declaredDns);
     });
 
     it('drops a key the readback lacks from the baseline, without mutating it', async () => {
@@ -454,6 +475,24 @@ describe('ACM certificate ValidationMethod / DomainValidationOptions drift (go-t
       Tags: [],
     };
     const revert = { desiredFromAwsReadback: true } as const;
+
+    it('announces no write-only fill of DomainValidationOptions for a fromDns(zone) certificate', () => {
+      // The names `runRevert` prints as "fills in the template's write-only
+      // fields of <key>" (revert.ts), built exactly as it builds them: the
+      // HostedZoneId is schema write-only, and the read now holds the list.
+      const aws = { ...live, ValidationMethod: 'DNS', DomainValidationOptions: [{ DomainName: APEX }, { DomainName: ALT }] };
+      const names = (unknown: string[]): string[] =>
+        sdkRevertWriteOnlyNames(
+          declaredDns,
+          aws,
+          sdkRevertFillPaths(getSettledWriteOnlyPropertyPaths(TYPE), unknown, []),
+          declaredDns
+        );
+
+      expect(names(provider.getDriftUnknownPaths(TYPE, declaredDns))).toEqual([]);
+      // Control: declaring the member unknown is what made the line print.
+      expect(names(['DomainValidationOptions.*.HostedZoneId'])).toEqual(['DomainValidationOptions']);
+    });
 
     it('refuses a ValidationMethod revert before any AWS call', async () => {
       const update = provider.update(
