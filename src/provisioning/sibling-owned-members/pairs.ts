@@ -252,7 +252,7 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
         'AWS::SNS::Subscription',
         'AWS::SQS::Queue',
         'RedrivePolicy',
-        "a subscription's RedrivePolicy is its own dead-letter setting (SetSubscriptionAttributes); no SNS call writes a queue attribute, and the queue read emits the queue's own attributes only (#8570)",
+        "a subscription's RedrivePolicy is its own dead-letter setting (SetSubscriptionAttributes); no SNS call writes a queue attribute, and the queue read emits the queue's own attributes only (GetQueueAttributes); Cloud Control: the Queue schema's RedrivePolicy is that same queue attribute, never the subscription's (#8570)",
       ],
       [
         'AWS::Route53::RecordSet',
