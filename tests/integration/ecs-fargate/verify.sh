@@ -703,7 +703,8 @@ drift_service_paths() {
   jq -r '[.[].drifted[]? | select(.type == "AWS::ECS::Service") | .changes[].path | split(".")[0]] | unique | join(",")' "${out}" || { rm -f "${out}"; return 1; }
   rm -f "${out}"
 }
-# Every drifted `<logicalId>.<path>` in the stack, comma-joined ("" when clean).
+# Every drifted `<logicalId>.<path>` and every `notCompared:<logicalId>` in the
+# stack, comma-joined ("" when clean).
 drift_stack_paths() {
   local out rc
   out="$(mktemp)"
@@ -717,7 +718,8 @@ drift_stack_paths() {
     rm -f "${out}"
     exit 1
   fi
-  jq -r '[.[].drifted[]? | .logicalId as $id | .changes[] | "\($id).\(.path)"] | join(",")' "${out}" || { rm -f "${out}"; return 1; }
+  # A resource drift could not compare (`notCompared`) is not clean either.
+  jq -r '[(.[].drifted[]? | .logicalId as $id | .changes[] | "\($id).\(.path)"), (.[].notCompared[]? | "notCompared:\(.logicalId // .type)")] | unique | join(",")' "${out}" || { rm -f "${out}"; return 1; }
   rm -f "${out}"
 }
 # The PRIMARY deployment's first client alias port, and its revision's resolution.
