@@ -803,7 +803,8 @@ export async function reportDeleteCompanions(
   capture: CompanionCapture,
   resourceType: string,
   logicalId: string,
-  logger: Logger
+  logger: Logger,
+  timeoutMs = COMPANION_READ_TIMEOUT_MS
 ): Promise<void> {
   const row = DELETE_COMPANION_ROWS[resourceType];
   if (row === undefined) return;
@@ -820,7 +821,7 @@ export async function reportDeleteCompanions(
   const captured = capture.captured;
   let survivors: readonly DeleteSurvivor[];
   try {
-    survivors = await withReadDeadline((s) => captured.survivors(s), COMPANION_READ_TIMEOUT_MS);
+    survivors = await withReadDeadline((s) => captured.survivors(s), timeoutMs);
   } catch (error) {
     logger.warn(
       safeMsg`Deleted ${logicalId} (${resourceType}), but could not list what ${service} left ` +
@@ -902,7 +903,8 @@ export async function reportFailedDeleteCompanions(
   resourceType: string,
   logicalId: string,
   logger: Logger,
-  failure: string
+  failure: string,
+  timeoutMs = COMPANION_READ_TIMEOUT_MS
 ): Promise<boolean> {
   const row = DELETE_COMPANION_ROWS[resourceType];
   if (row === undefined) return false;
@@ -920,7 +922,7 @@ export async function reportFailedDeleteCompanions(
   const captured = capture.captured;
   let survivors: readonly DeleteSurvivor[];
   try {
-    survivors = await withReadDeadline((s) => captured.survivors(s), COMPANION_READ_TIMEOUT_MS);
+    survivors = await withReadDeadline((s) => captured.survivors(s), timeoutMs);
   } catch {
     survivors = [];
   }

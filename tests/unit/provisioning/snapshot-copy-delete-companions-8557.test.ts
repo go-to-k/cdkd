@@ -371,3 +371,71 @@ describe('the after-delete listing runs under a deadline (#8557)', () => {
     expect(seen?.aborted).toBe(true);
   });
 });
+
+describe('a listing whose service repeats its pagination token ends (#8557)', () => {
+  const ID = 'aaaa-bbbb';
+  beforeEach(() => {
+    vi.clearAllMocks();
+    calls.length = 0;
+    signalled.clear();
+    redshift.clear();
+    serverless.clear();
+    cc();
+  });
+
+  it('cluster snapshots: one repeated Marker reads twice and names the copy once', async () => {
+    redshift.set('us-east-1', () => ({
+      Clusters: [{ ClusterCreateTime: CREATED, ClusterSnapshotCopyStatus: { DestinationRegion: 'us-west-2' } }],
+    }));
+    redshift.set('us-west-2', () => ({
+      Snapshots: [{ SnapshotIdentifier: 'copy:m', SnapshotType: 'manual', SourceRegion: 'us-east-1', ClusterCreateTime: CREATED }],
+      Marker: 'same',
+    }));
+    await provider().delete('Cluster', 'rs1', CLUSTER, { DestinationRegion: 'us-west-2' });
+    expect(calls.filter((c) => c === 'DescribeClusterSnapshotsCommand@us-west-2')).toHaveLength(2);
+  });
+
+  it('copy configurations and namespace snapshots: a repeated nextToken reads each twice', async () => {
+    serverless.set('us-east-1', (cmd) =>
+      cmd.constructor.name === 'GetNamespaceCommand'
+        ? { namespace: { namespaceId: ID } }
+        : { snapshotCopyConfigurations: [{ destinationRegion: 'us-west-2' }], nextToken: 'same' }
+    );
+    serverless.set('us-west-2', () => ({
+      snapshots: [{ snapshotName: 'copy:s', namespaceArn: `arn:aws:redshift-serverless:us-west-2:123456789012:namespace/${ID}` }],
+      nextToken: 'same',
+    }));
+    await provider().delete('Ns', 'ns1', NAMESPACE, { SnapshotCopyConfigurations: [{ DestinationRegion: 'us-west-2' }] });
+    expect(calls.filter((c) => c === 'ListSnapshotCopyConfigurationsCommand@us-east-1')).toHaveLength(2);
+    expect(calls.filter((c) => c === 'ListSnapshotsCommand@us-west-2')).toHaveLength(2);
+  });
+});
+
+describe('the report bounds a hanging after-delete listing (#8557)', () => {
+  it('reportDeleteCompanions and reportFailedDeleteCompanions warn at the deadline and abort the listing', async () => {
+    const { reportDeleteCompanions, reportFailedDeleteCompanions } = await import(
+      '../../../src/provisioning/cloud-control/delete-companions.js'
+    );
+    const seen: AbortSignal[] = [];
+    const capture = {
+      kind: 'identified' as const,
+      region: 'us-east-1',
+      captured: {
+        survivors: (signal?: AbortSignal) => {
+          if (signal !== undefined) seen.push(signal);
+          return new Promise<never>(() => {});
+        },
+        billing: 'b',
+      },
+    };
+    const warn = vi.fn();
+    const logger = { debug: vi.fn(), warn };
+    await reportDeleteCompanions(capture, CLUSTER, 'Cluster', logger, 20);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('could not list what Redshift left');
+    expect(String(warn.mock.calls[0]?.[0])).toContain('the read did not answer within 0.02s');
+    expect(seen[0]?.aborted).toBe(true);
+    // The failed-delete twin has nothing to name once its listing times out.
+    await expect(reportFailedDeleteCompanions(capture, CLUSTER, 'Cluster', logger, 'boom', 20)).resolves.toBe(false);
+    expect(seen[1]?.aborted).toBe(true);
+  });
+});
