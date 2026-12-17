@@ -166,6 +166,8 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DRIFT_JSON}"
+  # Phase 3b's out-of-band password file, if an abort left it.
+  [ -n "${OOB_INPUT:-}" ] && rm -f "${OOB_INPUT}"
   # The replication first, by the instance's own ARN, then the instance by its
   # fixed name, waited out: a run aborted before the create returned has no
   # record naming it, and while it lives its subnet group, security group and

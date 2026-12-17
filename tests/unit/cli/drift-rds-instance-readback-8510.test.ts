@@ -231,7 +231,11 @@ function applyModify(target: Record<string, unknown>, input: Record<string, unkn
     target['BackupRetentionPeriod'] = input['BackupRetentionPeriod'];
   }
   if (input['ManageMasterUserPassword'] === true) {
-    target['MasterUserSecret'] = { SecretArn: 'arn:secret', SecretStatus: 'active', KmsKeyId: 'k' };
+    target['MasterUserSecret'] = {
+      SecretArn: 'arn:secret',
+      SecretStatus: 'active',
+      KmsKeyId: input['MasterUserSecretKmsKeyId'] ?? 'k',
+    };
   }
   if (input['ManageMasterUserPassword'] === false) delete target['MasterUserSecret'];
 }
@@ -587,6 +591,7 @@ describe('ManageMasterUserPassword (go-to-k/cdkd#8510)', () => {
         )
       );
       expect(driftedPaths(await runDrift(['--json']))).toEqual(['ManageMasterUserPassword']);
+      exitSpy.mockClear();
       await runDrift(['--revert', '--yes']);
       expect([...sent('ModifyDBInstanceCommand'), ...sent('ModifyDBClusterCommand')]).toEqual([]);
       expect(logged.lines.join('\n')).toMatch(
@@ -595,11 +600,40 @@ describe('ManageMasterUserPassword (go-to-k/cdkd#8510)', () => {
       expect(exitCode()).not.toBe(0);
     });
 
-    it('a baseline captured before the read mapped it reports nothing for it', async () => {
+    it('a baseline captured before the read mapped it takes the declared value', async () => {
+      liveOf()['MasterUserSecret'] = SECRET;
       mockGetState.mockResolvedValue(
         record({ ManageMasterUserPassword: true }, { observedProperties: legacy })
       );
       expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+      delete liveOf()['MasterUserSecret'];
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['ManageMasterUserPassword']);
+    });
+
+    it('a revert from a baseline captured before the read mapped it turns the declared managed password back on', async () => {
+      // The pre-#8535 capture recorded the secret but no ManageMasterUserPassword;
+      // the managed password was then turned off out of band.
+      mockGetState.mockResolvedValue(
+        record(
+          { ManageMasterUserPassword: true },
+          { observedProperties: { ...legacy, MasterUserSecret: { KmsKeyId: SECRET.KmsKeyId } } }
+        )
+      );
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([
+        'ManageMasterUserPassword',
+        'MasterUserSecret',
+      ]);
+      exitSpy.mockClear();
+      await runDrift(['--revert', '--yes']);
+      const modifies = [...sent('ModifyDBInstanceCommand'), ...sent('ModifyDBClusterCommand')];
+      expect(modifies).toEqual([
+        expect.objectContaining({
+          ManageMasterUserPassword: true,
+          MasterUserSecretKmsKeyId: SECRET.KmsKeyId,
+        }),
+      ]);
+      expect(liveOf()['MasterUserSecret']).toBeDefined();
+      expect(exitCode()).toBe(0);
     });
   });
 });
