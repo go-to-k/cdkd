@@ -29,6 +29,14 @@
 # FinalSnapshotIdentifier: the run asserts exactly one snapshot of it, cdkd's
 # `cdkd-ccfs-snapcache-final-<UTC timestamp>`, and cleanup deletes it.
 #
+# go-to-k/cdkd#8543: two DocumentDB clusters moved onto Cloud Control the same
+# way, deletion protection turned on by the move. SnapDocDB declares
+# DeletionPolicy: Snapshot: the run asserts exactly one snapshot of it,
+# cdkd's `cdkd-ccfs-snapdocdb-final-<UTC timestamp>`, and cleanup deletes it.
+# ProtDocDB declares DeletionPolicy: Delete: `destroy --remove-protection` must
+# hand it to the DocumentDB SDK provider, which lifts the protection Cloud
+# Control's DeleteResource cannot, and leave no snapshot.
+#
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
 #   AWS_REGION   — defaults to us-east-1
@@ -90,6 +98,11 @@ CACHE_ID="cdkd-ccfs-cache"
 SNAPCACHE_ID="cdkd-ccfs-snapcache"
 # cdkd's final-snapshot name for SnapCache: <cluster id>-final-<UTC timestamp>.
 SNAPCACHE_SNAP_PREFIX="${SNAPCACHE_ID}-final-"
+SNAPDOCDB_ID="cdkd-ccfs-snapdocdb"
+PROTDOCDB_ID="cdkd-ccfs-protdocdb"
+DOCDB_SUBNETS="cdkd-ccfs-docdb"
+# cdkd's final-snapshot name for SnapDocDB: <cluster id>-final-<UTC timestamp>.
+SNAPDOCDB_SNAP_PREFIX="${SNAPDOCDB_ID}-final-"
 # When this run began (UTC, second precision). Empty until then, so the
 # pre-run cleanup deletes no snapshot.
 RUN_START=""
@@ -133,6 +146,36 @@ cache_snapshots_named() { # usage: <name prefix>
     --region "${REGION}" --output json) || return 1
   echo "${out}" | jq -r --arg p "$1" '.Snapshots[] | select(.SnapshotName | startswith($p)) | .SnapshotName'
 }
+
+# Every manual DocumentDB cluster snapshot whose id starts with $1, one id per
+# line; rc != 0 when the listing fails. By NAME, so the snapshot of a deleted
+# cluster is listed too; the prefix is this fixture's own.
+docdb_snapshots_named() { # usage: <id prefix>
+  local out
+  out=$(aws docdb describe-db-cluster-snapshots --snapshot-type manual \
+    --region "${REGION}" --output json) || return 1
+  echo "${out}" | jq -r --arg p "$1" '.DBClusterSnapshots[] | select(.DBClusterSnapshotIdentifier | startswith($p)) | .DBClusterSnapshotIdentifier'
+}
+
+# Delete DocumentDB cluster snapshot $1 once it is available. DocumentDB shares
+# the RDS snapshot API, and only `rds` has the waiter. Best effort: callers
+# that need it gone poll the listing after.
+delete_docdb_snapshot() { ( # usage: <snapshot id>
+  set +eu
+  aws rds wait db-cluster-snapshot-available --db-cluster-snapshot-identifier "$1" --region "${REGION}"
+  aws docdb delete-db-cluster-snapshot --db-cluster-snapshot-identifier "$1" --region "${REGION}" >/dev/null \
+    && echo "    cleanup: deleted snapshot $1"
+) }
+
+# Delete DocumentDB cluster $1 by name, protection lifted first. Best effort,
+# for a run that lost its state.
+delete_docdb_cluster() { ( # usage: <cluster id>
+  set +eu
+  aws docdb modify-db-cluster --db-cluster-identifier "$1" --no-deletion-protection \
+    --apply-immediately --region "${REGION}" >/dev/null 2>&1 || return 0
+  aws docdb delete-db-cluster --db-cluster-identifier "$1" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
+  aws rds wait db-cluster-deleted --db-cluster-identifier "$1" --region "${REGION}" >/dev/null 2>&1
+) }
 
 # Delete ElastiCache snapshot $1 once it is available (no waiter: poll up to
 # 15 minutes). Best effort: callers that need it gone poll the listing after.
@@ -190,9 +233,12 @@ cleanup() {
       ;;
   esac
   aws rds delete-global-cluster --global-cluster-identifier "${GLOBAL_ID}" --region "${REGION}" >/dev/null 2>&1
+  delete_docdb_cluster "${SNAPDOCDB_ID}"
+  delete_docdb_cluster "${PROTDOCDB_ID}"
+  aws docdb delete-db-subnet-group --db-subnet-group-name "${DOCDB_SUBNETS}" --region "${REGION}" >/dev/null 2>&1
   # This run's snapshots of the three (the leak under test, or a teardown's).
   if [ -n "${RUN_START}" ]; then
-    for pair in "rds ${AURORA_ID}" "neptune ${NEPTUNE_ID}"; do
+    for pair in "rds ${AURORA_ID}" "neptune ${NEPTUNE_ID}" "docdb ${PROTDOCDB_ID}"; do
       set -- ${pair}
       if ! SNAPS=$(this_run_rds_cluster_snapshots "$1" "$2"); then
         echo "    WARN: cleanup could not list the manual snapshots of $2; check for a leftover by hand" >&2
@@ -221,6 +267,14 @@ cleanup() {
   fi
   for snap in ${SNAPS}; do
     delete_cache_snapshot "${snap}"
+  done
+  # SnapDocDB's final snapshot (go-to-k/cdkd#8543), by its fixture-owned name.
+  if ! SNAPS=$(docdb_snapshots_named "${SNAPDOCDB_SNAP_PREFIX}"); then
+    echo "    WARN: cleanup could not list the snapshots named ${SNAPDOCDB_SNAP_PREFIX}*; check for a leftover by hand" >&2
+    SNAPS=""
+  fi
+  for snap in ${SNAPS}; do
+    delete_docdb_snapshot "${snap}"
   done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
@@ -282,6 +336,16 @@ case " ${MEMBERS} " in
 esac
 POLICY=$(record SnapCache '.deletionPolicy')
 [ "${POLICY}" = "Snapshot" ] || { echo "FAIL: premise: SnapCache records DeletionPolicy '${POLICY}', expected Snapshot" >&2; exit 1; }
+for id in SnapDocDB ProtDocDB; do
+  BY=$(record "${id}" '.provisionedBy')
+  [ "${BY}" = "sdk" ] || [ "${BY}" = "absent" ] || { echo "FAIL: premise: ${id} was created via '${BY}', expected the SDK route" >&2; exit 1; }
+done
+POLICY=$(record SnapDocDB '.deletionPolicy')
+[ "${POLICY}" = "Snapshot" ] || { echo "FAIL: premise: SnapDocDB records DeletionPolicy '${POLICY}', expected Snapshot" >&2; exit 1; }
+RPOLICY=$(record SnapDocDB '.updateReplacePolicy')
+[ "${RPOLICY}" = "absent" ] || [ "${RPOLICY}" = "Delete" ] || { echo "FAIL: premise: SnapDocDB records UpdateReplacePolicy '${RPOLICY}'; the move onto Cloud Control would snapshot it" >&2; exit 1; }
+POLICY=$(record ProtDocDB '.deletionPolicy')
+[ "${POLICY}" = "Delete" ] || { echo "FAIL: premise: ProtDocDB records DeletionPolicy '${POLICY}', expected Delete" >&2; exit 1; }
 RPOLICY=$(record SnapCache '.updateReplacePolicy')
 [ "${RPOLICY}" = "absent" ] || [ "${RPOLICY}" = "Delete" ] || { echo "FAIL: premise: SnapCache records UpdateReplacePolicy '${RPOLICY}'; the move onto Cloud Control would snapshot it" >&2; exit 1; }
 echo "    OK: AuroraMember is provisionedBy=cc-api; ${AURORA_ID} is a member of ${GLOBAL_ID}; all three record DeletionPolicy: Delete; SnapCache records Snapshot"
@@ -294,9 +358,11 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --recreate-via-cc-api Cache \
   --recreate-via-cc-api SnapCache \
   --recreate-via-cc-api NeptuneCluster \
+  --recreate-via-cc-api SnapDocDB \
+  --recreate-via-cc-api ProtDocDB \
   --force-stateful-recreation \
   --yes
-for id in Cache SnapCache NeptuneCluster; do
+for id in Cache SnapCache NeptuneCluster SnapDocDB ProtDocDB; do
   BY=$(record "${id}" '.provisionedBy')
   [ "${BY}" = "cc-api" ] || { echo "FAIL: premise: after --recreate-via-cc-api ${id} is routed via '${BY}', expected cc-api" >&2; exit 1; }
 done
@@ -307,7 +373,19 @@ SNAP_PID=$(record SnapCache '.physicalId')
 [ "${SNAP_PID}" = "${SNAPCACHE_ID}" ] || { echo "FAIL: #7915 premise: SnapCache's Cloud Control identifier is '${SNAP_PID}', not the cache cluster id ${SNAPCACHE_ID}" >&2; exit 1; }
 SNAPS=$(cache_snapshots_named "${SNAPCACHE_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPCACHE_SNAP_PREFIX}*" >&2; exit 1; }
 [ -z "${SNAPS}" ] || { echo "FAIL: premise: a snapshot of SnapCache exists before the destroy: ${SNAPS}" >&2; exit 1; }
-echo "    OK: Cache, SnapCache and NeptuneCluster are provisionedBy=cc-api; SnapCache's identifier is ${SNAPCACHE_ID}"
+# go-to-k/cdkd#8543: the hand-offs delete by the Cloud Control identifier
+# (DBClusterIdentifier), which must BE the cluster id DocumentDB deletes by,
+# and each cluster must be protected, or --remove-protection tests nothing.
+for pair in "SnapDocDB ${SNAPDOCDB_ID}" "ProtDocDB ${PROTDOCDB_ID}"; do
+  set -- ${pair}
+  PID=$(record "$1" '.physicalId')
+  [ "${PID}" = "$2" ] || { echo "FAIL: #8543 premise: $1's Cloud Control identifier is '${PID}', not the cluster id $2" >&2; exit 1; }
+  PROT=$(aws docdb describe-db-clusters --db-cluster-identifier "$2" --region "${REGION}" --query 'DBClusters[0].DeletionProtection' --output text)
+  [ "${PROT}" = "True" ] || { echo "FAIL: #8543 premise: $2 has DeletionProtection '${PROT}', expected True" >&2; exit 1; }
+done
+SNAPS=$(docdb_snapshots_named "${SNAPDOCDB_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPDOCDB_SNAP_PREFIX}*" >&2; exit 1; }
+[ -z "${SNAPS}" ] || { echo "FAIL: premise: a snapshot of SnapDocDB exists before the destroy: ${SNAPS}" >&2; exit 1; }
+echo "    OK: Cache, SnapCache, NeptuneCluster, SnapDocDB and ProtDocDB are provisionedBy=cc-api; SnapCache's identifier is ${SNAPCACHE_ID}; both DocumentDB clusters are protected"
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
@@ -315,9 +393,10 @@ DESTROY_LOG=$(mktemp)
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
+  --remove-protection \
   --force 2>&1 | tee "${DESTROY_LOG}"; then
   if grep -q 'managed via the Cloud Control API route' "${DESTROY_LOG}"; then
-    echo "FAIL: #7915: destroy refused the Cloud Control-routed SnapCache (DeletionPolicy: Snapshot) instead of taking its final snapshot through ElastiCache" >&2
+    echo "FAIL: #7915/#8543: destroy refused a Cloud Control-routed Snapshot-policy resource (SnapCache or SnapDocDB) instead of taking its final snapshot through its service" >&2
   else
     echo "FAIL: destroy failed" >&2
   fi
@@ -332,7 +411,24 @@ assert_gone "global cluster ${GLOBAL_ID} still exists after destroy" aws rds des
 assert_gone "Neptune cluster ${NEPTUNE_ID} still exists after destroy" aws neptune describe-db-clusters --db-cluster-identifier "${NEPTUNE_ID}" --region "${REGION}"
 assert_gone "cache cluster ${CACHE_ID} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${CACHE_ID}" --region "${REGION}"
 assert_gone "cache cluster ${SNAPCACHE_ID} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${SNAPCACHE_ID}" --region "${REGION}"
-echo "    OK: state, the Aurora member, the global cluster, the Neptune cluster and both caches are gone"
+assert_gone "DocumentDB cluster ${SNAPDOCDB_ID} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${SNAPDOCDB_ID}" --region "${REGION}"
+assert_gone "DocumentDB cluster ${PROTDOCDB_ID} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${PROTDOCDB_ID}" --region "${REGION}"
+assert_gone "DocumentDB subnet group ${DOCDB_SUBNETS} still exists after destroy" aws docdb describe-db-subnet-groups --db-subnet-group-name "${DOCDB_SUBNETS}" --region "${REGION}"
+echo "    OK: state, the Aurora member, the global cluster, the Neptune cluster, both caches and both DocumentDB clusters are gone"
+
+# go-to-k/cdkd#8543: EXACTLY one snapshot of SnapDocDB, and it is cdkd's.
+SNAPS=$(docdb_snapshots_named "${SNAPDOCDB_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPDOCDB_SNAP_PREFIX}*" >&2; exit 1; }
+[ "$(grep -c . <<<"${SNAPS}")" = "1" ] || {
+  echo "FAIL: #8543: expected exactly one final snapshot of ${SNAPDOCDB_ID} (${SNAPDOCDB_SNAP_PREFIX}*); found: '${SNAPS}'" >&2
+  exit 1
+}
+if ! OTHER=$(this_run_rds_cluster_snapshots docdb "${SNAPDOCDB_ID}"); then
+  echo "FAIL: could not list the manual snapshots of ${SNAPDOCDB_ID}" >&2
+  exit 1
+fi
+EXTRA=$(grep -v "^${SNAPDOCDB_SNAP_PREFIX}" <<<"${OTHER}" || true)
+[ -z "${EXTRA}" ] || { echo "FAIL: #8543: a snapshot of ${SNAPDOCDB_ID} other than cdkd's was taken: ${EXTRA}" >&2; exit 1; }
+echo "    OK: final snapshot ${SNAPS} of ${SNAPDOCDB_ID} exists"
 
 # go-to-k/cdkd#7915: EXACTLY one snapshot of SnapCache, and it is cdkd's.
 SNAPS=$(cache_snapshots_named "${SNAPCACHE_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPCACHE_SNAP_PREFIX}*" >&2; exit 1; }
@@ -351,7 +447,7 @@ echo "    OK: final snapshot ${SNAPS} of ${SNAPCACHE_ID} exists"
 # Issue #4029: no final snapshot of any of the three. Every leak is reported
 # before failing, so one run measures all three handlers.
 LEAKS=""
-for pair in "rds ${AURORA_ID}" "neptune ${NEPTUNE_ID}"; do
+for pair in "rds ${AURORA_ID}" "neptune ${NEPTUNE_ID}" "docdb ${PROTDOCDB_ID}"; do
   set -- ${pair}
   if ! SNAPS=$(this_run_rds_cluster_snapshots "$1" "$2"); then
     echo "FAIL: could not list the manual snapshots of $2" >&2
@@ -368,7 +464,7 @@ if [ -n "${LEAKS}" ]; then
   echo "FAIL: destroying the Cloud Control-routed resources (DeletionPolicy: Delete) left snapshot(s):${LEAKS} (issue #4029)" >&2
   exit 1
 fi
-echo "    OK: no snapshot of ${AURORA_ID}, ${NEPTUNE_ID} or ${CACHE_ID} since ${RUN_START}Z (issue #4029)"
+echo "    OK: no snapshot of ${AURORA_ID}, ${NEPTUNE_ID}, ${PROTDOCDB_ID} or ${CACHE_ID} since ${RUN_START}Z (issue #4029, #8543)"
 
 # SnapCache's final snapshot, deleted while the trap is still armed, so a
 # failure here still reaches cleanup. DeleteSnapshot is asynchronous: poll
@@ -385,6 +481,19 @@ done
 [ -z "${LEFT}" ] || { echo "FAIL: cleanup left snapshot(s) of ${SNAPCACHE_ID}: ${LEFT}" >&2; exit 1; }
 echo "    OK: cleanup deleted ${SNAPCACHE_ID}'s final snapshot"
 
+# SnapDocDB's final snapshot, the same way (go-to-k/cdkd#8543).
+SNAPS=$(docdb_snapshots_named "${SNAPDOCDB_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPDOCDB_SNAP_PREFIX}* for cleanup" >&2; exit 1; }
+for snap in ${SNAPS}; do
+  delete_docdb_snapshot "${snap}"
+done
+for _ in $(seq 1 60); do
+  LEFT=$(docdb_snapshots_named "${SNAPDOCDB_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPDOCDB_SNAP_PREFIX}* after cleanup" >&2; exit 1; }
+  [ -z "${LEFT}" ] && break
+  sleep 10
+done
+[ -z "${LEFT}" ] || { echo "FAIL: cleanup left snapshot(s) of ${SNAPDOCDB_ID}: ${LEFT}" >&2; exit 1; }
+echo "    OK: cleanup deleted ${SNAPDOCDB_ID}'s final snapshot"
+
 # --- State-version sweep, on the success path ------------------------------
 # The bucket is VERSIONED: `aws s3 rm` and destroy leave every prior state
 # version readable. Disarm the trap first; nothing is left for cleanup to do.
@@ -393,4 +502,4 @@ s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-final-snapshot-handlers state teardown"
 
 echo ""
-echo "[verify] PASS — Cloud Control-routed Aurora global member, Neptune cluster and Redis cache cluster deleted without a final snapshot; the Snapshot-policy Redis cache cluster deleted with cdkd's"
+echo "[verify] PASS — Cloud Control-routed Aurora global member, Neptune cluster, Redis cache cluster and protected DocumentDB cluster deleted without a final snapshot; the Snapshot-policy Redis cache cluster and protected DocumentDB cluster deleted with cdkd's"
