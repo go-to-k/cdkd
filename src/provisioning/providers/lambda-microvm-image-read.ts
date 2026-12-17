@@ -122,8 +122,9 @@ function baseImageVersionRead(live: string | undefined, declared: Bag): string |
  * block (`{}`, `Disabled: false`) builds on the default log group, so it reads
  * back as declared while the image logs to CloudWatch: a template baseline,
  * and a baseline completed from it, compare equal. A switch to another log
- * group under such a declaration is not reported (declared shape only), nor,
- * on a template baseline, a switch to `Disabled` under a declared `{}`.
+ * group under such a declaration is not reported (declared shape only); a
+ * switch to `Disabled` is (`canonicalizeMicrovmDriftPair` spells a baseline
+ * `{}` as `{Disabled: false}` against a disabled readback).
  */
 function loggingRead(live: GetMicrovmImageVersionOutput['logging'], declared: unknown): unknown {
   if (live === undefined) return undefined;
@@ -238,7 +239,20 @@ export async function canonicalizeMicrovmDriftPair(
   properties: Bag | undefined
 ): Promise<{ baseline: Bag; aws: Bag }> {
   if (resourceType !== 'AWS::Lambda::MicrovmImage') return { baseline, aws };
-  const out = await withMicrovmBuildBaseline(owner, baseline, aws, properties ?? {});
+  let out = await withMicrovmBuildBaseline(owner, baseline, aws, properties ?? {});
+  // A baseline `Logging: {}` (logging on, the default group) against a live
+  // `Disabled: true`: the comparator walks only the baseline's members, so
+  // the `{}` is spelled `{Disabled: false}` to report the switch.
+  const logging = out['Logging'];
+  const liveLogging = aws['Logging'];
+  if (
+    isBag(logging) &&
+    Object.keys(logging).length === 0 &&
+    isBag(liveLogging) &&
+    coerceCfnBoolean(liveLogging['Disabled']) === true
+  ) {
+    out = { ...out, Logging: { Disabled: false } };
+  }
   if (declares(aws, 'BaseImageArn')) return { baseline: out, aws };
   let unread = aws;
   for (const key of MICROVM_BUILD_CFN_KEYS) {

@@ -393,12 +393,14 @@ describe("a MicroVM image's build configuration on drift (go-to-k/cdkd#8510)", (
     }
   });
 
-  it('a declared `Logging: {}` disabled out of band is drift on an observed baseline', async () => {
-    const resource = await captured({ ...template(), Logging: {} });
-    live.config = built({ ...createRequest(), logging: { disabled: {} } });
-    live.version++;
-    mockGetState.mockResolvedValue(stack(resource));
-    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Logging.Disabled']);
+  it('a declared `Logging: {}` disabled out of band is drift on every baseline', async () => {
+    for (const [label, record] of Object.entries(recordFor)) {
+      live.config = built(createRequest());
+      const resource = await record({ ...template(), Logging: {} });
+      live.config = built({ ...createRequest(), logging: { disabled: {} } });
+      mockGetState.mockResolvedValue(stack(resource));
+      expect(driftedPaths(await runDrift(['--json'])), label).toEqual(['Logging.Disabled']);
+    }
   });
 
   it('an image declaring only the required members is clean on every baseline', async () => {
