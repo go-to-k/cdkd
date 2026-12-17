@@ -520,18 +520,19 @@ export class CloudFrontOAIProvider implements ResourceProvider {
     resourceType: string,
     properties: Record<string, unknown>
   ): Record<string, unknown> {
-    if (resourceType !== 'AWS::CloudFront::CloudFrontOriginAccessIdentity') return properties;
-    const config = properties['CloudFrontOriginAccessIdentityConfig'];
-    if (
-      typeof config !== 'object' ||
-      config === null ||
-      Array.isArray(config) ||
-      !hasOwnKey(config, 'CallerReference')
-    ) {
-      return properties;
-    }
-    const { CallerReference: _dropped, ...rest } = config as Record<string, unknown>;
-    return { ...properties, CloudFrontOriginAccessIdentityConfig: rest };
+    return withoutCallerReference(resourceType, properties);
+  }
+
+  /**
+   * go-to-k/cdkd#8448: the same drop for the proof after `update()`. It proves
+   * nothing settled unread: `update()` never sends the bag's `CallerReference`,
+   * it sends back the immutable one it reads from AWS.
+   */
+  canonicalizeUnsettledProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return withoutCallerReference(resourceType, properties);
   }
 
   /**
@@ -570,6 +571,29 @@ export class CloudFrontOAIProvider implements ResourceProvider {
       }),
     };
   }
+}
+
+/**
+ * `properties` without `CloudFrontOriginAccessIdentityConfig.CallerReference`,
+ * a member CloudFormation does not have (go-to-k/cdkd#8448). Non-mutating; the
+ * input by identity when nothing applies.
+ */
+function withoutCallerReference(
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  if (resourceType !== 'AWS::CloudFront::CloudFrontOriginAccessIdentity') return properties;
+  const config = properties['CloudFrontOriginAccessIdentityConfig'];
+  if (
+    typeof config !== 'object' ||
+    config === null ||
+    Array.isArray(config) ||
+    !hasOwnKey(config, 'CallerReference')
+  ) {
+    return properties;
+  }
+  const { CallerReference: _dropped, ...rest } = config as Record<string, unknown>;
+  return { ...properties, CloudFrontOriginAccessIdentityConfig: rest };
 }
 
 /**

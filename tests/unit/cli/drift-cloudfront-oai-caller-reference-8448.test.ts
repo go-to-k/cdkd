@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
+import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
-// go-to-k/cdkd#8454: `GetFunction` returns a ZIP function's
-// `Code.SourceKMSKeyArn`, and the SDK read now maps it. Real `cdkd drift`,
-// real Lambda function provider, a mocked Lambda client answering as AWS did
-// (us-east-1, 2026-12-17, throwaway functions): the key comes back as sent and
-// is absent without one; `UpdateFunctionCode` naming a key without the code is
-// refused ("Please provide a source for function code."); one omitting the
-// key keeps the live key, and an empty key removes it.
+// go-to-k/cdkd#8448: `CloudFrontOriginAccessIdentityConfig.CallerReference` is
+// not a CloudFormation member (the registry schema's config is closed on
+// `Comment`), so it is no longer declared drift-unknown: the read returns it.
+// cdkd mints its own at create, and a record written before the #7944
+// pre-flight refused a template carrying one may still hold the template's
+// value. Real `cdkd drift`, real OAI provider, a mocked CloudFront client
+// answering with the shape `GetCloudFrontOriginAccessIdentity` documents.
 
 const logged = vi.hoisted(() => ({ lines: [] as string[] }));
 vi.mock('../../../src/utils/logger.js', () => {
@@ -105,6 +106,7 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { clearWriteOnlyDriftPathsCache } from '../../../src/cli/commands/drift/baseline-keys.js';
 import { CloudFrontOAIProvider } from '../../../src/provisioning/providers/cloudfront-oai-provider.js';
+import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
 
 const OAI_ID = 'E1ABCDEF123456';
 const TYPE = 'AWS::CloudFront::CloudFrontOriginAccessIdentity';
@@ -159,7 +161,7 @@ const templateProps = (withReference: boolean): Record<string, unknown> => ({
 
 const stackOf = (properties: Record<string, unknown>, extra: Partial<ResourceState> = {}) => ({
   state: {
-    version: 3,
+    version: STATE_SCHEMA_VERSION_CURRENT,
     stackName: 'TestStack',
     region: 'us-east-1',
     resources: {
@@ -230,6 +232,7 @@ describe('AWS::CloudFront::CloudFrontOriginAccessIdentity CallerReference (go-to
       expect(exitCode()).toBe(0);
     });
 
+    // Coverage, not the fix: an observed baseline is the read's own shape.
     it(`${label}: an untouched identity is clean against an observed baseline`, async () => {
       const observed = (await new CloudFrontOAIProvider().readCurrentState(OAI_ID, 'Oai', TYPE)) as Record<
         string,
@@ -248,7 +251,11 @@ describe('AWS::CloudFront::CloudFrontOriginAccessIdentity CallerReference (go-to
       ]);
       expect(exitCode()).toBe(1);
 
+      exitSpy.mockClear();
+      logged.lines.length = 0;
       await runDrift(['--revert', '--yes']);
+      expect(exitCode()).toBe(0);
+      expect(logged.lines.join('\n')).not.toMatch(/does not yet show|unsettled/);
       expect(updates()).toEqual([
         expect.objectContaining({
           CloudFrontOriginAccessIdentityConfig: { CallerReference: MINTED, Comment: 'cdk-oai' },
@@ -257,4 +264,39 @@ describe('AWS::CloudFront::CloudFrontOriginAccessIdentity CallerReference (go-to
       expect(live.comment).toBe('cdk-oai');
     });
   }
+
+  // The proof after a successful update compares what it sent with the read.
+  // A sent bag holding a recorded CallerReference (an automatic rollback's
+  // target, or a template the #7944 pre-flight could not confirm) is settled:
+  // update() sends back the live reference, never the bag's.
+  for (const withReference of [true, false]) {
+    it(`an update sending ${withReference ? 'a recorded' : 'no'} CallerReference settles its config`, async () => {
+      const desired = templateProps(withReference);
+      const kept = await unsettledAfterUpdate({
+        provider: new CloudFrontOAIProvider(),
+        logicalId: 'Oai',
+        physicalId: OAI_ID,
+        resourceType: TYPE,
+        recordedProperties: desired,
+        names: new Set(['CloudFrontOriginAccessIdentityConfig']),
+        desired,
+      });
+      expect(kept).toEqual([]);
+    });
+  }
+
+  it('an update whose Comment AWS does not show stays unsettled', async () => {
+    const desired = templateProps(true);
+    live.comment = 'not yet applied';
+    const kept = await unsettledAfterUpdate({
+      provider: new CloudFrontOAIProvider(),
+      logicalId: 'Oai',
+      physicalId: OAI_ID,
+      resourceType: TYPE,
+      recordedProperties: desired,
+      names: new Set(['CloudFrontOriginAccessIdentityConfig']),
+      desired,
+    });
+    expect(kept).toEqual(['CloudFrontOriginAccessIdentityConfig']);
+  });
 });
