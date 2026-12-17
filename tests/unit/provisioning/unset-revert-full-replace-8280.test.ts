@@ -8,7 +8,9 @@
  * Every measured SDK row of `UNSET_REVERT_VERDICTS` names how its update
  * writes ({@link UPDATE_SHAPE}): a new row cannot land undecided. For a
  * full-replace shape, the input members (read from the SDK's own types) must
- * all be readback keys, `getDriftAbsentMeansDefaultKeys` keys or identity.
+ * all be readback keys, `getDriftAbsentMeansDefaultKeys` keys, identity, or
+ * members the provider reads on a resource built with none of them set
+ * (AWS-filled, go-to-k/cdkd#8527).
  */
 import { createRequire } from 'node:module';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -20,6 +22,7 @@ import {
   registerAllProviders,
 } from '../../../src/provisioning/register-providers.js';
 import { UNSET_REVERT_VERDICTS } from '../../../src/provisioning/unset-revert-verdicts.js';
+import { microvmBuildConfigFromVersion } from '../../../src/provisioning/providers/lambda-microvm-image-read.js';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
@@ -28,7 +31,49 @@ const require = createRequire(import.meta.url);
 /** How each measured SDK row's update writes the key, by `type.key`. */
 type Shape =
   | { kind: 'partial'; why: string }
-  | { kind: 'full-replace'; pkg: string; input: string; identity: readonly string[] };
+  | {
+      kind: 'full-replace';
+      pkg: string;
+      input: string;
+      identity: readonly string[];
+      /**
+       * The provider's read of a resource built from its required members
+       * alone, as AWS answered it (measured): a member AWS fills in is read
+       * on every resource that holds one, although it is no read-back key.
+       */
+      minimalRead?: () => Record<string, unknown>;
+    };
+
+/**
+ * go-to-k/cdkd#8527: `GetMicrovmImageVersion` of an image created with the
+ * required members alone (us-east-1, 2026-12-17).
+ */
+const MICROVM_MINIMAL_VERSION = {
+  baseImageArn: 'arn:aws:lambda:us-east-1:aws:microvm-image:al2023-1',
+  baseImageVersion: '4.3',
+  buildRoleArn: 'arn:aws:iam::000000000000:role/build',
+  codeArtifact: { uri: 's3://bucket/artifact.zip' },
+  logging: { cloudWatch: { logGroup: '/aws/lambda-microvms/img' } },
+  egressNetworkConnectors: [
+    'arn:aws:lambda:us-east-1:aws:network-connector:aws-network-connector:INTERNET_EGRESS',
+  ],
+  cpuConfigurations: [{ architecture: 'ARM_64' as const }],
+  resources: [{ minimumMemoryInMiB: 2048 }],
+  imageArn: 'arn:aws:lambda:us-east-1:000000000000:microvm-image:img',
+  imageVersion: '1.0',
+  state: 'SUCCESSFUL' as const,
+  status: 'ACTIVE' as const,
+  createdAt: new Date(0),
+};
+
+/** `UpdateMicrovmImage` builds a new version from the request alone. */
+const MICROVM_UPDATE: Shape = {
+  kind: 'full-replace',
+  pkg: '@aws-sdk/client-lambda-microvms',
+  input: 'UpdateMicrovmImageRequest',
+  identity: ['ImageIdentifier', 'ClientToken'],
+  minimalRead: () => microvmBuildConfigFromVersion(MICROVM_MINIMAL_VERSION, {}),
+};
 
 const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
   'AWS::SQS::Queue.RedriveAllowPolicy': { kind: 'partial', why: 'SetQueueAttributes sets only the attributes given' },
@@ -53,6 +98,42 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
   'AWS::KinesisFirehose::DeliveryStream.SnowflakeDestinationConfiguration': {
     kind: 'partial',
     why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.Configurations': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.KerberosAttributes': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.MonitoringConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.PlacementGroupConfigs': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::EMR::Cluster.SessionEnabled': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::ECS::Cluster.ServiceConnectDefaults': {
+    kind: 'partial',
+    why: 'UpdateCluster sends only the members that changed',
+  },
+  'AWS::KMS::Key.RotationPeriodInDays': {
+    kind: 'partial',
+    why: 'DisableKeyRotation, or EnableKeyRotation with the period alone',
+  },
+  'AWS::ApiGatewayV2::Route.RequestParameters': {
+    kind: 'partial',
+    why: 'DeleteRouteRequestParameter, one key per call',
+  },
+  'AWS::Logs::DeliveryDestination.DeliveryDestinationPolicy': {
+    kind: 'partial',
+    why: 'DeleteDeliveryDestinationPolicy',
   },
   'AWS::KinesisFirehose::DeliveryStream.ElasticsearchDestinationConfiguration': {
     kind: 'partial',
@@ -82,6 +163,11 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     kind: 'partial',
     why: 'PutVectorBucketLogging writes the logging status alone',
   },
+  'AWS::Lambda::MicrovmImage.Description': MICROVM_UPDATE,
+  'AWS::Lambda::MicrovmImage.AdditionalOsCapabilities': MICROVM_UPDATE,
+  'AWS::Lambda::MicrovmImage.Hooks': MICROVM_UPDATE,
+  'AWS::Lambda::MicrovmImage.EnvironmentVariables': MICROVM_UPDATE,
+  'AWS::Lambda::MicrovmImage.KmsKeyIdentifier': MICROVM_UPDATE,
   'AWS::CloudWatch::Alarm.DatapointsToAlarm': {
     kind: 'full-replace',
     pkg: '@aws-sdk/client-cloudwatch',
@@ -128,9 +214,13 @@ describe('reset rows never reset a setting the read does not return (#8280)', ()
       const read = new Set([
         ...(provider.getDriftReadbackKeys?.(type) ?? []),
         ...(provider.getDriftAbsentMeansDefaultKeys?.(type, {}) ?? []),
+        ...Object.keys(shape.minimalRead?.() ?? {}),
         ...shape.identity,
       ]);
-      const members = inputMembers(shape.pkg, shape.input);
+      // A camelCase SDK model (lambda-microvms) names the CloudFormation member.
+      const members = inputMembers(shape.pkg, shape.input).map(
+        (m) => m.charAt(0).toUpperCase() + m.slice(1)
+      );
       expect(members.length).toBeGreaterThan(5);
       expect(members.filter((m) => !read.has(m))).toEqual([]);
     }

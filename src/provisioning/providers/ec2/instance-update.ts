@@ -316,7 +316,8 @@ export async function updateInstanceSecurityProps(
  *    to a running instance completes with no change, so a change sends
  *    nothing (EC2 refuses it at launch).
  *  - `Ipv6AddressCount`, `Ipv6Addresses` (go-to-k/cdkd#5630): create-only,
- *    like `PrivateIpAddress`.
+ *    like `PrivateIpAddress`. So is `NetworkInterfaces` (go-to-k/cdkd#8510),
+ *    which drift reads back.
  *  - `PrivateDnsNameOptions` (go-to-k/cdkd#5630, measured 2026-11-04): see
  *    `planPrivateDnsNameOptions`; a HostnameType change stops and starts.
  *  - `LaunchTemplate` (go-to-k/cdkd#5630, measured 2026-11-06): create-only;

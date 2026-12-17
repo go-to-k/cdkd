@@ -39,7 +39,23 @@
 #      the removal and send it again: no description now and 60 s later,
 #      nothing unsettled. A pre-#8464 binary's patch is empty, it returns at
 #      once, and the late write stays.
-#   6. destroy — the window, and the state file, are gone.
+#   6. forward-removal-revert (go-to-k/cdkd#8493): a --no-rollback deploy
+#      removes the description and fails on the refused queue; the
+#      description is set back out of band (the removal not landed yet, as
+#      the revert's read would see it), `cdkd rollback --force` runs, and the
+#      description is cleared out of band a few seconds after the window's
+#      restore starts (the removal landing late). The revert must confirm the
+#      re-add and send it again: 'mw base' now and 60 s later. A pre-#8493
+#      binary's re-add is a handler no-op and returns at once.
+#   7. deploy-readd (go-to-k/cdkd#8509): the record is seeded as after a
+#      removal whose read-back lagged (Description gone from its properties,
+#      still in its Cloud Control snapshot, named in ccRemovalShownKeys) while
+#      AWS still shows it; a deploy
+#      of the base template re-adds it, and the description is cleared out of
+#      band a few seconds into the window's update (the removal landing late).
+#      The deploy must confirm the re-add and send it again: 'mw base' now and
+#      60 s later. A pre-#8509 binary's re-add is a handler no-op.
+#   8. destroy — the window, and the state file, are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -286,10 +302,14 @@ echo "==> Arm 5 (removal-confirm): Description unsettled and absent, a late writ
 mw_desc() { # the window's Description as AWS returns it ("None" when it has none)
   aws ssm get-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --query 'Description' --output text
 }
-# Clear the description: --replace resets every optional field not given.
-aws ssm update-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --name "${MW_NAME}" \
-  --schedule 'cron(0 2 ? * SAT *)' --duration 2 --cutoff 1 --no-allow-unassociated-targets --replace >/dev/null
-for _ in $(seq 1 45); do
+mw_clear_desc() { # clear the description out of band: --replace resets every optional field not given
+  aws ssm update-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --name "${MW_NAME}" \
+    --schedule 'cron(0 2 ? * SAT *)' --duration 2 --cutoff 1 --no-allow-unassociated-targets --replace >/dev/null
+}
+# SSM applies a write late, and an earlier write can land after this one, so
+# the clear is sent again every 30 s until a read shows it (at most 3 min).
+for i in $(seq 1 90); do
+  [ $((i % 15)) -eq 1 ] && mw_clear_desc
   [ "$(mw_desc)" = "None" ] && break
   sleep 2
 done
@@ -340,8 +360,108 @@ case "$(unsettled_of)" in
 esac
 echo "    OK: the removal was confirmed and sent again over the late write"
 
-# --- Arm 6: destroy ------------------------------------------------------
-echo "==> Arm 6: destroy"
+# --- Arm 6: forward-removal-revert ---------------------------------------
+echo "==> Arm 6 (forward-removal-revert): a --no-rollback deploy removes the description; cdkd rollback re-adds it while the removal lands late"
+wait_desc() { # usage: wait_desc "<what>" "<expected>" -- poll AWS up to 90 s
+  for _ in $(seq 1 45); do
+    [ "$(mw_desc)" = "$2" ] && return 0
+    sleep 2
+  done
+  assert_eq "$1" "$2" "$(mw_desc)"
+}
+deploy_phase base
+wait_desc "arm 6: AWS description after the base deploy (premise)" "mw base"
+expect_failed_deploy "arm 6" nodescfail --no-rollback
+wait_desc "arm 6: AWS description after the forward removal (premise)" "None"
+# The removal has not landed yet, as the revert's own read would see it: the
+# description is back, so the revert's re-add is a handler no-op.
+for i in $(seq 1 90); do
+  [ $((i % 15)) -eq 1 ] && oob_set 'cron(0 2 ? * SAT *)' 2 false 'mw base'
+  [ "$(mw_desc)" = "mw base" ] && break
+  sleep 2
+done
+assert_eq "arm 6: AWS description restored out of band (premise)" "mw base" "$(mw_desc)"
+ROLLBACK_LOG="$(mktemp)"
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
+  >"${ROLLBACK_LOG}" 2>&1 &
+ROLLBACK_PID=$!
+for _ in $(seq 1 120); do
+  grep -q 'Rollback: Restoring Mw (AWS::SSM::MaintenanceWindow)' "${ROLLBACK_LOG}" && break
+  if ! kill -0 "${ROLLBACK_PID}" 2>/dev/null; then break; fi
+  sleep 1
+done
+grep -q 'Rollback: Restoring Mw (AWS::SSM::MaintenanceWindow)' "${ROLLBACK_LOG}" || {
+  tail -20 "${ROLLBACK_LOG}" >&2
+  echo "FAIL: arm 6: cdkd rollback never logged the window's restore (premise)" >&2
+  exit 1
+}
+# The pending removal lands after the revert's update.
+sleep 3
+mw_clear_desc
+set +e
+wait "${ROLLBACK_PID}"
+ROLLBACK_RC=$?
+set -e
+if [ "${ROLLBACK_RC}" -ne 0 ]; then
+  tail -30 "${ROLLBACK_LOG}" >&2
+  echo "FAIL: arm 6: cdkd rollback exited ${ROLLBACK_RC}" >&2
+  exit 1
+fi
+rm -f "${ROLLBACK_LOG}"
+assert_eq "arm 6: AWS description after cdkd rollback" "mw base" "$(mw_desc)"
+sleep 60
+assert_eq "arm 6: AWS description 60 s later" "mw base" "$(mw_desc)"
+assert_eq "arm 6: record description after the rollback" "mw base" \
+  "$(state_json | jq -r '.resources.Mw.properties.Description // ""')"
+echo "    OK: the rollback re-added the description over the late removal"
+
+# --- Arm 7: deploy-readd ---------------------------------------------------
+echo "==> Arm 7 (deploy-readd): record as after a lagging removal; a deploy re-adds the description while the removal lands late"
+assert_eq "arm 7: AWS description before the seed (premise)" "mw base" "$(mw_desc)"
+assert_eq "arm 7: the window's record is provisioned through Cloud Control (premise)" "cc-api" \
+  "$(state_json | jq -r '.resources.Mw.provisionedBy // ""')"
+SEEDED="$(state_json | jq '
+  .resources.Mw.properties |= del(.Description)
+  | .resources.Mw.observedProperties.Description = "mw base"
+  | .resources.Mw.ccRemovalShownKeys = ["Description"]
+  | .resources.Mw |= del(.unsettledProperties)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 7: seeded record omits the description (premise)" "" \
+  "$(state_json | jq -r '.resources.Mw.properties.Description // ""')"
+DEPLOY_LOG="$(mktemp)"
+deploy_phase base --verbose >"${DEPLOY_LOG}" 2>&1 &
+DEPLOY_PID=$!
+for _ in $(seq 1 120); do
+  grep -q 'Updating Mw (AWS::SSM::MaintenanceWindow)' "${DEPLOY_LOG}" && break
+  if ! kill -0 "${DEPLOY_PID}" 2>/dev/null; then break; fi
+  sleep 1
+done
+grep -q 'Updating Mw (AWS::SSM::MaintenanceWindow)' "${DEPLOY_LOG}" || {
+  tail -20 "${DEPLOY_LOG}" >&2
+  echo "FAIL: arm 7: the deploy never logged the window's update (premise)" >&2
+  exit 1
+}
+# The pending removal lands after the re-add was sent.
+sleep 3
+mw_clear_desc
+set +e
+wait "${DEPLOY_PID}"
+DEPLOY_RC=$?
+set -e
+if [ "${DEPLOY_RC}" -ne 0 ]; then
+  tail -30 "${DEPLOY_LOG}" >&2
+  echo "FAIL: arm 7: the deploy re-adding the description exited ${DEPLOY_RC}" >&2
+  exit 1
+fi
+rm -f "${DEPLOY_LOG}"
+wait_desc "arm 7: AWS description after the deploy" "mw base"
+sleep 60
+assert_eq "arm 7: AWS description 60 s later" "mw base" "$(mw_desc)"
+echo "    OK: the deploy re-added the description over the late removal"
+
+# --- Arm 8: destroy ------------------------------------------------------
+echo "==> Arm 8: destroy"
 MW_ID="$(mw_id)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" \
@@ -349,4 +469,4 @@ assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
 
-echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 6 arms passed"
+echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 8 arms passed"

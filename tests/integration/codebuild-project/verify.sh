@@ -27,6 +27,10 @@
 #
 # Then destroys and confirms a clean teardown.
 #
+# Phase 1a changes a second project's registry credential out of band and
+# asserts `cdkd drift` reports it and `drift --revert` restores it
+# (go-to-k/cdkd#8510).
+#
 # Phase 1b moves the deployed project onto Cloud Control with
 # `--recreate-via-cc-api` (refused while the type had no Cloud Control
 # handlers, issue #3887) and back with `--recreate-via-sdk-provider`.
@@ -76,6 +80,7 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
 PROJECT_NAME="${STACK}-batch"
+REGISTRY_PROJECT_NAME="${STACK}-registry"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -107,6 +112,9 @@ cleanup() {
   # subnet), then SG and subnet, then the VPC. The bucket is never written to
   # (no build runs), so a plain `rb` suffices. The role goes with the stack.
   aws codebuild delete-project --name "${PROJECT_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws codebuild delete-project --name "${REGISTRY_PROJECT_NAME}" --region "${REGION}" >/dev/null 2>&1
+  [ -n "${REGISTRY_SECRET_ARN:-}" ] && aws secretsmanager delete-secret --secret-id "${REGISTRY_SECRET_ARN}" \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   [ -n "${SG_ID:-}" ] && aws ec2 delete-security-group --group-id "${SG_ID}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${SUBNET_ID:-}" ] && aws ec2 delete-subnet --subnet-id "${SUBNET_ID}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${VPC_ID:-}" ] && aws ec2 delete-vpc --vpc-id "${VPC_ID}" --region "${REGION}" >/dev/null 2>&1
@@ -285,7 +293,7 @@ assert_field "resourceAccessRole (the service role)" '.resourceAccessRole' "${RO
 # sent it. The type now has a Cloud Control route too, so the recorded
 # provisionedBy is what says the SDK provider sent them.
 PROVISIONED_BY_P1="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r \
-  '[.resources[] | select(.resourceType == "AWS::CodeBuild::Project") | .provisionedBy // "sdk"] | join(" ")')"
+  '[.resources[] | select(.resourceType == "AWS::CodeBuild::Project") | .provisionedBy // "sdk"] | unique | join(" ")')"
 if [ "${PROVISIONED_BY_P1}" != "sdk" ]; then
   echo "FAIL: the project's routing layer is '${PROVISIONED_BY_P1}', expected 'sdk'" >&2
   exit 1
@@ -306,6 +314,8 @@ VPC_ID="$(state_physical_id 'AWS::EC2::VPC')"
 SUBNET_ID="$(state_physical_id 'AWS::EC2::Subnet')"
 SG_ID="$(state_physical_id 'AWS::EC2::SecurityGroup')"
 ARTIFACT_BUCKET="$(state_physical_id 'AWS::S3::Bucket')"
+# go-to-k/cdkd#8510: read here, so cleanup() sweeps it whatever fails next.
+REGISTRY_SECRET_ARN="$(state_physical_id 'AWS::SecretsManager::Secret')"
 case "${VPC_ID}" in vpc-?*) ;; *) echo "FAIL: state VPC id: expected one vpc- id, got '${VPC_ID}'" >&2; exit 1 ;; esac
 case "${SUBNET_ID}" in subnet-?*) ;; *) echo "FAIL: state subnet id: expected one subnet- id, got '${SUBNET_ID}'" >&2; exit 1 ;; esac
 case "${SG_ID}" in sg-?*) ;; *) echo "FAIL: state security group id: expected one sg- id, got '${SG_ID}'" >&2; exit 1 ;; esac
@@ -325,6 +335,58 @@ for _lid in ${CB_LIDS}; do
     "Phase 1 (the PUBLIC_READ write)"
 done
 
+# --- Phase 1a: a registry credential changed out of band (go-to-k/cdkd#8510)
+# Drift once declared nothing here and never read `Environment.RegistryCredential`,
+# so a swapped credential was not reported. The out-of-band value is the
+# secret's NAME, which AWS reads back as sent (measured), so it differs from
+# the template's ARN while naming the same secret.
+echo "==> Phase 1a: drift reports a registry credential changed out of band, and --revert restores it"
+case "${REGISTRY_SECRET_ARN}" in
+  arn:aws*:secretsmanager:*) ;;
+  *) echo "FAIL: state registry secret: expected one secret ARN, got '${REGISTRY_SECRET_ARN}'" >&2; exit 1 ;;
+esac
+registry_env() {
+  aws codebuild batch-get-projects --names "${REGISTRY_PROJECT_NAME}" --region "${REGION}" \
+    --output json | jq -c '.projects[0].environment'
+}
+REG_ENV="$(registry_env)"
+if [ "$(jq -r '.registryCredential.credential' <<<"${REG_ENV}")" != "${REGISTRY_SECRET_ARN}" ]; then
+  echo "FAIL: the registry project's credential is not the stack's secret ARN: ${REG_ENV}" >&2
+  exit 1
+fi
+REGISTRY_SECRET_NAME="$(aws secretsmanager describe-secret --secret-id "${REGISTRY_SECRET_ARN}" \
+  --region "${REGION}" --query Name --output text)"
+aws codebuild update-project --name "${REGISTRY_PROJECT_NAME}" --region "${REGION}" \
+  --environment "$(jq -c --arg n "${REGISTRY_SECRET_NAME}" '.registryCredential.credential = $n' <<<"${REG_ENV}")" \
+  >/dev/null
+codebuild_drift_paths() { # prints the drifted CodeBuild paths; sets DRIFT_RC / DRIFT_REPORT
+  DRIFT_RC=0
+  DRIFT_REPORT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json)" || DRIFT_RC=$?
+  REG_PATHS="$(jq -r --arg stack "${STACK}" '[.[] | select(.stack == $stack) | (.drifted // [])[]
+    | select(.type == "AWS::CodeBuild::Project") | .changes[].path] | unique | join(",")' <<<"${DRIFT_REPORT}")"
+}
+codebuild_drift_paths
+if [ "${DRIFT_RC}" != "1" ] || [ "${REG_PATHS}" != "Environment.RegistryCredential.Credential" ]; then
+  echo "FAIL: drift after the out-of-band credential change: rc=${DRIFT_RC}, CodeBuild paths '${REG_PATHS}'" \
+    "(expected rc=1 and Environment.RegistryCredential.Credential, go-to-k/cdkd#8510)" >&2
+  printf '%s\n' "${DRIFT_REPORT}" >&2
+  exit 1
+fi
+echo "    ok: drift reports Environment.RegistryCredential.Credential"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+if [ "$(registry_env | jq -r '.registryCredential.credential')" != "${REGISTRY_SECRET_ARN}" ]; then
+  echo "FAIL: drift --revert did not restore the registry credential (go-to-k/cdkd#8510)" >&2
+  exit 1
+fi
+codebuild_drift_paths
+if [ "${DRIFT_RC}" -gt 1 ] || [ -n "${REG_PATHS}" ]; then
+  echo "FAIL: CodeBuild drift after the registry credential revert: rc=${DRIFT_RC}, paths '${REG_PATHS}' (go-to-k/cdkd#8510)" >&2
+  printf '%s\n' "${DRIFT_REPORT}" >&2
+  exit 1
+fi
+echo "    ok: --revert restored the secret ARN and no CodeBuild project drifts"
+
 # --- Phase 1b: the Cloud Control route, both ways ----------------------
 # AWS::CodeBuild::Project had no Cloud Control handlers when its SDK provider
 # landed, so `--recreate-via-cc-api` was refused (#3887). AWS has since made it
@@ -335,7 +397,8 @@ done
 # moves it back, so the later phases still exercise the SDK provider.
 echo "==> Phase 1b: --recreate-via-cc-api moves the project onto Cloud Control, and back"
 PROJECT_LID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r \
-  '[.resources | to_entries[] | select(.value.resourceType == "AWS::CodeBuild::Project") | .key] | first // ""')"
+  '[.resources | to_entries[] | select(.value.resourceType == "AWS::CodeBuild::Project")
+    | select(.key | startswith("BatchProject")) | .key] | first // ""')"
 if [ -z "${PROJECT_LID}" ]; then
   echo "FAIL: could not read the project's logical id from ${STATE_KEY}" >&2
   exit 1
@@ -456,6 +519,12 @@ NOT_FOUND_COUNT="$(aws codebuild batch-get-projects --names "${PROJECT_NAME}" \
   --region "${REGION}" --query 'length(projectsNotFound)' --output text)"
 if [ "${NOT_FOUND_COUNT}" != "1" ]; then
   echo "FAIL: CodeBuild project ${PROJECT_NAME} survived destroy (projectsNotFound=${NOT_FOUND_COUNT})" >&2
+  exit 1
+fi
+NOT_FOUND_COUNT="$(aws codebuild batch-get-projects --names "${REGISTRY_PROJECT_NAME}" \
+  --region "${REGION}" --query 'length(projectsNotFound)' --output text)"
+if [ "${NOT_FOUND_COUNT}" != "1" ]; then
+  echo "FAIL: CodeBuild project ${REGISTRY_PROJECT_NAME} survived destroy (projectsNotFound=${NOT_FOUND_COUNT})" >&2
   exit 1
 fi
 

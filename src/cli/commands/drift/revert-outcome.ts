@@ -35,15 +35,24 @@ import {
   driftAbsentMeansDefaultKeys,
   withRespelledDocumentsDeclared,
 } from './revert-payload.js';
-import { withDeclaredWriteOnlyValues, writeOnlyLookupFailedReason } from './revert-write-only.js';
+import {
+  maskedMemberRevertRefusal,
+  withDeclaredWriteOnlyValues,
+  writeOnlyLookupFailedReason,
+} from './revert-write-only.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { sdkRevertFillPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
 import { narrowSdkRouteRevert, unsetKeyRevertRefusal } from './revert-unset-keys.js';
 import { elbv2AttributeKeys } from '../../../provisioning/elbv2-attributes-patch.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
+import {
+  maskedMemberPaths,
+  maskedPlaceholderPaths,
+} from '../../../provisioning/cloud-control/read-masked-members.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
+import { pairRewrittenKeys } from './revert-pair-baseline.js';
 import { buildReadCurrentStateContext } from './compare.js';
 import { notComparedManagedPolicyArns } from './not-compared-policies.js';
 import {
@@ -78,6 +87,12 @@ export interface ApplyRevertUpdateArgs {
   secrets: RecordedSecretValues;
   revertBaseline: Record<string, unknown>;
   newProperties: Record<string, unknown>;
+  /**
+   * go-to-k/cdkd#8533: the drifted keys the provider's `canonicalizeDriftPair`
+   * rewrote in the sent bag ({@link pairRewrittenKeys}), recorded into the
+   * baseline once the revert lands whole.
+   */
+  pairRewritten?: Record<string, unknown>;
   /**
    * go-to-k/cdkd#8427: on an SDK route, the template's write-only values
    * (`resolved`, the record's `properties` as the revert resolved them) to
@@ -248,6 +263,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     for (const token of tokens) unresolvedTokens.add(token);
   };
   let desiredProperties: Record<string, unknown>;
+  let pairRewritten: Record<string, unknown> = {};
   // go-to-k/cdkd#6499: the template side, resolved, which the write-only
   // positions are sent from (`withDeclaredWriteOnlyValues`).
   let resolvedDeclared: Record<string, unknown>;
@@ -529,6 +545,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       siblingContext
     );
     if (provider.canonicalizeDriftPair) {
+      const uncanonicalized = desiredProperties;
       desiredProperties = (
         await provider.canonicalizeDriftPair(
           outcome.resourceType,
@@ -537,6 +554,13 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
           stateResource.properties ?? {}
         )
       ).baseline;
+      // go-to-k/cdkd#8533: what it rewrote, recorded once the revert lands.
+      pairRewritten = pairRewrittenKeys(
+        uncanonicalized,
+        desiredProperties,
+        stateResource.observedProperties,
+        outcome.changes.map((change) => change.path)
+      );
     }
     // go-to-k/cdkd#6497: the baseline's echo of another member leaves the
     // desired bag, as detection compared without it. The previous side keeps
@@ -755,14 +779,27 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     // masks the update's output.
     // An SDK route fills its gaps on both sides in `applyRevertUpdate`
     // (go-to-k/cdkd#8427), where the previous side is built.
+    // go-to-k/cdkd#8506: a member the read returns masked (its placeholder in
+    // this bag) is sent from the template the same way.
+    const masked = provisionedBy === 'cc-api' ? maskedMemberPaths(outcome.resourceType) : [];
     const writeOnly = withDeclaredWriteOnlyValues(
       maskPreserved.properties,
       resolvedDeclared,
       provisionedBy === 'cc-api' ? args.writeOnlyResend : [],
-      getSettledWriteOnlyPropertyPaths(outcome.resourceType),
+      [...getSettledWriteOnlyPropertyPaths(outcome.resourceType), ...masked],
       // go-to-k/cdkd#8430: a schema-typed scalar pairs by its text.
       await scalarTypeTreeFor(outcome.resourceType)
     );
+    // go-to-k/cdkd#8506: no template value went in (an unresolved reference, a
+    // mask): refuse rather than send the placeholder, which AWS refuses.
+    const placeholders = maskedPlaceholderPaths(outcome.resourceType, writeOnly.properties);
+    if (masked.length > 0 && placeholders.length > 0) {
+      tally.totalUnresolvable++;
+      logger.error(
+        safeMsg`  ✗ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): refused to revert — ${maskedMemberRevertRefusal(placeholders, 'unresolved')}`
+      );
+      return;
+    }
     // go-to-k/cdkd#8183: a key the read model respells goes out as the
     // template spells it (or wrapped), never as the refused read-back, also
     // when only a sibling key drifted.
@@ -832,6 +869,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       secrets,
       revertBaseline,
       newProperties,
+      pairRewritten,
       ...(provisionedBy !== 'cc-api' &&
         args.writeOnlyResend.length > 0 && {
           writeOnlyGaps: {

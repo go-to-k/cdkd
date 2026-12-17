@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ElasticLoadBalancingV2::Listener",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-17",
   "properties": [
     "AlpnPolicy",
     "Certificates",
@@ -30,10 +30,15 @@
   ],
   "nestedProperties": {
     "MutualAuthentication": [
+      "Action",
       "AdvertiseTrustStoreCaNames",
+      "ClientCertificateIdentityFilters",
+      "Field",
       "IgnoreClientCertificateExpiry",
+      "MatchType",
       "Mode",
-      "TrustStoreArn"
+      "TrustStoreArn",
+      "Value"
     ],
     "ListenerAttributes": [
       "Key",
@@ -94,6 +99,11 @@
   "nestedPropertyPaths": {
     "MutualAuthentication": [
       "AdvertiseTrustStoreCaNames",
+      "ClientCertificateIdentityFilters",
+      "ClientCertificateIdentityFilters.Action",
+      "ClientCertificateIdentityFilters.Field",
+      "ClientCertificateIdentityFilters.MatchType",
+      "ClientCertificateIdentityFilters.Value",
       "IgnoreClientCertificateExpiry",
       "Mode",
       "TrustStoreArn"
@@ -178,6 +188,7 @@
     },
     "MutualAuthentication": {
       "IgnoreClientCertificateExpiry": "scalar",
+      "ClientCertificateIdentityFilters": "array",
       "Mode": "scalar",
       "TrustStoreArn": "scalar",
       "AdvertiseTrustStoreCaNames": "scalar"
@@ -232,6 +243,12 @@
       "Host": "scalar",
       "Protocol": "scalar",
       "StatusCode": "scalar"
+    },
+    "ClientCertificateIdentityFilter": {
+      "Field": "scalar",
+      "Action": "scalar",
+      "MatchType": "scalar",
+      "Value": "scalar"
     },
     "JwtValidationConfig": {
       "JwksEndpoint": "scalar",
@@ -288,6 +305,12 @@
     "RedirectConfig": [
       "StatusCode"
     ],
+    "ClientCertificateIdentityFilter": [
+      "Action",
+      "Field",
+      "MatchType",
+      "Value"
+    ],
     "JwtValidationConfig": [
       "Issuer",
       "JwksEndpoint"
@@ -335,6 +358,12 @@
     "DefaultActions.RedirectConfig": [
       "StatusCode"
     ],
+    "MutualAuthentication.ClientCertificateIdentityFilters": [
+      "Action",
+      "Field",
+      "MatchType",
+      "Value"
+    ],
     "Tags": [
       "Key",
       "Value"
@@ -376,6 +405,8 @@
     "ListenerAttributes": "array",
     "ListenerAttributes[]": "object",
     "MutualAuthentication": "object",
+    "MutualAuthentication.ClientCertificateIdentityFilters": "array",
+    "MutualAuthentication.ClientCertificateIdentityFilters[]": "object",
     "Tags": "array",
     "Tags[]": "object"
   },
@@ -448,6 +479,12 @@
     "LoadBalancerArn": "string",
     "MutualAuthentication": "object",
     "MutualAuthentication.AdvertiseTrustStoreCaNames": "string",
+    "MutualAuthentication.ClientCertificateIdentityFilters": "array",
+    "MutualAuthentication.ClientCertificateIdentityFilters[]": "object",
+    "MutualAuthentication.ClientCertificateIdentityFilters[].Action": "string",
+    "MutualAuthentication.ClientCertificateIdentityFilters[].Field": "string",
+    "MutualAuthentication.ClientCertificateIdentityFilters[].MatchType": "string",
+    "MutualAuthentication.ClientCertificateIdentityFilters[].Value": "string",
     "MutualAuthentication.IgnoreClientCertificateExpiry": "boolean",
     "MutualAuthentication.Mode": "string",
     "MutualAuthentication.TrustStoreArn": "string",
@@ -539,9 +576,16 @@
     ],
     "MutualAuthentication": [
       "AdvertiseTrustStoreCaNames",
+      "ClientCertificateIdentityFilters",
       "IgnoreClientCertificateExpiry",
       "Mode",
       "TrustStoreArn"
+    ],
+    "MutualAuthentication.ClientCertificateIdentityFilters": [
+      "Action",
+      "Field",
+      "MatchType",
+      "Value"
     ],
     "Tags": [
       "Key",

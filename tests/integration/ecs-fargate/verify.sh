@@ -41,6 +41,11 @@
 # a second (HTTP) namespace under the default wait and asserts the cluster
 # reads ACTIVE with its attachments UPDATE_COMPLETE right after the deploy.
 #
+# Phase 1d (go-to-k/cdkd#8510) changes the Service's Service Connect client
+# alias port and its Monitoring resolution out of band, then asserts `cdkd
+# drift` reports exactly those members (no phantom drift before) and that
+# `drift --revert` puts both back.
+#
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
 #   AWS_REGION   — defaults to us-east-1
@@ -671,6 +676,122 @@ if [ "$(echo "${LIVE_VERDICTS}" | grep -c ' compared$')" != "3" ]; then
   exit 1
 fi
 echo "    OK: all three live ECS resources were compared"
+
+# --- Phase 1d: drift compares Service Connect and Monitoring (go-to-k/cdkd#8510) ---
+# Before #8510 both were declared drift-unknown, so `cdkd drift` never
+# reported an out-of-band change to them. Service Connect is read from the
+# PRIMARY deployment, Monitoring from its service revision. An out-of-band
+# UpdateService moves the client alias port (80 -> 8080) and the metric
+# resolution (20 -> 60); drift must report both members and nothing else on
+# the volume configuration, and `drift --revert` must put both back.
+# drift_service_paths prints the Service's drifted top-level keys, sorted,
+# comma-joined ("" when clean); any exit but 0 / 1 / 2 (drift's verdicts, as
+# Phase 1c reads them) fails the run, and the verdict comes from `.drifted`.
+drift_service_paths() {
+  local out rc
+  out="$(mktemp)"
+  set +e
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json >"${out}"
+  rc=$?
+  set -e
+  if [ "${rc}" != "0" ] && [ "${rc}" != "1" ] && [ "${rc}" != "2" ]; then
+    echo "FAIL: go-to-k/cdkd#8510 -- cdkd drift --json exited ${rc}" >&2
+    cat "${out}" >&2
+    rm -f "${out}"
+    exit 1
+  fi
+  jq -r '[.[].drifted[]? | select(.type == "AWS::ECS::Service") | .changes[].path | split(".")[0]] | unique | join(",")' "${out}" || { rm -f "${out}"; return 1; }
+  rm -f "${out}"
+}
+# Every drifted `<logicalId>.<path>` and every `notCompared:<logicalId>` in the
+# stack, comma-joined ("" when clean).
+drift_stack_paths() {
+  local out rc
+  out="$(mktemp)"
+  set +e
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json >"${out}"
+  rc=$?
+  set -e
+  if [ "${rc}" != "0" ] && [ "${rc}" != "1" ] && [ "${rc}" != "2" ]; then
+    echo "FAIL: go-to-k/cdkd#8510 -- cdkd drift --json exited ${rc}" >&2
+    cat "${out}" >&2
+    rm -f "${out}"
+    exit 1
+  fi
+  # A resource drift could not compare (`notCompared`) is not clean either.
+  jq -r '[(.[].drifted[]? | .logicalId as $id | .changes[] | "\($id).\(.path)"), (.[].notCompared[]? | "notCompared:\(.logicalId // .type)")] | unique | join(",")' "${out}" || { rm -f "${out}"; return 1; }
+  rm -f "${out}"
+}
+# The PRIMARY deployment's first client alias port, and its revision's resolution.
+live_sc_port_and_resolution() {
+  local svc primary rev port resolution
+  svc=$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" --output json) || return 1
+  primary=$(echo "${svc}" | jq -r '[.services[0].deployments[] | select(.status == "PRIMARY")] | if length == 1 then .[0].id | split("/") | last else "" end') || return 1
+  rev=$(echo "${svc}" | jq -r --arg p "${primary}" '[.services[0].currentServiceRevisions[]?.arn | select(endswith("/" + $p))] | first // ""') || return 1
+  if [ -z "${primary}" ] || [ -z "${rev}" ]; then
+    echo "FAIL: go-to-k/cdkd#8510 -- no PRIMARY deployment / matching service revision on ${SERVICE_NAME}" >&2
+    return 1
+  fi
+  port=$(echo "${svc}" | jq -r '.services[0].deployments[] | select(.status == "PRIMARY") | .serviceConnectConfiguration.services[0].clientAliases[0].port') || return 1
+  resolution=$(aws ecs describe-service-revisions --service-revision-arns "${rev}" --region "${REGION}" --output json \
+    | jq -r '.serviceRevisions[0].monitoring.metricConfigurations[0].resolutionSeconds') || return 1
+  printf '%s|%s\n' "${port}" "${resolution}"
+}
+
+echo "==> Phase 1d: drift reports and reverts an out-of-band Service Connect / Monitoring change (go-to-k/cdkd#8510)"
+# `drift --revert --yes` below reverts the WHOLE stack, so the stack must be
+# drift-clean before the out-of-band change: any drift here (a phantom one on
+# the members read back from the deployment or revision included) fails.
+P1D_BEFORE=$(drift_stack_paths)
+if [ -n "${P1D_BEFORE}" ]; then
+  echo "FAIL: go-to-k/cdkd#8510 -- the stack is not drift-clean before the out-of-band change: ${P1D_BEFORE}" >&2
+  exit 1
+fi
+if [ "$(live_sc_port_and_resolution)" != "80|20" ]; then
+  echo "FAIL: go-to-k/cdkd#8510 -- the Service starts at '$(live_sc_port_and_resolution)' (port|resolution), expected '80|20'" >&2
+  exit 1
+fi
+P1D_SC=$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" --output json \
+  | jq -c '.services[0].deployments[] | select(.status == "PRIMARY") | .serviceConnectConfiguration
+    | {enabled, namespace, services: [.services[] | {portName, clientAliases: [.clientAliases[] | {port: 8080}]}]}')
+aws ecs update-service --cluster "${CLUSTER_NAME}" --service "${SERVICE_NAME}" --region "${REGION}" \
+  --service-connect-configuration "${P1D_SC}" \
+  --monitoring '{"metricConfigurations":[{"metricNames":["CPUUtilization"],"resolutionSeconds":60}]}' \
+  --output json >/dev/null
+if [ "$(live_sc_port_and_resolution)" != "8080|60" ]; then
+  echo "FAIL: go-to-k/cdkd#8510 -- the out-of-band update left '$(live_sc_port_and_resolution)' (port|resolution), expected '8080|60'" >&2
+  exit 1
+fi
+P1D_DRIFTED=$(drift_service_paths)
+for key in ServiceConnectConfiguration Monitoring; do
+  case ",${P1D_DRIFTED}," in
+    *",${key},"*) ;;
+    *)
+      echo "FAIL: go-to-k/cdkd#8510 -- drift reports '${P1D_DRIFTED}' after the out-of-band change, without ${key}" >&2
+      exit 1
+      ;;
+  esac
+done
+case ",${P1D_DRIFTED}," in
+  *,VolumeConfigurations,*)
+    echo "FAIL: go-to-k/cdkd#8510 -- drift reports VolumeConfigurations ('${P1D_DRIFTED}'), which the out-of-band change did not touch" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: drift reports ${P1D_DRIFTED}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --revert --yes
+if [ "$(live_sc_port_and_resolution)" != "80|20" ]; then
+  echo "FAIL: go-to-k/cdkd#8510 -- after drift --revert the Service holds '$(live_sc_port_and_resolution)' (port|resolution), expected '80|20'" >&2
+  exit 1
+fi
+P1D_AFTER=$(drift_service_paths)
+case ",${P1D_AFTER}," in
+  *,ServiceConnectConfiguration,* | *,Monitoring,*)
+    echo "FAIL: go-to-k/cdkd#8510 -- drift still reports '${P1D_AFTER}' after the revert" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: drift --revert put Service Connect and Monitoring back (80|20), and drift no longer reports them"
 
 SAVED_STATE="$(mktemp)"
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${SAVED_STATE}" >/dev/null

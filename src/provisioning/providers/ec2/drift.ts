@@ -13,6 +13,7 @@ import {
 } from './common.js';
 import { narrowRouteDestinations } from './network-support.js';
 import { alignCidrSpellings } from './cidr-spelling.js';
+import { withoutLegacyIpv6DefaultEgress } from './security-group-default-egress.js';
 import {
   canonicalizeSgInlineRuleProtocols,
   canonicalizeSgRuleProtocol,
@@ -39,6 +40,10 @@ import {
   projectInstanceEbsRead,
   templateOf,
 } from './instance-drift-ebs.js';
+import {
+  UNREAD_NETWORK_INTERFACE_MEMBERS,
+  networkInterfacesUnpairable,
+} from './read-instance-network-interfaces.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /** Recovery must not mistake an in-flight IPv6 association for absence. */
@@ -180,6 +185,11 @@ export async function canonicalizeDriftPair(
   // go-to-k/cdkd#7980: EC2 reports a CIDR in its own spelling, the baseline
   // can hold the template's (a record with no observed capture).
   const alignedAws = alignCidrSpellings(resourceType, baseline, aws);
+  if (resourceType === 'AWS::EC2::SecurityGroup') {
+    // go-to-k/cdkd#8533: a baseline an earlier cdkd captured with AWS's `::/0`
+    // default the template's egress replaces (baseline side only).
+    return { baseline: withoutLegacyIpv6DefaultEgress(baseline, properties), aws: alignedAws };
+  }
   const key = 'Ipv6CidrBlock';
   if (resourceType === 'AWS::EC2::Subnet') {
     const old = baseline[key];
@@ -261,8 +271,9 @@ export function canonicalizeUnsettledProperties(
  *    (go-to-k/cdkd#5630), `IamInstanceProfile` (ARN form — v2 fallback
  *    state holding a name will fire one-time drift, resolved via
  *    `cdkd state refresh-observed`), `Tags` (filtered `aws:*`), and for a
- *    bag that declares them `SecurityGroups` (group names) and `UserData`
- *    (`DescribeInstanceAttribute userData`, go-to-k/cdkd#6754). For
+ *    bag that declares them `SecurityGroups` (group names), `UserData`
+ *    (`DescribeInstanceAttribute userData`, go-to-k/cdkd#6754) and
+ *    `NetworkInterfaces` (each declared entry's members, go-to-k/cdkd#8510). For
  *    `BlockDeviceMappings` (narrowed to the declared devices when the bag
  *    declares the list, go-to-k/cdkd#6384), `DescribeInstances` only returns
  *    `(DeviceName, Ebs.VolumeId, Ebs.DeleteOnTermination)`; cdkd
@@ -461,18 +472,17 @@ export function getDriftUnknownPaths(
   provenance?: RecordedProvenanceFields
 ): string[] {
   switch (resourceType) {
-    // NetworkInterfaces cannot be read back faithfully: the drift
-    // comparator compares arrays WHOLESALE (deepEqual), and
-    // `AssociatePublicIpAddress` is launch-time-only input that
-    // DescribeInstances never returns -- any reconstruction would fire
-    // phantom whole-array drift on every associatePublicIpAddress
-    // template (i.e. every template that has the property at all, since
-    // it is what routes CDK onto this shape). Declared unreadable, like
-    // Lambda's Code (issue #1281).
+    // go-to-k/cdkd#8510: NetworkInterfaces is read back per declared entry
+    // (`read-instance-network-interfaces.ts`), but for the members that read
+    // leaves out: the launch-time `AssociatePublicIpAddress` (issue #1281) and
+    // its carrier twin. A
+    // declaration the read cannot pair with live interfaces (no integer
+    // DeviceIndex) is not compared at all.
     // go-to-k/cdkd#5630: `PropagateTagsToVolumeOnCreation` is a
     // CloudFormation-side switch with no EC2 attribute to read back.
-    // go-to-k/cdkd#5630: `AdditionalInfo`, `Ipv6AddressCount` and
-    // `Ipv6Addresses` are launch inputs the schema declares write-only.
+    // go-to-k/cdkd#5630: `AdditionalInfo` is a launch input. go-to-k/cdkd#8510:
+    // the top-level `Ipv6Addresses` / `Ipv6AddressCount` are read from the
+    // primary interface where declared.
     // go-to-k/cdkd#5630: DescribeInstances names a `LaunchTemplate` only
     // through the `aws:ec2launchtemplate:*` tags (an id and a resolved
     // version number, never a name or `$Latest`), so it is not read back.
@@ -483,11 +493,11 @@ export function getDriftUnknownPaths(
     // under `Fn::Base64`) has no value to compare the readback with.
     case 'AWS::EC2::Instance':
       return [
-        'NetworkInterfaces',
+        ...(networkInterfacesUnpairable(properties)
+          ? ['NetworkInterfaces']
+          : UNREAD_NETWORK_INTERFACE_MEMBERS.map((m) => `NetworkInterfaces.*.${m}`)),
         'PropagateTagsToVolumeOnCreation',
         'AdditionalInfo',
-        'Ipv6AddressCount',
-        'Ipv6Addresses',
         'LaunchTemplate',
         'LicenseSpecifications',
         // go-to-k/cdkd#8428: DescribeInstances reports neither member of a

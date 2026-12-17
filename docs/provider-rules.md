@@ -2247,7 +2247,10 @@ Checklist when writing or reviewing an `update()`:
   deletes a member cluster. `update()` detaches on a template removal, refuses
   an add or change before any write unless the cluster is already part of the
   target, and leaves a rollback's removal alone: cdkd only ever accepted that
-  membership, never added it.
+  membership, never added it. `cdkd drift --revert` refuses before any write a
+  membership detached or moved out of band, a managed secret moved to another
+  KMS key, or a declared zone the cluster lost (go-to-k/cdkd#8510): no call
+  restores any of them.
   Real CloudFormation measurement, go-to-k/cdkd#5628 (us-east-1, engine 5.0.0,
   CloudTrail's request parameters of each handler call): an
   `AWS::DocDB::DBCluster` with `SnapshotIdentifier` calls
@@ -3140,7 +3143,7 @@ It is non-mutating and returns both inputs by identity when nothing applies. It 
 
 ### `getDriftReadbackKeys()`: the keys the readback reports whenever set
 
-Every SDK provider with `readCurrentState` implements `getDriftReadbackKeys(resourceType)` (issue [#8234](https://github.com/go-to-k/cdkd/issues/8234)): the top-level properties its read reports WHENEVER they are set, whether it emits them always or only while AWS holds a value. The observed capture records each declared key the read lacked and the template did not declare (`ccUnsetKeysAtCapture`), and `cdkd drift` compares one AWS later reports set, so a console change to a property never set in CDK code is caught as on the Cloud Control route. Leave out a key the read emits only when the template declares it, one from a separate call whose failure drops it, and one that is not a settable schema property (a schema write-only key the service's read returns anyway is declared, with a `WRITE_ONLY_READ_BACK` row in the population test: Firehose's destination and source blocks, issues [#8458](https://github.com/go-to-k/cdkd/issues/8458) and [#8448](https://github.com/go-to-k/cdkd/issues/8448)): a wrongly declared key reports phantom drift, a missing one stays uncompared. `[]` is valid. `tests/unit/provisioning/sdk-readback-keys-population-8234.test.ts` fails for a provider that does not implement it. `--revert` sends such a key absent only when `getDriftAbsentMeansDefaultKeys` names it, and otherwise refuses the resource.
+Every SDK provider with `readCurrentState` implements `getDriftReadbackKeys(resourceType)` (issue [#8234](https://github.com/go-to-k/cdkd/issues/8234)): the top-level properties its read reports WHENEVER they are set, whether it emits them always or only while AWS holds a value. The observed capture records each declared key the read lacked and the template did not declare (`ccUnsetKeysAtCapture`), and `cdkd drift` compares one AWS later reports set, so a console change to a property never set in CDK code is caught as on the Cloud Control route. Leave out a key the read emits only when the template declares it, one from a separate call whose failure drops it, and one that is not a settable schema property (a schema write-only key the service's read returns anyway is declared, with a `WRITE_ONLY_READ_BACK` row in the population test: Firehose's destination and source blocks, issues [#8458](https://github.com/go-to-k/cdkd/issues/8458) and [#8448](https://github.com/go-to-k/cdkd/issues/8448), and an ECS cluster's `ServiceConnectDefaults`, a KMS key's `RotationPeriodInDays`, an API Gateway v2 route's `RequestParameters` and a Logs delivery destination's `DeliveryDestinationPolicy`, #8448): a wrongly declared key reports phantom drift, a missing one stays uncompared. `[]` is valid. `tests/unit/provisioning/sdk-readback-keys-population-8234.test.ts` fails for a provider that does not implement it. `--revert` resets such a key by its measured row in `src/provisioning/unset-revert-verdicts.ts` (#8280), else sends it absent only when `getDriftAbsentMeansDefaultKeys` names it, and otherwise refuses the resource.
 
 ### `getDriftAbsentMeansDefaultKeys()` when the readback omits a property at its default
 

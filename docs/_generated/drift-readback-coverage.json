@@ -2,10 +2,10 @@
   "summary": {
     "types": 153,
     "noReadback": 1,
-    "properties": 1627,
-    "read": 1478,
-    "unknown": 125,
-    "baseline": 24,
+    "properties": 1629,
+    "read": 1526,
+    "unknown": 84,
+    "baseline": 19,
     "gap": 0,
     "outsideSchema": 12
   },
@@ -1249,7 +1249,7 @@
         },
         {
           "property": "DomainValidationOptions",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "KeyAlgorithm",
@@ -1269,7 +1269,7 @@
         },
         {
           "property": "ValidationMethod",
-          "status": "unknown"
+          "status": "read"
         }
       ],
       "unresolved": []
@@ -1692,7 +1692,7 @@
         },
         {
           "property": "Triggers",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Visibility",
@@ -1978,7 +1978,7 @@
       "properties": [
         {
           "property": "AvailabilityZones",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BackupRetentionPeriod",
@@ -2014,7 +2014,7 @@
         },
         {
           "property": "GlobalClusterIdentifier",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "KmsKeyId",
@@ -2035,7 +2035,7 @@
         },
         {
           "property": "MasterUserSecretKmsKeyId",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "NetworkType",
@@ -2055,11 +2055,11 @@
         },
         {
           "property": "RestoreToTime",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "RestoreType",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "RotateMasterUserPassword",
@@ -2071,11 +2071,11 @@
         },
         {
           "property": "SnapshotIdentifier",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "SourceDBClusterIdentifier",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "StorageEncrypted",
@@ -2091,7 +2091,7 @@
         },
         {
           "property": "UseLatestRestorableTime",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "VpcSecurityGroupIds",
@@ -2455,11 +2455,11 @@
         },
         {
           "property": "Ipv6AddressCount",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Ipv6Addresses",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "KernelId",
@@ -2487,7 +2487,7 @@
         },
         {
           "property": "NetworkInterfaces",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "PlacementGroupName",
@@ -3221,7 +3221,7 @@
         },
         {
           "property": "GatewayConnectors",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "HealthCheckGracePeriodSeconds",
@@ -3237,7 +3237,7 @@
         },
         {
           "property": "Monitoring",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "NetworkConfiguration",
@@ -3261,7 +3261,7 @@
         },
         {
           "property": "Role",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "SchedulingStrategy",
@@ -3269,7 +3269,7 @@
         },
         {
           "property": "ServiceConnectConfiguration",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "ServiceName",
@@ -3289,11 +3289,11 @@
         },
         {
           "property": "VolumeConfigurations",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "VpcLatticeConfigurations",
-          "status": "unknown"
+          "status": "read"
         }
       ],
       "unresolved": []
@@ -3820,6 +3820,14 @@
           "status": "read"
         },
         {
+          "property": "QuicCidEncryption",
+          "status": "unknown"
+        },
+        {
+          "property": "QuicCidEncryptionEnabled",
+          "status": "unknown"
+        },
+        {
           "property": "Tags",
           "status": "read"
         },
@@ -3874,11 +3882,11 @@
         },
         {
           "property": "BootstrapActions",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Configurations",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "CustomAmiId",
@@ -3906,7 +3914,7 @@
         },
         {
           "property": "KerberosAttributes",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "LogEncryptionKmsKeyId",
@@ -3934,7 +3942,7 @@
         },
         {
           "property": "PlacementGroupConfigs",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "ReleaseLabel",
@@ -3962,7 +3970,7 @@
         },
         {
           "property": "Steps",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Tags",
@@ -5444,51 +5452,51 @@
       "properties": [
         {
           "property": "AdditionalOsCapabilities",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BaseImageArn",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BaseImageVersion",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BuildRoleArn",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "CodeArtifact",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "CpuConfigurations",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Description",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "EgressNetworkConnectors",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "EnvironmentVariables",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Hooks",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "KmsKeyIdentifier",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Logging",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Name",
@@ -5496,7 +5504,7 @@
         },
         {
           "property": "Resources",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Tags",
@@ -5888,7 +5896,7 @@
         },
         {
           "property": "AvailabilityZones",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BackupRetentionPeriod",
@@ -6153,7 +6161,7 @@
         },
         {
           "property": "AvailabilityZones",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BacktrackWindow",
@@ -6165,7 +6173,7 @@
         },
         {
           "property": "ClusterScalabilityType",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "CopyTagsToSnapshot",
@@ -6209,7 +6217,7 @@
         },
         {
           "property": "EnableGlobalWriteForwarding",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "EnableHttpEndpoint",
@@ -6233,7 +6241,7 @@
         },
         {
           "property": "EngineMode",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "EngineVersion",
@@ -6241,7 +6249,7 @@
         },
         {
           "property": "GlobalClusterIdentifier",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Iops",
@@ -6253,8 +6261,7 @@
         },
         {
           "property": "ManageMasterUserPassword",
-          "status": "baseline",
-          "reason": "no Describe field; its effect is MasterUserSecret, which is read back"
+          "status": "read"
         },
         {
           "property": "MasterUserAuthenticationType",
@@ -6266,8 +6273,7 @@
         },
         {
           "property": "MasterUserPassword",
-          "status": "baseline",
-          "reason": "write-only in the CloudFormation registry schema: AWS never returns it"
+          "status": "unknown"
         },
         {
           "property": "MasterUserSecret",
@@ -6315,7 +6321,7 @@
         },
         {
           "property": "ReplicationSourceIdentifier",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "RestoreToTime",
@@ -6396,7 +6402,7 @@
         },
         {
           "property": "AutomaticBackupReplicationKmsKeyId",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "AutomaticBackupReplicationRegion",
@@ -6516,13 +6522,11 @@
         },
         {
           "property": "ManageMasterUserPassword",
-          "status": "baseline",
-          "reason": "no Describe field; its effect is MasterUserSecret, which is read back"
+          "status": "read"
         },
         {
           "property": "MasterUserAuthenticationType",
-          "status": "baseline",
-          "reason": "no DescribeDBInstances member (the DBCluster getDriftUnknownPaths declares the same key unread)"
+          "status": "unknown"
         },
         {
           "property": "MasterUsername",
@@ -6530,8 +6534,7 @@
         },
         {
           "property": "MasterUserPassword",
-          "status": "baseline",
-          "reason": "write-only in the CloudFormation registry schema: AWS never returns it"
+          "status": "unknown"
         },
         {
           "property": "MasterUserSecret",

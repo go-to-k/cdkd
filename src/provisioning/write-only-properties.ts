@@ -39,6 +39,15 @@
  * registry holds.
  */
 
+import {
+  everyKeyBut,
+  NESTED_MEMBER_MEASURED_APART,
+  NESTED_MEMBER_MEASURED_BESIDE,
+  NESTED_MEMBER_ROWS,
+  exceptedSiblings,
+  siblingsOf,
+  type TravelsWith,
+} from './write-only-travel.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   describeTypeWithThrottleRetry,
@@ -397,11 +406,18 @@ export function getTopLevelKeysHoldingUnreadableCreateOnly(
  * Require handler measurements before adding an entry, or before dropping a
  * sibling. Readback omits write-only values, so omitting them from a Cloud
  * Control patch can lose them (go-to-k/cdkd#809).
+ *
+ * go-to-k/cdkd#8485 measured keys write-only only through a nested member the
+ * same way, on a value that sets that member. Where only the tags (or another
+ * named key) were measured beside the omission, the key travels with
+ * {@link everyKeyBut} those: any other sibling's change or re-send re-adds it,
+ * and the handler, whose update call may then carry the whole model, gets the
+ * template's value as CloudFormation's does.
  */
 const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
   string,
-  ReadonlyMap<string, readonly string[]>
-> = new Map<string, ReadonlyMap<string, readonly string[]>>([
+  ReadonlyMap<string, TravelsWith>
+> = new Map<string, ReadonlyMap<string, TravelsWith>>([
   ['AWS::Lambda::Function', new Map([['Code', ['Architectures']]])],
   // Re-send called UpdateBroker + UpdateUser + RebootBroker (196 s vs 1 s).
   // Beside the other write-only keys re-added: 6 s, broker unchanged, vs 209 s.
@@ -420,11 +436,16 @@ const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
   // govern on EC2, comes only from a `ComputeResources` change. That key is
   // itself write-only, so while declared it keeps both re-sent, except on a
   // Fargate environment ({@link KEPT_WHATEVER_SIBLING_CHANGED}).
+  // `ComputeResources` holding `UpdateToLatestImageVersion` (#8485): its re-send
+  // made UpdateComputeEnvironment request the image update on a
+  // BEST_FIT_PROGRESSIVE environment, and FAILED on a BEST_FIT one; omitted
+  // (a `State` change), the call carried only the vCPU counts.
   [
     'AWS::Batch::ComputeEnvironment',
-    new Map([
+    new Map<string, TravelsWith>([
       ['ReplaceComputeEnvironment', ['ComputeResources']],
       ['UpdatePolicy', ['ComputeResources']],
+      ['ComputeResources', everyKeyBut('State')],
     ]),
   ],
   // Re-send called UpdateApiKeyCredentialProvider and wrote a new Secrets
@@ -443,8 +464,25 @@ const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
   // Re-send FAILED ("Password cannot be updated.").
   ['AWS::Connect::User', new Map([['Password', []]])],
   // Re-send called ModifyEndpoint. Beside the other write-only keys re-added,
-  // mysql and sqlserver endpoints updated and stayed active without it.
-  ['AWS::DMS::Endpoint', new Map([['Password', []]])],
+  // mysql and sqlserver endpoints updated and stayed active without it. Each
+  // settings key, on an endpoint of its engine setting its write-only member
+  // (#8485): re-send called ModifyEndpoint, omitted the tags alone.
+  [
+    'AWS::DMS::Endpoint',
+    new Map<string, TravelsWith>([
+      ['Password', []],
+      ...[
+        'DocDbSettings',
+        'GcpMySQLSettings',
+        'KafkaSettings',
+        'MicrosoftSqlServerSettings',
+        'MongoDbSettings',
+        'OracleSettings',
+        'RedisSettings',
+        'S3Settings',
+      ].map((key): [string, TravelsWith] => [key, everyKeyBut('Tags')]),
+    ]),
+  ],
   // Re-send rewrote the location's managed secret (Secrets Manager UpdateSecret).
   [
     'AWS::DataSync::LocationAzureBlob',
@@ -523,6 +561,8 @@ const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
   // Re-send called the canary Lambda's UpdateFunctionCode. Beside the other
   // write-only keys re-added: 25 s, code layer and CodeSha256 unchanged.
   ['AWS::Synthetics::Canary', new Map([['Code', ['RuntimeVersion']]])],
+  // #8485: keys write-only only through a nested member (see the module).
+  ...NESTED_MEMBER_ROWS,
 ]);
 
 /**
@@ -543,10 +583,8 @@ const WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED: ReadonlyMap<string, ReadonlySet<s
   ['AWS::Lambda::Function', new Set(['PublishToLatestPublished'])],
   // Each re-sent beside an omitted `Password` on a mysql, sqlserver and oracle
   // endpoint: succeeded (us-east-1, go-to-k/cdkd#8085).
-  [
-    'AWS::DMS::Endpoint',
-    new Set(['ExtraConnectionAttributes', 'MicrosoftSqlServerSettings', 'OracleSettings']),
-  ],
+  // (Both settings keys are row keys since #8485.)
+  ['AWS::DMS::Endpoint', new Set(['ExtraConnectionAttributes'])],
   // Both re-sent beside an omitted `Code` (what CDK's Canary always declares):
   // succeeded (us-east-1, go-to-k/cdkd#8085).
   ['AWS::Synthetics::Canary', new Set(['RunConfig', 'StartCanaryAfterCreation'])],
@@ -566,6 +604,7 @@ const WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED: ReadonlyMap<string, ReadonlySet<s
   // AccessString re-sent beside an omitted `Passwords`, unchanged and changed:
   // ModifyUser succeeded (us-east-1, go-to-k/cdkd#8085).
   ['AWS::ElastiCache::User', new Set(['AccessString'])],
+  ...NESTED_MEMBER_MEASURED_BESIDE,
   // Both re-sent beside an omitted `AdminUserPassword`: succeeded (us-east-1,
   // go-to-k/cdkd#8085).
   [
@@ -585,6 +624,7 @@ const ROW_KEYS_MEASURED_APART: ReadonlyMap<string, ReadonlySet<string>> = new Ma
   // `AuthenticationMode` sent alone (a password change): succeeded, access
   // string kept (us-east-1, go-to-k/cdkd#8085).
   ['AWS::MemoryDB::User', new Set(['AccessString'])],
+  ...NESTED_MEMBER_MEASURED_APART,
 ]);
 
 /**
@@ -617,6 +657,10 @@ export function writeOnlyKeysKeptWhenOmittedTable(): ReadonlyMap<
   string,
   {
     readonly row: ReadonlySet<string>;
+    /** Row keys travelling with every key but the measured ones (#8485). */
+    readonly travelsWithEveryKey: ReadonlySet<string>;
+    /** Per such key, the siblings measured beside its omission. */
+    readonly everyKeyExcept: ReadonlyMap<string, ReadonlySet<string>>;
     readonly measuredBeside: ReadonlySet<string>;
     readonly measuredApart: ReadonlySet<string>;
   }
@@ -626,6 +670,14 @@ export function writeOnlyKeysKeptWhenOmittedTable(): ReadonlyMap<
       type,
       {
         row: new Set(row.keys()),
+        travelsWithEveryKey: new Set(
+          [...row].filter(([, travelsWith]) => !Array.isArray(travelsWith)).map(([key]) => key)
+        ),
+        everyKeyExcept: new Map(
+          [...row].flatMap(([key, t]) =>
+            Array.isArray(t) ? [] : [[key, new Set(exceptedSiblings(t))]]
+          )
+        ),
         measuredBeside: WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED.get(type) ?? new Set<string>(),
         measuredApart: ROW_KEYS_MEASURED_APART.get(type) ?? new Set<string>(),
       },
@@ -787,10 +839,31 @@ function keptWhenOmitted(
 ): ReadonlySet<string> {
   const row = WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED.get(resourceType);
   if (row === undefined) return new Set();
+  const result = keptByTravelRules(
+    resourceType,
+    row,
+    properties,
+    previousProperties,
+    siblingChanged,
+    writeOnly
+  );
   const keptWhateverChanged = KEPT_WHATEVER_SIBLING_CHANGED.get(resourceType);
   if (keptWhateverChanged?.(properties) && keptWhateverChanged(previousProperties)) {
-    return new Set(row.keys());
+    // Only the keys #6822 measured; one travelling with every sibling (#8485)
+    // keeps its own rule.
+    for (const [key, travelsWith] of row) if (Array.isArray(travelsWith)) result.add(key);
   }
+  return result;
+}
+
+function keptByTravelRules(
+  resourceType: string,
+  row: ReadonlyMap<string, TravelsWith>,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  siblingChanged: (key: string) => boolean,
+  writeOnly: ReadonlySet<string>
+): Set<string> {
   // go-to-k/cdkd#8085: a declared write-only key re-sent beside the omitted
   // ones in a combination no one measured: omit nothing.
   if (unmeasuredWriteOnlyKeysBesideOmitted(resourceType, properties, writeOnly).length > 0) {
@@ -804,18 +877,27 @@ function keptWhenOmitted(
     [...row.keys()].some((other) => other !== key && siblingChanged(other));
   const result = new Set<string>();
   for (const [key, travelsWith] of row) {
-    if (!travelsWith.some(siblingChanged) && !otherRowKeyChanged(key)) {
+    const siblings = siblingsOf(travelsWith, key, [properties, previousProperties]);
+    if (!siblings.some(siblingChanged) && !otherRowKeyChanged(key)) {
       result.add(key);
     }
   }
   // Dropping a key re-adds it, which can re-add a key that travels with it.
+  // A key holding an unreadable create-only path is never re-sent unchanged.
+  const held = getTopLevelKeysHoldingUnreadableCreateOnly(resourceType, properties);
   let dropped = true;
   while (dropped) {
     dropped = false;
     for (const key of result) {
-      const reAddedSibling = row
-        .get(key)!
-        .some((k) => writeOnly.has(k) && properties[k] !== undefined && !result.has(k));
+      // A key with a named list was never measured beside a re-sent
+      // travel-with-every-sibling key (#8485): those count as its siblings too.
+      const travelsWith = row.get(key)!;
+      const siblings = Array.isArray(travelsWith)
+        ? [...travelsWith, ...[...row].filter(([, t]) => !Array.isArray(t)).map(([k]) => k)]
+        : siblingsOf(travelsWith, key, [properties]);
+      const reAddedSibling = siblings.some(
+        (k) => writeOnly.has(k) && properties[k] !== undefined && !result.has(k) && !held.has(k)
+      );
       if (reAddedSibling) {
         result.delete(key);
         dropped = true;

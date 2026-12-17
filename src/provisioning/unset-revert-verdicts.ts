@@ -71,6 +71,25 @@ const S3_VERSIONING: UnsetRevertVerdict = {
 };
 
 /**
+ * go-to-k/cdkd#8448: create-only on an EMR cluster. A throwaway emr-7.14.0
+ * cluster read `Configurations`, `KerberosAttributes` and
+ * `MonitoringConfiguration` back as `RunJobFlow` set them (`SessionEnabled`
+ * was refused for the account and read `false`; `PlacementGroupConfigs` read
+ * empty on one master: those two rest on the schema's create-only list). The
+ * cluster's update calls (`ModifyCluster` takes only `StepConcurrencyLevel`
+ * and `ExtendedSupport`; `SetTerminationProtection`, `SetVisibleToAllUsers`,
+ * `SetKeepJobFlowAliveWhenNoSteps`, the policy and tag calls) take none of
+ * them; `update()` refuses a change to one as a replacement.
+ */
+const EMR_CREATE_ONLY: UnsetRevertVerdict = {
+  measuredOn: '2026-12-17',
+  evidence: '#8448',
+  verdict: 'irreversible',
+  reason:
+    'EMR fixes it when the cluster is created and no EMR call changes or removes it afterwards; only a replacement puts the recorded value back',
+};
+
+/**
  * go-to-k/cdkd#8448: an ExtendedS3 stream's UpdateDestination to each of
  * these destinations was refused (a switch inside the Elasticsearch /
  * OpenSearch family was not measured: it stays refused, the fail-safe
@@ -88,6 +107,12 @@ const FIREHOSE_SOURCE: UnsetRevertVerdict = {
   verdict: 'irreversible',
   reason:
     "Firehose has no call that changes a delivery stream's source, so the source the stream was recorded with cannot be put back in place",
+};
+
+const MICROVM_REBUILT_WITHOUT: UnsetRevertVerdict = {
+  measuredOn: '2026-12-17',
+  evidence: '#8527',
+  verdict: 'reset-by-operation',
 };
 
 /** The measured rows, by route, then type, then top-level key. */
@@ -120,6 +145,66 @@ export const UNSET_REVERT_VERDICTS: Readonly<
         },
         KinesisStreamSourceConfiguration: FIREHOSE_SOURCE,
         MSKSourceConfiguration: FIREHOSE_SOURCE,
+      },
+    ],
+    [
+      'AWS::EMR::Cluster',
+      {
+        Configurations: EMR_CREATE_ONLY,
+        KerberosAttributes: EMR_CREATE_ONLY,
+        MonitoringConfiguration: EMR_CREATE_ONLY,
+        PlacementGroupConfigs: EMR_CREATE_ONLY,
+        SessionEnabled: EMR_CREATE_ONLY,
+      },
+    ],
+    // go-to-k/cdkd#8448, each on a throwaway resource: `UpdateCluster` with
+    // `serviceConnectDefaults: { namespace: "" }` left DescribeClusters with
+    // no default namespace.
+    [
+      'AWS::ECS::Cluster',
+      {
+        ServiceConnectDefaults: { ...M_8448, verdict: 'reset-by-value', value: { Namespace: '' } },
+      },
+    ],
+    // The period exists only while rotation is on. Sent as KMS's default 365:
+    // with `EnableKeyRotation` reverted to false, `DisableKeyRotation` removes
+    // it (GetKeyRotationStatus then had no period); with rotation kept on (a
+    // capture that read no period although rotation was declared),
+    // `EnableKeyRotation` with 365 on a rotating key read back 365, the
+    // schema default drift does not report.
+    [
+      'AWS::KMS::Key',
+      { RotationPeriodInDays: { ...M_8448, verdict: 'reset-by-value', value: 365 } },
+    ],
+    // `DeleteRouteRequestParameter` per key: GetRoute then had none.
+    [
+      'AWS::ApiGatewayV2::Route',
+      { RequestParameters: { ...M_8448, verdict: 'reset-by-operation' } },
+    ],
+    // `DeleteDeliveryDestinationPolicy`: the policy read answered `{ policy: {} }`.
+    [
+      'AWS::Logs::DeliveryDestination',
+      { DeliveryDestinationPolicy: { ...M_8448, verdict: 'reset-by-operation' } },
+    ],
+    // go-to-k/cdkd#8527, on a throwaway image: `UpdateMicrovmImage` builds a
+    // new version from the request alone, and the revert's request (the live
+    // read with the keys left out, `environmentVariables: {}`) built one whose
+    // `GetMicrovmImageVersion` lacked each key (`KmsKeyIdentifier`, its own
+    // evidence: the integ's Phase 1d rebuild without the key read back no
+    // `kmsKeyIdentifier`). Every other request member
+    // is read back (`unset-revert-full-replace-8280.test.ts`).
+    [
+      'AWS::Lambda::MicrovmImage',
+      {
+        Description: MICROVM_REBUILT_WITHOUT,
+        AdditionalOsCapabilities: MICROVM_REBUILT_WITHOUT,
+        Hooks: MICROVM_REBUILT_WITHOUT,
+        EnvironmentVariables: MICROVM_REBUILT_WITHOUT,
+        KmsKeyIdentifier: {
+          measuredOn: '2026-12-17',
+          evidence: 'lambda-microvm-image integ Phase 1d (#5825)',
+          verdict: 'reset-by-operation',
+        },
       },
     ],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],

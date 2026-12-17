@@ -774,6 +774,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-read-masked-members",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-readback-omitted-removal",
       "annotated": false,
       "scenarios": []
@@ -937,6 +942,11 @@
     },
     {
       "name": "cloudwatch-metric-stream-default-name",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "codebuild-drift-readback",
       "annotated": false,
       "scenarios": []
     },
@@ -1583,6 +1593,11 @@
     },
     {
       "name": "ec2-route-targets",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "ec2-sg-ipv6-default-egress",
       "annotated": false,
       "scenarios": []
     },
@@ -4958,6 +4973,7 @@
     "cc-patch-read-back-paths",
     "cc-rds-omissions",
     "cc-read-back-empty-lists",
+    "cc-read-masked-members",
     "cc-readback-omitted-removal",
     "cc-required-name-generation",
     "cc-scheduled-action-rhp-revert",
@@ -4987,6 +5003,7 @@
     "cdk-cross-account-lookup-role",
     "cloudtrail-trail",
     "cloudwatch-metric-stream-default-name",
+    "codebuild-drift-readback",
     "codebuild-project",
     "codebuild-webhook",
     "codedeploy-lambda-deployment-group",
@@ -5064,6 +5081,7 @@
     "ec2-instance-fanout",
     "ec2-instance-volume-attachment-drift",
     "ec2-route-targets",
+    "ec2-sg-ipv6-default-egress",
     "ec2-sg-source-group-name",
     "ec2-subnet-dns64",
     "ec2-vpc-endpoint",

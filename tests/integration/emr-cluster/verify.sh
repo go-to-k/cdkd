@@ -716,6 +716,99 @@ if [ "${STEP_PROP}" != "yes" ]; then
 fi
 echo "    HadoopJarStep StepProperties reached AWS"
 
+# --- Phase 1b: members the reads return are compared (go-to-k/cdkd#8448) ---
+# DescribeCluster / ListInstanceGroups return the cluster and group
+# Configurations, KeepJobFlowAliveWhenNoSteps (as AutoTerminate), the group
+# EBS volumes and the Kerberos realm; drift used to declare them unreadable.
+# Both clusters compare clean right after the deploy (EMR fills an empty
+# `Properties` into the nested-only hadoop-env entry and default volumes into
+# the master group), an out-of-band ModifyInstanceGroups of the master group's
+# configurations is reported at that path, its revert is refused (the group's
+# configurations replace the cluster in CloudFormation) before any write, and
+# the cluster compares clean once the configurations are put back.
+read_back_drift_paths() { # usage: read_back_drift_paths <logical-id>
+  local out err rc=0
+  err="$(mktemp)"
+  out="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>"${err}")" || rc=$?
+  if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 1 ]; then
+    echo "FAIL [8448]: cdkd drift exited ${rc}" >&2
+    cat "${err}" >&2
+    rm -f "${err}"
+    return 1
+  fi
+  rm -f "${err}"
+  printf '%s' "${out}" | jq -c --arg id "$1" \
+    '[.[].drifted[] | select(.logicalId == $id) | .changes[].path
+      | select(test("^(Instances|Configurations|Applications|KerberosAttributes|PlacementGroupConfigs|MonitoringConfiguration|SessionEnabled|Steps|BootstrapActions)(\\.|$)"))]'
+}
+master_group_id() { # usage: master_group_id <cluster-id>
+  list_instance_groups_json "$1" | jq -r '[.[] | select(.InstanceGroupType == "MASTER") | .Id] | first // empty'
+}
+set_master_marker() { # usage: set_master_marker <cluster-id> <marker>; waits until EMR applied it
+  local cid="$1" ig version applied state i
+  ig="$(master_group_id "${cid}")"
+  [ -n "${ig}" ] || { echo "FAIL [8448]: no MASTER instance group on ${cid}" >&2; return 1; }
+  aws emr modify-instance-groups --cluster-id "${cid}" --region "${REGION}" --instance-groups \
+    "[{\"InstanceGroupId\":\"${ig}\",\"Configurations\":[{\"Classification\":\"core-site\",\"Properties\":{\"cdkd.integ.marker\":\"$2\"}}]}]" \
+    || { echo "FAIL [8448]: modify-instance-groups on ${ig} failed" >&2; return 1; }
+  # A reconfiguration took about 2 minutes (measured 2026-12-17); 15 minutes caps it.
+  for i in $(seq 1 45); do
+    read -r state version applied <<<"$(list_instance_groups_json "${cid}" | jq -r \
+      '[.[] | select(.InstanceGroupType == "MASTER")] | first | "\(.Status.State) \(.ConfigurationsVersion) \(.LastSuccessfullyAppliedConfigurationsVersion)"')"
+    if [ "${state}" = "RUNNING" ] && [ "${version}" = "${applied}" ]; then return 0; fi
+    sleep 20
+  done
+  echo "FAIL [8448]: master group ${ig} reconfiguration did not settle (state ${state}, version ${version}, applied ${applied})" >&2
+  return 1
+}
+echo "==> Phase 1b: members the reads return are compared (#8448)"
+for lid in "$(cluster_logical_id)" "${SESSION_LID}"; do
+  RB_BEFORE="$(read_back_drift_paths "${lid}")" || exit 1
+  if [ "${RB_BEFORE}" != "[]" ]; then
+    echo "FAIL [8448]: ${lid} reports drift on the freshly-deployed cluster: ${RB_BEFORE}" >&2
+    exit 1
+  fi
+done
+# go-to-k/cdkd#8510: ListSteps lists every step submitted after creation; only
+# the declared `cdkd-integ-step` is compared, matched by name to the oldest
+# step of that name, so a later step (here under the declared name, with
+# other args) is no drift. Steps are immutable on AWS (no API edits or
+# deletes one), so the declared step cannot be drifted out of band; the
+# unit tests cover a declared step the read lacks.
+aws emr add-steps --cluster-id "${CID_P1}" --region "${REGION}" --steps \
+  'Type=CUSTOM_JAR,Name=cdkd-integ-step,ActionOnFailure=CONTINUE,Jar=command-runner.jar,Args=[echo,cdkd-integ-8510-later]' \
+  >/dev/null || { echo "FAIL [8510]: add-steps on ${CID_P1} failed" >&2; exit 1; }
+set_master_marker "${CID_P1}" "oob-8448" || exit 1
+RB_AFTER="$(read_back_drift_paths "$(cluster_logical_id)")" || exit 1
+if [ "${RB_AFTER}" != '["Instances.MasterInstanceGroup.Configurations"]' ]; then
+  echo "FAIL [8448]: expected drift at Instances.MasterInstanceGroup.Configurations after the out-of-band reconfiguration, got ${RB_AFTER}" >&2
+  exit 1
+fi
+RB_REVERT_LOG="$(mktemp)"
+RB_REVERT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --revert --yes >"${RB_REVERT_LOG}" 2>&1 || RB_REVERT_RC=$?
+RB_REVERT_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${RB_REVERT_LOG}")"
+rm -f "${RB_REVERT_LOG}"
+if [ "${RB_REVERT_RC}" -eq 0 ] || ! grep -qF "Instances.MasterInstanceGroup" <<<"${RB_REVERT_PLAIN}"; then
+  echo "FAIL [8448]: the revert of a master-group configuration was not refused naming Instances.MasterInstanceGroup (exit ${RB_REVERT_RC})" >&2
+  printf '%s\n' "${RB_REVERT_PLAIN}" >&2
+  exit 1
+fi
+RB_LIVE="$(list_instance_groups_json "${CID_P1}" | jq -r '[.[] | select(.InstanceGroupType == "MASTER")
+  | .Configurations[]? | select(.Classification == "core-site") | .Properties["cdkd.integ.marker"]] | first // empty')"
+if [ "${RB_LIVE}" != "oob-8448" ]; then
+  echo "FAIL [8448]: the refused revert changed the master group's configurations (marker '${RB_LIVE}')" >&2
+  exit 1
+fi
+set_master_marker "${CID_P1}" "master-group" || exit 1
+RB_RESTORED="$(read_back_drift_paths "$(cluster_logical_id)")" || exit 1
+if [ "${RB_RESTORED}" != "[]" ]; then
+  echo "FAIL [8448]: drift still reported after restoring the master group's configurations: ${RB_RESTORED}" >&2
+  exit 1
+fi
+echo "    clean after deploy; out-of-band reconfiguration reported at Instances.MasterInstanceGroup.Configurations (a later step under the declared step's name not reported), its revert refused before any write; clean once restored"
+
 # --- Phase 2: in-place update ------------------------------------------
 echo "==> Phase 2: re-deploy with CDKD_TEST_UPDATE=true (step concurrency, auto-termination, tags)"
 PHASE2_LOG="$(mktemp)"

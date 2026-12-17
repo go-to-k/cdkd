@@ -124,6 +124,8 @@ AWS::IAM::InstanceProfile
 AWS::IAM::ManagedPolicy
 AWS::IAM::Role
 AWS::IAM::User
+AWS::IAM::WorkloadIdentityProvider
+AWS::IAM::WorkloadIdentityTemplate
 AWS::IVS::StorageConfiguration
 AWS::IVSChat::LoggingConfiguration
 AWS::IoTManagedIntegrations::AccountAssociation

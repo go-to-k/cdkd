@@ -547,10 +547,8 @@ describe('CodeBuildProvider', () => {
       });
     });
 
-    it('deliberately does NOT reverse-map Source.Auth', async () => {
-      // BatchGetProjects echoes `auth` back only partially, so emitting it
-      // would fire phantom drift on every project that sets it. This pins the
-      // omission so a later "symmetry" edit cannot reintroduce it untested.
+    it('reverse-maps Source.Auth as BatchGetProjects returns it (go-to-k/cdkd#8510)', async () => {
+      // Measured: `auth` comes back as sent; an OAUTH auth carries no resource.
       mockSend.mockResolvedValue({
         projects: [
           {
@@ -576,7 +574,21 @@ describe('CodeBuildProvider', () => {
         'AWS::CodeBuild::Project'
       ));
 
-      expect(state?.['Source']).not.toHaveProperty('Auth');
+      expect((state?.['Source'] as Record<string, unknown>)['Auth']).toEqual({ Type: 'OAUTH' });
+
+      // An OAUTH resource is never read into the bag (parent review of #8523).
+      mockSend.mockResolvedValue({
+        projects: [
+          {
+            name: 'my-project',
+            source: { type: 'GITHUB', location: 'https://github.com/example/repo.git', auth: { type: 'OAUTH', resource: 'tok-8510' } },
+            environment: { type: 'LINUX_CONTAINER', image: 'aws/codebuild/standard:7.0', computeType: 'BUILD_GENERAL1_SMALL' },
+          },
+        ],
+        projectsNotFound: [],
+      });
+      const withResource = bagOf(await provider.readCurrentState('my-project', 'MyProject', 'AWS::CodeBuild::Project'));
+      expect((withResource?.['Source'] as Record<string, unknown>)['Auth']).toEqual({ Type: 'OAUTH' });
     });
   });
 

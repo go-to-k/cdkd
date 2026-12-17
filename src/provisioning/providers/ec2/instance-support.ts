@@ -5,6 +5,7 @@ import {
   type PrivateDnsNameOptionsRequest,
   type LaunchTemplateSpecification,
 } from '@aws-sdk/client-ec2';
+import { isDeepStrictEqual } from 'node:util';
 import { dynamicReferenceTokens, SECRET_MASK } from '../../../deployment/secret-redaction.js';
 import { coerceCfnBoolean, configBooleanRefusal, configStringRefusal } from '../../config-shape.js';
 import { definedAttributes } from '../../attribute-map.js';
@@ -13,6 +14,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { sameCreateOnlySent } from './common.js';
+import { foldNetworkInterfacesSent } from './read-instance-network-interfaces.js';
 
 /**
  * Issue #5446: the stop / start waits of an in-place InstanceType / UserData
@@ -343,6 +345,9 @@ export const INSTANCE_CREATE_ONLY_SENT = [
   'HostResourceGroupArn',
   // go-to-k/cdkd#7768: create-only in the schema, beside AvailabilityZone.
   'AvailabilityZoneId',
+  // go-to-k/cdkd#8510: create-only in the schema. Drift reads it back, so a
+  // `drift --revert` of an interface changed out of band is refused here.
+  'NetworkInterfaces',
 ];
 
 /**
@@ -390,9 +395,14 @@ export function instanceZoneNameAndIdRefusal(
  * go-to-k/cdkd#5630: whether two sides hold the same value of one of
  * {@link INSTANCE_CREATE_ONLY_SENT}. `EnclaveOptions.Enabled` is compared as
  * the boolean RunInstances is sent (CloudFormation may spell it `"true"`);
- * every other key is compared by `sameCreateOnlySent`.
+ * every other key is compared by `sameCreateOnlySent`. `NetworkInterfaces`
+ * entries compare their integer and boolean members as RunInstances is sent
+ * them (go-to-k/cdkd#8510).
  */
 export function sameInstanceCreateOnlySent(key: string, a: unknown, b: unknown): boolean {
+  if (key === 'NetworkInterfaces') {
+    return isDeepStrictEqual(foldNetworkInterfacesSent(a), foldNetworkInterfacesSent(b));
+  }
   if (key !== 'EnclaveOptions') return sameCreateOnlySent(key, a, b);
   const fold = (v: unknown): unknown => {
     if (v === null || typeof v !== 'object' || Array.isArray(v)) return v;

@@ -324,6 +324,16 @@ export interface UpdateContext extends SecretMaskingContext {
   replayKeptProperties?: ReadonlySet<string> | undefined;
 
   /**
+   * go-to-k/cdkd#8493: the top-level keys the record's snapshot proves a Cloud
+   * Control read returns (read through Cloud Control, a non-empty value, not
+   * in its `ccReadModelOmittedKeys`). Set by both revert arms on a Cloud
+   * Control route (the restored record), and by a deploy for the keys it
+   * re-adds that the current record's snapshot still holds (#8509); the
+   * confirmation reads such a key missing as not held.
+   */
+  restoredReadModelKeys?: ReadonlySet<string> | undefined;
+
+  /**
    * go-to-k/cdkd#6437: the resource's template `UpdatePolicy` attribute, as
    * written (intrinsics unresolved), except an `AWS::Lambda::Alias`'s
    * `CodeDeployLambdaAliasUpdate`, whose names arrive resolved. Set by `cdkd deploy`'s in-place update

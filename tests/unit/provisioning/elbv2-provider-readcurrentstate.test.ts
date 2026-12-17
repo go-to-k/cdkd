@@ -407,7 +407,10 @@ describe('ELBv2Provider.readCurrentState', () => {
       expect(provider.getDriftUnorderedPaths('AWS::ElasticLoadBalancingV2::TargetGroup')).toEqual([
         'Targets',
       ]);
-      expect(provider.getDriftUnknownPaths('AWS::ElasticLoadBalancingV2::TargetGroup')).toEqual([]);
+      expect(provider.getDriftUnknownPaths('AWS::ElasticLoadBalancingV2::TargetGroup')).toEqual([
+        'QuicCidEncryption',
+        'QuicCidEncryptionEnabled',
+      ]);
       // Scoped to the TargetGroup type only.
       expect(provider.getDriftUnorderedPaths('AWS::ElasticLoadBalancingV2::LoadBalancer')).toEqual(
         []

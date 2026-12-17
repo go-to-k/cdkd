@@ -47,5 +47,21 @@ export class Ec2SgSourceGroupNameStack extends cdk.Stack {
     // A name is no reference, so the order the rule needs is declared.
     main.addDependency(peerA);
     main.addDependency(peerB);
+
+    // go-to-k/cdkd#8485 (Phase 2b): an unnamed group on the Cloud Control route
+    // whose rule names its peer by SourceSecurityGroupName (write-only), then a
+    // tags-only update (CDKD_TEST_SG_TAG a -> b). Re-sending the unchanged
+    // ingress made the handler revoke and re-authorize the rule.
+    const sgTag = process.env.CDKD_TEST_SG_TAG;
+    if (sgTag !== undefined) {
+      const ccSg = new ec2.CfnSecurityGroup(this, 'CcSg', {
+        groupDescription: 'cdkd #8485 ingress by peer name on Cloud Control',
+        securityGroupIngress: [
+          { ipProtocol: 'tcp', fromPort: 8443, toPort: 8443, sourceSecurityGroupName: PEER_B },
+        ],
+        tags: [{ key: 'cdkd-8485', value: sgTag }],
+      });
+      ccSg.addDependency(peerB);
+    }
   }
 }

@@ -26,6 +26,9 @@
 #      stops it first, and the refused restart leaves none.
 #   3. removed: the instance lists no replication; `cdkd drift` reports it
 #      clean.
+#   3b. the managed master password turned off out of band: `cdkd drift`
+#      reports ManageMasterUserPassword (before go-to-k/cdkd#8535 only
+#      MasterUserSecret), `drift --revert` turns it back on, drift clean.
 #   4. destroy: the instance and the state file are gone. The replicated
 #      automated backups this instance left in DEST_REGION are then counted
 #      (a NOTE: CloudFormation's delete makes no replication call either) and
@@ -163,6 +166,8 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DRIFT_JSON}"
+  # Phase 3b's out-of-band password file, if an abort left it.
+  [ -n "${OOB_INPUT:-}" ] && rm -f "${OOB_INPUT}"
   # The replication first, by the instance's own ARN, then the instance by its
   # fixed name, waited out: a run aborted before the create returned has no
   # record naming it, and while it lives its subnet group, security group and
@@ -386,6 +391,47 @@ if [ "${P3_ARN}" != "None" ]; then
 fi
 echo "    OK (phase 3): the instance lists no replication"
 assert_drift_clean "phase 3"
+
+# --- Phase 3b: the managed master password turned off out of band (go-to-k/cdkd#8535) ---
+echo "==> Phase 3b: turn the managed master password off out of band"
+# The password goes through a private file, never argv.
+OOB_SUFFIX="$(openssl rand -hex 16)"
+OOB_INPUT="$(umask 077 && mktemp)"
+printf '{"DBInstanceIdentifier":"%s","ManageMasterUserPassword":false,"MasterUserPassword":"Cdkd%s","ApplyImmediately":true}' \
+  "${INSTANCE_ID}" "${OOB_SUFFIX}" >"${OOB_INPUT}"
+unset OOB_SUFFIX
+aws rds modify-db-instance --region "${REGION}" --cli-input-json "file://${OOB_INPUT}" >/dev/null \
+  || { rm -f "${OOB_INPUT}"; echo "FAIL (phase 3b): could not turn the managed password off" >&2; exit 1; }
+rm -f "${OOB_INPUT}"
+SECRET="unread"
+STATUS="unread"
+for _ in $(seq 1 60); do
+  SECRET="$(instance_field 'MasterUserSecret.SecretArn')" || SECRET="unreadable"
+  STATUS="$(instance_field 'DBInstanceStatus')" || STATUS="unreadable"
+  [ "${SECRET}" = "None" ] && [ "${STATUS}" = "available" ] && break
+  sleep 20
+done
+if [ "${SECRET}" != "None" ] || [ "${STATUS}" != "available" ]; then
+  echo "FAIL (phase 3b): ${INSTANCE_ID} still holds a managed secret or is not available (${STATUS})" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --json >"${DRIFT_JSON}" 2>/dev/null || true
+MANAGED_DRIFT="$(jq '[.[].drifted[] | select(.type == "AWS::RDS::DBInstance") | .changes[] | select(.path == "ManageMasterUserPassword")] | length' "${DRIFT_JSON}" 2>/dev/null || echo 0)"
+if [ "${MANAGED_DRIFT}" != "1" ]; then
+  echo "FAIL (phase 3b): cdkd drift does not report ManageMasterUserPassword after it was turned off out of band (go-to-k/cdkd#8535)" >&2
+  jq '[.[].drifted[] | select(.type == "AWS::RDS::DBInstance")]' "${DRIFT_JSON}" >&2 || cat "${DRIFT_JSON}" >&2
+  exit 1
+fi
+echo "    OK (phase 3b): cdkd drift reports ManageMasterUserPassword"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --revert --yes
+SECRET="$(instance_field 'MasterUserSecret.SecretArn')" || SECRET="unreadable"
+case "${SECRET}" in
+  arn:*) echo "    OK (phase 3b): drift --revert turned the managed master password back on" ;;
+  *) echo "FAIL (phase 3b): no managed secret after drift --revert ('${SECRET}')" >&2; exit 1 ;;
+esac
+assert_drift_clean "phase 3b"
 
 # --- Phase 4: destroy ---------------------------------------------------------
 echo "==> Phase 4: destroy"

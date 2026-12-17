@@ -127,6 +127,17 @@ export interface ResourceState {
   undeclaredWrittenKeys?: string[];
 
   /**
+   * go-to-k/cdkd#8509: top-level keys an in-place Cloud Control update
+   * removed (the previous record declared them, this one does not) that the
+   * read right after it still showed: a removal AWS may apply late. A deploy
+   * re-adding such a key confirms it. Written only by that capture
+   * (`stampRemovalShownKeys`); the record an update rebuilds drops it. Key
+   * names only. No schema bump: an older binary drops it, which only skips
+   * the confirmation.
+   */
+  ccRemovalShownKeys?: string[];
+
+  /**
    * go-to-k/cdkd#8456: the paths the SDK provider declares its read returns
    * since a later release (`getDriftLateReadPaths`) that the read capturing
    * `observedProperties` found unset, sorted, as {@link ccUnsetKeysAtCapture}

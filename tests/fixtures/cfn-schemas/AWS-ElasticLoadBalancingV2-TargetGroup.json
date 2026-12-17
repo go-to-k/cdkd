@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ElasticLoadBalancingV2::TargetGroup",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-17",
   "properties": [
     "HealthCheckEnabled",
     "HealthCheckIntervalSeconds",
@@ -16,6 +16,8 @@
     "Port",
     "Protocol",
     "ProtocolVersion",
+    "QuicCidEncryption",
+    "QuicCidEncryptionEnabled",
     "Tags",
     "TargetControlPort",
     "TargetGroupArn",
@@ -39,6 +41,7 @@
     "Port",
     "Protocol",
     "ProtocolVersion",
+    "QuicCidEncryptionEnabled",
     "TargetType",
     "VpcId"
   ],
@@ -57,6 +60,9 @@
     ],
     [
       "ProtocolVersion"
+    ],
+    [
+      "QuicCidEncryptionEnabled"
     ],
     [
       "TargetType"
@@ -86,6 +92,10 @@
     "Tags": [
       "Key",
       "Value"
+    ],
+    "QuicCidEncryption": [
+      "SecretArn",
+      "SecretStatus"
     ]
   },
   "nestedPropertyPaths": {
@@ -106,6 +116,10 @@
     "Tags": [
       "Key",
       "Value"
+    ],
+    "QuicCidEncryption": [
+      "SecretArn",
+      "SecretStatus"
     ]
   },
   "definitionShapes": {
@@ -133,7 +147,9 @@
       "Protocol": "scalar",
       "TargetGroupName": "scalar",
       "Tags": "array",
-      "TargetControlPort": "scalar"
+      "TargetControlPort": "scalar",
+      "QuicCidEncryptionEnabled": "scalar",
+      "QuicCidEncryption": "object"
     },
     "Matcher": {
       "GrpcCode": "scalar",
@@ -152,6 +168,10 @@
     "Tag": {
       "Value": "scalar",
       "Key": "scalar"
+    },
+    "QuicCidEncryption": {
+      "SecretArn": "scalar",
+      "SecretStatus": "scalar"
     }
   },
   "definitionRequired": {
@@ -175,6 +195,7 @@
   "propertyShapes": {
     "LoadBalancerArns": "array",
     "Matcher": "object",
+    "QuicCidEncryption": "object",
     "Tags": "array",
     "Tags[]": "object",
     "TargetGroupAttributes": "array",
@@ -200,6 +221,10 @@
     "Port": "integer",
     "Protocol": "string",
     "ProtocolVersion": "string",
+    "QuicCidEncryption": "object",
+    "QuicCidEncryption.SecretArn": "string",
+    "QuicCidEncryption.SecretStatus": "string",
+    "QuicCidEncryptionEnabled": "boolean",
     "Tags": "array",
     "Tags[]": "object",
     "Tags[].Key": "string",
@@ -226,6 +251,10 @@
     "Matcher": [
       "GrpcCode",
       "HttpCode"
+    ],
+    "QuicCidEncryption": [
+      "SecretArn",
+      "SecretStatus"
     ],
     "Tags": [
       "Key",

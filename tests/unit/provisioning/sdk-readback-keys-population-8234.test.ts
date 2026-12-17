@@ -33,7 +33,10 @@ import {
   siblingWrittenKeys,
   stampCcUnsetKeysAtCapture,
 } from '../../../src/provisioning/cc-unset-at-capture.js';
-import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
+import {
+  TOP_LEVEL_PROPERTIES,
+  TOP_LEVEL_REQUIRED,
+} from '../../../src/provisioning/top-level-required.generated.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -76,6 +79,16 @@ const WRITE_ONLY_READ_BACK: ReadonlyMap<string, readonly string[]> = new Map([
       'MSKSourceConfiguration',
     ],
   ],
+  // go-to-k/cdkd#8448: tests/unit/cli/drift-write-only-readback-keys-8448.test.ts.
+  ['AWS::ECS::Cluster', ['ServiceConnectDefaults']],
+  ['AWS::KMS::Key', ['RotationPeriodInDays']],
+  ['AWS::ApiGatewayV2::Route', ['RequestParameters']],
+  ['AWS::Logs::DeliveryDestination', ['DeliveryDestinationPolicy']],
+  // go-to-k/cdkd#8527: tests/unit/cli/drift-microvm-image-8510.test.ts.
+  [
+    'AWS::Lambda::MicrovmImage',
+    ['Description', 'AdditionalOsCapabilities', 'Hooks', 'EnvironmentVariables', 'KmsKeyIdentifier'],
+  ],
 ]);
 
 describe('write-only keys an SDK read returns (#8458)', () => {
@@ -97,6 +110,17 @@ function topLevel(snapshot: ReadonlyMap<string, ReadonlyArray<readonly string[]>
 function declared(provider: ResourceProvider, type: string): readonly string[] {
   return provider.getDriftReadbackKeys!(type);
 }
+
+describe('a capture only withholds declared keys (#8527)', () => {
+  it.each(READERS)('%s', (type, provider) => {
+    if (typeof provider.getDriftReadbackKeys !== 'function') return;
+    const all = declared(provider, type);
+    for (const observed of [{}, { Name: 'x' }]) {
+      const listed = provider.getDriftReadbackKeys(type, observed);
+      expect(listed.filter((key) => !all.includes(key))).toEqual([]);
+    }
+  });
+});
 
 describe('the population (#8234)', () => {
   it('covers every SDK provider with a read-back', () => {
@@ -147,20 +171,37 @@ describe('a declared key unset at capture and set out of band is drift on the SD
       // go-to-k/cdkd#5399: compared on their absence by their own rule.
       ...driftAbsentMeansDefaultKeys(provider, type, {}),
     ]);
+    // The captured read: empty, unless the provider withholds keys from an
+    // empty read (one that could not have seen them, go-to-k/cdkd#8527); then
+    // the smallest one that lists every declared key: one required member,
+    // which every full read returns.
+    const all = [...new Set(declared(provider, type))].sort();
+    const listsAll = (observed: Record<string, unknown>) =>
+      [...new Set(provider.getDriftReadbackKeys!(type, observed))].sort().join() === all.join();
+    const candidates: Array<Record<string, unknown>> = [
+      {},
+      ...(TOP_LEVEL_REQUIRED.get(type) ?? []).map((key) => ({ [key]: `${SENTINEL}-required` })),
+    ];
+    const observed = candidates.find(listsAll);
+    expect(observed, `${type}: no captured read lists every declared key`).toBeDefined();
     const record: ResourceState = {
       physicalId: 'id-8234',
       resourceType: type,
       properties: {},
-      observedProperties: {},
+      observedProperties: observed!,
       provisionedBy: 'sdk',
     };
     stampCcUnsetKeysAtCapture(record, provider);
-    expect(record.ccUnsetKeysAtCapture).toEqual([...new Set(declared(provider, type))].sort());
+    const listed = all.filter((key) => !Object.hasOwn(observed!, key));
+    // Never shrinks silently: only a key the captured read holds is left out.
+    expect(listed.length).toBe(all.length - Object.keys(observed!).filter((k) => all.includes(k)).length);
+    expect(record.ccUnsetKeysAtCapture).toEqual(listed);
     // A provider whose pair canonicalizer reads AWS (GlobalTable's replica
     // reads) cannot run offline: it is compared without that one hook, and
     // only the types named here may need it, so a new throw fails loudly.
     let threw = false;
-    const compare = async (aws: Record<string, unknown>): Promise<string[]> => {
+    const compare = async (changed: Record<string, unknown>): Promise<string[]> => {
+      const aws = { ...observed!, ...changed };
       const run = (p: ResourceProvider) =>
         computeDriftChanges({
           resource: record,
@@ -182,15 +223,17 @@ describe('a declared key unset at capture and set out of band is drift on the SD
       }
     };
     const missed: string[] = [];
-    for (const key of declared(provider, type)) {
+    for (const key of listed) {
       if (exempt.has(key)) continue;
       const paths = await compare({ [key]: SENTINEL });
       if (!paths.includes(key)) missed.push(key);
       expect(await compare({ [key]: [] }), `${type}.${key} read back empty`).toEqual([]);
     }
-    // A key the provider does NOT declare is never compared on its absence.
+    // A key the provider does NOT declare is never compared on its absence
+    // (one the captured read holds is compared as recorded).
     const undeclared = (TOP_LEVEL_PROPERTIES.get(type) ?? []).filter(
-      (key) => !declared(provider, type).includes(key) && !exempt.has(key)
+      (key) =>
+        !declared(provider, type).includes(key) && !exempt.has(key) && !Object.hasOwn(observed!, key)
     );
     for (const key of undeclared) {
       expect(await compare({ [key]: SENTINEL }), `${type}.${key} undeclared`).not.toContain(key);

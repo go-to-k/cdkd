@@ -172,6 +172,40 @@ export function showsRemoved(
 }
 
 /**
+ * {@link showsDesired} for a declared name, except for a key the record's
+ * snapshot proves the Cloud Control read returns
+ * (`UpdateContext.restoredReadModelKeys`):
+ *
+ * - NOT shown when the read lacks it: its absence is a write still pending (a
+ *   removal landing late under a revert's re-add, go-to-k/cdkd#8493, or under
+ *   a deploy's, go-to-k/cdkd#8509), not a key the read model omits;
+ * - on a rollback revert, shown when the read equals the restored snapshot's
+ *   value, a read respelling the sent value (a YAML document read back as
+ *   JSON) included. Never on a deploy, whose snapshot is the value before it.
+ */
+function showsSent(
+  name: string,
+  sent: unknown,
+  live: Record<string, unknown>,
+  context: UpdateContext | undefined
+): boolean {
+  if (context?.restoredReadModelKeys?.has(name) === true) {
+    // An empty sent value is one a read model may leave out.
+    if (live[name] === undefined && !holdsNothing(sent)) return false;
+    // `sameUncutValue` is never true across a mask or a secret reference.
+    const restored = context.restoredObservedProperties?.[name];
+    if (
+      context.replayingState === true &&
+      live[name] !== undefined &&
+      sameUncutValue(restored, live[name])
+    ) {
+      return true;
+    }
+  }
+  return showsDesired(sent, live[name]);
+}
+
+/**
  * go-to-k/cdkd#8464: the previous side a re-send takes when removals are
  * confirmed: a removal the read does not show yet holds the live value, so
  * the patch carries its `remove` again; one it shows is left out, so no
@@ -242,7 +276,7 @@ export async function confirmLateApplyRevert(
               ? !segmentTagsHeld(previous?.[name], desired[name], live[name])
               : removals.has(name)
                 ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsDesired(desired[name], live[name])
+                : !showsSent(name, desired[name], live, context)
           );
     const t = now();
     if (off.length === 0) {

@@ -17,6 +17,8 @@
 #   1d/1e. Add a governance-mode vault lock, then remove it: the deploy must
 #      refuse (#8081, a write-only removal Cloud Control cannot send) and AWS and
 #      the record keep the lock.
+#   1f/1g. A compliance lock in its grace window (ChangeableForDays), then a
+#      tags-only redeploy: the tag lands and LockDate does not move (#8485).
 #   2. Destroy + assert the vault / plan are gone and the cdkd state file
 #      removed (the empty vault deletes cleanly).
 #
@@ -80,7 +82,11 @@ STACK="CdkdBackupExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 VAULT="cdkdbackupexample-vault"
-VAULT_V2="cdkdbackupexample-vault-v2"
+# Per run (#8485): Phase 1f's compliance lock outlives a killed run for good
+# once its 3-day grace window ends, so no later run may reuse the name.
+VAULT_V2_PREFIX="cdkdbackupexample-vault-v2"
+export CDKD_TEST_VAULT_RUN="${CDKD_TEST_VAULT_RUN:-$(date +%s)}"
+VAULT_V2="${VAULT_V2_PREFIX}-${CDKD_TEST_VAULT_RUN}"
 PLAN="cdkdbackupexample-plan"
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -90,6 +96,23 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
+  # Phase 1f's compliance lock is removable only inside its 3-day grace
+  # window, so remove it before anything deletes the vault. A vault that keeps
+  # it hardens into an undeletable lock: say so loudly.
+  # Every renamed vault of any run (a killed run leaves one, locked): the
+  # prefix is a literal, so the sweep cannot widen.
+  V2_ALL=$(aws backup list-backup-vaults --region "${REGION}" \
+    --query "BackupVaultList[?starts_with(BackupVaultName, '${VAULT_V2_PREFIX}')].BackupVaultName" --output text 2>/dev/null)
+  for V in "${VAULT}" ${V2_ALL}; do
+    if ! LOCK_OUT=$(aws backup delete-backup-vault-lock-configuration --backup-vault-name "${V}" \
+      --region "${REGION}" 2>&1); then
+      LOCKED_NOW=$(aws backup describe-backup-vault --backup-vault-name "${V}" --region "${REGION}" \
+        --query '[Locked, LockDate]' --output text 2>/dev/null)
+      case "${LOCKED_NOW}" in
+        True*) echo "WARNING: could not remove ${V}'s vault lock (${LOCKED_NOW}); delete it before the LockDate or the vault can never be deleted: ${LOCK_OUT}" >&2 ;;
+      esac
+    fi
+  done
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
@@ -112,8 +135,10 @@ cleanup() {
   # v2 vault should never exist -- but a regression that let the replacement
   # through would create it, and leaving it behind is exactly the leak
   # `/run-integ`'s orphan sweep exists to catch.
-  aws backup delete-backup-vault --backup-vault-name "${VAULT_V2}" \
-    --region "${REGION}" >/dev/null 2>&1 || true
+  for V in ${V2_ALL}; do
+    aws backup delete-backup-vault --backup-vault-name "${V}" \
+      --region "${REGION}" >/dev/null 2>&1 || true
+  done
   # The tag-based selection creates an IAM role (CDK default) that a direct
   # backup-resource cleanup above does NOT remove; delete it so a re-run's
   # fresh deploy does not collide with `Role ... already exists`.
@@ -382,6 +407,50 @@ if [ "${RECORDED}" != "1" ]; then
 fi
 echo "    the removal was refused (rc=${UNLOCK_RC}); AWS and the record keep the lock"
 
+# --- Phase 1f: a compliance lock in its grace window ---------------------
+# go-to-k/cdkd#8485. `ChangeableForDays` (write-only, nested) puts the lock in
+# compliance mode with a grace window ending at LockDate.
+echo "==> Phase 1f: lock with ChangeableForDays (grace window), tag a"
+CDKD_TEST_RENAME_VAULT=true CDKD_TEST_VAULT_LOCK=changeable CDKD_TEST_VAULT_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if ! LOCK_DATE_1=$(aws backup describe-backup-vault --backup-vault-name "${VAULT_V2}" \
+  --region "${REGION}" --query 'LockDate' --output text); then
+  echo "FAIL: could not read ${VAULT_V2}'s LockDate after Phase 1f" >&2; exit 1
+fi
+case "${LOCK_DATE_1}" in
+  "" | None) echo "FAIL: ${VAULT_V2} has no LockDate after Phase 1f: the grace-window lock did not land" >&2; exit 1 ;;
+esac
+echo "    ${VAULT_V2} LockDate ${LOCK_DATE_1}"
+
+# --- Phase 1g: a tags-only redeploy keeps the grace window -----------------
+# Before #8485 the update re-sent the unchanged LockConfiguration and the
+# handler called PutBackupVaultLockConfiguration again, moving LockDate out.
+echo "==> Phase 1g: tag a -> b only; LockDate must not move"
+CDKD_TEST_RENAME_VAULT=true CDKD_TEST_VAULT_LOCK=changeable CDKD_TEST_VAULT_TAG=b node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if ! VAULT_V2_ARN=$(aws backup describe-backup-vault --backup-vault-name "${VAULT_V2}" \
+  --region "${REGION}" --query 'BackupVaultArn' --output text); then
+  echo "FAIL: could not read ${VAULT_V2}'s ARN after Phase 1g" >&2; exit 1
+fi
+if ! TAG_NOW=$(aws backup list-tags --resource-arn "${VAULT_V2_ARN}" --region "${REGION}" \
+  --query 'Tags."cdkd-8485"' --output text); then
+  echo "FAIL: could not read ${VAULT_V2}'s tags after Phase 1g" >&2; exit 1
+fi
+if [ "${TAG_NOW}" != "b" ]; then
+  echo "FAIL: the tag change never reached AWS (cdkd-8485=${TAG_NOW}): Phase 1g proves nothing" >&2; exit 1
+fi
+if ! LOCK_DATE_2=$(aws backup describe-backup-vault --backup-vault-name "${VAULT_V2}" \
+  --region "${REGION}" --query 'LockDate' --output text); then
+  echo "FAIL: could not read ${VAULT_V2}'s LockDate after Phase 1g" >&2; exit 1
+fi
+if [ "${LOCK_DATE_2}" != "${LOCK_DATE_1}" ]; then
+  echo "FAIL [#8485]: a tags-only deploy restarted the vault lock's grace window (LockDate ${LOCK_DATE_1} -> ${LOCK_DATE_2})" >&2
+  exit 1
+fi
+echo "    tag b landed; LockDate unchanged (${LOCK_DATE_2})"
+# The grace window allows removing the lock; do it so the destroy deletes the vault.
+aws backup delete-backup-vault-lock-configuration --backup-vault-name "${VAULT_V2}" --region "${REGION}"
+
 # --- Phase 2: destroy --------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -416,4 +485,4 @@ echo "    Vault / Plan / Selection deleted"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — BackupVaultArn Fn::GetAtt enrichment works end-to-end and the tier-2 stateful guard refuses / allows the vault rename, and a write-only LockConfiguration removal is refused (#8081), 6 phases passed"
+echo "[verify] PASS — BackupVaultArn Fn::GetAtt enrichment works end-to-end and the tier-2 stateful guard refuses / allows the vault rename, and a write-only LockConfiguration removal is refused (#8081), and a tags-only deploy keeps the lock's grace window (#8485), 8 phases passed"

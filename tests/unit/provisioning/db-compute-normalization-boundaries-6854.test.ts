@@ -208,15 +208,23 @@ describe('DocumentDB / Neptune DBCluster (docdb/read-state.ts, neptune/read-stat
   });
 
   it('declares only the documented sets unordered', () => {
-    expect(docdbUnordered.call(stub, 'AWS::DocDB::DBCluster')).toEqual(['EnableCloudwatchLogsExports']);
+    expect(docdbUnordered.call(stub, 'AWS::DocDB::DBCluster')).toEqual([
+      'EnableCloudwatchLogsExports',
+      // go-to-k/cdkd#8510: the zones DescribeDBClusters reads back, in its own order.
+      'AvailabilityZones',
+    ]);
     expect(neptuneUnordered.call(stub, 'AWS::Neptune::DBCluster')).toEqual([
       'AssociatedRoles',
       'EnableCloudwatchLogsExports',
       'VpcSecurityGroupIds',
+      // go-to-k/cdkd#8510
+      'AvailabilityZones',
     ]);
     expect(rdsUnordered.call(stub, 'AWS::RDS::DBCluster')).toEqual([
       'EnableCloudwatchLogsExports',
       'AssociatedRoles',
+      // go-to-k/cdkd#8448: the zones RDS reads back, in its own order.
+      'AvailabilityZones',
     ]);
   });
 });
@@ -243,8 +251,12 @@ describe('FSx FileSystem (fsx-filesystem/read-state.ts)', () => {
     expect(sameAfter(canon, aliases(['a.corp.example.com']), aliases(['b.corp.example.com']))).toBe(false);
   });
 
-  it('declares only the alias list unordered (DNS server order may be a preference)', () => {
-    expect(fsxUnordered.call(stub, 'AWS::FSx::FileSystem')).toEqual(['WindowsConfiguration.Aliases']);
+  it('declares the alias list and the root volume clients and quotas unordered, never DnsIps (DNS server order may be a preference)', () => {
+    expect(fsxUnordered.call(stub, 'AWS::FSx::FileSystem')).toEqual([
+      'WindowsConfiguration.Aliases',
+      'OpenZFSConfiguration.RootVolumeConfiguration.NfsExports.ClientConfigurations[]',
+      'OpenZFSConfiguration.RootVolumeConfiguration.UserAndGroupQuotas',
+    ]);
   });
 });
 

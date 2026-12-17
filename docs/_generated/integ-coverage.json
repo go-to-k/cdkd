@@ -564,6 +564,7 @@
         "cc-api-fallback-transitions",
         "cc-to-sdk-reroute-common-types-8",
         "drift-revert",
+        "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
         "local-aws-emulator",
@@ -603,6 +604,9 @@
           "l1"
         ],
         "drift-revert": [
+          "l1"
+        ],
+        "drift-sdk-unset-keys": [
           "l1"
         ],
         "export": [
@@ -753,6 +757,7 @@
         "api-gateway-retained-references",
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
         "local-aws-emulator",
@@ -773,6 +778,10 @@
           "l1"
         ],
         "cc-to-sdk-reroute-common-types-8": [
+          "l1",
+          "literal"
+        ],
+        "drift-sdk-unset-keys": [
           "l1",
           "literal"
         ],
@@ -1530,6 +1539,7 @@
       "resourceType": "AWS::CodeBuild::Project",
       "integs": [
         "ci-cd",
+        "codebuild-drift-readback",
         "codebuild-project",
         "codebuild-webhook",
         "force-delete-options",
@@ -1538,6 +1548,10 @@
       "signals": {
         "ci-cd": [
           "l1",
+          "l2",
+          "literal"
+        ],
+        "codebuild-drift-readback": [
           "l2",
           "literal"
         ],
@@ -1858,6 +1872,7 @@
           "literal"
         ],
         "globaltable-stream-view-type": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -4185,6 +4200,7 @@
         "drift-sg-sibling-rules",
         "ec2-instance",
         "ec2-instance-fanout",
+        "ec2-sg-ipv6-default-egress",
         "ec2-sg-source-group-name",
         "ec2-vpc",
         "ec2-vpc-endpoint",
@@ -4311,6 +4327,11 @@
         ],
         "ec2-instance-fanout": [
           "l2"
+        ],
+        "ec2-sg-ipv6-default-egress": [
+          "l1",
+          "l2",
+          "literal"
         ],
         "ec2-sg-source-group-name": [
           "l1",
@@ -5661,6 +5682,7 @@
         "ec2-instance-fanout",
         "ec2-instance-volume-attachment-drift",
         "ec2-route-targets",
+        "ec2-sg-ipv6-default-egress",
         "ec2-subnet-dns64",
         "ec2-vpc",
         "ec2-vpc-endpoint",
@@ -5923,6 +5945,10 @@
         ],
         "ec2-route-targets": [
           "l1"
+        ],
+        "ec2-sg-ipv6-default-egress": [
+          "l1",
+          "literal"
         ],
         "ec2-subnet-dns64": [
           "l1"
@@ -6868,6 +6894,7 @@
         "drift-ecs-capacity-association",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-sdk-unset-keys",
         "ecs-bluegreen",
         "ecs-cluster-capacity-settings",
         "ecs-fargate",
@@ -6901,6 +6928,10 @@
         ],
         "drift-revert-autoscaling": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
+          "literal"
         ],
         "ecs-bluegreen": [
           "l2"
@@ -8319,6 +8350,7 @@
         "asg-update-policy",
         "asset-migration",
         "cdk-cross-account-lookup-role",
+        "codebuild-drift-readback",
         "codebuild-webhook",
         "cross-stack-replace-consumer-rollback",
         "custom-resource-provider",
@@ -8349,6 +8381,9 @@
         "cdk-cross-account-lookup-role": [
           "l1",
           "literal"
+        ],
+        "codebuild-drift-readback": [
+          "l2"
         ],
         "codebuild-webhook": [
           "l2"
@@ -9304,6 +9339,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
         "composite-stack",
+        "docdb-neptune",
         "drift-verbatim-readback",
         "dynamodb-globaltable-replica-settings",
         "infra-security",
@@ -9316,6 +9352,9 @@
         ],
         "composite-stack": [
           "literal"
+        ],
+        "docdb-neptune": [
+          "l2"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -9343,6 +9382,7 @@
         "cross-backend-same-stack",
         "docdb-neptune",
         "drift-revert",
+        "drift-sdk-unset-keys",
         "drift-verbatim-readback",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-ondemand",
@@ -9391,6 +9431,10 @@
         ],
         "drift-revert": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
+          "literal"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -10667,6 +10711,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
+        "drift-sdk-unset-keys",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -10677,6 +10722,10 @@
         ],
         "cc-update-read-back-defaults": [
           "l1"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
+          "literal"
         ],
         "logs-delivery": [
           "l1",
@@ -10736,6 +10785,7 @@
         "drift-revert",
         "drift-revert-firehose",
         "drift-rotation-schedule-revert",
+        "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
         "ecs-fargate",
@@ -10844,6 +10894,9 @@
         ],
         "drift-rotation-schedule-revert": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "drift-sibling-query-logging-archive-rule": [
           "l1",
@@ -14047,6 +14100,8 @@
         "cc-to-sdk-reroute-common-types-2",
         "cc-write-only-kept-beside",
         "cc-write-only-secret-version",
+        "codebuild-drift-readback",
+        "codebuild-project",
         "composite-stack",
         "cross-stack-secret-import",
         "drift-revert-events-connection-basic",
@@ -14110,6 +14165,12 @@
         "cc-write-only-secret-version": [
           "l2",
           "literal"
+        ],
+        "codebuild-drift-readback": [
+          "l2"
+        ],
+        "codebuild-project": [
+          "l2"
         ],
         "composite-stack": [
           "l2",
@@ -14532,6 +14593,7 @@
     "AWS::EC2::VPCDHCPOptionsAssociation",
     "AWS::EC2::VPCPeeringConnection",
     "AWS::EC2::VPNGateway",
+    "AWS::EC2::VerifiedAccessTrustProvider",
     "AWS::EC2::Volume",
     "AWS::EC2::VolumeAttachment",
     "AWS::ECR::RepositoryCreationTemplate",

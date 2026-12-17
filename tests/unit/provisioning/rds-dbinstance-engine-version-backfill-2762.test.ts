@@ -292,10 +292,11 @@ describe('RDSProvider DBInstance EngineVersion and backfill (go-to-k/cdkd#2762)'
       });
       // go-to-k/cdkd#5640: SourceRegion and UseDefaultProcessorFeatures are
       // write-only too; ProcessorFeatures is compared only where declared.
-      // AutomaticBackupReplicationKmsKeyId is write-only; the replication
-      // retention is compared only where declared, as are the additional
-      // storage volumes. The restore snapshots and point-in-time keys are
-      // never read back.
+      // The replication's KMS key and retention and the managed password
+      // (go-to-k/cdkd#8510 / #8535) are compared only where declared, as are
+      // the additional storage volumes; the master password and authentication
+      // type are never returned. The restore snapshots and point-in-time keys
+      // are never read back.
       expect([...paths].sort()).toEqual([
         'AdditionalStorageVolumes',
         'AllowMajorVersionUpgrade',
@@ -304,6 +305,9 @@ describe('RDSProvider DBInstance EngineVersion and backfill (go-to-k/cdkd#2762)'
         'CertificateRotationRestart',
         'DBClusterSnapshotIdentifier',
         'DBSnapshotIdentifier',
+        'ManageMasterUserPassword',
+        'MasterUserAuthenticationType',
+        'MasterUserPassword',
         'ProcessorFeatures',
         'RestoreTime',
         'SourceDBInstanceAutomatedBackupsArn',

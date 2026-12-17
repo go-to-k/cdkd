@@ -120,7 +120,7 @@ describe('ECSProvider.readCurrentState', () => {
     });
   });
 
-  it('reverse-maps the #609 Service additions (AvailabilityZoneRebalancing / DeploymentController) and never fabricates the unreadable members', async () => {
+  it('reverse-maps the #609 Service additions (AvailabilityZoneRebalancing / DeploymentController) and never fabricates the members it has no source for', async () => {
     mockSend.mockResolvedValueOnce({
       services: [
         {
@@ -145,8 +145,9 @@ describe('ECSProvider.readCurrentState', () => {
 
     expect(result['AvailabilityZoneRebalancing']).toBe('ENABLED');
     expect(result['DeploymentController']).toEqual({ Type: 'CODE_DEPLOY' });
-    // Not readable from the top-level Service shape (declared in
-    // getDriftUnknownPaths instead) — never fabricated:
+    // No PRIMARY deployment and no declared Role / Monitoring (go-to-k/cdkd#8510:
+    // those are read from the deployment, the revision, and `roleArn` only
+    // where the template declares them) — never fabricated:
     expect(result).not.toHaveProperty('Role');
     expect(result).not.toHaveProperty('ServiceConnectConfiguration');
     expect(result).not.toHaveProperty('VolumeConfigurations');

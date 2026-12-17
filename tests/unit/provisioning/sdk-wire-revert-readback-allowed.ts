@@ -75,7 +75,6 @@ export const REVERT_NO_PLACEHOLDERS: Record<string, string> = {
   'AWS::IAM::Policy': ONLY_REPORTED,
   'AWS::KMS::Alias': ONLY_REPORTED,
   'AWS::Lambda::EventInvokeConfig': ONLY_REPORTED,
-  'AWS::Lambda::MicrovmImage': ONLY_REPORTED,
   'AWS::Lightsail::Alarm': ONLY_REPORTED,
   'AWS::Logs::DeliverySource': ONLY_REPORTED,
   'AWS::Route53::RecordSet': ONLY_REPORTED,

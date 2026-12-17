@@ -154,7 +154,9 @@ import {
 } from './ecs/convert-service.js';
 import type { RollbackBreakerRestore } from './ecs/convert-service.js';
 import {
+  canonicalizeDriftPair,
   getDriftUnknownPaths,
+  getDriftUnorderedPaths,
   readCurrentState,
   readCurrentStateCluster,
   readCurrentStateService,
@@ -181,13 +183,19 @@ export {
 } from './ecs/shared.js';
 export type { RequestedRollout } from './ecs/shared.js';
 
-/** go-to-k/cdkd#8234: the AWS::ECS::Cluster keys readCurrentState reports whenever set. */
+/**
+ * go-to-k/cdkd#8234: the AWS::ECS::Cluster keys readCurrentState reports
+ * whenever set. `ServiceConnectDefaults` is schema write-only, but
+ * `DescribeClusters` returns it exactly while a default namespace is set
+ * (go-to-k/cdkd#8448, measured).
+ */
 const CLUSTER_KEYS: readonly string[] = [
   'CapacityProviders',
   'ClusterName',
   'ClusterSettings',
   'Configuration',
   'DefaultCapacityProviderStrategy',
+  'ServiceConnectDefaults',
   'Tags',
 ];
 
@@ -898,16 +906,31 @@ export class ECSProvider implements ResourceProvider {
     return isServiceNotActiveException.call(this, error);
   }
 
-  getDriftUnknownPaths(resourceType: string): string[] {
-    return getDriftUnknownPaths.call(this, resourceType);
+  getDriftUnknownPaths(resourceType: string, properties?: Record<string, unknown>): string[] {
+    return getDriftUnknownPaths.call(this, resourceType, properties);
+  }
+
+  /** go-to-k/cdkd#8510: Service members compared on the template's declaration. */
+  canonicalizeDriftPair(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return canonicalizeDriftPair(resourceType, baseline, aws, properties);
+  }
+
+  getDriftUnorderedPaths(resourceType: string): string[] {
+    return getDriftUnorderedPaths(resourceType);
   }
 
   readCurrentState(
     physicalId: string,
     _logicalId: string,
-    resourceType: string
+    resourceType: string,
+    properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, resourceType);
+    return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
   }
 
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
@@ -931,9 +954,10 @@ export class ECSProvider implements ResourceProvider {
   }
 
   readCurrentStateService(
-    physicalId: string
+    physicalId: string,
+    properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateService.call(this, physicalId);
+    return readCurrentStateService.call(this, physicalId, properties);
   }
 
   readCurrentStateTaskDefinition(

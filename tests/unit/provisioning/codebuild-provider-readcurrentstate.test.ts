@@ -114,6 +114,8 @@ describe('CodeBuildProvider.readCurrentState', () => {
       FileSystemLocations: [],
       BuildBatchConfig: {},
       ResourceAccessRole: '',
+      // go-to-k/cdkd#8510: no webhook.
+      Triggers: { Webhook: false },
       Tags: [],
     });
   });
@@ -319,5 +321,48 @@ describe('CodeBuildProvider.readCurrentState', () => {
 
     const result = bagOf(await provider.readCurrentState('myproj', 'L', 'AWS::CodeBuild::Project'));
     expect(result?.Tags).toEqual([]);
+  });
+
+  it('maps the webhook to Triggers from CloudFormation members only, never its secret (go-to-k/cdkd#8510)', async () => {
+    // Shape as BatchGetProjects returned it (us-east-1, 2026-12-17), plus a
+    // secret and URLs it must not carry into the bag.
+    mockSend.mockResolvedValueOnce({
+      projects: [
+        {
+          name: 'myproj',
+          source: { type: 'GITHUB', location: 'CODEBUILD_DEFAULT_WEBHOOK_SOURCE_LOCATION' },
+          environment: {
+            type: 'LINUX_CONTAINER',
+            image: 'i',
+            computeType: 'BUILD_GENERAL1_SMALL',
+            registryCredential: { credential: 'reg-secret-name', credentialProvider: 'SECRETS_MANAGER' },
+          },
+          webhook: {
+            filterGroups: [[{ type: 'EVENT', pattern: 'WORKFLOW_JOB_QUEUED', excludeMatchedPattern: false }]],
+            buildType: 'BUILD_BATCH',
+            scopeConfiguration: { name: 'org', scope: 'GITHUB_ORGANIZATION' },
+            pullRequestBuildPolicy: { requiresCommentApproval: 'FORK_PULL_REQUESTS', approverRoles: ['GITHUB_ADMIN'] },
+            manualCreation: true,
+            status: 'ACTIVE',
+            secret: 'whsec-8510',
+            payloadUrl: 'https://codebuild.example/webhooks?t=1',
+            url: 'https://api.github.com/hooks/1',
+          },
+        },
+      ],
+    });
+    const result = bagOf(await provider.readCurrentState('myproj', 'L', 'AWS::CodeBuild::Project'));
+    expect(result?.['Triggers']).toEqual({
+      Webhook: true,
+      FilterGroups: [[{ Type: 'EVENT', Pattern: 'WORKFLOW_JOB_QUEUED', ExcludeMatchedPattern: false }]],
+      BuildType: 'BUILD_BATCH',
+      ScopeConfiguration: { Name: 'org', Scope: 'GITHUB_ORGANIZATION' },
+      PullRequestBuildPolicy: { RequiresCommentApproval: 'FORK_PULL_REQUESTS', ApproverRoles: ['GITHUB_ADMIN'] },
+    });
+    expect((result?.['Environment'] as Record<string, unknown>)['RegistryCredential']).toEqual({
+      Credential: 'reg-secret-name',
+      CredentialProvider: 'SECRETS_MANAGER',
+    });
+    expect(JSON.stringify(result)).not.toMatch(/whsec-8510|codebuild\.example|api\.github/);
   });
 });

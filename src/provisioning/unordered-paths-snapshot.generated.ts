@@ -1250,6 +1250,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
       'Actions.SendNotificationActions.Exclusion.UserArns[]',
       'Actions.SendNotificationActions.Recipient.UserArns[]',
       'Actions.SendNotificationActions[]',
+      'Actions.SubmitAutoEvaluationActions.ParticipantSelection.ParticipantIdentifiers[]',
       'Actions.SubmitAutoEvaluationActions[]',
       'Actions.TaskActions[]',
       'Actions.UpdateCaseActions[]',
@@ -1953,7 +1954,10 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     'AWS::ElasticLoadBalancingProxy::Proxy',
     ['Attributes[]', 'AvailabilityZones[]', 'SecurityGroups[]', 'Subnets[]', 'Tags[]'],
   ],
-  ['AWS::ElasticLoadBalancingV2::Listener', ['ListenerAttributes[]', 'Tags[]']],
+  [
+    'AWS::ElasticLoadBalancingV2::Listener',
+    ['ListenerAttributes[]', 'MutualAuthentication.ClientCertificateIdentityFilters[]', 'Tags[]'],
+  ],
   [
     'AWS::ElasticLoadBalancingV2::ListenerRule',
     [
@@ -2306,6 +2310,11 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::IAM::SAMLProvider', ['ContextProvider.KeyDefinitionList[]', 'PrivateKeyList[]', 'Tags[]']],
   ['AWS::IAM::ServerCertificate', ['Tags[]']],
   ['AWS::IAM::User', ['Groups[]', 'ManagedPolicyArns[]', 'Policies[]', 'Tags[]']],
+  ['AWS::IAM::WorkloadIdentityProvider', ['OutboundSigners.X509.Signers[]', 'Tags[]']],
+  [
+    'AWS::IAM::WorkloadIdentityTemplate',
+    ['Tags[]', 'TemplateDefinition.ReplacementValues.<key>.Values[]'],
+  ],
   ['AWS::ImageBuilder::Component', ['SupportedOsVersions[]']],
   [
     'AWS::ImageBuilder::ContainerRecipe',

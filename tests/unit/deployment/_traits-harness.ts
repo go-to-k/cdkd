@@ -132,6 +132,8 @@ export interface Live {
   pendingUntil: number;
   deletingUntil: number | undefined;
   propUntil: number;
+  /** When its propagation window opened: the window's second half is its policy stage (#8534). */
+  propFrom: number;
   /** Re-propagating for a `staleOld` rollback run (go-to-k/cdkd#7724). */
   stale?: true;
 }
@@ -256,6 +258,11 @@ export class FakeAws {
         );
       }
       if (this.clock < producer!.propUntil) {
+        // The window's second half: the role is assumable, a policy on it is
+        // not yet (#8534, CodeBuild's VPC-permission check), in its own wording.
+        if (producer!.stale !== true && this.clock >= (producer!.propFrom + producer!.propUntil) / 2) {
+          this.refuse('propPolicy', awsSdkError('Not authorized to perform DescribeSecurityGroups', 'InvalidInputException'));
+        }
         this.refuse(
           producer!.stale === true ? 'staleOld' : 'prop',
           awsSdkError(
@@ -381,6 +388,7 @@ export class FakeAws {
       pendingUntil: this.clock + (traits?.pend ?? 0),
       deletingUntil: undefined,
       propUntil: this.clock + (this.outage ? LONG : (traits?.prop ?? 0)),
+      propFrom: this.clock,
     });
     this.owner.set(physicalId, logicalId);
     return { physicalId, attributes: {} };
