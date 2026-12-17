@@ -220,6 +220,36 @@ esac
 [ "$(wg_field 'CreationTime')" = "${CREATED}" ] || { echo "FAIL: the workgroup was replaced (CreationTime changed)" >&2; exit 1; }
 echo "    OK: EngineVersion removed in place (${SELECTED} / ${EFFECTIVE})"
 
+echo "==> Phase 4b: UPDATE (description only) -- the unchanged WorkGroupConfiguration stays out (#8485)"
+P4B_LOG="$(mktemp)"
+P4B_RC=0
+env -u CDKD_TEST_ENGINE CDKD_TEST_UPDATE=true CDKD_TEST_DESC_BUMP=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose </dev/null >"${P4B_LOG}" 2>&1 || P4B_RC=$?
+[ "${P4B_RC}" -eq 0 ] || { cat "${P4B_LOG}" >&2; echo "FAIL: Phase 4b: the deploy exited ${P4B_RC}, want 0" >&2; exit 1; }
+# Sentinel: the patch line must be there, else a reworded log reads as "not re-sent".
+P4B_PATCH=$(grep -E 'Generated [0-9]+ patch operations for WorkGroup:' "${P4B_LOG}" || true)
+[ -n "${P4B_PATCH}" ] || { cat "${P4B_LOG}" >&2; echo "FAIL: Phase 4b: no 'Generated N patch operations for WorkGroup' line" >&2; exit 1; }
+case "${P4B_PATCH}" in
+  *'"/Description"'*) ;;
+  *) echo "${P4B_PATCH}" >&2; echo "FAIL: Phase 4b: the patch does not write /Description" >&2; exit 1 ;;
+esac
+case "${P4B_PATCH}" in
+  *WorkGroupConfiguration*) echo "${P4B_PATCH}" >&2; echo "FAIL: Phase 4b: the unchanged WorkGroupConfiguration was re-sent" >&2; exit 1 ;;
+esac
+rm -f "${P4B_LOG}"
+[ "$(wg_field 'Description')" = "cdkd athena workgroup update (description only)" ] \
+  || { echo "FAIL: Phase 4b: Description is '$(wg_field 'Description')'" >&2; exit 1; }
+[ "$(wg_field 'Configuration.ResultConfiguration.OutputLocation')" = "s3://${RESULTS_BUCKET}/results-v2/" ] \
+  || { echo "FAIL: Phase 4b: OutputLocation is '$(wg_field 'Configuration.ResultConfiguration.OutputLocation')'" >&2; exit 1; }
+[ "$(wg_field 'Configuration.BytesScannedCutoffPerQuery')" = "20000000" ] \
+  || { echo "FAIL: Phase 4b: BytesScannedCutoffPerQuery is '$(wg_field 'Configuration.BytesScannedCutoffPerQuery')'" >&2; exit 1; }
+[ "$(wg_field 'Configuration.EnforceWorkGroupConfiguration')" = "False" ] \
+  || { echo "FAIL: Phase 4b: EnforceWorkGroupConfiguration is '$(wg_field 'Configuration.EnforceWorkGroupConfiguration')'" >&2; exit 1; }
+[ "$(wg_field 'Configuration.EngineVersion.SelectedEngineVersion')" = "AUTO" ] \
+  || { echo "FAIL: Phase 4b: SelectedEngineVersion is '$(wg_field 'Configuration.EngineVersion.SelectedEngineVersion')'" >&2; exit 1; }
+echo "    OK: description changed alone; the configuration was left out and AWS kept it"
+
 echo "==> Phase 5: Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
