@@ -40,7 +40,7 @@
    may fail hard and trigger the automatic rollback).
 
    Paths (one per run):
-     fwd      create P, C, F (create.ts:354 engine.withRetry)        CrBudget
+     fwd      create P, C, F (create.ts:355 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:222 sortRollbackCreates), best-effort continue
               (replay-single.ts:263); each delete retried by
@@ -68,7 +68,7 @@
                       delete one call                       DelFirstOldBudget
                       re-create retried                     DelFirstNewBudget
                       the record keeps P until the create records the new
-                      copy; then C updated (update-in-place.ts:429) UpdBudget
+                      copy; then C updated (update-in-place.ts:430) UpdBudget
               rbRev   the rollback's reversal of a delete-first replacement
                       (replay-reverse-replacement/recreate.ts pre :319,
                       preR :324, delete-new-first :343 via

@@ -35,6 +35,7 @@ import {
 } from './custom-resource-payload-leaves.js';
 import { customResourceStackIdFor } from './custom-resource-stack-id.js';
 import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
+import { baselinePendingField } from '../observed-capture-missed.js';
 
 /** A branch of `provisionUpdate` (`update/provision-update.ts`), split out of it (#4350). */
 export async function updateByReplacement(
@@ -444,6 +445,7 @@ export async function updateByReplacement(
     ...(dependencies && dependencies.length > 0 && { dependencies }),
     ...extractTemplateAttributes(template, logicalId),
     provisionedBy: replaceDecision.provisionedBy,
+    ...baselinePendingField(engine.options, replaceProvider), // #8575: until the drain installs it
     // go-to-k/cdkd#6309: positions of the bag this replacement wrote, for the
     // new resource's later `Update` / `Delete` payloads.
     ...customResourcePayloadLeavesField(typedPayloadLeaves),

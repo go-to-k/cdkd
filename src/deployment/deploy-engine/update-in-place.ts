@@ -81,6 +81,7 @@ import {
   withUpdateFailureRemedy,
 } from './update-in-place/update-failure-remedy.js';
 import { writeOnlySecretsForUpdate } from './update-in-place/write-only-secret-skip.js';
+import { baselinePendingField } from '../observed-capture-missed.js';
 
 /** A branch of `provisionUpdate` (`update/provision-update.ts`), split out of it (#4350). */
 export async function updateInPlace(
@@ -897,8 +898,8 @@ export async function updateInPlace(
     ...(dependencies && dependencies.length > 0 && { dependencies }),
     ...extractTemplateAttributes(template, logicalId),
     provisionedBy: resultProvisionedBy,
-    // go-to-k/cdkd#6309: positions of the bag this update wrote.
-    ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+    ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }), // #6309: this update's bag
+    ...baselinePendingField(engine.options, captureProvider, keepsParameterRefusal), // #8575
     ...customResourceStackIdField(currentResource.customResourceStackId), // #7400: carried
     ...(recordedUnsettled.length > 0 && {
       unsettledProperties: recordedUnsettled,
@@ -912,10 +913,9 @@ export async function updateInPlace(
     }),
   };
   engine.stackRecordsView?.ccCreateKeys?.record(logicalId, stateResources[logicalId]);
-  // State now holds the resource, so no later failure journals an orphan (#5511).
-  clearCreatedReport();
-  // 'update' even after the replacement fallback: a principal then
-  // claims only on its own `Policies` change (the fewer claims).
+  clearCreatedReport(); // State holds the resource: no later failure journals an orphan (#5511).
+  // 'update' even after the replacement fallback: a principal claims only on
+  // its own `Policies` change.
   if (updatePartialReason(result) === undefined) {
     engine.recordInlinePolicyWrite(logicalId, 'update');
   }

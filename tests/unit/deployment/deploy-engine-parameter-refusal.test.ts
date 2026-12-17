@@ -297,6 +297,11 @@ describe('DeployEngine - an unverifiable-parameter baseline refusal (issue #3462
     expect(saves.length).toBeGreaterThan(0);
     for (const saved of saves) {
       for (const record of Object.values(saved.resources)) {
+        // go-to-k/cdkd#8575: a refused record takes no baseline, so it is
+        // never marked as one pending (drift reports it `baselineRefused`).
+        if (record.observedBaselineRefused === true) {
+          expect(record.observedCaptureMissed).toBeUndefined();
+        }
         if (Object.hasOwn(record, 'observedBaselineRefusalReason')) {
           expect(record.observedBaselineRefused).toBe(true);
           expect(['unverifiable-parameter', 'incomplete-resolution']).toContain(
@@ -324,6 +329,8 @@ describe('DeployEngine - an unverifiable-parameter baseline refusal (issue #3462
     expect(fn.observedBaselineRefused).toBe(true);
     expect(fn.observedBaselineRefusalReason).toBe('unverifiable-parameter');
     expect(fn.observedProperties).toBeUndefined();
+    // go-to-k/cdkd#8575: no baseline is pending, so no capture marker.
+    expect(fn.observedCaptureMissed).toBeUndefined();
     // Never READ, not merely never persisted.
     expect(readbackIds()).toEqual(['phys-sibling']);
     expect(saved.resources['Sibling']!.observedProperties).toEqual({ readBack: 'phys-sibling' });

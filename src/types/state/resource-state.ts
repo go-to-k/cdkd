@@ -162,7 +162,9 @@ export interface ResourceState {
    * moots it, and the deploy's capture deletes it on success. `cdkd drift`
    * reports such a record as not compared (`captureMissed`) rather than
    * clean. No schema bump: an older binary ignores it and reports what it
-   * always did.
+   * always did. go-to-k/cdkd#8575: set when the record is BUILT after the
+   * write (`baselinePendingField`), so any save before the success path's
+   * drain (a failed `--no-rollback` deploy, an interrupt) persists it.
    */
   observedCaptureMissed?: true;
 
