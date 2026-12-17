@@ -76,7 +76,10 @@ async function blueGreenCompanions(
   if (members.length === 0) return;
   const cmd = pasteableAwsCommand(deps.mask);
   sink.billing = 'the old instances keep billing until they are deleted';
-  if (members.some((m) => m.kind === 'cluster')) {
+  // An instance of a cluster takes no final snapshot of its own (RDS refuses
+  // one on a cluster member): the cluster's keeps the data.
+  const clustered = members.some((m) => m.kind === 'cluster');
+  if (clustered) {
     sink.order = "Delete a cluster's instances before the cluster.";
   }
   for (const m of members) {
@@ -88,7 +91,9 @@ async function blueGreenCompanions(
               `RDS DB instance ${m.id} in ${m.region}, the old blue instance the switchover ` +
               `renamed, which holds the data from before it: check it before deleting it`,
             commands: [
-              cmd`aws rds delete-db-instance --db-instance-identifier ${m.id} --final-db-snapshot-identifier ${final} --region ${m.region}`,
+              clustered
+                ? cmd`aws rds delete-db-instance --db-instance-identifier ${m.id} --region ${m.region}`
+                : cmd`aws rds delete-db-instance --db-instance-identifier ${m.id} --final-db-snapshot-identifier ${final} --region ${m.region}`,
             ],
           }
         : {

@@ -110,6 +110,26 @@ describe('RDS blue/green deployment delete names the old blue members (#8558)', 
     expect(warnings().filter((w) => w.includes('RDS'))).toEqual([]);
   });
 
+  it('a switched-over Aurora deployment: the instances take no final snapshot of their own, the cluster keeps one', async () => {
+    cc({
+      Arn: ARN,
+      Status: 'SWITCHOVER_COMPLETED',
+      SwitchoverDetails: [
+        { SourceMember: cluster('aur-old1'), TargetMember: cluster('aur') },
+        { SourceMember: db('aur-1-old1'), TargetMember: db('aur-1') },
+      ],
+    });
+    await provider().delete('Bg', ARN, TYPE, {});
+    const text = warnings().find((w) => w.includes('may have created'))!;
+    expect(text).toContain('aws rds delete-db-instance --db-instance-identifier aur-1-old1 --region us-east-1');
+    expect(text).not.toContain('--final-db-snapshot-identifier aur-1-old1-final');
+    expect(text).toContain(
+      'aws rds delete-db-cluster --db-cluster-identifier aur-old1 --final-db-snapshot-identifier aur-old1-final --region us-east-1'
+    );
+    expect(text).toContain("Delete a cluster's instances before the cluster.");
+    expect(text.indexOf('aur-1-old1')).toBeLessThan(text.indexOf('--db-cluster-identifier aur-old1'));
+  });
+
   it('a switched-over Aurora deployment lists its instances before its cluster, with the order', () => {
     const members = oldBlueMembers({
       Status: 'SWITCHOVER_COMPLETED',
