@@ -13,10 +13,10 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **153**
-- Handled properties classified: **1618**
+- Handled properties classified: **1620**
 - Read on the update path: **1182**
-- Replacement: **415**
-- Allow-listed (does NOT block CI): **21**
+- Replacement: **416**
+- Allow-listed (does NOT block CI): **22**
 - Handled names outside the schema's writable properties (not classified): **13**
 - **Gaps (blocks CI): 0**
 
@@ -40,6 +40,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::EC2::Instance` | `PropagateTagsToVolumeOnCreation` | allow-listed | `EC2Provider` | applied at launch only; a change to a running instance changes nothing (measured, #5630) |
 | `AWS::ECR::Repository` | `EmptyOnDelete` | allow-listed | `ECRProvider` | delete-time input: DeleteRepository's force flag (#1340) reads it from the record the update rewrites |
 | `AWS::ECS::TaskDefinition` | `TrustedExecutionConfiguration` | allow-listed | `ECSProvider` | refused: updateTaskDefinition refuses every changed key but Tags through a loop over the bag's keys, which names no property (#6301) |
+| `AWS::ElasticLoadBalancingV2::TargetGroup` | `QuicCidEncryption` | allow-listed | `ELBv2Provider` | every member is read-only (the secret ELB manages once QuicCidEncryptionEnabled is set): a template has nothing in it to send |
 | `AWS::Events::EventBus` | `EventSourceName` | allow-listed | `EventBridgeBusProvider` | create-time partner-source binding: UpdateEventBus has no such member; CloudFormation documents No interruption (unmeasured) |
 | `AWS::Glue::SecurityConfiguration` | `EncryptionConfiguration` | allow-listed | `GlueSecurityConfigurationProvider` | refused: the update refuses every change with ResourceUpdateNotSupportedError, as Glue has no UpdateSecurityConfiguration |
 | `AWS::Glue::Trigger` | `StartOnCreation` | allow-listed | `GlueTriggerProvider` | create-time action: TriggerUpdate has no such member; CloudFormation documents No interruption (unmeasured) |
@@ -123,7 +124,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::ElasticLoadBalancingV2::Listener` | `ELBv2Provider` | AlpnPolicy, Certificates, DefaultActions, ListenerAttributes, MutualAuthentication, Port, Protocol, SslPolicy, Tags | LoadBalancerArn |
 | `AWS::ElasticLoadBalancingV2::ListenerCertificate` | `ELBv2ListenerCertificateProvider` | Certificates | ListenerArn |
 | `AWS::ElasticLoadBalancingV2::LoadBalancer` | `ELBv2Provider` | EnableCapacityReservationProvisionStabilize, EnablePrefixForIpv6SourceNat, EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic, IpAddressType, Ipv4IpamPoolId, LoadBalancerAttributes, MinimumLoadBalancerCapacity, SecurityGroups, SubnetMappings, Subnets, Tags | Name, Scheme, Type |
-| `AWS::ElasticLoadBalancingV2::TargetGroup` | `ELBv2Provider` | HealthCheckEnabled, HealthCheckIntervalSeconds, HealthCheckPath, HealthCheckPort, HealthCheckProtocol, HealthCheckTimeoutSeconds, HealthyThresholdCount, Matcher, Tags, TargetControlPort, TargetGroupAttributes, Targets, UnhealthyThresholdCount | IpAddressType, Name, Port, Protocol, ProtocolVersion, TargetType, VpcId |
+| `AWS::ElasticLoadBalancingV2::TargetGroup` | `ELBv2Provider` | HealthCheckEnabled, HealthCheckIntervalSeconds, HealthCheckPath, HealthCheckPort, HealthCheckProtocol, HealthCheckTimeoutSeconds, HealthyThresholdCount, Matcher, Tags, TargetControlPort, TargetGroupAttributes, Targets, UnhealthyThresholdCount | IpAddressType, Name, Port, Protocol, ProtocolVersion, QuicCidEncryptionEnabled, TargetType, VpcId |
 | `AWS::EMR::Cluster` | `EMRClusterProvider` | AutoTerminationPolicy, Instances, ManagedScalingPolicy, StepConcurrencyLevel, Tags, VisibleToAllUsers | AdditionalInfo, Applications, AutoScalingRole, BootstrapActions, Configurations, CustomAmiId, EbsRootVolumeIops, EbsRootVolumeSize, EbsRootVolumeThroughput, JobFlowRole, KerberosAttributes, LogEncryptionKmsKeyId, LogUri, MonitoringConfiguration, Name, OSReleaseLabel, PlacementGroupConfigs, ReleaseLabel, ScaleDownBehavior, SecurityConfiguration, ServiceRole, SessionEnabled, Steps |
 | `AWS::EMR::InstanceFleetConfig` | `EMRInstanceFleetConfigProvider` | InstanceTypeConfigs, ResizeSpecifications, TargetOnDemandCapacity, TargetSpotCapacity | ClusterId, InstanceFleetType, LaunchSpecifications, Name |
 | `AWS::EMR::InstanceGroupConfig` | `EMRInstanceGroupConfigProvider` | AutoScalingPolicy, InstanceCount | BidPrice, Configurations, CustomAmiId, EbsConfiguration, InstanceRole, InstanceType, JobFlowId, Market, Name |

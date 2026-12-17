@@ -1390,7 +1390,10 @@ const TARGET_GROUP_CASE: TypeCase = {
   physicalId: ELBV2_TG_ARN,
   createOnly: createOnlyOf('AWS::ElasticLoadBalancingV2::TargetGroup'),
   arm: () => armElbv2TargetGroup(),
-  exempt: {},
+  exempt: {
+    QuicCidEncryption:
+      'every member is read-only (the secret ELB manages once QuicCidEncryptionEnabled is set), so no template value reaches a call (elbv2-provider.ts)',
+  },
   targets: [
     ...ELBV2_TAG_TARGETS,
     // DeregisterTargets names the removed target only.
@@ -1418,6 +1421,7 @@ const TARGET_GROUP_CASE: TypeCase = {
         UnhealthyThresholdCount: 2,
         Matcher: { HttpCode: '200', GrpcCode: '0' },
         TargetControlPort: 9000,
+        QuicCidEncryptionEnabled: true,
         TargetGroupAttributes: [
           { Key: 'deregistration_delay.timeout_seconds', Value: '30' },
           { Key: 'stickiness.enabled', Value: 'false' },

@@ -64,6 +64,8 @@ import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 
 const LB_TYPE = 'AWS::ElasticLoadBalancingV2::LoadBalancer';
 const TG_TYPE = 'AWS::ElasticLoadBalancingV2::TargetGroup';
+/** Never compared on any target group: write-only, or read-only members only (#8540). */
+const QUIC_UNKNOWN = ['QuicCidEncryption', 'QuicCidEncryptionEnabled'];
 const LB_ARN =
   'arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/net/my-nlb/1234567890abcdef';
 const TG_ARN =
@@ -782,6 +784,45 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
       expect(createCall[0].input.TargetControlPort).toBe(8443);
     });
 
+    // #8540: the refresh added QuicCidEncryptionEnabled (create-only); the
+    // provider dropped it, so a QUIC target group came up unencrypted.
+    it.each([
+      [true, true],
+      ['true', true],
+      ['False', false],
+    ])('forwards QuicCidEncryptionEnabled %j as %j on CreateTargetGroup', async (value, sent) => {
+      await provider.create('MyTg', TG_TYPE, {
+        Name: 'my-tg',
+        Protocol: 'QUIC',
+        Port: 443,
+        VpcId: 'vpc-123',
+        TargetType: 'ip',
+        QuicCidEncryptionEnabled: value,
+      });
+
+      const [createCall] = callsOf('CreateTargetGroupCommand');
+      expect(createCall[0].input.QuicCidEncryptionEnabled).toBe(sent);
+    });
+
+    it('omits QuicCidEncryptionEnabled when the template does not declare it', async () => {
+      await provider.create('MyTg', TG_TYPE, { Name: 'my-tg', Protocol: 'TCP', Port: 80, VpcId: 'vpc-123' });
+      const [createCall] = callsOf('CreateTargetGroupCommand');
+      expect('QuicCidEncryptionEnabled' in createCall[0].input && createCall[0].input.QuicCidEncryptionEnabled !== undefined).toBe(false);
+    });
+
+    it('refuses a QuicCidEncryptionEnabled that is not a boolean before any call', async () => {
+      await expect(
+        provider.create('MyTg', TG_TYPE, {
+          Name: 'my-tg',
+          Protocol: 'QUIC',
+          Port: 443,
+          VpcId: 'vpc-123',
+          QuicCidEncryptionEnabled: 'yes',
+        })
+      ).rejects.toThrow('QuicCidEncryptionEnabled of TargetGroup MyTg must be a boolean');
+      expect(callsOf('CreateTargetGroupCommand')).toHaveLength(0);
+    });
+
     it('applies TargetGroupAttributes and registers Targets post-create', async () => {
       await provider.create('MyTg', TG_TYPE, {
         Name: 'my-tg',
@@ -847,6 +888,37 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
       await expect(
         provider.update('MyTg', TG_ARN, TG_TYPE, { IpAddressType: 'ipv6' }, { IpAddressType: 'ipv4' })
       ).rejects.toThrow(ResourceUpdateNotSupportedError);
+    });
+
+    it.each([
+      ['enabled', { QuicCidEncryptionEnabled: true }, {}],
+      ['disabled', { QuicCidEncryptionEnabled: false }, { QuicCidEncryptionEnabled: true }],
+      ['removed', {}, { QuicCidEncryptionEnabled: true }],
+    ])('rejects QuicCidEncryptionEnabled %s with ResourceUpdateNotSupportedError', async (_, next, prev) => {
+      await expect(provider.update('MyTg', TG_ARN, TG_TYPE, next, prev)).rejects.toThrow(
+        ResourceUpdateNotSupportedError
+      );
+      expect(callsOf('ModifyTargetGroupCommand')).toHaveLength(0);
+    });
+
+    it.each([
+      ['a quoting difference', { QuicCidEncryptionEnabled: 'true' }, { QuicCidEncryptionEnabled: true }],
+      ['an explicit default', { QuicCidEncryptionEnabled: false }, {}],
+    ])('does not treat %s of QuicCidEncryptionEnabled as a change', async (_, next, prev) => {
+      const result = await provider.update('MyTg', TG_ARN, TG_TYPE, next, prev);
+      expect(result.wasReplaced).toBe(false);
+    });
+
+    it('does not read a drift --revert readback, which never carries write-only QuicCidEncryptionEnabled, as a change', async () => {
+      const result = await provider.update(
+        'MyTg',
+        TG_ARN,
+        TG_TYPE,
+        { HealthCheckPath: '/new' },
+        { QuicCidEncryptionEnabled: true, HealthCheckPath: '/old' },
+        { desiredFromAwsReadback: true }
+      );
+      expect(result.wasReplaced).toBe(false);
     });
 
     it('does not treat a TargetControlPort quoting difference ("8443" vs 8443) as a change', async () => {
@@ -1286,7 +1358,9 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
       // `Targets` moved OUT of the TYPE-level list in issue #1620 — it is read
       // back via DescribeTargetHealth and declared UNORDERED instead. With no
       // properties bag the contract is to fall back to COMPARING.
-      expect(provider.getDriftUnknownPaths(TG_TYPE)).toEqual([]);
+      // #8540: the write-only QuicCidEncryptionEnabled and the read-only-only
+      // QuicCidEncryption block carry no declared value to compare.
+      expect(provider.getDriftUnknownPaths(TG_TYPE)).toEqual(QUIC_UNKNOWN);
       // go-to-k/cdkd#8428: a listener's OIDC client secret, through its list.
       expect(provider.getDriftUnknownPaths('AWS::ElasticLoadBalancingV2::Listener')).toEqual([
         'DefaultActions.*.AuthenticateOidcConfig.ClientSecret',
@@ -1299,7 +1373,7 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
     it('COMPARES Targets when the template declares them', () => {
       expect(
         provider.getDriftUnknownPaths(TG_TYPE, { Protocol: 'HTTP', Targets: [{ Id: '10.0.0.1' }] })
-      ).toEqual([]);
+      ).toEqual(QUIC_UNKNOWN);
     });
 
     it('IGNORES Targets when the template declares none (ECS / ASG-managed target group)', () => {
@@ -1308,20 +1382,21 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
       // scale event and `--revert` would deregister the live tasks.
       expect(provider.getDriftUnknownPaths(TG_TYPE, { Protocol: 'HTTP', VpcId: 'vpc-1' })).toEqual([
         'Targets',
+        ...QUIC_UNKNOWN,
       ]);
     });
 
     it('COMPARES an explicitly EMPTY templated target list', () => {
       // `Targets: []` is a real declaration — "this target group has no
       // targets" — so a console-side registration IS drift the user wants.
-      expect(provider.getDriftUnknownPaths(TG_TYPE, { Protocol: 'HTTP', Targets: [] })).toEqual([]);
+      expect(provider.getDriftUnknownPaths(TG_TYPE, { Protocol: 'HTTP', Targets: [] })).toEqual(QUIC_UNKNOWN);
     });
 
     it('falls back to COMPARING on an absent or empty properties bag', () => {
       // Contract from `ResourceProvider.getDriftUnknownPaths`: a provider must
       // tolerate a missing bag, and hiding real drift is the worse failure.
-      expect(provider.getDriftUnknownPaths(TG_TYPE, undefined)).toEqual([]);
-      expect(provider.getDriftUnknownPaths(TG_TYPE, {})).toEqual([]);
+      expect(provider.getDriftUnknownPaths(TG_TYPE, undefined)).toEqual(QUIC_UNKNOWN);
+      expect(provider.getDriftUnknownPaths(TG_TYPE, {})).toEqual(QUIC_UNKNOWN);
     });
 
     it('does not leak the scoping onto the sibling ELBv2 types', () => {
