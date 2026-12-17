@@ -372,7 +372,7 @@ lambda-event-invoke-config-update	2026-12-02T05:09:11Z	PASS	205	verify.sh	rc ok,
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-layer-version-update	2026-11-30T08:33:54Z	PASS	350	verify.sh	rc ok, orph clean; #7362 phase 1.6 revert refusal
 lambda-log-retention	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-lambda-microvm-image	2026-12-17T07:26:50Z	FAIL	331	verify.sh	rc=254 Phase 1c' fixture: UpdateMicrovmImage rejects baseImageVersion 4.3 (needs major only); orph clean
+lambda-microvm-image	2026-12-17T08:00:09Z	PASS	1432	verify.sh	rc ok, orph clean
 lambda-network-connector	2026-11-29T09:06:09Z	PASS	1240	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-reserved-concurrency	2026-11-29T12:58:08Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-runtime-config	2026-12-03T19:15:51Z	PASS	146	verify.sh	#7538 batch 11: 2b RuntimeConfig kept under custom; RED probe at 2b; destroy 0 errors, 0 orphans
@@ -427,7 +427,7 @@ local-start-api-websocket	2026-11-05T06:44:34Z	PASS	105	verify.sh	rc ok, docker 
 local-start-cloudfront	2026-12-16T08:13:59Z	PASS	11	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
 local-start-cloudfront-from-state	2026-11-29T11:19:32Z	PASS	222	verify.sh	rc ok, orph clean; #7208 full sweep
 local-start-microvm	2026-12-16T08:13:59Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
-local-start-microvm-from-state	2026-12-17T07:26:50Z	PASS	306	verify.sh	rc ok, orph clean, docker sweep clean
+local-start-microvm-from-state	2026-12-17T08:00:09Z	PASS	305	verify.sh	rc ok, orph clean, docker sweep clean
 local-start-service	2026-12-16T08:13:59Z	PASS	95	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
 local-start-service-watch-fast	2026-11-12T13:54:58Z	PASS	50	verify.sh	cdk-local 0.163.0 PR6157; rc ok, orph clean (earlier FAIL = peer lane port 8087)
 local-start-web-function	2026-12-16T08:13:59Z	PASS	15	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
