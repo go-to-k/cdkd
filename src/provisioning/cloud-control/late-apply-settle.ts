@@ -172,15 +172,16 @@ export function showsRemoved(
 }
 
 /**
- * {@link showsDesired} for a declared name, on a rollback revert also:
+ * {@link showsDesired} for a declared name, except for a key the record's
+ * snapshot proves the Cloud Control read returns
+ * (`UpdateContext.restoredReadModelKeys`):
  *
- * - shown when the read equals the restored snapshot's value for a key that
- *   snapshot is trusted for (`UpdateContext.restoredReadModelKeys`), a read
- *   respelling the sent value (a YAML document read back as JSON) included;
- * - NOT shown when the read lacks a key the restored snapshot proves the
- *   Cloud Control read returns (`UpdateContext.restoredReadModelKeys`): its
- *   absence is a write still pending (a forward removal landing late,
- *   go-to-k/cdkd#8493), not a key the read model omits.
+ * - NOT shown when the read lacks it: its absence is a write still pending (a
+ *   removal landing late under a revert's re-add, go-to-k/cdkd#8493, or under
+ *   a deploy's, go-to-k/cdkd#8509), not a key the read model omits;
+ * - on a rollback revert, shown when the read equals the restored snapshot's
+ *   value, a read respelling the sent value (a YAML document read back as
+ *   JSON) included. Never on a deploy, whose snapshot is the value before it.
  */
 function showsSent(
   name: string,
@@ -188,14 +189,17 @@ function showsSent(
   live: Record<string, unknown>,
   context: UpdateContext | undefined
 ): boolean {
-  if (context?.replayingState === true) {
-    const trusted = context.restoredReadModelKeys?.has(name) === true;
+  if (context?.restoredReadModelKeys?.has(name) === true) {
+    // An empty sent value is one a read model may leave out.
+    if (live[name] === undefined && !holdsNothing(sent)) return false;
     // `sameUncutValue` is never true across a mask or a secret reference.
     const restored = context.restoredObservedProperties?.[name];
-    if (trusted && live[name] !== undefined && sameUncutValue(restored, live[name])) return true;
-    if (live[name] === undefined && trusted) {
-      // An empty sent value is one a read model may leave out.
-      if (!holdsNothing(sent)) return false;
+    if (
+      context.replayingState === true &&
+      live[name] !== undefined &&
+      sameUncutValue(restored, live[name])
+    ) {
+      return true;
     }
   }
   return showsDesired(sent, live[name]);

@@ -1,0 +1,46 @@
+/**
+ * go-to-k/cdkd#8509: a Cloud Control deploy re-adding a property an earlier
+ * deploy's removal may still undo is confirmed like an unsettled name.
+ *
+ * #7099's detector leaves a removal out (CloudFormation keeps some removed
+ * values by design), so a removal whose write AWS applies late (#8098) is
+ * recorded applied while the snapshot captured right after it still holds the
+ * value. A deploy re-adding the property before the removal lands sends an
+ * `add` the handler's lagging read-modify-write finds already applied: it
+ * writes nothing, the removal lands, and state records the property set
+ * while AWS has none.
+ *
+ * The evidence is the record itself, with no AWS call: the template declares
+ * a key the record's properties omit while its Cloud Control snapshot still
+ * holds it (`snapshotReadModelKeys`). Only then is the key named unsettled, so
+ * the update re-sends it and confirms it over the late-apply window, reading
+ * the key missing as not held (`UpdateContext.restoredReadModelKeys`). A
+ * removal CloudFormation keeps by design costs one confirmation when the same
+ * property is re-added; an ordinary deploy pays nothing.
+ */
+import type { ResourceState } from '../../../types/state.js';
+import { MERGE_SEMANTICS_KEYS } from '../../unsettled-convergence.js';
+import { snapshotReadModelKeys } from '../../rollback-executor/forward-removals.js';
+
+/**
+ * `unsettled` plus each such re-added key on a Cloud Control update, and the
+ * context naming the keys whose absence is not held. Unchanged otherwise.
+ */
+export function withPendingRemovalReadds(
+  unsettled: ReadonlySet<string>,
+  record: ResourceState,
+  desired: Readonly<Record<string, unknown>>,
+  route: string | undefined
+): { unsettled: ReadonlySet<string>; context: { restoredReadModelKeys?: ReadonlySet<string> } } {
+  if (route !== 'cc-api') return { unsettled, context: {} };
+  const recorded = record.properties ?? {};
+  const readKeys = snapshotReadModelKeys(record);
+  const readds = [...readKeys].filter(
+    (name) => !MERGE_SEMANTICS_KEYS.has(name) && desired[name] != null && recorded[name] == null
+  );
+  if (readds.length === 0) return { unsettled, context: {} };
+  return {
+    unsettled: new Set([...unsettled, ...readds]),
+    context: { restoredReadModelKeys: new Set(readds) },
+  };
+}
