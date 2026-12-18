@@ -596,16 +596,10 @@ export async function update(
         'VerificationMessageTemplate'
       ] as VerificationMessageTemplateType;
     }
-    // go-to-k/cdkd#8617: the read-back's `{}` placeholder for a pool without
-    // device remembering is never sent: AWS stores it as both members `false`,
-    // which TURNS ON "always remember". Omitted, UpdateUserPool keeps it off.
-    if (
-      properties['DeviceConfiguration'] &&
-      !isEmptyObjectPlaceholder(properties['DeviceConfiguration'])
-    ) {
-      updateParams.DeviceConfiguration = properties[
-        'DeviceConfiguration'
-      ] as DeviceConfigurationType;
+    // go-to-k/cdkd#8617: AWS stores the read-back's `{}` as "always remember".
+    const device = properties['DeviceConfiguration'];
+    if (device && !isEmptyObjectPlaceholder(device)) {
+      updateParams.DeviceConfiguration = device as DeviceConfigurationType;
     }
     // Class 2 sanitize: `UserPoolAddOns: {}` would be rejected because
     // `AdvancedSecurityMode` is a required sub-field.
