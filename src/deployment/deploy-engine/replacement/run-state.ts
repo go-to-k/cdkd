@@ -8,11 +8,7 @@ import type { RollbackJournalSegment } from '../../../types/rollback-journal.js'
 import { type RollbackRetainedCopy } from '../../kept-in-history.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
-import type {
-  ResourceChange,
-  StackState,
-  SupersededResourceRecord,
-} from '../../../types/state.js';
+import type { ResourceChange, StackState, SupersededResourceRecord } from '../../../types/state.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import type { DeferredReplacedDelete } from './deferred-deletes.js';
 
