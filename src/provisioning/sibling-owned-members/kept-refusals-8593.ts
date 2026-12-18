@@ -34,7 +34,7 @@ export const KEPT_REFUSALS_8593: Readonly<
   },
   'AWS::AutoScaling::AutoScalingGroup AWS::ElasticLoadBalancing::LoadBalancer': {
     verdict: 'unsettled',
-    why: "No code or measurement confirms the child never writes it; kept refused. An ASG attaches a Classic LB by RegisterInstancesWithLoadBalancer only, which never enables zones (instances in a disabled zone stay OutOfService; EnableAvailabilityZonesForLoadBalancer is separate); no SDK provider; Cloud Control: AvailabilityZones is the LB's own (DescribeLoadBalancers)",
+    why: "Likely never writes it, but only documentation supports that, so it stays refused: An ASG attaches a Classic LB by RegisterInstancesWithLoadBalancer only, which never enables zones (instances in a disabled zone stay OutOfService; EnableAvailabilityZonesForLoadBalancer is separate); no SDK provider; Cloud Control: AvailabilityZones is the LB's own (DescribeLoadBalancers)",
   },
   'AWS::BcmPricingCalculator::BillEstimate AWS::BcmPricingCalculator::BillScenario': {
     verdict: 'unsettled',
@@ -46,15 +46,15 @@ export const KEPT_REFUSALS_8593: Readonly<
   },
   'AWS::CloudWatch::CompositeAlarm AWS::CloudWatch::LogAlarm': {
     verdict: 'unsettled',
-    why: "No code or measurement confirms the child never writes it; kept refused. PutCompositeAlarm writes the composite only and reads its children's states, never their actions or description; no SDK provider for LogAlarm; Cloud Control: the LogAlarm schema's action/description fields are that log alarm's own",
+    why: "Likely never writes it, but only documentation supports that, so it stays refused: PutCompositeAlarm writes the composite only and reads its children's states, never their actions or description; no SDK provider for LogAlarm; Cloud Control: the LogAlarm schema's action/description fields are that log alarm's own",
   },
   'AWS::CloudWatch::LogAlarm AWS::CloudWatch::Alarm': {
     verdict: 'unsettled',
-    why: "No code or measurement confirms the child never writes it; kept refused. a log alarm's create/update writes that log alarm (its own name, scheduled query, actions) and no other alarm; cloudwatch-alarm read-state emits the metric alarm's own fields (DescribeAlarms); Cloud Control: the Alarm schema's fields are that alarm's",
+    why: "Likely never writes it, but only documentation supports that, so it stays refused: a log alarm's create/update writes that log alarm (its own name, scheduled query, actions) and no other alarm; cloudwatch-alarm read-state emits the metric alarm's own fields (DescribeAlarms); Cloud Control: the Alarm schema's fields are that alarm's",
   },
   'AWS::CloudWatch::LogAlarm AWS::CloudWatch::CompositeAlarm': {
     verdict: 'unsettled',
-    why: "No code or measurement confirms the child never writes it; kept refused. a log alarm's create/update writes that log alarm only; a composite's AlarmRule names its children and nothing a child writes changes the composite's actions; no SDK provider; Cloud Control: the CompositeAlarm schema's fields are the composite's own",
+    why: "Likely never writes it, but only documentation supports that, so it stays refused: a log alarm's create/update writes that log alarm only; a composite's AlarmRule names its children and nothing a child writes changes the composite's actions; no SDK provider; Cloud Control: the CompositeAlarm schema's fields are the composite's own",
   },
   'AWS::CodeDeploy::DeploymentGroup AWS::AutoScaling::AutoScalingGroup': {
     verdict: 'writer',
@@ -98,7 +98,7 @@ export const KEPT_REFUSALS_8593: Readonly<
   },
   'AWS::EMR::Step AWS::EMR::Cluster': {
     verdict: 'unsettled',
-    why: 'No code or measurement confirms the child never writes it; kept refused. AddJobFlowSteps appends to the step history, but emr-cluster read (readDeclaredLists) reads ListSteps only for declared Steps, oldest first by Name, dropping the key on a history cut; Cloud Control: EMR::Cluster has no CC handlers (SDK route only)',
+    why: 'Likely never writes it, but only documentation supports that, so it stays refused: AddJobFlowSteps appends to the step history, but emr-cluster read (readDeclaredLists) reads ListSteps only for declared Steps, oldest first by Name, dropping the key on a history cut; Cloud Control: EMR::Cluster has no CC handlers (SDK route only)',
   },
   'AWS::Glue::TableOptimizer AWS::Glue::Table': {
     verdict: 'writer',
@@ -106,7 +106,7 @@ export const KEPT_REFUSALS_8593: Readonly<
   },
   'AWS::LakeFormation::PrincipalPermissions AWS::LakeFormation::DataLakeSettings': {
     verdict: 'unsettled',
-    why: "No code or measurement confirms the child never writes it; kept refused. GrantPermissions/RevokePermissions change grants only and never call PutDataLakeSettings; the default-permission lists are DataLakeSettings' own fields. No SDK provider; Cloud Control: GetDataLakeSettings reports the settings' own lists.",
+    why: "Likely never writes it, but only documentation supports that, so it stays refused: GrantPermissions/RevokePermissions change grants only and never call PutDataLakeSettings; the default-permission lists are DataLakeSettings' own fields. No SDK provider; Cloud Control: GetDataLakeSettings reports the settings' own lists.",
   },
   'AWS::Lambda::RuntimeAlias AWS::Lambda::Runtime': {
     verdict: 'unsettled',
@@ -170,18 +170,18 @@ export const KEPT_REFUSALS_8593: Readonly<
   },
   'AWS::SageMaker::ModelPackage AWS::SageMaker::ModelCard': {
     verdict: 'unsettled',
-    why: 'No code or measurement confirms the child never writes it; kept refused. CreateModelPackage/UpdateModelPackage store an embedded ModelCard and own SecurityConfig inside the package, never a standalone card; only CreateModelCard/UpdateModelCard write it; no SDK provider; Cloud Control: ModelCard reports its own DescribeModelCard values',
+    why: 'Likely never writes it, but only documentation supports that, so it stays refused: CreateModelPackage/UpdateModelPackage store an embedded ModelCard and own SecurityConfig inside the package, never a standalone card; only CreateModelCard/UpdateModelCard write it; no SDK provider; Cloud Control: ModelCard reports its own DescribeModelCard values',
   },
   'AWS::SecurityHub::SecurityControl AWS::SecurityHub::ConfigurationPolicy': {
     verdict: 'unsettled',
-    why: "No code or measurement confirms the child never writes it; kept refused. UpdateSecurityControl changes the account's control parameters, not any configuration policy (never calls UpdateConfigurationPolicy); no SDK provider; Cloud Control: GetConfigurationPolicy reports the policy's own ConfigurationPolicy document.",
+    why: "Likely never writes it, but only documentation supports that, so it stays refused: UpdateSecurityControl changes the account's control parameters, not any configuration policy (never calls UpdateConfigurationPolicy); no SDK provider; Cloud Control: GetConfigurationPolicy reports the policy's own ConfigurationPolicy document.",
   },
   'AWS::SMSVOICE::NotifyConfiguration AWS::SMSVOICE::Pool': {
     verdict: 'unsettled',
-    why: "No code or measurement confirms the child never writes it; kept refused. CreateNotifyConfiguration/UpdateNotifyConfiguration set the config's own DeletionProtectionEnabled (PoolId only references the pool); the pool's flag changes only via CreatePool/UpdatePool; no SDK provider; Cloud Control: Pool reports its own DescribePools value",
+    why: "Likely never writes it, but only documentation supports that, so it stays refused: CreateNotifyConfiguration/UpdateNotifyConfiguration set the config's own DeletionProtectionEnabled (PoolId only references the pool); the pool's flag changes only via CreatePool/UpdatePool; no SDK provider; Cloud Control: Pool reports its own DescribePools value",
   },
   'AWS::VpcLattice::ResourceConfiguration AWS::VpcLattice::ResourceGateway': {
     verdict: 'unsettled',
-    why: "No code or measurement confirms the child never writes it; kept refused. CreateResourceConfiguration/UpdateResourceConfiguration only reference the gateway id and never call UpdateResourceGateway; no SDK provider; Cloud Control: GetResourceGateway reports the gateway's own ResourceConfigDnsResolution.",
+    why: "Likely never writes it, but only documentation supports that, so it stays refused: CreateResourceConfiguration/UpdateResourceConfiguration only reference the gateway id and never call UpdateResourceGateway; no SDK provider; Cloud Control: GetResourceGateway reports the gateway's own ResourceConfigDnsResolution.",
   },
 };
