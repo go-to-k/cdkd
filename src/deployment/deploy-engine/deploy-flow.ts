@@ -715,6 +715,7 @@ export async function doDeployWithPrefetch(
 
     clock.lap('first-deploy instance id, name guard');
     // 6. Execute deployment (event-driven DAG dispatch with partial state saves)
+    engine.replacementRun.plan = changes; // go-to-k/cdkd#8609: a late replacement's preview.
     const {
       state: newState,
       actualCounts,

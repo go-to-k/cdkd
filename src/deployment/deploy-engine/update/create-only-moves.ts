@@ -8,6 +8,7 @@ import type { PropertyChange, ResourceChange } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
+import { previewReadersReplacedBy } from '../execute/fallback-replaced-readers.js';
 
 // Built on first use: the registry takes a logger, which must not run at import.
 let defaultRules: ReplacementRulesRegistry | undefined;
@@ -73,6 +74,31 @@ function canonicalBagsOf(inputs: ResolvedCreateOnlyInputs) {
   return bags;
 }
 
+/**
+ * The readers the `replacedFromInPlaceRow` cascade would replace once this
+ * resource is replaced (`previewReadersReplacedBy`, over copies of the plan
+ * with this row as the replacement it becomes). None without a plan (a direct
+ * call outside a deploy).
+ */
+export async function readersReplacedWith(
+  inputs: ResolvedCreateOnlyInputs,
+  change: ResourceChange,
+  rows: readonly PropertyChange[]
+): Promise<ResourceChange[]> {
+  const plan = inputs.engine.replacementRun.plan;
+  if (plan === undefined || inputs.template === undefined) return [];
+  const asReplacement: ResourceChange = {
+    ...change,
+    propertyChanges: rows.map((pc) => ({ ...pc, requiresReplacement: true })),
+  };
+  return previewReadersReplacedBy(
+    inputs.engine.diffCalculator,
+    new Map([...plan, [inputs.logicalId, asReplacement]]),
+    inputs.template,
+    inputs.logicalId
+  );
+}
+
 function warnUncomparable(inputs: ResolvedCreateOnlyInputs, paths: readonly string[]): void {
   const { engine, logicalId } = inputs;
   engine.logger.warn(
@@ -131,7 +157,10 @@ export async function raiseResolvedCreateOnlyReplacements(
     readonly change: ResourceChange;
     readonly templateProperties: Readonly<Record<string, unknown>>;
     readonly judged: (key: string) => boolean;
-    readonly approve: (rows: readonly PropertyChange[]) => Promise<boolean>;
+    readonly approve: (
+      rows: readonly PropertyChange[],
+      alsoReplaced: readonly ResourceChange[]
+    ) => Promise<boolean>;
     readonly declinedWhy: () => string;
   }
 ): Promise<void> {
@@ -162,14 +191,21 @@ export async function raiseResolvedCreateOnlyReplacements(
     return { ...row, requiresReplacement: true };
   });
   const paths = raised.flatMap((r) => r.paths).join(', ');
-  if (!(await inputs.approve(rows))) {
+  // The readers the cascade below then replaces are named in the same
+  // question: one answer covers them all, and a "no" keeps every one.
+  const cascade = await readersReplacedWith(inputs, change, rows);
+  if (!(await inputs.approve(rows, cascade))) {
     engine.logger.warn(
       safeMsg`${logicalId}: the create-only ${paths} moved once resolved, and ${inputs.declinedWhy()}. It is updated in place, so the moved value may not be applied.`
     );
     return;
   }
+  const also =
+    cascade.length === 0
+      ? ''
+      : `; so are the readers it holds a create-only reference for (${cascade.map((c) => c.logicalId).join(', ')})`;
   engine.logger.warn(
-    safeMsg`${logicalId}: the create-only ${paths} moved once resolved (a resource it reads changed in this deploy): ${logicalId} is replaced, as CloudFormation replaces it.`
+    safeMsg`${logicalId}: the create-only ${paths} moved once resolved (a resource it reads changed in this deploy): ${logicalId} is replaced, as CloudFormation replaces it${also}.`
   );
   const keys = new Set(raised.map((r) => r.key));
   change.propertyChanges = [

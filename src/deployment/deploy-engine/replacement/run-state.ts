@@ -8,7 +8,11 @@ import type { RollbackJournalSegment } from '../../../types/rollback-journal.js'
 import { type RollbackRetainedCopy } from '../../kept-in-history.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
-import type { StackState, SupersededResourceRecord } from '../../../types/state.js';
+import type {
+  ResourceChange,
+  StackState,
+  SupersededResourceRecord,
+} from '../../../types/state.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import type { DeferredReplacedDelete } from './deferred-deletes.js';
 
@@ -115,6 +119,13 @@ export class ReplacementRunState {
    * (`execute/fallback-replaced-readers.ts`). Cleared per `deploy()`.
    */
   replacedFromInPlaceRow = new Set<string>();
+
+  /**
+   * go-to-k/cdkd#8609: the plan this deploy executes, so a replacement decided
+   * late can preview, for its one question, the readers the
+   * `replacedFromInPlaceRow` cascade then replaces. Set per `deploy()`.
+   */
+  plan: ReadonlyMap<string, ResourceChange> | undefined = undefined;
 
   /**
    * go-to-k/cdkd#4443: the children of a `recreatedUnderSameId` parent whose

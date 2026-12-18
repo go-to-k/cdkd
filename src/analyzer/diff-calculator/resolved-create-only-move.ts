@@ -25,7 +25,9 @@ import { versionUpgradeKeepsInPlace } from './version-upgrade-policy.js';
  * here, or the deploy replaces what the diff kept.
  *
  * Only VALUES are judged here: a property, or a value at a path, present on
- * one side only is a template change, which the diff decided already. A
+ * one side only is a template change, which the diff decided already. The
+ * exception is an item added or removed under a `*` path
+ * (`createOnlyPathMove`), a move, as the diff reads any change there. A
  * difference only a `***` mask or a `{{resolve:` dynamic reference could
  * explain cannot be compared, and answers `uncomparable` (never a
  * replacement); a moved leaf beside such a value is still a move. The

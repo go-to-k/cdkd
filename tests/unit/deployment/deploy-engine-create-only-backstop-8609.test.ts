@@ -508,4 +508,62 @@ describe('DeployEngine - a create-only value that moves once resolved (go-to-k/c
     expect(provider.readCurrentState.mock.calls.filter((c) => c[1] === 'Reader')).toEqual([]);
     expect(warnLines('Reader: the create-only AutoScalingGroupProvider differs')).toHaveLength(1);
   });
+
+  describe('the late question names the readers the cascade then replaces (go-to-k/cdkd#8609 M2)', () => {
+    function withNameReader(): CloudFormationTemplate {
+      crReturns(ARN_B);
+      const template = arrange(CASES[2]!);
+      template.Resources['NameReader'] = {
+        Type: 'AWS::SSM::Parameter',
+        Properties: {
+          Name: { 'Fn::Join': ['', ['/r/', { Ref: 'Reader' }]] },
+          Type: 'String',
+          Value: 'v',
+        },
+      };
+      arranged.resources['NameReader'] = {
+        physicalId: '/r/reader-1',
+        resourceType: 'AWS::SSM::Parameter',
+        properties: { Name: '/r/reader-1', Type: 'String', Value: 'v' },
+        attributes: {},
+        dependencies: ['Reader'],
+      };
+      return template;
+    }
+    const named = (approve: ReturnType<typeof vi.fn>): string[] =>
+      approve.mock.calls.flatMap((c) =>
+        ((c[0] as { destructiveChanges: Array<{ logicalId: string }> }).destructiveChanges ?? []).map(
+          (d) => d.logicalId
+        )
+      );
+
+    it('one question lists the resource and its create-only reader; a yes replaces both', async () => {
+      const approve = vi.fn().mockResolvedValue(true);
+      await makeEngine({
+        requireApproval: 'destructive',
+        approveDeployment: approve,
+        forceStatefulRecreation: true,
+      }).deploy(STACK, withNameReader());
+
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(named(approve).sort()).toEqual(['NameReader', 'Reader']);
+      expect(callsFor(provider.create, 'Reader')).toHaveLength(1);
+      expect(callsFor(provider.create, 'NameReader')).toHaveLength(1);
+    });
+
+    it('a no keeps both in place', async () => {
+      const approve = vi.fn().mockResolvedValue(false);
+      await makeEngine({
+        requireApproval: 'destructive',
+        approveDeployment: approve,
+        forceStatefulRecreation: true,
+      }).deploy(STACK, withNameReader());
+
+      expect(named(approve).sort()).toEqual(['NameReader', 'Reader']);
+      expect(callsFor(provider.create, 'Reader')).toHaveLength(0);
+      expect(callsFor(provider.create, 'NameReader')).toHaveLength(0);
+      expect(callsFor(provider.delete, 'Reader')).toHaveLength(0);
+      expect(callsFor(provider.delete, 'NameReader')).toHaveLength(0);
+    });
+  });
 });

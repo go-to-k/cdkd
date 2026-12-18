@@ -1914,6 +1914,43 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       expect(callsFor(provider.delete, 'NameReader')).toHaveLength(1);
     });
 
+    it('the late question names the create-only reader the cascade then replaces; a no keeps both (go-to-k/cdkd#8609)', async () => {
+      const state = exactState();
+      state.resources['NameReader'] = {
+        physicalId: `/t/${TOPIC_ARN}`,
+        resourceType: 'AWS::SSM::Parameter',
+        properties: { Name: `/t/${TOPIC_ARN}`, Type: 'String', Value: 'v' },
+        attributes: {},
+        dependencies: ['Topic'],
+      };
+      stateBackend.getState.mockResolvedValue({ state, etag: 'etag-old' });
+      const tpl = rotatedTemplate();
+      tpl.Resources['NameReader'] = {
+        Type: 'AWS::SSM::Parameter',
+        Properties: {
+          Name: { 'Fn::Join': ['', ['/t/', { Ref: 'Topic' }]] },
+          Type: 'String',
+          Value: 'v',
+        },
+      };
+      const approveDeployment = vi.fn(async () => false);
+      await makeEngine({
+        forceStatefulRecreation: true,
+        requireApproval: 'destructive',
+        approveDeployment,
+      }).deploy(STACK, tpl);
+
+      const named = approveDeployment.mock.calls.flatMap((c) =>
+        (
+          (c as unknown[])[0] as { destructiveChanges: Array<{ logicalId: string }> }
+        ).destructiveChanges.map((d) => d.logicalId)
+      );
+      expect(named.sort()).toEqual(['NameReader', 'Topic']);
+      expect(callsFor(provider.create, 'Topic')).toHaveLength(0);
+      expect(callsFor(provider.create, 'NameReader')).toHaveLength(0);
+      expect(callsFor(provider.delete, 'NameReader')).toHaveLength(0);
+    });
+
     it('a replacement reads its echo fidelity afresh: the old flag is not carried onto it', async () => {
       stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
       provider.readCurrentState.mockImplementation((physicalId: string) =>

@@ -366,6 +366,11 @@ export async function approveLateReplacement(args: {
   options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
   stackName: string;
   change: ResourceChange;
+  /**
+   * go-to-k/cdkd#8609: the readers this replacement then replaces in turn,
+   * named in the same question (one answer covers them all).
+   */
+  alsoReplaced?: readonly ResourceChange[];
   records: Readonly<Record<string, ResourceState>>;
   template?: CloudFormationTemplate | undefined;
   onAsked?: () => void;
@@ -379,10 +384,10 @@ export async function approveLateReplacement(args: {
       approve({
         stackName: args.stackName,
         level,
-        counts: { create: 0, update: 1, delete: 0 },
+        counts: { create: 0, update: 1 + (args.alsoReplaced?.length ?? 0), delete: 0 },
         destructiveChanges: findDestructiveChanges(
           args.stackName,
-          [args.change],
+          [args.change, ...(args.alsoReplaced ?? [])],
           args.records,
           args.template
         ),

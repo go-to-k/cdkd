@@ -44,7 +44,11 @@ import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
 import { lateReplacementApproval } from './late-approval.js';
-import { nestedCeilingMoved, raiseResolvedCreateOnlyReplacements } from './create-only-moves.js';
+import {
+  nestedCeilingMoved,
+  raiseResolvedCreateOnlyReplacements,
+  readersReplacedWith,
+} from './create-only-moves.js';
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
@@ -542,7 +546,11 @@ export async function provisionUpdate(
       } else if (
         verdict === 'differs' &&
         provenChangedAt(pc.path, read) &&
-        (await approveReplacementOf(pc))
+        // #8609: naming the readers the cascade then replaces.
+        (await approveReplacementOf(
+          pc,
+          late.replacedAnyway ? [] : await readersReplacedWith(createOnlyInputs, change, [pc])
+        ))
       ) {
         // go-to-k/cdkd#4656: the provider echoes this leaf exactly, so the
         // difference is the value's. The id, the path and the cause only.
