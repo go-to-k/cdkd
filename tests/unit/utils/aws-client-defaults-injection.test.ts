@@ -21,7 +21,8 @@ vi.mock('@aws-sdk/credential-provider-node', () => ({
   defaultProvider: defaultProviderSpy,
 }));
 
-const { awsClientDefaults, resetAwsClientDefaults, PROXY_ENV_VARS } = await import(
+const { awsClientDefaults, resetAwsClientDefaults, PROXY_ENV_VARS, SDK_CONNECTION_TIMEOUT_MS } =
+  await import(
   '../../../src/utils/aws-client-defaults.ts'
 );
 
@@ -55,7 +56,9 @@ afterEach(() => {
  */
 describe('the injected credential chain is built with the agreed arguments', () => {
   it('is not constructed at all on the unproxied path', () => {
-    expect(awsClientDefaults({ profile: 'dev' })).toEqual({});
+    expect(awsClientDefaults({ profile: 'dev' })).toEqual({
+      requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS },
+    });
     expect(defaultProviderSpy).not.toHaveBeenCalled();
   });
 

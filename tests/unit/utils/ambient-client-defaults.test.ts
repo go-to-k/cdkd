@@ -65,8 +65,12 @@ import {
 import {
   awsClientDefaults,
   resetAwsClientDefaults,
+  SDK_CONNECTION_TIMEOUT_MS,
   setAssumedRoleCredentials,
 } from '../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s unproxied connect-timeout handler options (#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 import {
   AwsClients,
   resetAwsClients,
@@ -109,7 +113,11 @@ describe('ambientClientDefaults', () => {
     setAwsClients(
       new AwsClients({ region: 'us-east-1', profile: 'lib-profile', credentials: EXPLICIT })
     );
-    expect(ambientClientDefaults()).toEqual({ profile: 'lib-profile', credentials: EXPLICIT });
+    expect(ambientClientDefaults()).toEqual({
+      ...PLAIN_HANDLER,
+      profile: 'lib-profile',
+      credentials: EXPLICIT,
+    });
   });
 
   it("reads the STACK scope's clients over the global", () => {
@@ -119,19 +127,19 @@ describe('ambientClientDefaults', () => {
       () => ambientClientDefaults()
     );
     // The scope's region arrives through awsClientDefaults(), unchanged.
-    expect(inScope).toEqual({ region: 'eu-west-1', credentials: EXPLICIT });
+    expect(inScope).toEqual({ region: 'eu-west-1', ...PLAIN_HANDLER, credentials: EXPLICIT });
   });
 
   it('degrades to plain awsClientDefaults() with no explicit configuration', () => {
     setAwsClients(new AwsClients({ region: 'us-east-1' }));
     expect(ambientClientDefaults()).toEqual(awsClientDefaults());
-    expect(ambientClientDefaults()).toEqual({});
+    expect(ambientClientDefaults()).toEqual(PLAIN_HANDLER);
   });
 
   it('degrades for a test double that has no credentialConfig', () => {
     setAwsClients({ destroy: () => {} } as unknown as AwsClients);
     expect(ambientCredentialConfig()).toEqual({});
-    expect(ambientClientDefaults()).toEqual({});
+    expect(ambientClientDefaults()).toEqual(PLAIN_HANDLER);
   });
 
   it('lets explicit credentials outrank a published --role-arn role, as AwsClients does', () => {

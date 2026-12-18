@@ -4,7 +4,11 @@ import {
   resolveCrossAccountStateBucket,
   clearBucketRegionCache,
 } from '../../../src/utils/aws-region-resolver.js';
-import { runWithRealAws, setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
+import {
+  runWithRealAws,
+  SDK_CONNECTION_TIMEOUT_MS,
+  setAwsEndpointOverrideSource,
+} from '../../../src/utils/aws-client-defaults.js';
 
 // Replace the real S3Client with a controllable mock. Each test reaches
 // into `mockSend` to dictate the GetBucketLocation result.
@@ -39,8 +43,14 @@ vi.mock('@aws-sdk/client-s3', async () => {
 });
 
 /** Every cfg handed to `new S3Client(...)` during the current test. */
+// Each config minus the connect-timeout handler options every unproxied client
+// carries (go-to-k/cdkd#8597), which is asserted here rather than dropped.
 function clientConfigs(): Array<{ region?: string; profile?: string; credentials?: unknown }> {
-  return s3ClientFactory.mock.calls.map((call) => call[0] ?? {}) as Array<{
+  return s3ClientFactory.mock.calls.map((call) => {
+    const { requestHandler, ...rest } = (call[0] ?? {}) as Record<string, unknown>;
+    expect(requestHandler).toEqual({ connectionTimeout: SDK_CONNECTION_TIMEOUT_MS });
+    return rest;
+  }) as Array<{
     region?: string;
     profile?: string;
     credentials?: unknown;

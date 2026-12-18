@@ -13,7 +13,11 @@ import {
   setPreAssumeEnvCredentials,
   getAssumedRoleCredentials,
   PROXY_ENV_VARS,
+  SDK_CONNECTION_TIMEOUT_MS,
 } from '../../../src/utils/aws-client-defaults.ts';
+
+// The unproxied path always carries the connect-timeout handler options (#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 import { AwsClients } from '../../../src/utils/aws-clients.ts';
 
 /**
@@ -547,12 +551,11 @@ describe('`ignoreAssumedRole` resolves the CALLER, in all three shapes', () => {
   });
 
   it('leaves the NO-ROLE path alone: the opt-out injects nothing before a role is published', () => {
-    // The other polarity, and what keeps the overwhelmingly common path
-    // byte-identical: with no role published the SDK's own chain IS the
-    // caller's, so the helper must still return `{}`.
+    // The other polarity: with no role published the SDK's own chain IS the
+    // caller's, so the helper must inject no credentials.
     expect(getAssumedRoleCredentials()).toBeUndefined();
 
-    expect(awsClientDefaults({ ignoreAssumedRole: true })).toEqual({});
+    expect(awsClientDefaults({ ignoreAssumedRole: true })).toEqual(PLAIN_HANDLER);
   });
 
   it('does not disturb a client that did NOT opt out — it still runs as the role', () => {
@@ -563,8 +566,8 @@ describe('`ignoreAssumedRole` resolves the CALLER, in all three shapes', () => {
 });
 
 describe('the shape awsClientDefaults returns', () => {
-  it('is still EMPTY when no role was assumed and no proxy is configured', () => {
-    expect(awsClientDefaults({ profile: PROFILE_NAME })).toEqual({});
+  it('carries no credentials when no role was assumed and no proxy is configured', () => {
+    expect(awsClientDefaults({ profile: PROFILE_NAME })).toEqual(PLAIN_HANDLER);
   });
 
   it('carries the static credential bag on the unproxied path once a role is assumed', () => {
@@ -577,6 +580,7 @@ describe('the shape awsClientDefaults returns', () => {
     });
 
     expect(awsClientDefaults({ profile: PROFILE_NAME })).toEqual({
+      ...PLAIN_HANDLER,
       credentials: {
         accessKeyId: ROLE_KEY,
         secretAccessKey: 'assumedsecret',
@@ -664,6 +668,6 @@ describe('the shape awsClientDefaults returns', () => {
     resetAwsClientDefaults();
 
     expect(getAssumedRoleCredentials()).toBeUndefined();
-    expect(awsClientDefaults()).toEqual({});
+    expect(awsClientDefaults()).toEqual(PLAIN_HANDLER);
   });
 });

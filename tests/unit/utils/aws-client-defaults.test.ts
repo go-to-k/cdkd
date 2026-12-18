@@ -4,6 +4,7 @@ import {
   awsClientDefaults,
   PROXY_ENV_VARS as PROXY_ENV_VARS_FOR_TEST,
   resetAwsClientDefaults,
+  SDK_CONNECTION_TIMEOUT_MS,
 } from '../../../src/utils/aws-client-defaults.ts';
 import { ProxyRoutingAgent } from '../../../src/utils/proxy-routing-agent.ts';
 
@@ -17,6 +18,9 @@ const PROXY_VARS = [
   'NO_PROXY',
   'no_proxy',
 ] as const;
+
+// What the unproxied path returns: only the connect-timeout handler OPTIONS.
+const PLAIN = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 
 let saved: Record<string, string | undefined>;
 
@@ -61,16 +65,16 @@ async function agentsOf(defaults: ReturnType<typeof awsClientDefaults>): Promise
  */
 describe('awsClientDefaults', () => {
   describe('the unproxied path', () => {
-    it('returns {} so the SDK keeps its own agent defaults', () => {
-      // This is what makes the change a no-op for every existing user: an empty
-      // spread leaves the client config byte-identical to before.
-      expect(awsClientDefaults()).toEqual({});
-      expect(awsClientDefaults({ profile: 'dev' })).toEqual({});
+    it('returns only handler OPTIONS, so the SDK keeps its own agent defaults', () => {
+      // Options, not a `NodeHttpHandler`: the client builds its own handler the
+      // SDK way (go-to-k/cdkd#8597), so only the connect timeout differs.
+      expect(awsClientDefaults()).toEqual(PLAIN);
+      expect(awsClientDefaults({ profile: 'dev' })).toEqual(PLAIN);
     });
 
     it('is unaffected by NO_PROXY alone', () => {
       process.env['NO_PROXY'] = 'example.com';
-      expect(awsClientDefaults()).toEqual({});
+      expect(awsClientDefaults()).toEqual(PLAIN);
     });
   });
 
@@ -132,7 +136,7 @@ describe('awsClientDefaults', () => {
 
     it('treats an empty variable as unset', () => {
       process.env['HTTPS_PROXY'] = '';
-      expect(awsClientDefaults()).toEqual({});
+      expect(awsClientDefaults()).toEqual(PLAIN);
     });
   });
 
@@ -163,7 +167,7 @@ describe('awsClientDefaults', () => {
     it('is lazy — a variable set after import still takes effect', () => {
       // Reading at module scope would freeze the answer before the CLI has
       // finished setting up.
-      expect(awsClientDefaults()).toEqual({});
+      expect(awsClientDefaults()).toEqual(PLAIN);
       resetAwsClientDefaults();
       process.env['HTTPS_PROXY'] = 'http://proxy.example:8080';
       expect(awsClientDefaults().requestHandler).toBeDefined();
@@ -177,7 +181,7 @@ describe('awsClientDefaults', () => {
       // behaviour and why the seam exists.
       expect(awsClientDefaults().requestHandler).toBeDefined();
       resetAwsClientDefaults();
-      expect(awsClientDefaults()).toEqual({});
+      expect(awsClientDefaults()).toEqual(PLAIN);
     });
   });
 });

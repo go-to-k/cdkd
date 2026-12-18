@@ -17,10 +17,12 @@ Issue [#2388](https://github.com/go-to-k/cdkd/issues/2388); user docs in
 `src/**` must spread FIRST, so a site's explicit `credentials` wins — through
 `ambientClientDefaults()` outside `AwsClients` ([#3588](https://github.com/go-to-k/cdkd/issues/3588)).
 
-- No proxy and no role assumed: it returns `{}`. Otherwise a `requestHandler`
-  from `proxy-routing-agent.ts` PLUS an injected `defaultProvider` chain
-  carrying that handler; the SDK never reads `HTTPS_PROXY`, and a client's own
-  handler never reaches the SSO portal.
+- No proxy and no role assumed: it returns only `requestHandler` OPTIONS
+  carrying `SDK_CONNECTION_TIMEOUT_MS` (#8597; options, not an instance, so the
+  client builds its own handler). Otherwise a `requestHandler` from
+  `proxy-routing-agent.ts` PLUS an injected `defaultProvider` chain carrying
+  that handler; the SDK never reads `HTTPS_PROXY`, and a client's own handler
+  never reaches the SSO portal. Every arm sets the connection timeout.
 - An endpoint override (`setAwsEndpointOverrideSource`, `--aws-emulator`;
   escape: `realAws`, `runWithRealAws`) outranks both.
 - **Built FRESH per call, never shared**: one client's `destroy()` would abort

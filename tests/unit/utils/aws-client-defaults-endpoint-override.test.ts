@@ -6,6 +6,7 @@ import {
   awsEndpointOverrideActive,
   resetAwsClientDefaults,
   runWithRealAws,
+  SDK_CONNECTION_TIMEOUT_MS,
   setAssumedRoleCredentials,
   setAwsEndpointOverrideSource,
   type AwsEndpointOverrideDefaults,
@@ -30,9 +31,10 @@ afterEach(() => {
 
 describe('awsClientDefaults under an endpoint override', () => {
   it('is untouched while no source is registered, or the source reports none', () => {
-    expect(awsClientDefaults()).toEqual({});
+    const plain = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+    expect(awsClientDefaults()).toEqual(plain);
     setAwsEndpointOverrideSource(() => undefined);
-    expect(awsClientDefaults()).toEqual({});
+    expect(awsClientDefaults()).toEqual(plain);
   });
 
   it('returns the endpoint, a fresh handler per call, and the endpoint keys', async () => {
