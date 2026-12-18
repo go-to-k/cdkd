@@ -185,14 +185,20 @@ function enumerate(db: SpecDb): { cases: Case[]; schemas: Map<string, RemovableM
 }
 
 /** A model holding `leaf` at `path` (one element per array), or the ancestors alone. */
+const HELD = 'CdkdHeldSibling';
+
 function build(path: readonly string[], leaf: unknown, withLeaf: boolean): Record<string, unknown> {
   // The value at segment `i` onward: a one-element array per `[]`, an object
-  // per key; the last segment is always a key.
+  // per key; the last segment is always a key. Every object below the root
+  // also holds a non-empty sibling: a removal that would leave its object
+  // empty is kept back (go-to-k/cdkd#8579), and the class net for that is
+  // `cc-emptied-parent-removals-8579.test.ts`.
+  const held = (i: number): Record<string, unknown> => (i > 0 ? { [HELD]: 1 } : {});
   const below = (i: number): unknown => (path[i] === '[]' ? [below(i + 1)] : at(i));
   const at = (i: number): Record<string, unknown> => {
     const segment = path[i]!;
-    if (i === path.length - 1) return withLeaf ? { [segment]: leaf } : {};
-    return { [segment]: below(i + 1) };
+    if (i === path.length - 1) return withLeaf ? { ...held(i), [segment]: leaf } : held(i);
+    return { ...held(i), [segment]: below(i + 1) };
   };
   return at(0);
 }

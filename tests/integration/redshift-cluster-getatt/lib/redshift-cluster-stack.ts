@@ -23,6 +23,8 @@ import { Construct } from 'constructs';
 export class RedshiftClusterStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
+    const update = process.env.CDKD_TEST_UPDATE === 'true';
+    const copyRegion = this.region === 'us-west-2' ? 'us-east-2' : 'us-west-2';
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 2,
@@ -63,6 +65,12 @@ export class RedshiftClusterStack extends cdk.Stack {
       clusterSubnetGroupName: subnetGroup.ref,
       vpcSecurityGroupIds: [sg.securityGroupId],
       publiclyAccessible: false,
+      // go-to-k/cdkd#8579: cross-region snapshot copy, and an update that
+      // changes only its retention period. Pre-fix the update failed with
+      // "No S3 bucket has been specified" where CloudFormation succeeds.
+      destinationRegion: copyRegion,
+      snapshotCopyManual: true,
+      snapshotCopyRetentionPeriod: update ? 2 : 1,
     });
     cluster.addDependency(subnetGroup);
 

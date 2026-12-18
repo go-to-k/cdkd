@@ -14,6 +14,8 @@ import {
   type Json,
 } from './cc-patch-model.js';
 import { carriedLivePaths } from './cc-nested-create-only-patch.js';
+import { withoutParentEmptyingRemovals } from './cc-emptied-parent-removals.js';
+import { withMeasuredOmittedEnablersDeclared } from './cc-read-model-omitted-enablers.js';
 import {
   isContentRefusalCode,
   nameSpelledIn,
@@ -443,7 +445,7 @@ export function retryDebugLogs(
     // go-to-k/cdkd#8168: a measured respelled key goes out as declared.
     onDeclaredSpellingSent: (paths) =>
       log(
-        `${logicalId}: ${paths.map((p) => displayIdent(p)).join(', ')} goes out as the template has it (its value, or omitted where undeclared), not as Cloud Control's read model spells it (go-to-k/cdkd#8168)`
+        `${logicalId}: ${paths.map((p) => displayIdent(p)).join(', ')} goes out as the template has it (its value, or omitted where undeclared), not as Cloud Control's read model spells or omits it (go-to-k/cdkd#8168, #8579)`
       ),
     // go-to-k/cdkd#8168: the read model respells declared documents.
     onDeclaredSpellingRetry: (paths) =>
@@ -593,6 +595,8 @@ export function schemaReplaceableKeys(resourceType: string): Promise<Replaceable
  *   `[]` is the template's and is sent, as CloudFormation sends it. A
  *   non-empty declared value is go-to-k/cdkd#8062's case and is left for the
  *   refusal to name. Array members are matched by index.
+ * - The removals do not leave the object holding them empty: a `{}` can
+ *   switch a feature on (go-to-k/cdkd#8579, `cc-emptied-parent-removals.ts`).
  *
  * CloudFormation sends a handler the template alone, so a member no template
  * declares is never in its request; removing an empty one moves the request
@@ -652,7 +656,8 @@ export function withUndeclaredEmptyMembersRemoved(
     }
   };
   walk(sent, []);
-  return [...patch, ...removals];
+  // #8579: never leave the object holding the removals empty; see the helper.
+  return [...patch, ...withoutParentEmptyingRemovals(sent, removals)];
 }
 
 /**
@@ -725,15 +730,22 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   // go-to-k/cdkd#8168: a measured key the read model respells goes out as the
   // template declares it, up front (a template bag only). It is part of the
   // base request: the #8145 loop below never drops it.
-  const base =
+  const templateBag =
     args.retryNamedUndeclaredMembers === true &&
     args.desiredIsReadBack !== true &&
-    args.resourceType !== undefined
-      ? withMeasuredRespelledKeysDeclared(args.resourceType, args.patch, args.desired, preRead)
-      : args.patch;
-  if (base !== args.patch) {
-    args.onDeclaredSpellingSent?.(base.slice(args.patch.length).map((op) => op.path));
+    args.resourceType !== undefined;
+  const respelled = templateBag
+    ? withMeasuredRespelledKeysDeclared(args.resourceType!, args.patch, args.desired, preRead)
+    : args.patch;
+  if (respelled !== args.patch) {
+    args.onDeclaredSpellingSent?.(respelled.slice(args.patch.length).map((op) => op.path));
   }
+  // go-to-k/cdkd#8579: a measured enabling key the read model omits goes out as declared.
+  const base = templateBag
+    ? withMeasuredOmittedEnablersDeclared(args.resourceType!, respelled, args.desired, preRead)
+    : respelled;
+  if (base !== respelled)
+    args.onDeclaredSpellingSent?.(base.slice(respelled.length).map((op) => op.path));
   let patch = [...base];
   // The schema is looked up only when something could be removed. Without a
   // type, or without its schema, nothing is.

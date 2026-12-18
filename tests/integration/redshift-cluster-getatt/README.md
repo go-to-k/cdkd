@@ -17,7 +17,7 @@ and populates the flat-key `Endpoint.Address` / `Endpoint.Port` attributes.
 
 A `natGateways: 0` VPC + Redshift `CfnClusterSubnetGroup` + SecurityGroup + a
 single-node `ra3.large` `CfnCluster` (AWS-managed master password — no literal
-secret committed), plus two SSM Parameters whose `Value` is `Fn::GetAtt`
+secret committed; cross-region snapshot copy declared to `us-west-2`), plus two SSM Parameters whose `Value` is `Fn::GetAtt`
 against the cluster's `Endpoint.Address` / `Endpoint.Port`.
 
 ## What it asserts
@@ -26,6 +26,12 @@ against the cluster's `Endpoint.Address` / `Endpoint.Port`.
 2. **(load-bearing)** the SSM Parameter for `Endpoint.Address` holds a real
    `*.redshift.amazonaws.com` hostname (NOT the cluster id), and the port is
    numeric — proving the CC-API enrichment ran.
-3. Destroy is clean: state + SSM params + cluster all gone, 0 orphans.
+3. **(load-bearing, go-to-k/cdkd#8579)** a redeploy with `CDKD_TEST_UPDATE=true`
+   changes `SnapshotCopyRetentionPeriod` 1 -> 2 and succeeds, leaving
+   cross-region snapshot copy enabled to the declared region with retention 2
+   and audit logging off, as CloudFormation's update does. The create leaves the
+   copy off under both engines.
+4. Destroy is clean: state + SSM params + cluster all gone, 0 orphans.
+   Automated snapshot copies in the destination region expire on their own.
 
 Run via `/run-integ redshift-cluster-getatt`.

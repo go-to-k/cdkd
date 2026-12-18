@@ -134,9 +134,44 @@ case "${PORT}" in
     ;;
 esac
 
+echo "==> Step 2b (LOAD-BEARING, go-to-k/cdkd#8579): update SnapshotCopyRetentionPeriod 1 -> 2"
+# The create leaves cross-region snapshot copy OFF under CloudFormation and
+# cdkd alike (the handler never enables it at create); CloudFormation's next
+# update enables it with the declared region and retention. Pre-fix cdkd's
+# update failed with "No S3 bucket has been specified" (the request emptied
+# LoggingProperties, so the handler called EnableLogging), and without the
+# declared DestinationRegion re-stated the copy stayed off.
+COPY_REGION="us-west-2"
+[ "${REGION}" = "us-west-2" ] && COPY_REGION="us-east-2"
+set +e
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
+UPDATE_RC=$?
+set -e
+if [ "${UPDATE_RC}" -ne 0 ]; then
+  echo "FAIL: the retention update exited ${UPDATE_RC} (go-to-k/cdkd#8579: CloudFormation applies it)" >&2
+  grep -iE "Failed to update|UPDATE failed for|No S3 bucket" "${DEPLOY_LOG}" >&2 || true
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+COPY_STATUS=$(aws redshift describe-clusters --cluster-identifier cdkdredshift-getatt --region "${REGION}" \
+  --query 'Clusters[0].ClusterSnapshotCopyStatus.[DestinationRegion,RetentionPeriod]' --output text)
+echo "    ClusterSnapshotCopyStatus = '${COPY_STATUS}'"
+if [ "${COPY_STATUS}" != "$(printf '%s\t%s' "${COPY_REGION}" 2)" ]; then
+  echo "FAIL: snapshot copy is '${COPY_STATUS}', expected ${COPY_REGION} with retention 2, as CloudFormation's update leaves it" >&2
+  exit 1
+fi
+LOGGING=$(aws redshift describe-logging-status --cluster-identifier cdkdredshift-getatt --region "${REGION}" \
+  --query 'LoggingEnabled' --output text)
+if [ "${LOGGING}" != "False" ]; then
+  echo "FAIL: audit logging is '${LOGGING}' after the update; the template declares none" >&2
+  exit 1
+fi
+echo "    OK: the update enabled snapshot copy to ${COPY_REGION} (retention 2) and left logging off"
+
 echo "==> Step 3: destroy"
 set +e
-node "${LOCAL_DIST}" destroy "${STACK}" \
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose > "${DEPLOY_LOG}" 2>&1
 DESTROY_RC=$?
 set -e
@@ -160,5 +195,5 @@ fi
 echo "    OK: 0 orphans (state + SSM params + cluster all gone)"
 
 echo ""
-echo "==> redshift-cluster-getatt test passed: GetAtt Endpoint resolved to the real endpoint, clean destroy 0 orphans"
+echo "==> redshift-cluster-getatt test passed: GetAtt Endpoint resolved to the real endpoint, the snapshot copy update matched CloudFormation (#8579), clean destroy 0 orphans"
 trap - EXIT INT TERM
