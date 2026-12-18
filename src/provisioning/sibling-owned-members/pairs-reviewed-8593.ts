@@ -417,13 +417,13 @@ export const REVIEWED_NONE_PAIRS_8593: readonly (readonly [
     'AWS::Logs::Delivery',
     'AWS::Logs::DeliveryDestination',
     'DeliveryDestinationPolicy / DeliveryDestinationType',
-    "CreateDelivery/UpdateDeliveryConfiguration take only the destination ARN and never call PutDeliveryDestinationPolicy; no SDK provider; Cloud Control: GetDeliveryDestination/GetDeliveryDestinationPolicy report the destination's own type and policy.",
+    "CreateDelivery/UpdateDeliveryConfiguration take only the destination ARN and never call PutDeliveryDestinationPolicy; the destination's SDK read (logs-delivery-destination-provider.ts) reports its own type and GetDeliveryDestinationPolicy; Cloud Control: GetDeliveryDestination/GetDeliveryDestinationPolicy report the destination's own type and policy.",
   ],
   [
     'AWS::Logs::Delivery',
     'AWS::Logs::DeliverySource',
     'DeliverySourceConfiguration',
-    "CreateDelivery takes only DeliverySourceName and has no DeliverySourceConfiguration member; no SDK provider; Cloud Control: GetDeliverySource reports the source's own configuration set by PutDeliverySource.",
+    "CreateDelivery takes only DeliverySourceName and has no DeliverySourceConfiguration member; the source's SDK read (logs-delivery-source-provider.ts) reports its own configuration; Cloud Control: GetDeliverySource reports the source's own configuration set by PutDeliverySource.",
   ],
   [
     'AWS::Logs::SubscriptionFilter',

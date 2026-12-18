@@ -30,7 +30,7 @@ const outcome = (resourceType: string, paths: readonly string[]) =>
 
 describe('reviewed none pairs (#8593)', () => {
   it('reviews a non-empty population, each pair once', () => {
-    expect(REVIEWED_NONE_PAIRS_8593.length).toBeGreaterThanOrEqual(78);
+    expect(REVIEWED_NONE_PAIRS_8593.length).toBe(78);
     const ids = REVIEWED_NONE_PAIRS_8593.map(([c, p]) => `${c} ${p}`);
     expect(new Set(ids).size).toBe(ids.length);
   });
