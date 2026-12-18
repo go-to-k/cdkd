@@ -11,6 +11,10 @@ import { UNREVIEWED_SIBLING_WRITERS } from '../../../src/provisioning/unreviewed
 import { REVIEWED_NONE_PAIRS_8593 } from '../../../src/provisioning/sibling-owned-members/pairs-reviewed-8593.js';
 import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members/pairs.js';
 import type { DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
+import { deriveCandidates, loadSpec } from '../../../scripts/sibling-owned-candidates.js';
+
+// A row the spec does not derive would pass every absence check below.
+const CANDIDATES = deriveCandidates(loadSpec());
 
 const BASELINE = new Set(
   readFileSync(new URL('../../../scripts/sibling-owned-unreviewed-baseline.txt', import.meta.url), 'utf8')
@@ -34,6 +38,7 @@ describe('reviewed none pairs (#8593)', () => {
   it.each(REVIEWED_NONE_PAIRS_8593.map(([c, p, k]) => [c, p, k] as const))(
     '%s -> %s is recorded none, off the baseline and not refused on %s',
     (child, parent, key) => {
+      expect(CANDIDATES.has(`${child} ${parent}`), 'a derived sibling-writer candidate').toBe(true);
       expect(
         SIBLING_WRITE_PAIRS.some((p) => p.child === child && p.parent === parent && p.verdict === 'none')
       ).toBe(true);
