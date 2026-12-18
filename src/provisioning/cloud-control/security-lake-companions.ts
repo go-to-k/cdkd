@@ -13,7 +13,8 @@ import type {
  * CloudFormation stack delete, alike): the region's data lake bucket (with
  * its data, and the replication rules to the rollup regions), the Glue
  * database, the metastore manager Lambda function, its two SQS queues and
- * the EventBridge rule all stay. While they stay, creating a data lake in
+ * the EventBridge rule all stay, and so do the Lake Formation settings the
+ * create changed. While the resources stay, creating a data lake in
  * that region again fails ("An error occurred while creating DataLake").
  *
  * The copies replication made sit in the rollup region's data lake bucket,
@@ -82,6 +83,14 @@ async function securityLakeCompanions(
       ],
     });
   }
+  // Measured: the settings stay as the create left them; cdkd cannot know
+  // what they were before, so it prints no command.
+  sink.survivors.push({
+    what:
+      `Lake Formation settings in ${region}: Security Lake made its metastore manager role a ` +
+      `data lake administrator and emptied the IAM_ALLOWED_PRINCIPALS default permissions`,
+    commands: [],
+  });
   const rule = `SecurityLake_GlueTableUpdaterRule_1_0_${region}`;
   sink.survivors.push({
     what: `EventBridge rule ${rule} (remove the targets the first command lists, then the rule)`,

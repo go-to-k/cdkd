@@ -95,6 +95,7 @@ describe('Security Lake data lake delete names what Security Lake made for the r
     }
     expect(text).toContain('Security Lake refuses to create a data lake in this region again while these remain.');
     expect(text).toContain('empty every object version first');
+    expect(text).toContain('Lake Formation settings in us-east-1: Security Lake made its metastore manager role');
     expect(text).not.toContain('--force');
     // The queue URL carries the account id: never printed.
     expect(text).not.toContain(ACCT);
