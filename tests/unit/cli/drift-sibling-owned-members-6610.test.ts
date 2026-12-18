@@ -409,6 +409,21 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
     });
   });
 
+  // go-to-k/cdkd#8605: a subscription the baseline absorbed from a writer that
+  // has since stopped writing it (another stack's, which no deploy here can
+  // prune) is neither drift nor re-subscribed by --revert.
+  it('--revert never re-subscribes a lost subscription the topic does not declare (#8605)', async () => {
+    const LOST: Sub = { Protocol: 'sqs', Endpoint: 'arn:aws:sqs:us-east-1:123456789012:gone' };
+    liveSubs = [INLINE, STRANGER];
+    mockGetState.mockResolvedValue(stack({ Topic: await topicRecord([INLINE], [INLINE, LOST]) }));
+
+    await runDrift(['--revert', '--yes']);
+
+    expect(unsubscribed).toEqual([STRANGER.Endpoint]);
+    expect(subscribed).toEqual([]);
+    expect(liveSubs).toEqual([INLINE]);
+  });
+
   // AWS::AmplifyGen3::Environment -> App is a pair #8593 kept refused
   // (unsettled). The App's SourceConfig is write-only through
   // GitHubSource.ProductionBranch; declared without that leaf, the revert

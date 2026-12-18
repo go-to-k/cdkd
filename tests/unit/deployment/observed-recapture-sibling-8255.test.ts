@@ -9,7 +9,6 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
-import { withoutLostUndeclaredMembers } from '../../../src/provisioning/sibling-owned-members.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const make = (): ObservedCapture =>
@@ -36,6 +35,8 @@ interface Pair {
   v2Read: Record<string, unknown>;
   /** What AWS holds once the writer is removed (v3). */
   v3Read: Record<string, unknown>;
+  /** go-to-k/cdkd#8605: the key is a member list whose lost undeclared member drift never reports. */
+  oneWay?: true;
 }
 
 const HOOK = {
@@ -55,6 +56,7 @@ const PAIRS: Pair[] = [
     v1: { MinSize: '1', MaxSize: '2', LifecycleHookSpecificationList: [] },
     v2Read: { MinSize: '1', MaxSize: '3', LifecycleHookSpecificationList: [HOOK] },
     v3Read: { MinSize: '1', MaxSize: '3', LifecycleHookSpecificationList: [] },
+    oneWay: true,
   },
   {
     name: 'a capacity provider created on an ECS cluster',
@@ -181,11 +183,8 @@ describe('a parent update never makes another writer\'s value on an undeclared k
       expect(record.observedProperties?.[pair.key]).toEqual(pair.v2Read[pair.key]);
       // go-to-k/cdkd#8605: a list member nothing declares that AWS lost is no
       // longer reported (a second layer); any other adopted value still is.
-      const oneWay =
-        withoutLostUndeclaredMembers(pair.type, record.observedProperties ?? {}, pair.v3Read, templateOf(pair)) !==
-        record.observedProperties;
       const changes = await drift(record, pair.v3Read);
-      expect(changes.map((c) => c.path)).toEqual(oneWay ? [] : [pair.key]);
+      expect(changes.map((c) => c.path)).toEqual(pair.oneWay ? [] : [pair.key]);
     });
   }
 });

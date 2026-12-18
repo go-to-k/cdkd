@@ -429,8 +429,9 @@ writing from the other resource's recorded snapshot. A writer in another stack
 has no such deploy here, so a list member your template does not declare,
 which the snapshot holds and AWS no longer holds (a subscription, a lifecycle
 hook, an attachment, an archive rule), is not reported, and `--revert` never
-adds it back; the security-group rule above is the same case. IAM principals
-follow their own rule above.
+adds it back; the security-group rule above is the same case, and so is a
+member `cdkd drift --accept` recorded. IAM principals follow their own rule
+above.
 
 ### Values an auto scaler sets
 

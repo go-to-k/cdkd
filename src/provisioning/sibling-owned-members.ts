@@ -60,6 +60,10 @@ import {
 } from './iam-sibling-managed-policies.js';
 import { stripSiblingOwnedSgRules, withoutLostUndeclaredSgRules } from './sg-sibling-rules.js';
 import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../deployment/secret-redaction/recorded-secrecy.js';
+import {
   isPlainRecord,
   SIBLING_OWNED_ROWS,
   type MemberCounts,
@@ -638,10 +642,11 @@ export function withoutStoppedTableMembers(
  * only). Its owner removed it, so drift does not report the loss and
  * `--revert` never adds back what nothing declares.
  *
- * A row with a `nameOf` (an inline policy) counts a member lost only when AWS
- * holds no member of that NAME, so an edited document is still a change. IAM
- * principals are left to the grant keys' own one-way rule (#6627). A declared
- * or live member cdkd cannot identify keeps the whole list (fails closed).
+ * The same holds for a member `drift --accept` recorded, as for IAM principals,
+ * which are left to the grant keys' own one-way rule (#6627). A declared or
+ * live member cdkd cannot identify, or a declared one holding a `***` mask or a
+ * `{{resolve:...}}` reference (the readback holds plaintext there), keeps the
+ * whole list (fails closed).
  * Non-mutating; returned by identity when nothing is dropped.
  */
 export function withoutLostUndeclaredMembers(
@@ -653,14 +658,15 @@ export function withoutLostUndeclaredMembers(
   let out = withoutLostUndeclaredSgRules(resourceType, baseline, aws, properties);
   if (resourceType.startsWith('AWS::IAM::')) return out;
   for (const row of SIBLING_OWNED_ROWS) {
-    const identity = row.nameOf ?? row.identity;
+    const identity = row.identity;
     if (row.parent !== resourceType || identity === undefined) continue;
     const path = pathOf(row);
     const list = getAt(out, path);
     if (!Array.isArray(list)) continue;
     const keep = new Set<string>();
     let unidentified = false;
-    for (const source of [getAt(properties, path), getAt(aws, path)]) {
+    const declared = getAt(properties, path);
+    for (const source of [declared, getAt(aws, path)]) {
       if (!Array.isArray(source)) continue;
       for (const entry of source) {
         const id = identity(entry);
@@ -668,6 +674,7 @@ export function withoutLostUndeclaredMembers(
         else keep.add(id);
       }
     }
+    if (Array.isArray(declared) && declared.some(holdsUnreadableValue)) unidentified = true;
     if (unidentified) continue;
     const kept = list.filter((entry) => {
       const id = identity(entry);
@@ -676,4 +683,9 @@ export function withoutLostUndeclaredMembers(
     if (kept.length !== list.length) out = setAt(out, path, kept);
   }
   return out;
+}
+
+/** A declared member holding a mask or a reference: its identity is not the live one's. */
+function holdsUnreadableValue(entry: unknown): boolean {
+  return holdsMaskLeaf(entry) || valueMentionsDynamicReference(entry);
 }

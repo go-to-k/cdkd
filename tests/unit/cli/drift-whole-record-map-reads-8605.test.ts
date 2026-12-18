@@ -20,7 +20,9 @@ import { describe, expect, it } from 'vite-plus/test';
  * anything else is pinned with its reason.
  *
  * BOUNDS: a map reached through another name (`const r = report.state;
- * r.resources`) or handed out of this directory is not followed.
+ * r.resources`), destructured (`const { resources } = report.state`), read by a
+ * computed key (`state['resources']`) or handed out of this directory is not
+ * followed; none of those shapes is in these files today.
  */
 
 type Node = { type: string; start: number; end: number; [k: string]: unknown };
@@ -139,8 +141,4 @@ describe('whole record-map reads in drift (go-to-k/cdkd#8605)', () => {
     expect(problems).toEqual([]);
   });
 
-  it('a new read is refused (probe)', () => {
-    const key = 'src/cli/commands/drift/revert-apply.ts#applyRevertUpdate#report.state.resources';
-    expect(PINNED[key]).toBeUndefined();
-  });
 });

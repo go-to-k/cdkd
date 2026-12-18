@@ -439,3 +439,32 @@ describe('a member its writer stopped writing is not added back', () => {
     }
   });
 });
+
+describe('the one-way rule keeps what it cannot place', () => {
+  const T = 'AWS::SNS::Topic';
+  const own = { Protocol: 'email', Endpoint: 'ops@example.com' };
+  const lost = { Protocol: 'sqs', Endpoint: 'arn:aws:sqs:us-east-1:111111111111:gone' };
+
+  it('drops only the lost undeclared member of a list that also holds a declared one', () => {
+    expect(
+      withoutLostUndeclaredMembers(T, { Subscription: [own, lost] }, { Subscription: [] }, { Subscription: [own] })
+    ).toEqual({ Subscription: [own] });
+  });
+
+  it.each([
+    ['a declared member with a dynamic reference', { Subscription: [{ Protocol: 'email', Endpoint: '{{resolve:ssm:/x}}' }] }],
+    ['a declared member with a mask', { Subscription: [{ Protocol: 'email', Endpoint: '***' }] }],
+    ['a declared member with no identity', { Subscription: [{ Protocol: 'email' }] }],
+  ])('keeps the whole list beside %s', (_l, declared) => {
+    const baseline = { Subscription: [own, lost] };
+    expect(withoutLostUndeclaredMembers(T, baseline, { Subscription: [own] }, declared)).toBe(baseline);
+  });
+
+  it('keeps the other keys of a nested container (EMR Instances)', () => {
+    const group = { Name: 't', InstanceType: 'm5.xlarge', InstanceCount: 1 };
+    const baseline = { Instances: { TaskInstanceGroups: [group], Ec2SubnetId: 'subnet-1' } };
+    expect(
+      withoutLostUndeclaredMembers('AWS::EMR::Cluster', baseline, { Instances: { TaskInstanceGroups: [] } }, {})
+    ).toEqual({ Instances: { TaskInstanceGroups: [], Ec2SubnetId: 'subnet-1' } });
+  });
+});
