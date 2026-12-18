@@ -1,0 +1,90 @@
+import type { JsonPatchOp } from './json-patch-generator.js';
+import { parsePointer, toPointer } from './cc-patch-model.js';
+
+/**
+ * go-to-k/cdkd#8579: a declared key that turns a feature on, which the Cloud
+ * Control read model omits while the feature is off.
+ *
+ * Cloud Control applies an update patch on top of the model its read handler
+ * returns; CloudFormation hands the handler the template's model. Where the
+ * read model drops an enabling key while its feature is off, a template that
+ * declares the key, unchanged, sends it under CloudFormation and not under
+ * Cloud Control, and the handler then acts on one and not the other:
+ *
+ * - `AWS::Redshift::Cluster`: a cluster created with `DestinationRegion`
+ *   declared is created with cross-region snapshot copy OFF, under both
+ *   engines (the create handler never enables it), and the read model omits
+ *   `DestinationRegion`, `SnapshotCopyRetentionPeriod` and
+ *   `SnapshotCopyManual`. CloudFormation's next update of the cluster, a
+ *   `Tags`-only one included, calls `EnableSnapshotCopy` with the declared
+ *   region and retention period. Cloud Control's never did: a retention change
+ *   reached the handler without the region and AWS kept copy off. The same
+ *   patch plus the declared `DestinationRegion` and
+ *   `SnapshotCopyRetentionPeriod` makes the handler call `EnableSnapshotCopy`
+ *   as CloudFormation's does (all measured us-east-1, CloudTrail).
+ *   `SnapshotCopyManual` is not re-stated: CloudFormation's `EnableSnapshotCopy`
+ *   carries no manual retention, and re-stating it made the handler add a
+ *   `ModifySnapshotCopyRetentionPeriod` CloudFormation's update never sends.
+ *
+ * A type joins by measurement, never by reading its schema: re-adding every
+ * declared key the read model omits would change what every update sends
+ * (go-to-k/cdkd#8181).
+ */
+export interface OmittedEnabler {
+  /** The top-level key whose absence from the read model means the feature is off. */
+  readonly key: string;
+  /** Declared top-level keys the handler reads from the same model when it enables the feature. */
+  readonly with: readonly string[];
+}
+
+export const CC_READ_MODEL_OMITTED_ENABLERS: Readonly<Record<string, OmittedEnabler>> = {
+  'AWS::Redshift::Cluster': {
+    key: 'DestinationRegion',
+    // `SnapshotCopyGrantName` (a KMS-encrypted cluster's grant) is unmeasured, so it is not listed.
+    with: ['SnapshotCopyRetentionPeriod'],
+  },
+};
+
+function written(patch: readonly JsonPatchOp[], key: string): boolean {
+  return patch.some((op) => {
+    const tokens = parsePointer(op.path);
+    return tokens === undefined || tokens.length === 0 || tokens[0] === key;
+  });
+}
+
+function declared(desired: Record<string, unknown>, key: string): boolean {
+  return Object.hasOwn(desired, key) && desired[key] !== undefined && desired[key] !== null;
+}
+
+/**
+ * `patch` plus an `add` of the measured enabling key of `resourceType`, and
+ * of each of its `with` keys, with the declared value, when ALL hold: the
+ * template (`desired`, a template bag: a deploy or a rollback replay)
+ * declares the enabling key, the read model the patch is applied to lacks it,
+ * and no op writes it. A `with` key joins only while it is declared, absent
+ * from the read model and unwritten. Anything else, a failed read
+ * (`undefined`) included, returns the same array.
+ */
+export function withMeasuredOmittedEnablersDeclared(
+  resourceType: string,
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>,
+  liveModel: Record<string, unknown> | undefined
+): readonly JsonPatchOp[] {
+  const enabler = Object.hasOwn(CC_READ_MODEL_OMITTED_ENABLERS, resourceType)
+    ? CC_READ_MODEL_OMITTED_ENABLERS[resourceType]!
+    : undefined;
+  if (enabler === undefined || liveModel === undefined || patch.length === 0) return patch;
+  const { key } = enabler;
+  if (!declared(desired, key) || Object.hasOwn(liveModel, key) || written(patch, key)) return patch;
+  const keys = [
+    key,
+    ...enabler.with.filter(
+      (k) => declared(desired, k) && !Object.hasOwn(liveModel, k) && !written(patch, k)
+    ),
+  ];
+  return [
+    ...patch,
+    ...keys.map((k): JsonPatchOp => ({ op: 'add', path: toPointer([k]), value: desired[k] })),
+  ];
+}

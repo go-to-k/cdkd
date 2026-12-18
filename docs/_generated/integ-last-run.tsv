@@ -76,7 +76,7 @@ cc-patch-read-back-paths	2026-12-12T02:01:06Z	PASS	230	verify.sh	rc ok, 8 delete
 cc-protection-flip	2026-12-17T16:23:39Z	PASS	684	verify.sh	PR #8560 a3d0262b8 us-east-1 rc ok, orph clean
 cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
 cc-rds-omissions	2026-12-16T02:27:03Z	PASS	346	verify.sh	us-east-1, final 0ffaf0af4 snapshot, same Aurora cluster switched to RDS-managed credentials, drift clean, 7 deleted, 0 errors, 0 orphans
-cc-read-back-empty-lists	2026-12-17T05:34:19Z	PASS	871	verify.sh	rc ok, orph clean; #8485 3d MrKs arm; at 2ad2845
+cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
 cc-read-masked-members	2026-12-17T07:09:38Z	PASS	91	verify.sh	#8522 phases 3/3b pass; us-east-1; own bucket
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -197,7 +197,7 @@ drift-revert-events-connection-basic	2026-12-11T01:01:50Z	PASS	153	verify.sh	rc 
 drift-revert-firehose	2026-12-17T19:37:35Z	PASS	852	verify.sh	rc ok, orph clean
 drift-revert-nested-write-only	2026-12-12T20:33:08Z	PASS	255	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 drift-revert-readback-placeholders	2026-12-12T20:33:08Z	PASS	245	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
-drift-revert-storage-lens	2026-12-12T20:33:08Z	PASS	90	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
+drift-revert-storage-lens	2026-12-18T01:45:04Z	PASS	70	verify.sh	rc ok
 drift-revert-vpc	2026-12-17T19:18:38Z	PASS	421	verify.sh	rc ok, orph clean
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-s3-fresh-bucket-baseline	2026-12-17T21:13:44Z	PASS	85	verify.sh	rc ok, orph clean
@@ -518,7 +518,7 @@ recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean
 recreate-via-cc-api	2026-12-16T02:27:15Z	PASS	151	verify.sh	#8336 c00b1476a plus four source files, us-east-1, isolated prefix and names, destroy clean, independent AWS/state postflight PASS
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
-redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
+redshift-cluster-getatt	2026-12-18T02:15:40Z	PASS	380	verify.sh	rc ok, f03c8e93e
 redshift-serverless-snapshot-copy	2026-12-18T01:37:04Z	PASS	1703	verify.sh	PR head 97489455d; run2
 ref-shape-compound-cc-ids	2026-11-29T14:31:21Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -675,7 +675,7 @@ vpc-lambda-cr-race	2026-11-29T05:09:30Z	PASS	1455	standard	c8878fd02 #7208 EIP-o
 vpc-lookup	2026-11-29T13:02:44Z	PASS	32	standard	rc ok, orph clean; #7208 full sweep
 vpc-nat-gateway	2026-12-15T22:42:56Z	PASS	2031	verify.sh	us-east-2; SDK and Cloud Control routes, regional zonal-address swap, 26 deleted, 0 errors, 0 orphans
 vpclattice-default-name	2026-12-11T17:07:48Z	PASS	156	verify.sh	rc ok, orph clean
-vpclattice-rule-update	2026-12-18T01:55:08Z	PASS	110	verify.sh	rc ok, orph clean; premise re-anchored on #8128 up-front removal
+vpclattice-rule-update	2026-12-18T02:15:40Z	PASS	111	verify.sh	rc ok, f03c8e93e
 vpclattice-vpc-association-sg	2026-12-12T18:56:39Z	PASS	1057	verify.sh	final sha 6a49a4a rc 0 orph clean
 wafv2	2026-12-05T07:34:16Z	PASS	251	verify.sh	PR #7737 sha 2e1bdc111 (#7731); rc=0, orph clean
 wafv2-sets-update	2026-12-13T12:11:29Z	PASS	145	verify.sh	rc ok, orph clean, PR #8221

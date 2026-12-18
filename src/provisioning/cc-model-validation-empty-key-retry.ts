@@ -14,6 +14,8 @@ import {
   type Json,
 } from './cc-patch-model.js';
 import { carriedLivePaths } from './cc-nested-create-only-patch.js';
+import { withoutParentEmptyingRemovals } from './cc-emptied-parent-removals.js';
+import { withMeasuredOmittedEnablersDeclared } from './cc-read-model-omitted-enablers.js';
 import {
   isContentRefusalCode,
   nameSpelledIn,
@@ -46,12 +48,11 @@ import {
  *   update's asynchronous `FAILED` status message (or a synchronous
  *   `ValidationException`), its path in the API's camelCase member names.
  *
- * `withUndeclaredEmptyMembersRemoved` (below, go-to-k/cdkd#8078) avoids the
- * refused round trip for an undeclared empty list or string of ANY type, and
- * `CC_READ_BACK_EMPTY_KEYS` (`cc-read-back-empty-keys.ts`) for a measured
- * empty map; this decides the same `remove` per refusal for what those leave
- * (a failed pre-send read, an empty map nobody measured). It re-sends
- * nothing declared (not go-to-k/cdkd#6684's general rule): the remove touches
+ * `withUndeclaredEmptyMembersRemoved` (below, go-to-k/cdkd#8078) avoids the refused round
+ * trip for an undeclared empty list or string of ANY type, and `CC_READ_BACK_EMPTY_KEYS`
+ * (`cc-read-back-empty-keys.ts`) for a measured empty map; this decides the same `remove`
+ * per refusal for what those leave (a failed pre-send read, an empty map nobody measured).
+ * It re-sends nothing declared (not go-to-k/cdkd#6684's general rule): the remove touches
  * only a member the request held empty and the desired bag does not set.
  */
 
@@ -424,6 +425,7 @@ export function retryDebugLogs(
   onNamedMemberRetry: (paths: readonly string[]) => void;
   onDeclaredSpellingRetry: (paths: readonly string[]) => void;
   onDeclaredSpellingSent: (paths: readonly string[]) => void;
+  onOmittedEnablerSent: (paths: readonly string[]) => void;
 } {
   return {
     onRetry: (refusals) =>
@@ -444,6 +446,10 @@ export function retryDebugLogs(
     onDeclaredSpellingSent: (paths) =>
       log(
         `${logicalId}: ${paths.map((p) => displayIdent(p)).join(', ')} goes out as the template has it (its value, or omitted where undeclared), not as Cloud Control's read model spells it (go-to-k/cdkd#8168)`
+      ),
+    onOmittedEnablerSent: (paths) =>
+      log(
+        `${logicalId}: ${paths.map((p) => displayIdent(p)).join(', ')} goes out as declared: Cloud Control's read model omits it while the feature it enables is off (go-to-k/cdkd#8579)`
       ),
     // go-to-k/cdkd#8168: the read model respells declared documents.
     onDeclaredSpellingRetry: (paths) =>
@@ -593,6 +599,7 @@ export function schemaReplaceableKeys(resourceType: string): Promise<Replaceable
  *   `[]` is the template's and is sent, as CloudFormation sends it. A
  *   non-empty declared value is go-to-k/cdkd#8062's case and is left for the
  *   refusal to name. Array members are matched by index.
+ * - No removal empties its object (`{}` can switch a feature on, #8579) unless `!keepObjects`.
  *
  * CloudFormation sends a handler the template alone, so a member no template
  * declares is never in its request; removing an empty one moves the request
@@ -604,7 +611,8 @@ export function withUndeclaredEmptyMembersRemoved(
   desired: Record<string, unknown>,
   liveModel: Record<string, unknown> | undefined,
   removable: RemovableMember,
-  desiredIsReadBack = false
+  desiredIsReadBack = false,
+  keepObjects = true
 ): JsonPatchOp[] {
   if (liveModel === undefined || patch.length === 0) return [...patch];
   const sent = appliedModel(liveModel, patch);
@@ -652,7 +660,7 @@ export function withUndeclaredEmptyMembersRemoved(
     }
   };
   walk(sent, []);
-  return [...patch, ...removals];
+  return [...patch, ...(keepObjects ? withoutParentEmptyingRemovals(sent, removals) : removals)];
 }
 
 /**
@@ -715,6 +723,8 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   onDeclaredSpellingRetry?: (paths: readonly string[]) => void;
   /** A measured respelled key is sent up front as declared (go-to-k/cdkd#8168). */
   onDeclaredSpellingSent?: (paths: readonly string[]) => void;
+  /** A measured enabling key the read model omits is sent as declared (go-to-k/cdkd#8579). */
+  onOmittedEnablerSent?: (paths: readonly string[]) => void;
 }): Promise<T> {
   let preRead: Record<string, unknown> | undefined;
   try {
@@ -725,25 +735,31 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   // go-to-k/cdkd#8168: a measured key the read model respells goes out as the
   // template declares it, up front (a template bag only). It is part of the
   // base request: the #8145 loop below never drops it.
-  const base =
+  const templateBag =
     args.retryNamedUndeclaredMembers === true &&
     args.desiredIsReadBack !== true &&
-    args.resourceType !== undefined
-      ? withMeasuredRespelledKeysDeclared(args.resourceType, args.patch, args.desired, preRead)
-      : args.patch;
-  if (base !== args.patch) {
-    args.onDeclaredSpellingSent?.(base.slice(args.patch.length).map((op) => op.path));
+    args.resourceType !== undefined;
+  const respelled = templateBag
+    ? withMeasuredRespelledKeysDeclared(args.resourceType!, args.patch, args.desired, preRead)
+    : args.patch;
+  if (respelled !== args.patch) {
+    args.onDeclaredSpellingSent?.(respelled.slice(args.patch.length).map((op) => op.path));
   }
+  const base = templateBag
+    ? withMeasuredOmittedEnablersDeclared(args.resourceType!, respelled, args.desired, preRead)
+    : respelled;
+  if (base !== respelled)
+    args.onOmittedEnablerSent?.(base.slice(respelled.length).map((op) => op.path));
   let patch = [...base];
-  // The schema is looked up only when something could be removed. Without a
-  // type, or without its schema, nothing is.
+  // Look up the schema only if a candidate exists, before the keep-back a narrower schema lifts (#8579).
   if (
     withUndeclaredEmptyMembersRemoved(
       patch,
       args.desired,
       preRead,
       () => true,
-      args.desiredIsReadBack
+      args.desiredIsReadBack,
+      false
     ).length > patch.length
   ) {
     const lookup =

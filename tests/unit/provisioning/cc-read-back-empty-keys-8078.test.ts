@@ -333,7 +333,7 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
   it('escapes a key holding "/" or "~" in the pointer it removes', () => {
     const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 2 }];
     expect(
-      withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, { Other: 1, Map: { 'a/b~c': [] } }, ALL)
+      withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, { Other: 1, Map: { 'a/b~c': [], Kept: 1 } }, ALL)
     ).toEqual([...patch, { op: 'remove', path: '/Map/a~1b~0c' }]);
   });
 
