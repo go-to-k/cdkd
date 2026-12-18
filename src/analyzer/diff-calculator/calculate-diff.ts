@@ -34,7 +34,7 @@ import {
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { LockRecoveryContext } from '../../state/lock-contention-message.js';
-import { isPlainReferenceTo } from '../../deployment/recreate-target-readers.js';
+import { holdsOnlyPlainReferencesTo } from '../../deployment/recreate-target-readers.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
@@ -815,7 +815,7 @@ export async function calculateDiff(
     (moverIds) => siblingMovedOwners(desiredTemplate, currentState, moverIds)
   );
   // The replacement CEILING of a read-derived create-only leaf (#4701's
-  // `isPlainReferenceTo` for the write-only exclusion), as a replacement
+  // `holdsOnlyPlainReferencesTo` for the write-only exclusion), as a replacement
   // pass sets it: the engine keeps it only when the value it is served moved.
   for (const { change, pc, upstreams } of provenanceChanges) {
     const templateValue = desiredTemplate.Resources[change.logicalId]?.Properties?.[pc.path];
@@ -824,7 +824,11 @@ export async function calculateDiff(
       pc.path,
       syntheticCreateOnlyPaths,
       upstreams.some((id) =>
-        isPlainReferenceTo(templateValue, id, desiredTemplate.Resources[id]?.Type)
+        holdsOnlyPlainReferencesTo(
+          templateValue,
+          id,
+          (logicalId) => desiredTemplate.Resources[logicalId]?.Type
+        )
       ),
       siblingsOf(change)
     );

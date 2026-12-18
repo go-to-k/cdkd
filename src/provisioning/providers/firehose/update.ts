@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { FirehoseProvider } from '../firehose-provider.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
@@ -31,6 +32,14 @@ import {
   DEFAULT_OPENSEARCH_BACKUP_MODE,
   unappliedS3BackupModeDestination,
 } from './shared.js';
+
+/** The create-only source properties, which no Firehose update call can change. */
+const CREATE_ONLY_SOURCE_KEYS = [
+  'DeliveryStreamType',
+  'KinesisStreamSourceConfiguration',
+  'MSKSourceConfiguration',
+  'DirectPutSourceConfiguration',
+] as const;
 
 /**
  * Apply in-place updates to a Firehose delivery stream via the per-shape
@@ -294,6 +303,24 @@ export async function applyUpdate(
       logicalId,
       `Switching Firehose destination type from '${prevDestKey}' to '${destKey}' is not supported in-place — AWS UpdateDestination requires the same destination type as the original CreateDeliveryStream. Re-deploy with ${deployReplaceCommand()}`
     );
+  }
+
+  // go-to-k/cdkd#8603: the source is create-only and UpdateDestination has no
+  // member for it, so a changed source never reached AWS while the record took
+  // the new one. Replace instead (the engine falls back on this class), as
+  // CloudFormation does. Template path only: a replayed or read-back bag
+  // carries what an earlier deploy recorded, which no update can apply either.
+  if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
+    const changedSource = CREATE_ONLY_SOURCE_KEYS.find(
+      (key) => !isDeepStrictEqual(properties[key], previousProperties[key])
+    );
+    if (changedSource !== undefined) {
+      throw new ResourceUpdateNotSupportedError(
+        resourceType,
+        logicalId,
+        `${changedSource} of a Firehose delivery stream cannot be changed in place — the stream is replaced`
+      );
+    }
   }
 
   // Every destination key findDestinationKey returns has an in-place

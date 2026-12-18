@@ -149,12 +149,15 @@ Where the registry does not classify the property, the same CFn-schema
 this pass and for the in-place pass below.
 
 Only a whole-property create-only path counts, and a write-only one only when
-the property is exactly a `Ref` or `Fn::GetAtt` of the replaced resource (issue
-#4701; not a `Fn::GetAtt` of a custom resource or nested stack): AWS never
-returns a write-only property, so a fresh `NoEcho` value there could not be
-confirmed and would replace the resource, while a plain reference resolves to
-the replaced resource's id or attribute, which the engine compares with the
-record.
+the property holds the replaced resource through plain references alone: it is
+exactly a `Ref` or `Fn::GetAtt` of it (issue #4701), or a literal object or
+list whose every intrinsic is a `Ref` or `Fn::GetAtt` of a template resource,
+one of them the replaced one, with no string holding a `{{resolve:` reference
+(issue #8603, a Firehose `KinesisStreamSourceConfiguration`). A `Fn::GetAtt` of
+a custom resource or nested stack never counts. AWS never returns a write-only
+property, so a fresh `NoEcho` value there could not be confirmed and would
+replace the resource, while a plain reference resolves to a resource's id or
+attribute, which the engine compares with the record.
 
 A nested one (`ConnectionInput.Name`) raises no ceiling, because the engine
 lowers a ceiling by comparing the whole top-level value, and a mutable sibling

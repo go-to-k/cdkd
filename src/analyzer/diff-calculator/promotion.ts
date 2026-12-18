@@ -5,7 +5,7 @@ import type { ReplacementSiblings } from '../replacement-rules.js';
 import { getCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
 import { tryGetTopLevelWriteOnlyProperties } from '../../provisioning/write-only-properties.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { isPlainReferenceTo } from '../../deployment/recreate-target-readers.js';
+import { holdsOnlyPlainReferencesTo } from '../../deployment/recreate-target-readers.js';
 import { isKnownTokenFreeState } from '../../state/token-free-state.js';
 import {
   readProvenancePromotions,
@@ -185,8 +185,8 @@ export async function loadSyntheticCreateOnlyPaths(
       // engine could not confirm such a value there and would replace a
       // resource CloudFormation leaves alone
       // (`AWS::DirectoryService::SimpleAD.Password`). It stays an in-place
-      // update, as before, unless it holds a plain reference to a replaced
-      // resource (go-to-k/cdkd#4701, `isPlainReferenceTo`). Asked only when a
+      // update, as before, unless it holds a replaced resource through plain
+      // references only (go-to-k/cdkd#4701, #8603, `holdsOnlyPlainReferencesTo`). Asked only when a
       // candidate property has a whole-property path, i.e. when a ceiling
       // could be raised.
       if (![...keys].some((key) => whole.has(key))) {
@@ -229,9 +229,9 @@ export async function loadSyntheticCreateOnlyPaths(
  * resource CloudFormation updates in place. A moved value under a nested
  * create-only path stays an in-place update, as before. So does a
  * WRITE-ONLY create-only property (or any, when the write-only list is
- * unknown), unless `plainReference`: the property is exactly a `Ref` /
- * `Fn::GetAtt` of the replaced resource it was promoted for
- * (go-to-k/cdkd#4701, `isPlainReferenceTo`).
+ * unknown), unless `plainReference`: the property holds the replaced resource
+ * it was promoted for through plain `Ref` / `Fn::GetAtt` references only
+ * (go-to-k/cdkd#4701, go-to-k/cdkd#8603, `holdsOnlyPlainReferencesTo`).
  */
 export function syntheticRequiresReplacement(
   this: DiffCalculator,
@@ -397,10 +397,10 @@ export function promoteReplacementDependents(
               change.resourceType,
               propKey,
               syntheticCreateOnlyPaths,
-              isPlainReferenceTo(
+              holdsOnlyPlainReferencesTo(
                 desiredTemplate.Resources[dependentId]?.Properties?.[propKey],
                 replacedId,
-                desiredTemplate.Resources[replacedId]?.Type
+                (logicalId) => desiredTemplate.Resources[logicalId]?.Type
               ),
               siblingsOf(change)
             ) ||

@@ -45,8 +45,8 @@ export interface RecreateTargetReplacedReader {
  * same question the diff's synthetic changes ask: the replacement registry
  * with no values, and, for a property the registry does not classify, a
  * whole-property create-only path of the CFn schema — write-only too only when
- * the property is a plain reference to the replaced resource
- * ({@link isPlainReferenceTo}).
+ * the property holds the replaced resource through plain references only
+ * ({@link holdsOnlyPlainReferencesTo}).
  *
  * Whether the id actually moves is known for certain only once the target is
  * recreated. A target whose fixed, literal name IS its recorded physical id
@@ -153,7 +153,7 @@ export async function findReplacedReadersOfRecreateTargets(input: {
   }
 
   // Per type: every whole-property create-only key, and those that raise a
-  // ceiling only through a plain reference ({@link isPlainReferenceTo}).
+  // ceiling only through plain references ({@link holdsOnlyPlainReferencesTo}).
   const schemaCreateOnly = new Map<
     string,
     Promise<{ whole: ReadonlySet<string>; confirmable: ReadonlySet<string> }>
@@ -208,10 +208,10 @@ export async function findReplacedReadersOfRecreateTargets(input: {
         if (stableTargets.has(replacedId) && idOnly.get(replacedId)?.get(readerId)?.has(key)) {
           continue;
         }
-        const plain = isPlainReferenceTo(
+        const plain = holdsOnlyPlainReferencesTo(
           resource.Properties?.[key],
           replacedId,
-          resources[replacedId]?.Type
+          (logicalId) => resources[logicalId]?.Type
         );
         const siblings = {
           oldProperties: record.properties ?? {},
@@ -396,6 +396,63 @@ export function isPlainReferenceTo(value: unknown, id: string, type: string | un
     return target.length === 2 && target[0] === id && typeof target[1] === 'string';
   }
   return typeof target === 'string' && target.startsWith(`${id}.`) && target.length > id.length + 1;
+}
+
+/**
+ * The id a node of a property value references, when the node is exactly a
+ * `Ref` / `Fn::GetAtt` ({@link isPlainReferenceTo}'s shape); `undefined` for
+ * any other node.
+ */
+function plainReferenceTarget(node: Record<string, unknown>): string | undefined {
+  const keys = Object.keys(node);
+  if (keys.length !== 1) return undefined;
+  if (keys[0] === 'Ref') return typeof node['Ref'] === 'string' ? node['Ref'] : undefined;
+  if (keys[0] !== 'Fn::GetAtt') return undefined;
+  const target = node['Fn::GetAtt'];
+  if (Array.isArray(target)) return typeof target[0] === 'string' ? target[0] : undefined;
+  if (typeof target !== 'string') return undefined;
+  const dot = target.indexOf('.');
+  return dot > 0 ? target.slice(0, dot) : undefined;
+}
+
+/**
+ * {@link isPlainReferenceTo}, or a literal object / array whose every
+ * intrinsic is such a plain reference to a template resource, at least one of
+ * them to `id` (go-to-k/cdkd#8603: `KinesisStreamSourceConfiguration`
+ * holds the replaced stream as `{ KinesisStreamARN: { Fn::GetAtt } }`). The
+ * #3803 write-only exclusion guards a value that may be a fresh `NoEcho` one;
+ * such a value has none: every leaf is a literal or a resource's id or
+ * attribute, which the engine compares with the record. Any other intrinsic
+ * (`Fn::Join`, `Fn::If`, `Fn::Sub`, a parameter's `Ref`), a `Fn::GetAtt` of a
+ * custom resource or nested stack, or a string holding a `{{resolve:`
+ * dynamic reference keeps the exclusion.
+ */
+export function holdsOnlyPlainReferencesTo(
+  value: unknown,
+  id: string,
+  typeOf: (logicalId: string) => string | undefined
+): boolean {
+  if (isPlainReferenceTo(value, id, typeOf(id))) return true;
+  if (value === null || typeof value !== 'object') return false;
+  let referencesId = false;
+  const walk = (node: unknown): boolean => {
+    if (typeof node === 'string') return !node.includes('{{resolve:');
+    if (node === null || typeof node !== 'object') return true;
+    if (Array.isArray(node)) return node.every(walk);
+    const obj = node as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    if (keys.some((key) => key === 'Ref' || key === 'Condition' || key.startsWith('Fn::'))) {
+      const target = plainReferenceTarget(obj);
+      const type = target === undefined ? undefined : typeOf(target);
+      // A resource of the template only: a parameter's `Ref` may be `NoEcho`.
+      if (target === undefined || type === undefined) return false;
+      if (!isPlainReferenceTo(obj, target, type)) return false;
+      if (target === id) referencesId = true;
+      return true;
+    }
+    return keys.every((key) => walk(obj[key]));
+  };
+  return walk(value) && referencesId;
 }
 
 /**

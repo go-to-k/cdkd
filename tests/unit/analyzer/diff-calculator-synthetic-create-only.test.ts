@@ -469,6 +469,7 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
     const SCALABLE_TARGET = 'AWS::ApplicationAutoScaling::ScalableTarget';
     const LOCATION_S3 = 'AWS::DataSync::LocationS3';
     const SIMPLE_AD = 'AWS::DirectoryService::SimpleAD';
+    const FIREHOSE = 'AWS::KinesisFirehose::DeliveryStream';
     const LIVE: Readonly<Record<string, { createOnly: string[]; writeOnly: string[] }>> = {
       [SCALING_POLICY]: {
         createOnly: ['PolicyName', 'ScalingTargetId'],
@@ -480,6 +481,10 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
       },
       [LOCATION_S3]: { createOnly: ['S3BucketArn', 'Subdirectory'], writeOnly: ['S3BucketArn'] },
       [SIMPLE_AD]: { createOnly: ['Password', 'Name'], writeOnly: ['Password'] },
+      [FIREHOSE]: {
+        createOnly: ['DeliveryStreamName', 'KinesisStreamSourceConfiguration'],
+        writeOnly: ['KinesisStreamSourceConfiguration'],
+      },
     };
     const liveSchema = (command: { input?: { TypeName?: string } }): Promise<unknown> => {
       const live = LIVE[command.input?.TypeName ?? ''];
@@ -722,6 +727,72 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
         expect(pc?.replacementPropagated).toBe(true);
         expect(pc?.requiresReplacement).toBe(true);
       }
+    });
+
+    describe('a reference held as a MEMBER of a write-only create-only object (go-to-k/cdkd#8603)', () => {
+      const STREAM_A = 'arn:aws:kinesis:us-east-1:123456789012:stream/s-a';
+      const ROLE = 'arn:aws:iam::123456789012:role/fh';
+      function firehoseState(): StackState {
+        const state = baseState();
+        state.resources['Stream'] = {
+          physicalId: 's-a',
+          resourceType: 'AWS::Kinesis::Stream',
+          properties: { Name: 's-a', ShardCount: 1 },
+          attributes: { Arn: STREAM_A },
+        };
+        state.resources['Role'] = {
+          physicalId: 'fh',
+          resourceType: 'AWS::IAM::Role',
+          properties: { AssumeRolePolicyDocument: {} },
+          attributes: { Arn: ROLE },
+        };
+        state.resources['Fh'] = {
+          physicalId: 'fh-1',
+          resourceType: FIREHOSE,
+          properties: {
+            DeliveryStreamType: 'KinesisStreamAsSource',
+            KinesisStreamSourceConfiguration: { KinesisStreamARN: STREAM_A, RoleARN: ROLE },
+          },
+          attributes: {},
+        };
+        return state;
+      }
+      const template = (roleArn: unknown): CloudFormationTemplate => ({
+        Resources: {
+          Stream: { Type: 'AWS::Kinesis::Stream', Properties: { Name: 's-b', ShardCount: 1 } },
+          Role: { Type: 'AWS::IAM::Role', Properties: { AssumeRolePolicyDocument: {} } },
+          Fh: {
+            Type: FIREHOSE,
+            Properties: {
+              DeliveryStreamType: 'KinesisStreamAsSource',
+              KinesisStreamSourceConfiguration: {
+                KinesisStreamARN: { 'Fn::GetAtt': ['Stream', 'Arn'] },
+                RoleARN: roleArn,
+              },
+            },
+          },
+        },
+      });
+
+      it('replaces a delivery stream whose source stream is replaced', async () => {
+        const changes = await diff(firehoseState(), template({ 'Fn::GetAtt': ['Role', 'Arn'] }));
+
+        expect(changeOf(changes, 'Stream', 'Name')?.requiresReplacement).toBe(true);
+        const pc = changeOf(changes, 'Fh', 'KinesisStreamSourceConfiguration');
+        expect(pc?.replacementPropagated).toBe(true);
+        expect(pc?.requiresReplacement).toBe(true);
+      });
+
+      it('keeps it in place when a sibling member is built by another intrinsic (#3803 kept)', async () => {
+        const changes = await diff(
+          firehoseState(),
+          template({ 'Fn::Join': ['', ['arn:aws:iam::123456789012:role/', 'fh']] })
+        );
+
+        const pc = changeOf(changes, 'Fh', 'KinesisStreamSourceConfiguration');
+        expect(pc?.replacementPropagated).toBe(true);
+        expect(pc?.requiresReplacement).toBe(false);
+      });
     });
 
     const SECRET_ARN = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:s-1';
