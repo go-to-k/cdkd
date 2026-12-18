@@ -6,9 +6,12 @@
  * `tests/fixtures/cfn-delete-handler-actions.json`.
  *
  * A type is in the population when its CREATE handler may create something
- * in ANOTHER service (a `Create` or `Publish` verb outside the type's own
- * namespace) and its DELETE handler holds no removal in that service: what
- * the create made there, the delete cannot remove. Excluded namespaces:
+ * in ANOTHER service (a `Create` or `Publish` verb, or a wildcard the capture
+ * keeps as `service:*`, outside the type's own namespace; go-to-k/cdkd#8583)
+ * and its DELETE handler holds no removal in that service: what the create
+ * made there, the delete cannot remove. A delete's wildcard is not read as a
+ * removal: whether it removes is unknown, and keeping the type a candidate
+ * only asks for a verdict. Excluded namespaces:
  * `iam` (the account-wide service-linked role a create may make), `kms`
  * (`CreateGrant`), `sts` and `tag`.
  *
@@ -23,7 +26,7 @@
 
 const EXCLUDED_SERVICES = new Set(['iam', 'kms', 'sts', 'tag']);
 
-const CREATING_VERB = /^(?:Create|Publish)$/;
+const CREATING_VERB = /^(?:Create|Publish|\*)$/;
 
 const REMOVAL = /^(?:Batch|Admin)?(?:Delete|Remove|Terminate|Deregister|Release|Purge|Destroy)/i;
 
