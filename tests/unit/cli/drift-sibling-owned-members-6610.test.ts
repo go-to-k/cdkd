@@ -397,9 +397,11 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
   });
 
   // AWS::AmplifyGen3::Environment -> App is a pair #8593 kept refused
-  // (unsettled), and the App's SourceConfig is write-only.
+  // (unsettled). The App's SourceConfig is write-only through
+  // GitHubSource.ProductionBranch; declared without that leaf, the revert
+  // resends SourceConfig whole, which is the resend the refusal guards.
   it.each([
-    ['SourceConfig', { RepositoryUrl: 'https://example.invalid/hidden-repo', Token: 'hidden-token' }],
+    ['SourceConfig', { GitHubSource: { RepositoryUrl: 'https://example.invalid/hidden-repo' } }],
   ] as const)('refuses the write-only resend of %s on a Description-only revert (#8310)', async (key, value) => {
     const observed = { Name: 'app', Description: 'recorded' };
     const branch = { AppId: 'app-id', EnvironmentName: 'main' };
