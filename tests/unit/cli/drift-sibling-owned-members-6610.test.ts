@@ -396,30 +396,33 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
     });
   });
 
+  // AWS::AmplifyGen3::Environment -> App is a pair #8593 kept refused
+  // (unsettled). The App's SourceConfig is write-only through
+  // GitHubSource.ProductionBranch; declared without that leaf, the revert
+  // resends SourceConfig whole, which is the resend the refusal guards.
   it.each([
-    ['AutoBranchCreationConfig', { AutoBranchCreationPatterns: ['hidden-pattern'] }],
-    ['BasicAuthConfig', { Username: 'hidden-user', Password: 'hidden-password' }],
+    ['SourceConfig', { GitHubSource: { RepositoryUrl: 'https://example.invalid/hidden-repo' } }],
   ] as const)('refuses the write-only resend of %s on a Description-only revert (#8310)', async (key, value) => {
     const observed = { Name: 'app', Description: 'recorded' };
-    const branch = { AppId: 'app-id', BranchName: 'main' };
+    const branch = { AppId: 'app-id', EnvironmentName: 'main' };
     const update = vi.fn();
     mockRegistryGetProvider.mockImplementation((type) => ({
-      readCurrentState: async () => type === 'AWS::Amplify::App'
+      readCurrentState: async () => type === 'AWS::AmplifyGen3::App'
         ? { ...observed, Description: 'live' }
         : branch,
       update,
     }));
     mockGetState.mockResolvedValue(stack({
       App: {
-        resourceType: 'AWS::Amplify::App', physicalId: 'app-id', provisionedBy: 'cc-api',
+        resourceType: 'AWS::AmplifyGen3::App', physicalId: 'app-id', provisionedBy: 'cc-api',
         properties: { ...observed, [key]: value }, observedProperties: observed,
       },
       Branch: {
-        resourceType: 'AWS::Amplify::Branch', physicalId: 'app-id|main', provisionedBy: 'cc-api',
+        resourceType: 'AWS::AmplifyGen3::Environment', physicalId: 'app-id|main', provisionedBy: 'cc-api',
         properties: branch, observedProperties: branch,
       },
     }));
-    const refusal = `possible sibling writer AWS::Amplify::Branch in this stack may manage ${key}`;
+    const refusal = `possible sibling writer AWS::AmplifyGen3::Environment in this stack may manage ${key}`;
     expect((await runDrift(['--revert', '--dry-run'])) ?? 0).toBe(0);
     expect(stdout).toContain(`NOT reverted — ${refusal}`);
     expect(stdout).not.toContain('provider.update on App');
