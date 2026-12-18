@@ -162,6 +162,12 @@ describe('an update AWS never applied is unsettled, and drift reports it (#8610)
     expect(record.unsettledProperties).toBeUndefined();
   });
 
+  it('a key the previous record did not declare names nothing (no read proves its spelling)', async () => {
+    const { KinesisStreamSourceConfiguration: _absent, ...before } = firehose(STREAM_A);
+    const { record } = await deploy({ ...DROPPED_SOURCE, before });
+    expect(record.unsettledProperties).toBeUndefined();
+  });
+
   it('a create or replacement capture (no in-place mark) names nothing', async () => {
     const { record } = await deploy({ ...DROPPED_SOURCE, inPlace: false });
     expect(record.unsettledProperties).toBeUndefined();
