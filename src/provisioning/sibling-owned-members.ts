@@ -58,7 +58,7 @@ import {
   type TemplatePolicies,
   type WriterRecord,
 } from './iam-sibling-managed-policies.js';
-import { stripSiblingOwnedSgRules } from './sg-sibling-rules.js';
+import { stripSiblingOwnedSgRules, withoutLostUndeclaredSgRules } from './sg-sibling-rules.js';
 import {
   isPlainRecord,
   SIBLING_OWNED_ROWS,
@@ -623,6 +623,57 @@ export function withoutStoppedTableMembers(
       path,
       Array.isArray(value) ? [] : row.unwrittenIsEmptyObject === true ? {} : REMOVE
     );
+  }
+  return out;
+}
+
+/**
+ * go-to-k/cdkd#8605: `baseline` without each list member the parent's template
+ * does not declare and AWS no longer holds, for every member-identity row of
+ * {@link SIBLING_OWNED_ROWS} and a security group's rule lists
+ * (`withoutLostUndeclaredSgRules`). Such a member was written by something
+ * other than the parent's template when cdkd recorded the baseline: most often
+ * a writer in another stack, whose own deploy removed it and which no deploy of
+ * this stack can prune (`tableMembersSiblingsStoppedWriting` sees this stack
+ * only). Its owner removed it, so drift does not report the loss and
+ * `--revert` never adds back what nothing declares.
+ *
+ * A row with a `nameOf` (an inline policy) counts a member lost only when AWS
+ * holds no member of that NAME, so an edited document is still a change. IAM
+ * principals are left to the grant keys' own one-way rule (#6627). A declared
+ * or live member cdkd cannot identify keeps the whole list (fails closed).
+ * Non-mutating; returned by identity when nothing is dropped.
+ */
+export function withoutLostUndeclaredMembers(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  let out = withoutLostUndeclaredSgRules(resourceType, baseline, aws, properties);
+  if (resourceType.startsWith('AWS::IAM::')) return out;
+  for (const row of SIBLING_OWNED_ROWS) {
+    const identity = row.nameOf ?? row.identity;
+    if (row.parent !== resourceType || identity === undefined) continue;
+    const path = pathOf(row);
+    const list = getAt(out, path);
+    if (!Array.isArray(list)) continue;
+    const keep = new Set<string>();
+    let unidentified = false;
+    for (const source of [getAt(properties, path), getAt(aws, path)]) {
+      if (!Array.isArray(source)) continue;
+      for (const entry of source) {
+        const id = identity(entry);
+        if (id === undefined) unidentified = true;
+        else keep.add(id);
+      }
+    }
+    if (unidentified) continue;
+    const kept = list.filter((entry) => {
+      const id = identity(entry);
+      return id === undefined || keep.has(id);
+    });
+    if (kept.length !== list.length) out = setAt(out, path, kept);
   }
   return out;
 }

@@ -50,8 +50,8 @@ import {
   scalingOwnedPaths,
   undeclaredGrantSiblingMembers,
   stripSiblingOwnedParentMembers,
+  withoutLostUndeclaredMembers,
 } from '../../../provisioning/sibling-owned-members.js';
-import { withoutLostUndeclaredSgRules } from '../../../provisioning/sg-sibling-rules.js';
 import { writerLabel } from './cross-stack-writers.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { hasOwnKey, ownValue, nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -206,7 +206,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // (another stack's rule its own deploy revoked) is not a loss to report.
   const siblingStripped = {
     ...siblingOwnedStripped,
-    baseline: withoutLostUndeclaredSgRules(
+    baseline: withoutLostUndeclaredMembers(
       resource.resourceType,
       siblingOwnedStripped.baseline,
       siblingOwnedStripped.aws,
