@@ -109,6 +109,37 @@ describe('Security Lake data lake delete names what Security Lake made for the r
     expect(text).toContain('aws glue delete-database --name amazon_security_lake_glue_db_us_east_1');
   });
 
+  it('a read that fails before the delete says how to find what Security Lake made', async () => {
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+      const name = cmd.constructor.name;
+      if (name === 'GetResourceCommand') return Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+      if (name === 'DeleteResourceCommand') return Promise.resolve({ ProgressEvent: { RequestToken: 't' } });
+      return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS', Operation: 'DELETE' } });
+    });
+    await provider().delete('Lake', ARN, TYPE, {});
+    const text = warnings().join('\n');
+    expect(text).toContain('could not read beforehand what Security Lake created');
+    expect(text).toContain('the data lake bucket aws-security-data-lake-us-east-1-*');
+    expect(text).toContain('amazon_security_lake_glue_db_*');
+  });
+
+  it('a model Cloud Control answers without properties names nothing and warns nothing', async () => {
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+      const name = cmd.constructor.name;
+      if (name === 'GetResourceCommand') return Promise.resolve({ ResourceDescription: {} });
+      if (name === 'DeleteResourceCommand') return Promise.resolve({ ProgressEvent: { RequestToken: 't' } });
+      return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS', Operation: 'DELETE' } });
+    });
+    await provider().delete('Lake', ARN, TYPE, {});
+    expect(warnings().filter((w) => w.includes('Security Lake'))).toEqual([]);
+  });
+
+  it('a bucket ARN that is not a plain bucket names no bucket', async () => {
+    cc({ Arn: ARN, S3BucketArn: `arn:aws:s3:::${BUCKET}/prefix` });
+    await provider().delete('Lake', ARN, TYPE, {});
+    expect(warnings().join('\n')).not.toContain('delete-bucket');
+  });
+
   it('a data lake already gone names nothing', async () => {
     cc(undefined);
     await provider().delete('Lake', ARN, TYPE, {});
