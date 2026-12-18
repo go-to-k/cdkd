@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 import {
   awsClientDefaults,
@@ -17,6 +18,9 @@ const PROXY_VARS = [
   'NO_PROXY',
   'no_proxy',
 ] as const;
+
+// What the unproxied path returns: only the connect-bounded request handler.
+const PLAIN = { requestHandler: expect.any(NodeHttpHandler) };
 
 let saved: Record<string, string | undefined>;
 
@@ -61,16 +65,22 @@ async function agentsOf(defaults: ReturnType<typeof awsClientDefaults>): Promise
  */
 describe('awsClientDefaults', () => {
   describe('the unproxied path', () => {
-    it('returns {} so the SDK keeps its own agent defaults', () => {
-      // This is what makes the change a no-op for every existing user: an empty
-      // spread leaves the client config byte-identical to before.
-      expect(awsClientDefaults()).toEqual({});
-      expect(awsClientDefaults({ profile: 'dev' })).toEqual({});
+    it('returns only a request handler, and no credentials', () => {
+      // The handler bounds the connect (go-to-k/cdkd#8597); credentials stay
+      // the SDK's own chain.
+      expect(awsClientDefaults()).toEqual(PLAIN);
+      expect(awsClientDefaults({ profile: 'dev' })).toEqual(PLAIN);
+    });
+
+    it('routes nothing through a proxy agent', async () => {
+      for (const agent of await agentsOf(awsClientDefaults())) {
+        expect(agent).not.toBeInstanceOf(ProxyRoutingAgent);
+      }
     });
 
     it('is unaffected by NO_PROXY alone', () => {
       process.env['NO_PROXY'] = 'example.com';
-      expect(awsClientDefaults()).toEqual({});
+      expect(awsClientDefaults()).toEqual(PLAIN);
     });
   });
 
@@ -132,7 +142,7 @@ describe('awsClientDefaults', () => {
 
     it('treats an empty variable as unset', () => {
       process.env['HTTPS_PROXY'] = '';
-      expect(awsClientDefaults()).toEqual({});
+      expect(awsClientDefaults()).toEqual(PLAIN);
     });
   });
 
@@ -163,7 +173,7 @@ describe('awsClientDefaults', () => {
     it('is lazy — a variable set after import still takes effect', () => {
       // Reading at module scope would freeze the answer before the CLI has
       // finished setting up.
-      expect(awsClientDefaults()).toEqual({});
+      expect(awsClientDefaults()).toEqual(PLAIN);
       resetAwsClientDefaults();
       process.env['HTTPS_PROXY'] = 'http://proxy.example:8080';
       expect(awsClientDefaults().requestHandler).toBeDefined();
@@ -177,7 +187,7 @@ describe('awsClientDefaults', () => {
       // behaviour and why the seam exists.
       expect(awsClientDefaults().requestHandler).toBeDefined();
       resetAwsClientDefaults();
-      expect(awsClientDefaults()).toEqual({});
+      expect(awsClientDefaults()).toEqual(PLAIN);
     });
   });
 });

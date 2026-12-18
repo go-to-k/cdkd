@@ -208,6 +208,7 @@ export interface AwsClientDefaults {
    * (a replica, a state bucket) needs.
    */
   region?: string;
+  /** Always present: every arm bounds the connect ({@link SDK_CONNECTION_TIMEOUT_MS}). */
   requestHandler?: NodeHttpHandler;
   /** Present only under an endpoint override ({@link setAwsEndpointOverrideSource}). */
   endpoint?: string;
@@ -377,6 +378,52 @@ export const PROXY_ENV_VARS = [
   'all_proxy',
 ] as const;
 
+/**
+ * How long an SDK request may wait for its TCP connection before the attempt
+ * fails as a `TimeoutError` (issue go-to-k/cdkd#8597).
+ *
+ * The SDK sets NO connection timeout by default, so a connect the network
+ * black-holes waits for the OS to give up — about 127 s on Linux
+ * (`tcp_syn_retries=6`) — before the SDK's retry can try another connection.
+ * One `CreateRole` stalled 134 s that way in CI before reaching IAM. With this
+ * bound the stalled attempt fails fast and goes through the SDK's own retry,
+ * which classifies `TimeoutError` as transient.
+ *
+ * Generous on purpose: behind a proxy the timer also covers the proxy's
+ * `CONNECT` round trip. A connect to an AWS endpoint takes milliseconds.
+ *
+ * Only the CONNECT is bounded — no `requestTimeout`: a control-plane call such
+ * as a synchronous Lambda `Invoke` legitimately answers after minutes.
+ *
+ * Every arm hands the client a `NodeHttpHandler` INSTANCE, never handler
+ * options: a client whose SDK default is HTTP/2 (Kinesis) builds a
+ * `NodeHttp2Handler` from options, which ignores `connectionTimeout`. An
+ * HTTP/1.1 handler serves every control-plane call cdkd makes (the proxied arm
+ * always has). The cost is the SDK's env-gated default socket timeout
+ * (`AWS_ENABLE_DEFAULT_SOCKET_TIMEOUT_2026`), which the SDK skips for any
+ * supplied instance — as it always did behind a proxy.
+ */
+export const SDK_CONNECTION_TIMEOUT_MS = 10_000;
+
+/**
+ * The plain path's handler: the SDK's own HTTP/1.1 handler plus the connect
+ * bound, built FRESH per call like every other arm's.
+ *
+ * `maxSockets: Infinity` (the SDK caps its agents at 50) because smithy starts
+ * the connect timer when the request is ISSUED: a request queued for a pooled
+ * socket would spend the bound waiting, so a 51st long synchronous `Invoke` on
+ * a shared client failed after 10 s instead of waiting. Every caller bounds its
+ * own in-flight requests (`--concurrency`, lib-storage's queue), and the
+ * proxied and endpoint-override agents were never capped.
+ */
+function plainRequestHandler(): NodeHttpHandler {
+  return new NodeHttpHandler({
+    connectionTimeout: SDK_CONNECTION_TIMEOUT_MS,
+    httpAgent: { maxSockets: Infinity },
+    httpsAgent: { maxSockets: Infinity },
+  });
+}
+
 let proxyConfigured: boolean | undefined;
 
 /**
@@ -496,7 +543,10 @@ function endpointOverrideDefaults(o: AwsEndpointOverrideDefaults): AwsClientDefa
   const creds = o.credentials;
   return {
     endpoint: o.endpoint,
-    requestHandler: new NodeHttpHandler({ httpsAgent }),
+    requestHandler: new NodeHttpHandler({
+      httpsAgent,
+      connectionTimeout: SDK_CONNECTION_TIMEOUT_MS,
+    }),
     ...(creds && {
       credentials: {
         accessKeyId: creds.accessKeyId,
@@ -739,9 +789,9 @@ function callerIdentityForOptOut(
 }
 
 /**
- * Returns `{}` when no proxy is configured, no role has been assumed, and no
- * opt-out is in play — which keeps that path byte-identical to what the SDK
- * builds on its own and makes this a no-op for every existing user.
+ * With no proxy configured, no role assumed and no opt-out in play, returns
+ * only the connect-bounded handler ({@link SDK_CONNECTION_TIMEOUT_MS}): the
+ * client's credentials and everything else stay the SDK's own.
  */
 export function awsClientDefaults(options: AwsClientDefaultsOptions = {}): AwsClientDefaults {
   // Inside a per-stack scope, a client built with no region of its own must
@@ -775,16 +825,19 @@ function credentialAndHandlerDefaults(options: AwsClientDefaultsOptions): AwsCli
   const optedOut = options.ignoreAssumedRole === true;
   const assumed = optedOut ? undefined : assumedRoleCredentials;
   // The opt-out only raises a question once a role has actually been published.
-  // Before that the default chain IS the caller's, so the common path keeps
-  // returning `{}` and no chain is built for it.
+  // Before that the default chain IS the caller's, so the common path injects
+  // no credentials and no chain is built for it.
   const optedOutOfPublishedRole = optedOut && assumedRoleCredentials !== undefined;
 
   if (!proxied) {
-    if (assumed) return { credentials: assumed };
+    const plainHandler = plainRequestHandler();
+    if (assumed) return { requestHandler: plainHandler, credentials: assumed };
     const caller = optedOutOfPublishedRole
       ? callerIdentityForOptOut(options, undefined)
       : undefined;
-    return caller ? { credentials: caller } : {};
+    return caller
+      ? { requestHandler: plainHandler, credentials: caller }
+      : { requestHandler: plainHandler };
   }
 
   // A FRESH agent per call. `NodeHttpHandler.destroy()` destroys `httpAgent`
@@ -792,7 +845,11 @@ function credentialAndHandlerDefaults(options: AwsClientDefaultsOptions): AwsCli
   // ACTIVE sockets, so a shared agent would let one client's teardown kill
   // another client's in-flight request. See `proxy-routing-agent.ts`.
   const agent = new ProxyRoutingAgent();
-  const requestHandler = new NodeHttpHandler({ httpAgent: agent, httpsAgent: agent });
+  const requestHandler = new NodeHttpHandler({
+    httpAgent: agent,
+    httpsAgent: agent,
+    connectionTimeout: SDK_CONNECTION_TIMEOUT_MS,
+  });
 
   if (assumed) {
     // No chain to inject: the assumed credentials are already resolved, so

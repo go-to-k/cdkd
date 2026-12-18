@@ -1,9 +1,13 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { resolveProfileCredentials } from '../../../src/cli/commands/local-start-api.js';
 import {
   resetAwsClientDefaults,
   setAssumedRoleCredentials,
 } from '../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 // Issue #654: `--profile <p>` should resolve to a concrete credential set
 // for forwarding to Lambda containers. The helper drives the SDK's default
@@ -53,7 +57,7 @@ describe('resolveProfileCredentials (issue #654)', () => {
     // STSClient constructed with the profile threaded through, and with NO
     // `credentials` key -- see the assumed-role case below for why that
     // absence is the load-bearing half.
-    expect(stsCtorMock).toHaveBeenCalledWith({ profile: 'dev-sso' });
+    expect(stsCtorMock).toHaveBeenCalledWith({ ...PLAIN_HANDLER, profile: 'dev-sso' });
     // Destroy called for cleanup.
     expect(stsDestroyMock).toHaveBeenCalledOnce();
   });

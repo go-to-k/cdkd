@@ -1,4 +1,5 @@
 import { STSClient } from '@aws-sdk/client-sts';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 
 import {
@@ -30,9 +31,10 @@ afterEach(() => {
 
 describe('awsClientDefaults under an endpoint override', () => {
   it('is untouched while no source is registered, or the source reports none', () => {
-    expect(awsClientDefaults()).toEqual({});
+    const plain = { requestHandler: expect.any(NodeHttpHandler) };
+    expect(awsClientDefaults()).toEqual(plain);
     setAwsEndpointOverrideSource(() => undefined);
-    expect(awsClientDefaults()).toEqual({});
+    expect(awsClientDefaults()).toEqual(plain);
   });
 
   it('returns the endpoint, a fresh handler per call, and the endpoint keys', async () => {

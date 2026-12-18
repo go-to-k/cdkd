@@ -1,10 +1,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import {
   resolveBucketRegion,
   resolveCrossAccountStateBucket,
   clearBucketRegionCache,
 } from '../../../src/utils/aws-region-resolver.js';
-import { runWithRealAws, setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
+import {
+  runWithRealAws,
+  setAwsEndpointOverrideSource,
+} from '../../../src/utils/aws-client-defaults.js';
 
 // Replace the real S3Client with a controllable mock. Each test reaches
 // into `mockSend` to dictate the GetBucketLocation result.
@@ -39,8 +43,14 @@ vi.mock('@aws-sdk/client-s3', async () => {
 });
 
 /** Every cfg handed to `new S3Client(...)` during the current test. */
+// Each config minus the connect-bounded request handler every unproxied client
+// carries (go-to-k/cdkd#8597), which is asserted here rather than dropped.
 function clientConfigs(): Array<{ region?: string; profile?: string; credentials?: unknown }> {
-  return s3ClientFactory.mock.calls.map((call) => call[0] ?? {}) as Array<{
+  return s3ClientFactory.mock.calls.map((call) => {
+    const { requestHandler, ...rest } = (call[0] ?? {}) as Record<string, unknown>;
+    expect(requestHandler).toEqual(expect.any(NodeHttpHandler));
+    return rest;
+  }) as Array<{
     region?: string;
     profile?: string;
     credentials?: unknown;
