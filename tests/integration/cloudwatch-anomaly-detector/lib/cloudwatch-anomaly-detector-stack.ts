@@ -55,6 +55,39 @@ export class CloudWatchAnomalyDetectorStack extends cdk.Stack {
         : {}),
     });
 
+    // go-to-k/cdkd#8592: an alarm on the detector's band, a static alarm and a
+    // composite alarm over both. Each writes only itself, so verify.sh's Phase
+    // 2c changes the band alarm and the composite out of band and expects
+    // `drift --revert` to put both back, not refuse them as sibling writes.
+    const metric = {
+      namespace: 'AWS/SQS',
+      metricName: 'NumberOfMessagesSent',
+      dimensions: [{ name: 'QueueName', value: queue.queueName }],
+    };
+    const bandAlarm = new cloudwatch.CfnAlarm(this, 'BandAlarm', {
+      alarmName: 'cdkd-anomaly-detector-band',
+      comparisonOperator: 'GreaterThanUpperThreshold',
+      evaluationPeriods: 2,
+      thresholdMetricId: 'ad1',
+      metrics: [
+        { id: 'm1', metricStat: { metric, period: 300, stat: 'Sum' }, returnData: true },
+        { id: 'ad1', expression: 'ANOMALY_DETECTION_BAND(m1, 2)', returnData: true },
+      ],
+    });
+    const staticAlarm = new cloudwatch.CfnAlarm(this, 'StaticAlarm', {
+      alarmName: 'cdkd-anomaly-detector-static',
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      threshold: 100,
+      period: 300,
+      statistic: 'Sum',
+      ...metric,
+    });
+    new cloudwatch.CfnCompositeAlarm(this, 'Composite', {
+      alarmName: 'cdkd-anomaly-detector-composite',
+      alarmRule: `ALARM("${bandAlarm.ref}") OR ALARM("${staticAlarm.ref}")`,
+    });
+
     // Exercises the provider's read-only `Id` attribute (Fn::GetAtt) —
     // resolved from the cached attributes written at create/update time.
     new cdk.CfnOutput(this, 'DetectorId', {

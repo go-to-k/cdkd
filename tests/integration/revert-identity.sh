@@ -352,7 +352,7 @@ _revert_identity_probe() {
     AWS::CloudTrail::Trail)
       # GetTrail carries no creation time; the trail ARN is name-keyed.
       cls=no-id; val="$(_revert_identity_aws cloudtrail get-trail --region "${region}" --name "${pid}" --query 'Trail.TrailARN')" || rc=$? ;;
-    AWS::CloudWatch::Alarm)
+    AWS::CloudWatch::Alarm|AWS::CloudWatch::CompositeAlarm)
       # DescribeAlarms carries no creation time (AlarmConfigurationUpdatedTimestamp
       # moves on every in-place update).
       cls=no-id; val="$(_revert_identity_aws cloudwatch describe-alarms --region "${region}" --alarm-names "${pid}" --alarm-types MetricAlarm CompositeAlarm --query 'MetricAlarms[0].AlarmArn || CompositeAlarms[0].AlarmArn')" || rc=$? ;;

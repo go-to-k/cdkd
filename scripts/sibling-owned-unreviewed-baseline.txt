@@ -62,13 +62,9 @@ AWS::CloudFront::FieldLevelEncryptionConfig AWS::CloudFront::FieldLevelEncryptio
 AWS::CloudFront::FieldLevelEncryptionConfig AWS::CloudFront::PublicKey
 AWS::CloudWatch::Alarm AWS::ApplicationAutoScaling::ScalingPolicy
 AWS::CloudWatch::Alarm AWS::AutoScaling::ScalingPolicy
-AWS::CloudWatch::Alarm AWS::CloudWatch::AnomalyDetector
-AWS::CloudWatch::Alarm AWS::CloudWatch::CompositeAlarm
 AWS::CloudWatch::Alarm AWS::CloudWatch::LogAlarm
 AWS::CloudWatch::Alarm AWS::CloudWatch::MetricStream
-AWS::CloudWatch::AnomalyDetector AWS::CloudWatch::Alarm
 AWS::CloudWatch::AnomalyDetector AWS::CloudWatch::MetricStream
-AWS::CloudWatch::CompositeAlarm AWS::CloudWatch::Alarm
 AWS::CloudWatch::CompositeAlarm AWS::CloudWatch::LogAlarm
 AWS::CloudWatch::LogAlarm AWS::CloudWatch::Alarm
 AWS::CloudWatch::LogAlarm AWS::CloudWatch::CompositeAlarm

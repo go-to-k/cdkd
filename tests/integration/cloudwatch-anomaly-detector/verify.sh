@@ -16,6 +16,9 @@
 #   Phase 2b (drift, go-to-k/cdkd#6769): drift clean with the detector
 #     compared (exit 0) -> an out-of-band Configuration change is drift (exit 1)
 #     -> `drift --revert` restores it in place, clean again.
+#   Phase 2c (go-to-k/cdkd#8592): a band alarm on the detector's metric and a
+#     composite alarm over it and a static alarm are changed out of band;
+#     `drift --revert` restores both (no "possible sibling writer" refusal).
 #   Phase 3 (destroy): tear down; assert the detector, queue, and state file
 #     are gone.
 #
@@ -66,6 +69,9 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
 QUEUE_NAME="cdkd-anomaly-detector-queue"
+BAND_ALARM="cdkd-anomaly-detector-band"
+STATIC_ALARM="cdkd-anomaly-detector-static"
+COMPOSITE_ALARM="cdkd-anomaly-detector-composite"
 NAMESPACE="AWS/SQS"
 METRIC="NumberOfMessagesSent"
 
@@ -98,8 +104,11 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  # Direct sweep in case state-based teardown could not run: the detector
-  # (addressed by descriptor) and the queue.
+  # Direct sweep in case state-based teardown could not run: the alarms (the
+  # composite first, AWS refuses deleting an alarm a composite names), the
+  # detector (addressed by descriptor) and the queue.
+  aws cloudwatch delete-alarms --alarm-names "${COMPOSITE_ALARM}" --region "${REGION}" >/dev/null 2>&1
+  aws cloudwatch delete-alarms --alarm-names "${BAND_ALARM}" "${STATIC_ALARM}" --region "${REGION}" >/dev/null 2>&1
   aws cloudwatch delete-anomaly-detector \
     --single-metric-anomaly-detector "{\"Namespace\":\"${NAMESPACE}\",\"MetricName\":\"${METRIC}\",\"Stat\":\"Sum\",\"Dimensions\":[{\"Name\":\"QueueName\",\"Value\":\"${QUEUE_NAME}\"}]}" \
     --region "${REGION}" >/dev/null 2>&1
@@ -256,15 +265,15 @@ run_drift() {
 assert_clean() { # usage: assert_clean <label>
   # The FULL parenthetical, anchored: a bare `2 resources checked` is a
   # substring of the `0 of 2 resources checked` warning (go-to-k/cdkd#2154).
-  if [ "${DRIFT_RC}" -ne 0 ] || ! grep -qF "✓ ${STACK} (${REGION}): no drift detected (2 resources checked, 0 unsupported)" "${DRIFT_OUT}"; then
-    echo "FAIL: drift after $1 is not clean with both rows compared (rc=${DRIFT_RC}) (go-to-k/cdkd#6769)" >&2
+  if [ "${DRIFT_RC}" -ne 0 ] || ! grep -qF "✓ ${STACK} (${REGION}): no drift detected (5 resources checked, 0 unsupported)" "${DRIFT_OUT}"; then
+    echo "FAIL: drift after $1 is not clean with all five rows compared (rc=${DRIFT_RC}) (go-to-k/cdkd#6769)" >&2
     exit 1
   fi
   if grep -qE '^ +\? ' "${DRIFT_OUT}"; then
     echo "FAIL: drift after $1 reported a drift-unknown row; Detector must be compared (go-to-k/cdkd#6769)" >&2
     exit 1
   fi
-  echo "    OK: drift clean after $1, Detector and the queue compared"
+  echo "    OK: drift clean after $1, the detector, the queue and the three alarms compared"
 }
 DETECTOR_JSON="{\"Namespace\":\"${NAMESPACE}\",\"MetricName\":\"${METRIC}\",\"Stat\":\"Sum\",\"Dimensions\":[{\"Name\":\"QueueName\",\"Value\":\"${QUEUE_NAME}\"}]}"
 
@@ -312,6 +321,55 @@ echo "    OK: drift --revert restored the Configuration in place"
 run_drift
 assert_clean "the revert"
 
+# --- Phase 2c: alarm reverts beside their siblings (go-to-k/cdkd#8592) -----
+# A metric alarm, a composite alarm and an anomaly detector each write only
+# themselves. Before #8592 the revert refused the band alarm ("possible
+# sibling writer AWS::CloudWatch::AnomalyDetector ... may manage Metrics") and
+# the composite ("... AWS::CloudWatch::Alarm ... may manage AlarmRule"), exit 2.
+echo "==> Phase 2c: drift --revert restores a band alarm and a composite alarm (go-to-k/cdkd#8592)"
+aws cloudwatch put-metric-alarm --alarm-name "${BAND_ALARM}" \
+  --namespace "${NAMESPACE}" --metric-name "${METRIC}" \
+  --dimensions "Name=QueueName,Value=${QUEUE_NAME}" \
+  --statistic Sum --period 300 --threshold 7 --evaluation-periods 1 \
+  --comparison-operator GreaterThanThreshold --region "${REGION}"
+aws cloudwatch put-composite-alarm --alarm-name "${COMPOSITE_ALARM}" \
+  --alarm-rule "ALARM(\"${STATIC_ALARM}\")" --region "${REGION}"
+BAND_OOB=$(aws cloudwatch describe-alarms --alarm-names "${BAND_ALARM}" --alarm-types MetricAlarm \
+  --region "${REGION}" --query 'MetricAlarms[0].[Threshold, length(Metrics || `[]`)]' --output text)
+[ "${BAND_OOB}" = "$(printf '7.0\t0')" ] || { echo "FAIL: premise: the out-of-band put-metric-alarm did not land (got '${BAND_OOB}')" >&2; exit 1; }
+RULE_OOB=$(aws cloudwatch describe-alarms --alarm-names "${COMPOSITE_ALARM}" --alarm-types CompositeAlarm \
+  --region "${REGION}" --query 'CompositeAlarms[0].AlarmRule' --output text)
+[ "${RULE_OOB}" = "ALARM(\"${STATIC_ALARM}\")" ] || { echo "FAIL: premise: the out-of-band put-composite-alarm did not land (got '${RULE_OOB}')" >&2; exit 1; }
+run_drift
+if [ "${DRIFT_RC}" -ne 1 ] \
+  || ! grep -qF '~ BandAlarm (AWS::CloudWatch::Alarm)' "${DRIFT_OUT}" \
+  || ! grep -qF '~ Composite (AWS::CloudWatch::CompositeAlarm)' "${DRIFT_OUT}"; then
+  echo "FAIL: drift did not report both out-of-band alarm changes, exit 1 (rc=${DRIFT_RC}) (go-to-k/cdkd#8592)" >&2
+  exit 1
+fi
+echo "    OK: drift reports the band alarm and the composite alarm (exit 1)"
+
+revert_identity_snapshot "${REVERT_WORK}/revert-alarm-ids-before" "${STACK}" BandAlarm Composite || exit 1
+REVERT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --revert --yes > "${REVERT_WORK}/revert-alarms.log" 2>&1 || REVERT_RC=$?
+cat "${REVERT_WORK}/revert-alarms.log"
+revert_identity_verify "${REVERT_WORK}/revert-alarm-ids-before" "${REVERT_WORK}/revert-alarm-ids-after" 2 "${REVERT_WORK}/revert-alarms.log" || exit 1
+if grep -qF 'possible sibling writer' "${REVERT_WORK}/revert-alarms.log"; then
+  echo "FAIL: drift --revert refused an alarm as a possible sibling write (go-to-k/cdkd#8592)" >&2
+  exit 1
+fi
+[ "${REVERT_RC}" -eq 0 ] || { echo "FAIL: drift --revert of the alarms exited ${REVERT_RC} (go-to-k/cdkd#8592)" >&2; exit 1; }
+BAND_BACK=$(aws cloudwatch describe-alarms --alarm-names "${BAND_ALARM}" --alarm-types MetricAlarm \
+  --region "${REGION}" --query 'MetricAlarms[0].[ThresholdMetricId, length(Metrics || `[]`), ComparisonOperator]' --output text)
+[ "${BAND_BACK}" = "$(printf 'ad1\t2\tGreaterThanUpperThreshold')" ] || { echo "FAIL: drift --revert did not restore the band alarm (got '${BAND_BACK}') (go-to-k/cdkd#8592)" >&2; exit 1; }
+RULE_BACK=$(aws cloudwatch describe-alarms --alarm-names "${COMPOSITE_ALARM}" --alarm-types CompositeAlarm \
+  --region "${REGION}" --query 'CompositeAlarms[0].AlarmRule' --output text)
+[ "${RULE_BACK}" = "ALARM(\"${BAND_ALARM}\") OR ALARM(\"${STATIC_ALARM}\")" ] || { echo "FAIL: drift --revert did not restore the composite alarm rule (got '${RULE_BACK}') (go-to-k/cdkd#8592)" >&2; exit 1; }
+echo "    OK: drift --revert restored the band alarm and the composite alarm in place"
+run_drift
+assert_clean "the alarm revert"
+
 # --- Phase 3: destroy ------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -326,6 +384,15 @@ if [ "${REMAINING}" != "0" ]; then
 fi
 echo "    OK: anomaly detector is gone"
 
+ALARMS_LEFT=$(aws cloudwatch describe-alarms --region "${REGION}" \
+  --alarm-names "${BAND_ALARM}" "${STATIC_ALARM}" "${COMPOSITE_ALARM}" --alarm-types MetricAlarm CompositeAlarm \
+  --query '[MetricAlarms[].AlarmName, CompositeAlarms[].AlarmName][]' --output text)
+if [ -n "${ALARMS_LEFT}" ]; then
+  echo "FAIL: alarm(s) still exist after destroy: ${ALARMS_LEFT}" >&2
+  exit 1
+fi
+echo "    OK: the three alarms are gone"
+
 assert_gone "queue ${QUEUE_NAME} still exists after destroy" aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"
 echo "    OK: queue is gone"
 
@@ -333,4 +400,4 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 echo ""
-echo "==> cloudwatch-anomaly-detector test passed (create + in-place Configuration update + clean destroy)"
+echo "==> cloudwatch-anomaly-detector test passed (create + in-place Configuration update + drift reverts incl. alarms + clean destroy)"
