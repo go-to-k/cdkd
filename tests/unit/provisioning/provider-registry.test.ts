@@ -14,6 +14,7 @@ import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js
 // no mock-ordering reason to defer the import.
 import { loadProviderClasses, registerAllProviders } from '../../../src/provisioning/register-providers.js';
 import { WaitConditionHandleProvider } from '../../../src/provisioning/providers/wait-condition-handle-provider.js';
+import { CC_REFUSES_EVERY_REQUEST } from '../../../src/provisioning/cc-refused-types.js';
 
 const providerClasses = await loadProviderClasses();
 
@@ -50,6 +51,40 @@ describe('ProviderRegistry pre-flight (validateResourceTypes)', () => {
     expect(message).toContain('--allow-unsupported-types AWS::AppMesh::Mesh');
     // Supported sibling is not named in the error.
     expect(message).not.toContain('AWS::S3::Bucket');
+  });
+
+  it('rejects every type Cloud Control refuses outright, naming its refusal (#8602)', () => {
+    expect(CC_REFUSES_EVERY_REQUEST.size).toBeGreaterThan(0);
+    for (const [type, refusal] of CC_REFUSES_EVERY_REQUEST) {
+      const registry = new ProviderRegistry();
+      registerAllProviders(registry, providerClasses);
+      expect(registry.hasProvider(type)).toBe(false);
+      let message = '';
+      try {
+        registry.validateResourceTypes(new Set([type]));
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toContain(type);
+      expect(message).toContain(refusal);
+      expect(message).not.toContain('NON_PROVISIONABLE (Cloud Control API cannot manage it)');
+      // The escape hatch would route it to Cloud Control, which refuses it: no re-run hint.
+      expect(message).not.toContain('--allow-unsupported-types');
+    }
+    // Beside a retryable type, the hint names only the retryable one.
+    let mixed = '';
+    try {
+      new ProviderRegistry().validateResourceTypes(
+        new Set(['AWS::LakeFormation::Permissions', 'AWS::AppMesh::Mesh'])
+      );
+    } catch (e) {
+      mixed = (e as Error).message;
+    }
+    expect(mixed).toMatch(/--allow-unsupported-types AWS::AppMesh::Mesh$/);
+    const registry = new ProviderRegistry();
+    expect(() => registry.validateResourceTypes(new Set(['AWS::LakeFormation::Permissions']))).toThrow(
+      /Use AWS::LakeFormation::PrincipalPermissions/
+    );
   });
 
   it('joins multiple unsupported types into the single escape-hatch re-run hint', () => {

@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-17",
+  "generatedAt": "2026-12-18",
   "createVerbs": {
     "AWS::ACMPCA::Certificate": ["acm-pca:Issue"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:Create"],
@@ -349,6 +349,7 @@
     "AWS::CloudWatch::Alarm": ["cloudwatch:Put"],
     "AWS::CloudWatch::AlarmMuteRule": ["cloudwatch:Put"],
     "AWS::CloudWatch::Alert": ["cloudwatch:Assume","cloudwatch:Create","cloudwatch:Invoke"],
+    "AWS::CloudWatch::AnomalyDetector": ["cloudwatch:Put"],
     "AWS::CloudWatch::CompositeAlarm": ["cloudwatch:Put"],
     "AWS::CloudWatch::Dashboard": ["cloudwatch:Put"],
     "AWS::CloudWatch::Domain": ["cloudwatch:Create","sso:Create","sso:Put"],
@@ -924,6 +925,8 @@
     "AWS::IAM::User": ["iam:Add","iam:Attach","iam:Create","iam:Put"],
     "AWS::IAM::UserPolicy": ["iam:Put"],
     "AWS::IAM::VirtualMFADevice": ["iam:Create","iam:Enable"],
+    "AWS::IAM::WorkloadIdentityProvider": ["acm-pca:Create","acm-pca:Delete","iam:Create","iam:Put"],
+    "AWS::IAM::WorkloadIdentityTemplate": ["iam:Associate","iam:Create","iam:Put"],
     "AWS::IVS::AdConfiguration": ["ivs:Create"],
     "AWS::IVS::Channel": ["ivs:Create"],
     "AWS::IVS::EncoderConfiguration": ["ivs:Create"],
@@ -1061,6 +1064,7 @@
     "AWS::KinesisVideo::Stream": ["kinesisvideo:Create"],
     "AWS::LakeFormation::DataCellsFilter": ["lakeformation:Create"],
     "AWS::LakeFormation::DataLakeSettings": ["lakeformation:Put"],
+    "AWS::LakeFormation::Permissions": ["lakeformation:Grant"],
     "AWS::LakeFormation::PrincipalPermissions": ["lakeformation:Grant"],
     "AWS::LakeFormation::Resource": ["iam:Create","iam:Pass","iam:Put","lakeformation:Register"],
     "AWS::LakeFormation::Tag": ["lakeformation:Create"],

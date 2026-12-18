@@ -15,6 +15,7 @@ import {
   isMainModule,
   loadCachedReport,
   listProvisioningTypes,
+  misTieredCcRefusedTypes,
   paginateListTypes,
   parseCliArgs,
   parseRegisteredTypes,
@@ -493,6 +494,40 @@ describe('partitionCoverage', () => {
     expect(described).toEqual(['AWS::C::New']);
     expect(report.tier2).toEqual(['AWS::A::Known', 'AWS::C::New']);
     expect(report.tier3).toEqual(['AWS::B::Gone']);
+  });
+
+  it('tiers a type Cloud Control refuses outright 3 whatever its ProvisioningType, with no DescribeType (#8602)', async () => {
+    const described: string[] = [];
+    const client = {
+      send: async (cmd: DescribeTypeCommand) => {
+        described.push(cmd.input.TypeName ?? '');
+        return { ProvisioningType: 'FULLY_MUTABLE' };
+      },
+    };
+    const known = new Map<string, string>([
+      ['AWS::LakeFormation::Permissions', 'FULLY_MUTABLE'],
+      ['AWS::LakeFormation::PrincipalPermissions', 'FULLY_MUTABLE'],
+    ]);
+    const report = await partitionCoverage(client as never, new Set(), known.keys(), {
+      knownProvisioningTypes: known,
+    });
+    expect(report.tier2).toEqual(['AWS::LakeFormation::PrincipalPermissions']);
+    expect(report.tier3).toEqual(['AWS::LakeFormation::Permissions']);
+    expect(described).toEqual([]);
+    // With no known provisioning types either: still no DescribeType for it.
+    const cold = await partitionCoverage(client as never, new Set(), ['AWS::LakeFormation::Permissions']);
+    expect(cold.tier3).toEqual(['AWS::LakeFormation::Permissions']);
+    expect(described).toEqual([]);
+  });
+
+  it('flags a report that tiers a Cloud Control-refused type 2 (#8602)', () => {
+    expect(misTieredCcRefusedTypes({ tier2: ['AWS::A::B', 'AWS::LakeFormation::Permissions'] })).toEqual([
+      'AWS::LakeFormation::Permissions',
+    ]);
+    expect(misTieredCcRefusedTypes({ tier2: ['AWS::A::B'] })).toEqual([]);
+    const committed = loadCachedReport(join(__dirname, '../../../docs/_generated/provider-coverage.json'));
+    expect(misTieredCcRefusedTypes(committed)).toEqual([]);
+    expect(committed.tier3).toContain('AWS::LakeFormation::Permissions');
   });
 
   it('puts a type cdkd never provisions (AWS::CDK::Metadata) in no tier', async () => {
@@ -1126,7 +1161,7 @@ describe('runCheck', () => {
   function setupFixture(
     tier1: string[],
     sourceLines: string[],
-    extra: { undetermined?: string[]; markdown?: string } = {}
+    extra: { undetermined?: string[]; markdown?: string; tier2?: string[] } = {}
   ): {
     dir: string;
     jsonPath: string;
@@ -1141,9 +1176,14 @@ describe('runCheck', () => {
     const report: CoverageReport = {
       schemaVersion: 1,
       generatedAt: '2026-05-16T00:00:00.000Z',
-      summary: { tier1Count: tier1.length, tier2Count: 0, tier3Count: 0, totalCount: tier1.length },
+      summary: {
+        tier1Count: tier1.length,
+        tier2Count: extra.tier2?.length ?? 0,
+        tier3Count: 0,
+        totalCount: tier1.length + (extra.tier2?.length ?? 0),
+      },
       tier1,
-      tier2: [],
+      tier2: extra.tier2 ?? [],
       tier3: [],
       ...(extra.undetermined && { undetermined: extra.undetermined }),
     };
@@ -1305,6 +1345,22 @@ describe('runCheck', () => {
       runCheck(io, jsonPath, sourcePath, markdownPath);
       expect(io.exitCode).toBeUndefined();
       expect(io.logs.join('\n')).toMatch(/matches register-providers\.ts/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('fails with exit code 1 when the report tiers a Cloud Control-refused type 2 (#8602)', () => {
+    const { jsonPath, sourcePath, markdownPath, cleanup } = setupFixture(
+      ['AWS::IAM::Role'],
+      [`registry.register('AWS::IAM::Role', new R());`],
+      { tier2: ['AWS::LakeFormation::Permissions'] }
+    );
+    try {
+      const io = makeFakeIO();
+      runCheck(io, jsonPath, sourcePath, markdownPath);
+      expect(io.exitCode).toBe(1);
+      expect(io.errors.join('\n')).toMatch(/tiers them 2:\n {2}- AWS::LakeFormation::Permissions/);
     } finally {
       cleanup();
     }

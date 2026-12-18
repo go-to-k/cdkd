@@ -8,8 +8,8 @@ import {
 import { findActionableSdkUnwired } from '../../provisioning/property-coverage.js';
 import { recordedProtectionEvidence } from '../../provisioning/recorded-protection.js';
 import {
+  closedCloudControlRouteReason,
   hasNoCloudControlHandlers,
-  NO_CC_HANDLERS_REASON,
 } from '../../provisioning/unsupported-types.js';
 import { ccBrokenReason, isCustomResource } from '../../provisioning/provider-registry.js';
 
@@ -277,7 +277,9 @@ export function validateRecreateTargets(input: {
   const ccRouteUnavailableReason =
     input.ccRouteUnavailableReason ??
     ((resourceType: string): string | undefined =>
-      hasNoCloudControlHandlers(resourceType) ? NO_CC_HANDLERS_REASON : undefined);
+      hasNoCloudControlHandlers(resourceType)
+        ? closedCloudControlRouteReason(resourceType)
+        : undefined);
 
   const conflictSet = new Set(conflictingDirections);
 

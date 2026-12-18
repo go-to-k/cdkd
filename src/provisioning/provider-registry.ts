@@ -4,7 +4,7 @@ import { CloudControlProvider } from './cloud-control-provider.js';
 import { CustomResourceProvider } from './providers/custom-resource-provider.js';
 import { WaitConditionSignalStore } from './wait-condition-signal-store.js';
 import { getLogger } from '../utils/logger.js';
-import { hasNoCloudControlHandlers, NO_CC_HANDLERS_REASON } from './unsupported-types.js';
+import { closedCloudControlRouteReason, hasNoCloudControlHandlers } from './unsupported-types.js';
 import { findActionableSdkUnwired } from './property-coverage.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { getAccountInfo } from '../deployment/intrinsic-function-resolver.js';
@@ -531,7 +531,7 @@ export class ProviderRegistry {
    */
   ccRouteUnavailableReason(resourceType: string): string | undefined {
     if (hasNoCloudControlHandlers(resourceType)) {
-      return NO_CC_HANDLERS_REASON;
+      return closedCloudControlRouteReason(resourceType);
     }
     if (this.providers.get(resourceType)?.disableCcApiFallback === true) {
       return "the type's SDK provider opts out of the Cloud Control fallback (disableCcApiFallback)";

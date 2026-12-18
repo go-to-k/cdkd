@@ -7,12 +7,14 @@
  * check (see {@link ../provisioning/provider-registry.ProviderRegistry.validateResourceTypes}).
  */
 import { NON_PROVISIONABLE_TYPES } from './unsupported-types.generated.js';
+import { CC_REFUSES_EVERY_REQUEST } from './cc-refused-types.js';
 
 export { NON_PROVISIONABLE_TYPES };
 
 /**
  * True if AWS reports the type as `ProvisioningType: NON_PROVISIONABLE`
- * (Cloud Control API cannot create/update/delete it) and cdkd has no SDK
+ * (Cloud Control API cannot create/update/delete it), or Cloud Control refuses
+ * every request for it (`CC_REFUSES_EVERY_REQUEST`), and cdkd has no SDK
  * provider for it.
  */
 export function isNonProvisionable(resourceType: string): boolean {
@@ -65,15 +67,47 @@ export const SDK_PROVIDER_NON_PROVISIONABLE_TYPES: ReadonlySet<string> = new Set
 ]);
 
 /**
- * The reason text for a type {@link hasNoCloudControlHandlers} answers true
- * for — ONE spelling for the routing refusal and the recreate refusal (#3887).
+ * Members of {@link SDK_PROVIDER_NON_PROVISIONABLE_TYPES} AWS has since given
+ * Cloud Control handlers, kept on their SDK provider: why Cloud Control still
+ * cannot serve cdkd's resource. `sdk-provider-non-provisionable-measured.test.ts`
+ * binds this to the measured coverage.
+ */
+export const KEPT_DESPITE_CC_HANDLERS: ReadonlyMap<string, string> = new Map([
+  [
+    'AWS::CloudWatch::AnomalyDetector',
+    "cdkd's physical id for it is the metric descriptor it derives and its state carries no " +
+      "AnomalyDetectorId, so Cloud Control's handlers cannot address cdkd's resource (#4668)",
+  ],
+]);
+
+/**
+ * The reason text for a NON_PROVISIONABLE type {@link hasNoCloudControlHandlers}
+ * answers true for — ONE spelling for the routing refusal and the recreate
+ * refusal (#3887). {@link closedCloudControlRouteReason} picks it.
  */
 export const NO_CC_HANDLERS_REASON =
   'ProvisioningType: NON_PROVISIONABLE — Cloud Control has no handlers for it';
 
+/** The reason for a {@link CC_REFUSES_EVERY_REQUEST} type. */
+export const CC_REFUSES_REASON = 'Cloud Control refuses every request for this type';
+
 /**
- * True when Cloud Control has no handlers for the type, whether or not cdkd
- * registers an SDK provider for it: the Tier 3 set plus
+ * Why the Cloud Control route cannot serve a type
+ * {@link hasNoCloudControlHandlers} answers true for, true for its kind: a
+ * kept-despite-handlers type, a type Cloud Control refuses outright, or a
+ * NON_PROVISIONABLE one. Callers gate on `hasNoCloudControlHandlers` first.
+ */
+export function closedCloudControlRouteReason(resourceType: string): string {
+  return (
+    KEPT_DESPITE_CC_HANDLERS.get(resourceType) ??
+    (CC_REFUSES_EVERY_REQUEST.has(resourceType) ? CC_REFUSES_REASON : NO_CC_HANDLERS_REASON)
+  );
+}
+
+/**
+ * True when Cloud Control has no handlers for the type (or refuses every
+ * request for it), whether or not cdkd registers an SDK provider for it: the
+ * Tier 3 set plus
  * {@link SDK_PROVIDER_NON_PROVISIONABLE_TYPES}. The predicate the Cloud Control
  * auto-route reads; {@link isNonProvisionable} stays the unsupported-type one.
  */

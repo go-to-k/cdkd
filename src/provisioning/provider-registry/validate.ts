@@ -1,4 +1,5 @@
 import { isNonProvisionable, unsupportedTypeIssueUrl } from '../unsupported-types.js';
+import { CC_REFUSES_EVERY_REQUEST } from '../cc-refused-types.js';
 import {
   buildMutuallyExclusiveMessage,
   findMutuallyExclusiveViolations,
@@ -39,17 +40,25 @@ export function validateResourceTypes(this: ProviderRegistry, resourceTypes: Set
   if (unsupportedTypes.length > 0) {
     const details = unsupportedTypes
       .map((type) => {
-        const reason = isNonProvisionable(type)
-          ? 'AWS reports this type as NON_PROVISIONABLE (Cloud Control API cannot manage it) and cdkd has no SDK provider for it.'
-          : "cdkd does not currently support this type — no SDK provider is registered, and the type is either on cdkd's Cloud Control blocklist (pending a dedicated SDK provider) or is not an AWS:: namespace.";
+        const refusal = CC_REFUSES_EVERY_REQUEST.get(type);
+        const reason = refusal
+          ? `cdkd has no SDK provider for this type, and ${refusal}`
+          : isNonProvisionable(type)
+            ? 'AWS reports this type as NON_PROVISIONABLE (Cloud Control API cannot manage it) and cdkd has no SDK provider for it.'
+            : "cdkd does not currently support this type — no SDK provider is registered, and the type is either on cdkd's Cloud Control blocklist (pending a dedicated SDK provider) or is not an AWS:: namespace.";
         return `  - ${type}\n      ${reason}\n      Request support: ${unsupportedTypeIssueUrl(type)}`;
       })
       .join('\n');
+    // A type Cloud Control refuses outright gets no re-run hint: the escape hatch
+    // routes it to Cloud Control, which is measured to refuse it.
+    const retryable = unsupportedTypes.filter((t) => !CC_REFUSES_EVERY_REQUEST.has(t));
     throw new Error(
       `The following resource types are not supported by cdkd:\n` +
         details +
-        `\n\nTo attempt deployment anyway (Cloud Control will likely fail for NON_PROVISIONABLE types), ` +
-        `re-run with: --allow-unsupported-types ${unsupportedTypes.join(',')}`
+        (retryable.length === 0
+          ? ''
+          : `\n\nTo attempt deployment anyway (Cloud Control will likely fail for NON_PROVISIONABLE types), ` +
+            `re-run with: --allow-unsupported-types ${retryable.join(',')}`)
     );
   }
 
