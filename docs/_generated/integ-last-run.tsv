@@ -687,3 +687,8 @@ wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; 
 wide-independent	2026-12-11T14:52:55Z	PASS	1094	verify.sh	rc ok, orph clean; #8061 SSM::Document SDK provider
 wide-web-functions	2026-12-09T04:00:00Z	PASS	280	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
+drift-cross-stack-writers 186	2026-12-18T23:13:12Z	PASS		verify.sh	rc ok, orph clean
+drift-sns-sibling-subscription 186	2026-12-18T23:13:12Z	PASS		verify.sh	rc ok, orph clean
+drift-sibling-query-logging-archive-rule 175	2026-12-18T23:13:12Z	PASS		verify.sh	rc ok, orph clean
+ec2-instance-volume-attachment-drift 1724	2026-12-18T23:13:12Z	PASS		verify.sh	rc ok, orph clean
+emr-instance-configs 1959	2026-12-18T23:13:12Z	PASS		verify.sh	rc ok, orph clean
