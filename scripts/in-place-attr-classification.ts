@@ -487,7 +487,7 @@ const HAND_CLASSIFICATION: Classification = {
     SnsTopicArn: movedBy(['SnsTopicName'], 'the ARN of the topic SnsTopicName names'),
   },
   'AWS::CloudWatch::Alarm': { Arn: ARN },
-  'AWS::CloudWatch::AnomalyDetector': { Id: ID },
+  'AWS::CloudWatch::AnomalyDetector': { AnomalyDetectorId: ID, Id: ID },
   'AWS::CodeBuild::Project': { Arn: ARN },
   'AWS::CodeCommit::Repository': {
     RepositoryId: ID,

@@ -1338,7 +1338,10 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'MetricsConfiguration': '#7683',
     'ReplicationConfiguration': REQUIRED_MEMBERS_ONLY,
     'ReplicationConfiguration.Rules.*': REQUIRED_MEMBERS_ONLY,
-    'ReplicationConfiguration.Rules.*.Destinations.*': REQUIRED_MEMBERS_ONLY,
+    // #8601: CloudFormation drops a removed Metrics (live read back absent), as
+    // the whole-config PutTableBucketReplication cdkd sends does.
+    'ReplicationConfiguration.Rules.*.Destinations.*': '#8601',
+    'ReplicationConfiguration.Rules.*.Destinations.*.Metrics': REQUIRED_MEMBERS_ONLY,
     'StorageClassConfiguration': '#7683',
     'UnreferencedFileRemoval': '#7683',
   },

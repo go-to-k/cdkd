@@ -121,7 +121,13 @@ export const S3TABLES_CASES: TypeCase[] = [
           UnreferencedFileRemoval: { Status: 'Enabled', UnreferencedDays: 5, NoncurrentDays: 7 },
           ReplicationConfiguration: {
             Role: `arn:aws:iam::${ACCOUNT}:role/r`,
-            Rules: [{ Destinations: [{ DestinationTableBucketARN: DEST_BUCKET_ARN }] }],
+            Rules: [
+              {
+                Destinations: [
+                  { DestinationTableBucketARN: DEST_BUCKET_ARN, Metrics: { Status: 'enabled' } },
+                ],
+              },
+            ],
           },
           LoggingConfiguration: {
             TargetBucket: 'log-bucket',
@@ -129,7 +135,10 @@ export const S3TABLES_CASES: TypeCase[] = [
             TargetObjectKeyFormat: { PartitionedPrefix: { PartitionDateSource: 'EventTime' } },
           },
         },
-        variants: { 'MetricsConfiguration.Status': 'Disabled' },
+        variants: {
+          'MetricsConfiguration.Status': 'Disabled',
+          'ReplicationConfiguration.Rules.0.Destinations.0.Metrics.Status': 'disabled',
+        },
         expectedSilent: {
           'update-remove:EncryptionConfiguration': KEPT_ON_REMOVAL,
           'update-remove:StorageClassConfiguration': KEPT_ON_REMOVAL,

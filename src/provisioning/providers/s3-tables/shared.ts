@@ -9,6 +9,7 @@ import type {
   MaintenanceStatus,
   PartitionDateSource,
   ReplicationDestination,
+  ReplicationMetricsStatus,
   SSEAlgorithm,
   SchemaField,
   SchemaV2Field,
@@ -249,6 +250,13 @@ export function sdkReplication(cfn: CfnObject): TableBucketReplicationConfigurat
               destinationTableBucketARN: (isCfnObject(destination)
                 ? destination['DestinationTableBucketARN']
                 : undefined) as string,
+              // Same `enabled` / `disabled` spelling on both sides.
+              metrics:
+                isCfnObject(destination) && isCfnObject(destination['Metrics'])
+                  ? defined({
+                      status: destination['Metrics']['Status'] as ReplicationMetricsStatus,
+                    })
+                  : undefined,
             })
         ) as ReplicationDestination[],
       })

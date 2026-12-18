@@ -644,11 +644,15 @@ export const CASES_5: TypeCase[] = [
               { StartTime: '2026-01-01T00:00:00', EndTime: '2026-01-02T00:00:00' },
             ],
             MetricTimeZone: 'Asia/Tokyo',
+            AdaptationSpeed: 'FAST',
+            OutlierFilteringStrength: 'STRICT',
           },
         },
         variants: {
           'Configuration.ExcludedTimeRanges.0.StartTime': '2026-01-01T01:00:00',
           'Configuration.ExcludedTimeRanges.0.EndTime': '2026-01-02T01:00:00',
+          'Configuration.AdaptationSpeed': 'SLOW',
+          'Configuration.OutlierFilteringStrength': 'MINIMAL',
         },
       },
       {

@@ -81,12 +81,11 @@ const ANOMALY_DETECTOR_READBACK_KEYS: readonly string[] = [
  *
  * API mapping: `PutAnomalyDetector` is an UPSERT keyed by the metric
  * descriptor (the single-metric tuple or the metric-math query set), and
- * `DeleteAnomalyDetector` takes the same descriptor. There is no
- * server-generated identifier in the API cdkd calls; the registry schema's
- * read-only primaryIdentifier (`Id`, published for a while as
- * `AnomalyDetectorId`) is minted
- * only by the Cloud Control handlers, which cdkd does not use for this type
- * (`cdkd drift` reads it back by descriptor instead, #4668 / #6769). cdkd therefore
+ * `DeleteAnomalyDetector` takes the same descriptor, never an id. The
+ * registry schema's read-only primaryIdentifier (`AnomalyDetectorId`,
+ * published for a while as `Id`) is an opaque AWS value cdkd does not
+ * address the detector by (`cdkd drift` reads it back by descriptor
+ * instead, #4668 / #6769). cdkd therefore
  * derives a DETERMINISTIC physical id from the descriptor (see
  * {@link derivePhysicalId}) — every descriptor field is createOnly in the
  * registry schema, so the id is stable across in-place updates
@@ -466,6 +465,14 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   }
 
   /**
+   * A metric-math query's `Label` is schema write-only: `DescribeAnomalyDetectors`
+   * never returns it (measured), so drift cannot compare it.
+   */
+  getDriftUnknownPaths(_resourceType: string): string[] {
+    return ['MetricMathAnomalyDetector.MetricDataQueries.*.Label'];
+  }
+
+  /**
    * Read the detector back for `cdkd drift` and the deploy-time baseline
    * (go-to-k/cdkd#6769). The physical id is a cdkd descriptor, not an AWS id,
    * so the record's own descriptor addresses it: `DescribeAnomalyDetectors`
@@ -673,6 +680,17 @@ function buildPutParams(
         EndTime: toDate(r['EndTime'], mask),
       }));
     }
+    // Same names on both sides; the enums pass through as AWS validates them.
+    if (configuration['AdaptationSpeed'] !== undefined) {
+      mapped.AdaptationSpeed = configuration[
+        'AdaptationSpeed'
+      ] as AnomalyDetectorConfiguration['AdaptationSpeed'];
+    }
+    if (configuration['OutlierFilteringStrength'] !== undefined) {
+      mapped.OutlierFilteringStrength = configuration[
+        'OutlierFilteringStrength'
+      ] as AnomalyDetectorConfiguration['OutlierFilteringStrength'];
+    }
     params.Configuration = mapped;
   }
 
@@ -842,8 +860,15 @@ function configurationOf(
       EndTime: rangeTime(r.EndTime, recRanges[i]?.['EndTime']),
     }));
   }
+  // Returned only when set (an unset one reads back absent, not as its default).
+  for (const key of TUNING_KEYS) {
+    if (live?.[key] !== undefined) out[key] = live[key];
+  }
   return out;
 }
+
+/** `Configuration` members both sides spell the same and AWS reads back only when set. */
+const TUNING_KEYS = ['AdaptationSpeed', 'OutlierFilteringStrength'] as const;
 
 /** The record's `Configuration`, in the read's shape. */
 function declaredConfiguration(properties: Record<string, unknown>): Record<string, unknown> {
@@ -853,6 +878,9 @@ function declaredConfiguration(properties: Record<string, unknown>): Record<stri
   if (Array.isArray(rec['ExcludedTimeRanges'])) {
     out['ExcludedTimeRanges'] = rec['ExcludedTimeRanges'];
   }
+  for (const key of TUNING_KEYS) {
+    if (rec[key] !== undefined) out[key] = rec[key];
+  }
   return out;
 }
 
@@ -860,6 +888,7 @@ function declaredConfiguration(properties: Record<string, unknown>): Record<stri
 function sameConfiguration(read: unknown, declared: Record<string, unknown>): boolean {
   const r = (read ?? {}) as Record<string, unknown>;
   if (r['MetricTimeZone'] !== declared['MetricTimeZone']) return false;
+  if (TUNING_KEYS.some((k) => r[k] !== declared[k])) return false;
   const instants = (v: unknown): string =>
     JSON.stringify(
       (Array.isArray(v) ? (v as Array<Record<string, unknown>>) : []).map((range) =>
