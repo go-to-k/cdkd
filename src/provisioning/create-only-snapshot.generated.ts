@@ -4513,6 +4513,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::ResilienceHubV2::Service', [['KmsKeyId'], ['Name'], ['Regions']]],
   ['AWS::ResilienceHubV2::ServiceFunction', [['ServiceArn']]],
   ['AWS::ResilienceHubV2::System', [['KmsKeyId'], ['Name']]],
+  ['AWS::ResilienceHubV2::TestTemplate', [['Name'], ['TestBoundary']]],
   ['AWS::ResilienceHubV2::UserJourney', [['Name'], ['SystemIdentifier']]],
   ['AWS::ResourceExplorer2::DefaultViewAssociation', []],
   ['AWS::ResourceExplorer2::Index', []],

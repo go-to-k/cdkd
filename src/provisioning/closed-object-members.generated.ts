@@ -105,7 +105,7 @@ export const CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::CloudWatch::AnomalyDetector',
-    '{"Configuration":["ExcludedTimeRanges","MetricTimeZone"],"Configuration.ExcludedTimeRanges":["EndTime","StartTime"],"Dimensions":["Name","Value"],"MetricCharacteristics":["PeriodicSpikes"],"MetricMathAnomalyDetector":["MetricDataQueries"],"MetricMathAnomalyDetector.MetricDataQueries":["AccountId","Expression","Id","Label","MetricStat","Period","ReturnData"],"MetricMathAnomalyDetector.MetricDataQueries.MetricStat":["Metric","Period","Stat","Unit"],"MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric":["Dimensions","MetricName","Namespace"],"MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric.Dimensions":["Name","Value"],"SingleMetricAnomalyDetector":["AccountId","Dimensions","MetricName","Namespace","Stat"],"SingleMetricAnomalyDetector.Dimensions":["Name","Value"]}',
+    '{"Configuration":["AdaptationSpeed","ExcludedTimeRanges","MetricTimeZone","OutlierFilteringStrength"],"Configuration.ExcludedTimeRanges":["EndTime","StartTime"],"Dimensions":["Name","Value"],"MetricCharacteristics":["PeriodicSpikes"],"MetricMathAnomalyDetector":["MetricDataQueries"],"MetricMathAnomalyDetector.MetricDataQueries":["AccountId","Expression","Id","Label","MetricStat","Period","ReturnData"],"MetricMathAnomalyDetector.MetricDataQueries.MetricStat":["Metric","Period","Stat","Unit"],"MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric":["Dimensions","MetricName","Namespace"],"MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric.Dimensions":["Name","Value"],"SingleMetricAnomalyDetector":["AccountId","Dimensions","MetricName","Namespace","Stat"],"SingleMetricAnomalyDetector.Dimensions":["Name","Value"]}',
   ],
   [
     'AWS::CodeBuild::Project',
@@ -378,7 +378,7 @@ export const CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::S3Tables::TableBucket',
-    '{"EncryptionConfiguration":["KMSKeyArn","SSEAlgorithm"],"LoggingConfiguration":["TargetBucket","TargetObjectKeyFormat","TargetPrefix"],"LoggingConfiguration.TargetObjectKeyFormat":["PartitionedPrefix"],"LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix":["PartitionDateSource"],"MetricsConfiguration":["Status"],"ReplicationConfiguration":["Role","Rules"],"ReplicationConfiguration.Rules":["Destinations"],"ReplicationConfiguration.Rules.Destinations":["DestinationTableBucketARN"],"StorageClassConfiguration":["StorageClass"],"Tags":["Key","Value"],"UnreferencedFileRemoval":["NoncurrentDays","Status","UnreferencedDays"]}',
+    '{"EncryptionConfiguration":["KMSKeyArn","SSEAlgorithm"],"LoggingConfiguration":["TargetBucket","TargetObjectKeyFormat","TargetPrefix"],"LoggingConfiguration.TargetObjectKeyFormat":["PartitionedPrefix"],"LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix":["PartitionDateSource"],"MetricsConfiguration":["Status"],"ReplicationConfiguration":["Role","Rules"],"ReplicationConfiguration.Rules":["Destinations"],"ReplicationConfiguration.Rules.Destinations":["DestinationTableBucketARN","Metrics"],"ReplicationConfiguration.Rules.Destinations.Metrics":["Status"],"StorageClassConfiguration":["StorageClass"],"Tags":["Key","Value"],"UnreferencedFileRemoval":["NoncurrentDays","Status","UnreferencedDays"]}',
   ],
   [
     'AWS::S3Vectors::VectorBucket',
@@ -3389,7 +3389,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ['AWS::NeptuneGraph::GraphSnapshot', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::NetworkFirewall::ContainerAssociation',
-    '{"ContainerMonitoringConfigurations":{"$":["AttributeFilters","ClusterArn"],"AttributeFilters":{"$":["Key","Value"]}},"Tags":{"$":["Key","Value"]}}',
+    '{"ContainerMonitoringConfigurations":{"$":["AttributeFilterGroups","AttributeFilters","ClusterArn"],"AttributeFilters":{"$":["Key","Value"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::NetworkFirewall::Firewall',
@@ -4072,7 +4072,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ],
   [
     'AWS::S3Tables::TableBucket',
-    '{"EncryptionConfiguration":{"$":["KMSKeyArn","SSEAlgorithm"]},"LoggingConfiguration":{"$":["TargetBucket","TargetObjectKeyFormat","TargetPrefix"],"TargetObjectKeyFormat":{"$":["PartitionedPrefix"],"PartitionedPrefix":{"$":["PartitionDateSource"]}}},"MetricsConfiguration":{"$":["Status"]},"ReplicationConfiguration":{"$":["Role","Rules"],"Rules":{"$":["Destinations"],"Destinations":{"$":["DestinationTableBucketARN"]}}},"StorageClassConfiguration":{"$":["StorageClass"]},"Tags":{"$":["Key","Value"]},"UnreferencedFileRemoval":{"$":["NoncurrentDays","Status","UnreferencedDays"]}}',
+    '{"EncryptionConfiguration":{"$":["KMSKeyArn","SSEAlgorithm"]},"LoggingConfiguration":{"$":["TargetBucket","TargetObjectKeyFormat","TargetPrefix"],"TargetObjectKeyFormat":{"$":["PartitionedPrefix"],"PartitionedPrefix":{"$":["PartitionDateSource"]}}},"MetricsConfiguration":{"$":["Status"]},"ReplicationConfiguration":{"$":["Role","Rules"],"Rules":{"$":["Destinations"],"Destinations":{"$":["DestinationTableBucketARN","Metrics"]}}},"StorageClassConfiguration":{"$":["StorageClass"]},"Tags":{"$":["Key","Value"]},"UnreferencedFileRemoval":{"$":["NoncurrentDays","Status","UnreferencedDays"]}}',
   ],
   [
     'AWS::S3Vectors::Index',

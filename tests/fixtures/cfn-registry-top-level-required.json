@@ -1,7 +1,7 @@
 {
   "_comment": ["Every resource type in the public CloudFormation registry schema bundle (us-east-1, then","us-west-2, eu-west-1, eu-central-1, ap-northeast-1, us-east-2 for a type it lacks) with its top-level required properties,","each a one-segment path. The source of TOP_LEVEL_REQUIRED (scripts/gen-top-level-required.ts,","go-to-k/cdkd#8082). Refresh: `vp run gen:cfn-registry-create-only-paths` (network), which","writes this capture beside the create-only and read-only ones."],
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "homeRegions": {"AWS::CustomerProfiles::IntentDefinition":"us-west-2","AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::Upload":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IAM::WorkloadIdentityProvider":"eu-central-1","AWS::IAM::WorkloadIdentityTemplate":"eu-central-1","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::CloudConnector":"eu-west-1","AWS::IoTManagedIntegrations::CredentialLocker":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::IoTManagedIntegrations::ProvisioningProfile":"eu-west-1","AWS::NimbleStudio::Studio":"eu-west-1","AWS::QuickSight::Account":"eu-central-1","AWS::SSO::TrustedTokenIssuer":"us-east-2"},
+  "homeRegions": {"AWS::CustomerProfiles::IntentDefinition":"us-west-2","AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::Upload":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::CloudConnector":"eu-west-1","AWS::IoTManagedIntegrations::CredentialLocker":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::IoTManagedIntegrations::ProvisioningProfile":"eu-west-1","AWS::NimbleStudio::Studio":"eu-west-1","AWS::QuickSight::Account":"eu-central-1","AWS::ResilienceHubV2::TestTemplate":"eu-central-1","AWS::SSO::TrustedTokenIssuer":"us-east-2"},
   "types": {
     "AWS::ACMPCA::Certificate": [["CertificateAuthorityArn"],["CertificateSigningRequest"],["SigningAlgorithm"],["Validity"]],
     "AWS::ACMPCA::CertificateAuthority": [["KeyAlgorithm"],["SigningAlgorithm"],["Subject"],["Type"]],
@@ -1226,7 +1226,7 @@
     "AWS::MSK::ServerlessCluster": [["ClientAuthentication"],["ClusterName"],["VpcConfigs"]],
     "AWS::MSK::Topic": [["ClusterArn"],["PartitionCount"],["ReplicationFactor"],["TopicName"]],
     "AWS::MSK::VpcConnection": [["Authentication"],["ClientSubnets"],["SecurityGroups"],["TargetClusterArn"],["VpcId"]],
-    "AWS::MWAA::Environment": [["Name"]],
+    "AWS::MWAA::Environment": [["DagS3Path"],["ExecutionRoleArn"],["Name"],["NetworkConfiguration"],["SourceBucketArn"]],
     "AWS::MWAAServerless::Workflow": [["DefinitionS3Location"],["RoleArn"]],
     "AWS::Macie::AllowList": [["Criteria"],["Name"]],
     "AWS::Macie::CustomDataIdentifier": [["Name"],["Regex"]],
@@ -1562,6 +1562,7 @@
     "AWS::ResilienceHubV2::Service": [["Name"],["Regions"]],
     "AWS::ResilienceHubV2::ServiceFunction": [["Criticality"],["Name"],["ServiceArn"]],
     "AWS::ResilienceHubV2::System": [["Name"]],
+    "AWS::ResilienceHubV2::TestTemplate": [["Actions"],["EvaluationCriteria"],["Name"],["TestBoundary"]],
     "AWS::ResilienceHubV2::UserJourney": [["Name"],["SystemIdentifier"]],
     "AWS::ResourceExplorer2::DefaultViewAssociation": [["ViewArn"]],
     "AWS::ResourceExplorer2::Index": [["Type"]],

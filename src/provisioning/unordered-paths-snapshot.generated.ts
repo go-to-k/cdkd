@@ -2684,6 +2684,15 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     ['ColumnNames[]', 'ColumnWildcard.ExcludedColumnNames[]'],
   ],
   [
+    'AWS::LakeFormation::Permissions',
+    [
+      'PermissionsWithGrantOption[]',
+      'Permissions[]',
+      'Resource.TableWithColumnsResource.ColumnNames[]',
+      'Resource.TableWithColumnsResource.ColumnWildcard.ExcludedColumnNames[]',
+    ],
+  ],
+  [
     'AWS::LakeFormation::PrincipalPermissions',
     [
       'PermissionsWithGrantOption[]',
@@ -3398,6 +3407,8 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   [
     'AWS::NetworkFirewall::ContainerAssociation',
     [
+      'ContainerMonitoringConfigurations.AttributeFilterGroups.AttributeFilters[]',
+      'ContainerMonitoringConfigurations.AttributeFilterGroups[]',
       'ContainerMonitoringConfigurations.AttributeFilters[]',
       'ContainerMonitoringConfigurations[]',
       'Tags[]',
@@ -3871,6 +3882,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     ],
   ],
   ['AWS::ResilienceHubV2::System', ['Tags[]']],
+  ['AWS::ResilienceHubV2::TestTemplate', ['Actions.StartAfter[]', 'Actions[]', 'Tags[]']],
   ['AWS::RoboMaker::RobotApplication', ['Sources[]']],
   ['AWS::RoboMaker::SimulationApplication', ['Sources[]']],
   ['AWS::Route53::CidrCollection', ['Locations.CidrList[]', 'Locations[]']],
