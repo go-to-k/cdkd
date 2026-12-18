@@ -1504,7 +1504,7 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::CloudWatch::Alarm', [['Arn']]],
   ['AWS::CloudWatch::AlarmMuteRule', [['Arn'], ['LastUpdatedTimestamp'], ['MuteType'], ['Status']]],
   ['AWS::CloudWatch::Alert', [['AccountId'], ['AlertId'], ['Arn'], ['CreatedAt'], ['UpdatedAt']]],
-  ['AWS::CloudWatch::AnomalyDetector', [['Id']]],
+  ['AWS::CloudWatch::AnomalyDetector', [['AnomalyDetectorId']]],
   ['AWS::CloudWatch::CompositeAlarm', [['Arn']]],
   ['AWS::CloudWatch::Dashboard', []],
   [
@@ -6042,6 +6042,7 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     [['CreatedAt'], ['ResourceCount'], ['ServiceFunctionId'], ['Source'], ['UpdatedAt']],
   ],
   ['AWS::ResilienceHubV2::System', [['CreatedAt'], ['SystemArn'], ['SystemId'], ['UpdatedAt']]],
+  ['AWS::ResilienceHubV2::TestTemplate', [['CreatedAt'], ['TestTemplateArn'], ['Version']]],
   ['AWS::ResilienceHubV2::UserJourney', [['CreatedAt'], ['UpdatedAt'], ['UserJourneyId']]],
   ['AWS::ResourceExplorer2::DefaultViewAssociation', [['AssociatedAwsPrincipal']]],
   ['AWS::ResourceExplorer2::Index', [['Arn'], ['IndexState']]],

@@ -175,6 +175,7 @@ export function findPopulationProblems(input: PopulationInput): string[] {
     'AWS::IAM::WorkloadIdentityProvider',
     'AWS::ServiceCatalog::PortfolioShare',
     'AWS::ODB::AutonomousDatabaseBackup',
+    'AWS::ResilienceHubV2::TestTemplate',
     'AWS::SSO::TrustedTokenIssuer',
   ]);
   const measured = new Set(rows.filter(isMeasured).map((r) => r.type));

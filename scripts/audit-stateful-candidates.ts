@@ -1285,6 +1285,12 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
       'template or an S3 URI, and the run scratch space it sizes does not outlive a run.',
   ],
   [
+    'AWS::ResilienceHubV2::TestTemplate',
+    '(a) Name, TestBoundary, EvaluationCriteria and Actions define the template, all in ' +
+      'the template; its read-only Version counts edits of that content. Tests and runs ' +
+      'created from it are not stored on it.',
+  ],
+  [
     'AWS::PCS::Cluster',
     '(c) A Slurm scheduler plus networking. Job data lives on the file systems the ' +
       'compute node groups mount (FSx, EFS — their own resources); what a delete loses ' +

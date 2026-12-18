@@ -1,10 +1,10 @@
 {
   "resourceType": "AWS::CloudWatch::AnomalyDetector",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-18",
   "properties": [
+    "AnomalyDetectorId",
     "Configuration",
     "Dimensions",
-    "Id",
     "MetricCharacteristics",
     "MetricMathAnomalyDetector",
     "MetricName",
@@ -13,7 +13,7 @@
     "Stat"
   ],
   "readOnlyProperties": [
-    "Id"
+    "AnomalyDetectorId"
   ],
   "createOnlyProperties": [
     "Dimensions",
@@ -48,16 +48,18 @@
     ]
   ],
   "primaryIdentifier": [
-    "Id"
+    "AnomalyDetectorId"
   ],
   "nestedProperties": {
     "MetricCharacteristics": [
       "PeriodicSpikes"
     ],
     "Configuration": [
+      "AdaptationSpeed",
       "EndTime",
       "ExcludedTimeRanges",
       "MetricTimeZone",
+      "OutlierFilteringStrength",
       "StartTime"
     ],
     "MetricMathAnomalyDetector": [
@@ -97,10 +99,12 @@
       "PeriodicSpikes"
     ],
     "Configuration": [
+      "AdaptationSpeed",
       "ExcludedTimeRanges",
       "ExcludedTimeRanges.EndTime",
       "ExcludedTimeRanges.StartTime",
-      "MetricTimeZone"
+      "MetricTimeZone",
+      "OutlierFilteringStrength"
     ],
     "MetricMathAnomalyDetector": [
       "MetricDataQueries",
@@ -138,12 +142,12 @@
   "definitionShapes": {
     "#top": {
       "MetricCharacteristics": "object",
+      "AnomalyDetectorId": "scalar",
       "MetricName": "scalar",
       "Stat": "scalar",
       "Configuration": "object",
       "MetricMathAnomalyDetector": "object",
       "Dimensions": "array",
-      "Id": "scalar",
       "Namespace": "scalar",
       "SingleMetricAnomalyDetector": "object"
     },
@@ -153,9 +157,11 @@
     "MetricMathAnomalyDetector": {
       "MetricDataQueries": "array"
     },
-    "Configuration": {
+    "MetricConfiguration": {
       "MetricTimeZone": "scalar",
-      "ExcludedTimeRanges": "array"
+      "ExcludedTimeRanges": "array",
+      "AdaptationSpeed": "scalar",
+      "OutlierFilteringStrength": "scalar"
     },
     "MetricStat": {
       "Period": "scalar",
@@ -245,10 +251,91 @@
       "Value"
     ]
   },
+  "propertyShapes": {
+    "Configuration": "object",
+    "Configuration.ExcludedTimeRanges": "array",
+    "Configuration.ExcludedTimeRanges[]": "object",
+    "Dimensions": "array",
+    "Dimensions[]": "object",
+    "MetricCharacteristics": "object",
+    "MetricMathAnomalyDetector": "object",
+    "MetricMathAnomalyDetector.MetricDataQueries": "array",
+    "MetricMathAnomalyDetector.MetricDataQueries[]": "object",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat": "object",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric": "object",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric.Dimensions": "array",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric.Dimensions[]": "object",
+    "SingleMetricAnomalyDetector": "object",
+    "SingleMetricAnomalyDetector.Dimensions": "array",
+    "SingleMetricAnomalyDetector.Dimensions[]": "object"
+  },
+  "propertyTypes": {
+    "AnomalyDetectorId": "string",
+    "Configuration": "object",
+    "Configuration.AdaptationSpeed": "string",
+    "Configuration.ExcludedTimeRanges": "array",
+    "Configuration.ExcludedTimeRanges[]": "object",
+    "Configuration.ExcludedTimeRanges[].EndTime": "string",
+    "Configuration.ExcludedTimeRanges[].StartTime": "string",
+    "Configuration.MetricTimeZone": "string",
+    "Configuration.OutlierFilteringStrength": "string",
+    "Dimensions": "array",
+    "Dimensions[]": "object",
+    "Dimensions[].Name": "string",
+    "Dimensions[].Value": "string",
+    "MetricCharacteristics": "object",
+    "MetricCharacteristics.PeriodicSpikes": "boolean",
+    "MetricMathAnomalyDetector": "object",
+    "MetricMathAnomalyDetector.MetricDataQueries": "array",
+    "MetricMathAnomalyDetector.MetricDataQueries[]": "object",
+    "MetricMathAnomalyDetector.MetricDataQueries[].AccountId": "string",
+    "MetricMathAnomalyDetector.MetricDataQueries[].Expression": "string",
+    "MetricMathAnomalyDetector.MetricDataQueries[].Id": "string",
+    "MetricMathAnomalyDetector.MetricDataQueries[].Label": "string",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat": "object",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric": "object",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric.Dimensions": "array",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric.Dimensions[]": "object",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric.Dimensions[].Name": "string",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric.Dimensions[].Value": "string",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric.MetricName": "string",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric.Namespace": "string",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Period": "integer",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Stat": "string",
+    "MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Unit": "string",
+    "MetricMathAnomalyDetector.MetricDataQueries[].Period": "integer",
+    "MetricMathAnomalyDetector.MetricDataQueries[].ReturnData": "boolean",
+    "MetricName": "string",
+    "Namespace": "string",
+    "SingleMetricAnomalyDetector": "object",
+    "SingleMetricAnomalyDetector.AccountId": "string",
+    "SingleMetricAnomalyDetector.Dimensions": "array",
+    "SingleMetricAnomalyDetector.Dimensions[]": "object",
+    "SingleMetricAnomalyDetector.Dimensions[].Name": "string",
+    "SingleMetricAnomalyDetector.Dimensions[].Value": "string",
+    "SingleMetricAnomalyDetector.MetricName": "string",
+    "SingleMetricAnomalyDetector.Namespace": "string",
+    "SingleMetricAnomalyDetector.Stat": "string",
+    "Stat": "string"
+  },
+  "propertyEnums": {
+    "Configuration.AdaptationSpeed": [
+      "FAST",
+      "NORMAL",
+      "SLOW"
+    ],
+    "Configuration.OutlierFilteringStrength": [
+      "MINIMAL",
+      "MODERATE",
+      "STRICT"
+    ]
+  },
   "closedObjectMembers": {
     "Configuration": [
+      "AdaptationSpeed",
       "ExcludedTimeRanges",
-      "MetricTimeZone"
+      "MetricTimeZone",
+      "OutlierFilteringStrength"
     ],
     "Configuration.ExcludedTimeRanges": [
       "EndTime",

@@ -139,6 +139,49 @@ describe('CloudWatchAnomalyDetectorProvider.readCurrentState (go-to-k/cdkd#6769)
     });
   });
 
+  // #8601: AWS answers AdaptationSpeed / OutlierFilteringStrength only when set (measured).
+  it('reads AdaptationSpeed and OutlierFilteringStrength back when set, and omits them when unset', async () => {
+    const tuning = { AdaptationSpeed: 'FAST', OutlierFilteringStrength: 'STRICT' } as const;
+    answer([liveSingle({ Configuration: { ExcludedTimeRanges: [], ...tuning } })]);
+    expect(await read({ ...TUPLE, Configuration: tuning })).toEqual({
+      ...TUPLE,
+      Configuration: tuning,
+    });
+    // Set out of band on a detector that declares neither: reported.
+    answer([liveSingle({ Configuration: { ExcludedTimeRanges: [], AdaptationSpeed: 'SLOW' } })]);
+    expect(await read(TUPLE)).toEqual({ ...TUPLE, Configuration: { AdaptationSpeed: 'SLOW' } });
+  });
+
+  it('re-reads on the capture after its own write until a declared AdaptationSpeed shows', async () => {
+    const declared = { ...TUPLE, Configuration: { AdaptationSpeed: 'FAST' } };
+    const stale = liveSingle();
+    const fresh = liveSingle({ Configuration: { ExcludedTimeRanges: [], AdaptationSpeed: 'FAST' } });
+    let calls = 0;
+    mockSend.mockReset();
+    mockSend.mockImplementation(() =>
+      Promise.resolve({ AnomalyDetectors: [calls++ === 0 ? stale : fresh] })
+    );
+    expect(await read(declared, { afterOwnWrite: true })).toEqual(declared);
+    expect(calls).toBe(2);
+  });
+
+  it('re-reads on the capture after its own write until a removed AdaptationSpeed is gone', async () => {
+    const stale = liveSingle({ Configuration: { ExcludedTimeRanges: [], AdaptationSpeed: 'FAST' } });
+    let calls = 0;
+    mockSend.mockReset();
+    mockSend.mockImplementation(() =>
+      Promise.resolve({ AnomalyDetectors: [calls++ === 0 ? stale : liveSingle()] })
+    );
+    expect(await read(TUPLE, { afterOwnWrite: true })).toEqual({ ...TUPLE, Configuration: {} });
+    expect(calls).toBe(2);
+  });
+
+  it('declares a metric-math query Label unreadable (DescribeAnomalyDetectors never returns it)', () => {
+    expect(provider.getDriftUnknownPaths(TYPE)).toEqual([
+      'MetricMathAnomalyDetector.MetricDataQueries.*.Label',
+    ]);
+  });
+
   it('matches the dimension set, not another detector on the same metric', async () => {
     const other = [{ Name: 'QueueName', Value: 'other' }];
     const two = [

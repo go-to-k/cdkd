@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::S3Tables::TableBucket",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-18",
   "properties": [
     "EncryptionConfiguration",
     "LoggingConfiguration",
@@ -45,8 +45,10 @@
     "ReplicationConfiguration": [
       "DestinationTableBucketARN",
       "Destinations",
+      "Metrics",
       "Role",
-      "Rules"
+      "Rules",
+      "Status"
     ],
     "LoggingConfiguration": [
       "PartitionDateSource",
@@ -80,7 +82,9 @@
       "Role",
       "Rules",
       "Rules.Destinations",
-      "Rules.Destinations.DestinationTableBucketARN"
+      "Rules.Destinations.DestinationTableBucketARN",
+      "Rules.Destinations.Metrics",
+      "Rules.Destinations.Metrics.Status"
     ],
     "LoggingConfiguration": [
       "TargetBucket",
@@ -129,7 +133,11 @@
       "Destinations": "array"
     },
     "ReplicationDestination": {
-      "DestinationTableBucketARN": "scalar"
+      "DestinationTableBucketARN": "scalar",
+      "Metrics": "object"
+    },
+    "ReplicationMetrics": {
+      "Status": "scalar"
     },
     "LoggingConfiguration": {
       "TargetBucket": "scalar",
@@ -160,6 +168,9 @@
     ],
     "ReplicationDestination": [
       "DestinationTableBucketARN"
+    ],
+    "ReplicationMetrics": [
+      "Status"
     ],
     "LoggingConfiguration": [
       "TargetBucket",
@@ -199,6 +210,9 @@
     "ReplicationConfiguration.Rules.Destinations": [
       "DestinationTableBucketARN"
     ],
+    "ReplicationConfiguration.Rules.Destinations.Metrics": [
+      "Status"
+    ],
     "Tags": [
       "Key",
       "Value"
@@ -215,6 +229,7 @@
     "ReplicationConfiguration.Rules[]": "object",
     "ReplicationConfiguration.Rules[].Destinations": "array",
     "ReplicationConfiguration.Rules[].Destinations[]": "object",
+    "ReplicationConfiguration.Rules[].Destinations[].Metrics": "object",
     "StorageClassConfiguration": "object",
     "Tags": "array",
     "Tags[]": "object",
@@ -239,6 +254,8 @@
     "ReplicationConfiguration.Rules[].Destinations": "array",
     "ReplicationConfiguration.Rules[].Destinations[]": "object",
     "ReplicationConfiguration.Rules[].Destinations[].DestinationTableBucketARN": "string",
+    "ReplicationConfiguration.Rules[].Destinations[].Metrics": "object",
+    "ReplicationConfiguration.Rules[].Destinations[].Metrics.Status": "string",
     "StorageClassConfiguration": "object",
     "StorageClassConfiguration.StorageClass": "string",
     "TableBucketARN": "string",
@@ -264,6 +281,10 @@
     "MetricsConfiguration.Status": [
       "Disabled",
       "Enabled"
+    ],
+    "ReplicationConfiguration.Rules[].Destinations[].Metrics.Status": [
+      "disabled",
+      "enabled"
     ],
     "StorageClassConfiguration.StorageClass": [
       "INTELLIGENT_TIERING",
@@ -301,7 +322,11 @@
       "Destinations"
     ],
     "ReplicationConfiguration.Rules.Destinations": [
-      "DestinationTableBucketARN"
+      "DestinationTableBucketARN",
+      "Metrics"
+    ],
+    "ReplicationConfiguration.Rules.Destinations.Metrics": [
+      "Status"
     ],
     "StorageClassConfiguration": [
       "StorageClass"

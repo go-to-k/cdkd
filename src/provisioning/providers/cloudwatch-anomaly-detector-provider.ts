@@ -75,18 +75,17 @@ const ANOMALY_DETECTOR_READBACK_KEYS: readonly string[] = [
  * AWS CloudWatch AnomalyDetector Provider (issue #1304)
  *
  * Implements resource provisioning for AWS::CloudWatch::AnomalyDetector using
- * the CloudWatch SDK. The type is NON_PROVISIONABLE in the CloudFormation
- * registry (no Cloud Control handlers), so without this provider cdkd's
- * pre-flight rejects any template that declares it.
+ * the CloudWatch SDK. The registry now gives the type Cloud Control handlers,
+ * but they address `AnomalyDetectorId`, which cdkd's state does not carry, so
+ * the type stays on this provider (see `disableCcApiFallback`).
  *
  * API mapping: `PutAnomalyDetector` is an UPSERT keyed by the metric
  * descriptor (the single-metric tuple or the metric-math query set), and
- * `DeleteAnomalyDetector` takes the same descriptor. There is no
- * server-generated identifier in the API cdkd calls; the registry schema's
- * read-only primaryIdentifier (`Id`, published for a while as
- * `AnomalyDetectorId`) is minted
- * only by the Cloud Control handlers, which cdkd does not use for this type
- * (`cdkd drift` reads it back by descriptor instead, #4668 / #6769). cdkd therefore
+ * `DeleteAnomalyDetector` takes the same descriptor, never an id. The
+ * registry schema's read-only primaryIdentifier (`AnomalyDetectorId`,
+ * published for a while as `Id`) is an opaque AWS value cdkd does not
+ * address the detector by (`cdkd drift` reads it back by descriptor
+ * instead, #4668 / #6769). cdkd therefore
  * derives a DETERMINISTIC physical id from the descriptor (see
  * {@link derivePhysicalId}) — every descriptor field is createOnly in the
  * registry schema, so the id is stable across in-place updates
@@ -441,8 +440,8 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
 
   /**
    * Resolve a `Fn::GetAtt` attribute. The registry schema exposes a single
-   * read-only attribute, `Id` (also published as `AnomalyDetectorId`) — cdkd's
-   * deterministic physical id.
+   * read-only attribute, `AnomalyDetectorId` (formerly `Id`); both answer cdkd's
+   * descriptor physical id, not the AWS id CloudFormation returns (#8601).
    */
   // eslint-disable-next-line @typescript-eslint/require-await -- the id is derived locally; no AWS call needed
   async getAttribute(
@@ -463,6 +462,11 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return ANOMALY_DETECTOR_READBACK_KEYS;
+  }
+
+  /** A metric-math query's write-only `Label`: `DescribeAnomalyDetectors` never returns it (#8601). */
+  getDriftUnknownPaths(_resourceType: string): string[] {
+    return ['MetricMathAnomalyDetector.MetricDataQueries.*.Label'];
   }
 
   /**
@@ -673,6 +677,7 @@ function buildPutParams(
         EndTime: toDate(r['EndTime'], mask),
       }));
     }
+    copyTuning(configuration, mapped as Record<string, unknown>);
     params.Configuration = mapped;
   }
 
@@ -842,8 +847,14 @@ function configurationOf(
       EndTime: rangeTime(r.EndTime, recRanges[i]?.['EndTime']),
     }));
   }
+  copyTuning(live as Record<string, unknown> | undefined, out);
   return out;
 }
+
+/** `Configuration` members both sides spell the same and AWS reads back only when set. */
+const TUNING_KEYS = ['AdaptationSpeed', 'OutlierFilteringStrength'] as const;
+const copyTuning = (from: Record<string, unknown> | undefined, to: Record<string, unknown>): void =>
+  TUNING_KEYS.forEach((k) => from?.[k] !== undefined && (to[k] = from[k]));
 
 /** The record's `Configuration`, in the read's shape. */
 function declaredConfiguration(properties: Record<string, unknown>): Record<string, unknown> {
@@ -853,6 +864,7 @@ function declaredConfiguration(properties: Record<string, unknown>): Record<stri
   if (Array.isArray(rec['ExcludedTimeRanges'])) {
     out['ExcludedTimeRanges'] = rec['ExcludedTimeRanges'];
   }
+  copyTuning(rec, out);
   return out;
 }
 
@@ -860,6 +872,7 @@ function declaredConfiguration(properties: Record<string, unknown>): Record<stri
 function sameConfiguration(read: unknown, declared: Record<string, unknown>): boolean {
   const r = (read ?? {}) as Record<string, unknown>;
   if (r['MetricTimeZone'] !== declared['MetricTimeZone']) return false;
+  if (TUNING_KEYS.some((k) => r[k] !== declared[k])) return false;
   const instants = (v: unknown): string =>
     JSON.stringify(
       (Array.isArray(v) ? (v as Array<Record<string, unknown>>) : []).map((range) =>

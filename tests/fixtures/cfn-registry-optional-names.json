@@ -840,6 +840,7 @@
   ],
   "AWS::CloudWatch::AnomalyDetector": [
    {
+    "maxLength": 255,
     "property": "MetricName"
    }
   ],
@@ -2650,6 +2651,20 @@
     "maxLength": 226,
     "pattern": "[\\w+=,.@-]+",
     "property": "VirtualMfaDeviceName"
+   }
+  ],
+  "AWS::IAM::WorkloadIdentityProvider": [
+   {
+    "maxLength": 128,
+    "pattern": "^[A-Za-z0-9_.-]+$",
+    "property": "ProviderName"
+   }
+  ],
+  "AWS::IAM::WorkloadIdentityTemplate": [
+   {
+    "maxLength": 128,
+    "pattern": "^[A-Za-z0-9_-]+$",
+    "property": "Name"
    }
   ],
   "AWS::IVS::AdConfiguration": [

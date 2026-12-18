@@ -1290,7 +1290,7 @@ cc-api AWS::MSK::Replicator Description KafkaClusters LogDelivery ReplicationInf
 cc-api AWS::MSK::ServerlessCluster ClientAuthentication ClusterName Tags VpcConfigs
 cc-api AWS::MSK::Topic ClusterArn PartitionCount ReplicationFactor TopicName
 cc-api AWS::MSK::VpcConnection Authentication ClientSubnets SecurityGroups Tags TargetClusterArn VpcId
-cc-api AWS::MWAA::Environment AirflowConfigurationOptions AirflowVersion DagS3Path EndpointManagement EnvironmentClass ExecutionRoleArn KmsKey LoggingConfiguration MaxWebservers MaxWorkers MinWebservers MinWorkers Name NetworkConfiguration PluginsS3ObjectVersion PluginsS3Path RequirementsS3ObjectVersion RequirementsS3Path Schedulers SourceBucketArn StartupScriptS3ObjectVersion StartupScriptS3Path Tags WebserverAccessMode WeeklyMaintenanceWindowStart
+cc-api AWS::MWAA::Environment AirflowConfigurationOptions AirflowVersion DagS3Path EndpointManagement EnvironmentClass ExecutionRoleArn IdentityCenterConfiguration KmsKey LoggingConfiguration MaxWebservers MaxWorkers MinWebservers MinWorkers Name NetworkConfiguration PluginsS3ObjectVersion PluginsS3Path RequirementsS3ObjectVersion RequirementsS3Path Schedulers SourceBucketArn StartupScriptS3ObjectVersion StartupScriptS3Path Tags Teams WebserverAccessMode WeeklyMaintenanceWindowStart
 cc-api AWS::MWAAServerless::Workflow Code DefinitionS3Location Description EncryptionConfiguration Environment LoggingConfiguration Name NetworkConfiguration RoleArn Tags TriggerMode
 cc-api AWS::Neptune::DBCluster AssociatedRoles AvailabilityZones BackupRetentionPeriod CopyTagsToSnapshot DBClusterIdentifier DBClusterParameterGroupName DBPort DBSubnetGroupName DeletionProtection EnableCloudwatchLogsExports EngineVersion GlobalClusterIdentifier IamAuthEnabled KmsKeyId NetworkType PreferredBackupWindow PreferredMaintenanceWindow ServerlessScalingConfiguration StorageEncrypted Tags VpcSecurityGroupIds
 cc-api AWS::Neptune::DBClusterParameterGroup Description Family Name Parameters
@@ -1550,6 +1550,7 @@ cc-api AWS::ResilienceHubV2::Policy AvailabilitySlo DataRecovery Description Mul
 cc-api AWS::ResilienceHubV2::Service Assertions AssociatedSystems DependencyDiscovery Description DevOpsAgentConfiguration InputSources Name PermissionModel PolicyArn Regions ReportConfiguration Tags
 cc-api AWS::ResilienceHubV2::ServiceFunction Criticality Description Name ServiceArn
 cc-api AWS::ResilienceHubV2::System Description Name SharingEnabled
+cc-api AWS::ResilienceHubV2::TestTemplate Actions Description EvaluationCriteria Name SharingEnabled Tags TestBoundary VersionDescription
 cc-api AWS::ResilienceHubV2::UserJourney Description Name PolicyArn SystemIdentifier
 cc-api AWS::ResourceExplorer2::DefaultViewAssociation ViewArn
 cc-api AWS::ResourceExplorer2::Index Tags Type
@@ -1894,7 +1895,7 @@ cc-api AWS::VpcLattice::ResourceConfiguration AllowAssociationToSharableServiceN
 cc-api AWS::VpcLattice::ResourceGateway IpAddressType Ipv4AddressesPerEni Name SecurityGroupIds SubnetIds VpcIdentifier
 cc-api AWS::VpcLattice::ResourcePolicy Policy ResourceArn
 cc-api AWS::VpcLattice::Rule Action Match Name Priority
-cc-api AWS::VpcLattice::Service AuthType CertificateArn CustomDomainName DnsEntry IdleTimeoutSeconds Name
+cc-api AWS::VpcLattice::Service AuthType CertificateArn CustomDomainName DnsEntry IdleTimeoutSeconds MaxRequestDurationSeconds Name
 cc-api AWS::VpcLattice::ServiceNetwork AuthType Name SharingConfig
 cc-api AWS::VpcLattice::ServiceNetworkResourceAssociation PrivateDnsEnabled ResourceConfigurationId ServiceNetworkId
 cc-api AWS::VpcLattice::ServiceNetworkServiceAssociation DnsEntry

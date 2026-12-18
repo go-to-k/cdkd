@@ -1354,6 +1354,10 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
     '{"AccountId":"s","AlertId":"s","Arn":"s","CreatedAt":"s","Description":"s","Name":"s","NotificationRules":{"[]":{"Target":{"Arn":"s","Type":"s"},"Trigger":{"StateValues":{"[]":"s"}}}},"NotificationsEnabled":"b","ProfileId":"s","Rule":{"SloRule":{"Condition":{"BurnRate":{"CriticalThreshold":"n","ShortWindowMinutes":"i","WarningThreshold":"n","WindowMinutes":"i"},"ErrorBudget":{"CriticalThreshold":"n","WarningThreshold":"n"}},"Evaluation":{"IntervalSeconds":"i","PendingDurationSeconds":"i","RecoveryDurationSeconds":"i"},"NoData":{"TreatAs":"s"},"SloId":"s"},"TelemetryRule":{"Condition":{"Comparator":"s","CriticalThreshold":"n","ThresholdField":"s","ThresholdMode":"s","WarningThreshold":"n"},"Evaluation":{"IntervalSeconds":"i","PendingDurationSeconds":"i","RecoveryDurationSeconds":"i"},"NoData":{"TreatAs":"s"},"Query":{"Expression":"s","Language":"s"}}},"SpaceId":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"UpdatedAt":"s"}',
   ],
   [
+    'AWS::CloudWatch::AnomalyDetector',
+    '{"AnomalyDetectorId":"s","Configuration":{"AdaptationSpeed":"s","ExcludedTimeRanges":{"[]":{"EndTime":"s","StartTime":"s"}},"MetricTimeZone":"s","OutlierFilteringStrength":"s"},"Dimensions":{"[]":{"Name":"s","Value":"s"}},"MetricCharacteristics":{"PeriodicSpikes":"b"},"MetricMathAnomalyDetector":{"MetricDataQueries":{"[]":{"AccountId":"s","Expression":"s","Id":"s","Label":"s","MetricStat":{"Metric":{"Dimensions":{"[]":{"Name":"s","Value":"s"}},"MetricName":"s","Namespace":"s"},"Period":"i","Stat":"s","Unit":"s"},"Period":"i","ReturnData":"b"}}},"MetricName":"s","Namespace":"s","SingleMetricAnomalyDetector":{"AccountId":"s","Dimensions":{"[]":{"Name":"s","Value":"s"}},"MetricName":"s","Namespace":"s","Stat":"s"},"Stat":"s"}',
+  ],
+  [
     'AWS::CloudWatch::CompositeAlarm',
     '{"ActionConfiguration":{"AlarmTagsPropagation":{"Enabled":"b","ExcludedTagKeys":{"[]":"s"},"IncludedTagKeys":{"[]":"s"}}},"ActionsEnabled":"b","ActionsSuppressor":"s","ActionsSuppressorExtensionPeriod":"i","ActionsSuppressorWaitPeriod":"i","AlarmActions":{"[]":"s"},"AlarmDescription":"s","AlarmName":"s","AlarmRule":"s","Arn":"s","InsufficientDataActions":{"[]":"s"},"OKActions":{"[]":"s"},"Tags":{"[]":{"Key":"s","Value":"s"}}}',
   ],
@@ -4163,6 +4167,10 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
     '{"Admins":{"[]":{"DataLakePrincipalIdentifier":"s"}},"AllowExternalDataFiltering":"b","AllowFullTableExternalDataAccess":"b","AuthorizedSessionTagValueList":{"[]":"s"},"CatalogId":"s","CreateDatabaseDefaultPermissions":{"[]":{"Permissions":{"[]":"s"},"Principal":{"DataLakePrincipalIdentifier":"s"}}},"CreateTableDefaultPermissions":{"[]":{"Permissions":{"[]":"s"},"Principal":{"DataLakePrincipalIdentifier":"s"}}},"ExternalDataFilteringAllowList":{"[]":{"DataLakePrincipalIdentifier":"s"}},"MutationType":"s","ReadOnlyAdmins":{"[]":{"DataLakePrincipalIdentifier":"s"}},"TrustedResourceOwners":{"[]":"s"},"UniqueId":"s"}',
   ],
   [
+    'AWS::LakeFormation::Permissions',
+    '{"DataLakePrincipal":{"DataLakePrincipalIdentifier":"s"},"Id":"s","PermissionsWithGrantOption":{"[]":"s"},"Permissions":{"[]":"s"},"Resource":{"DataLocationResource":{"CatalogId":"s","S3Resource":"s"},"DatabaseResource":{"CatalogId":"s","Name":"s"},"TableResource":{"CatalogId":"s","DatabaseName":"s","Name":"s"},"TableWithColumnsResource":{"CatalogId":"s","ColumnNames":{"[]":"s"},"ColumnWildcard":{"ExcludedColumnNames":{"[]":"s"}},"DatabaseName":"s","Name":"s"}}}',
+  ],
+  [
     'AWS::LakeFormation::PrincipalPermissions',
     '{"Catalog":"s","PermissionsWithGrantOption":{"[]":"s"},"Permissions":{"[]":"s"},"Principal":{"DataLakePrincipalIdentifier":"s"},"PrincipalIdentifier":"s","Resource":{"Catalog":{"Id":"s"},"DataCellsFilter":{"DatabaseName":"s","Name":"s","TableCatalogId":"s","TableName":"s"},"DataLocation":{"CatalogId":"s","ResourceArn":"s"},"Database":{"CatalogId":"s","Name":"s"},"LFTag":{"CatalogId":"s","TagKey":"s","TagValues":{"[]":"s"}},"LFTagPolicy":{"CatalogId":"s","Expression":{"[]":{"TagKey":"s","TagValues":{"[]":"s"}}},"ResourceType":"s"},"Table":{"CatalogId":"s","DatabaseName":"s","Name":"s"},"TableWithColumns":{"CatalogId":"s","ColumnNames":{"[]":"s"},"ColumnWildcard":{"ExcludedColumnNames":{"[]":"s"}},"DatabaseName":"s","Name":"s"}},"ResourceIdentifier":"s"}',
   ],
@@ -4533,7 +4541,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::MWAA::Environment',
-    '{"AirflowVersion":"s","Arn":"s","CeleryExecutorQueue":"s","DagS3Path":"s","DatabaseVpcEndpointService":"s","EndpointManagement":"s","EnvironmentClass":"s","ExecutionRoleArn":"s","KmsKey":"s","LoggingConfiguration":{"DagProcessingLogs":{"CloudWatchLogGroupArn":"s","Enabled":"b","LogLevel":"s"},"SchedulerLogs":{"CloudWatchLogGroupArn":"s","Enabled":"b","LogLevel":"s"},"TaskLogs":{"CloudWatchLogGroupArn":"s","Enabled":"b","LogLevel":"s"},"WebserverLogs":{"CloudWatchLogGroupArn":"s","Enabled":"b","LogLevel":"s"},"WorkerLogs":{"CloudWatchLogGroupArn":"s","Enabled":"b","LogLevel":"s"}},"MaxWebservers":"i","MaxWorkers":"i","MinWebservers":"i","MinWorkers":"i","Name":"s","NetworkConfiguration":{"SecurityGroupIds":{"[]":"s"},"SubnetIds":{"[]":"s"}},"PluginsS3ObjectVersion":"s","PluginsS3Path":"s","RequirementsS3ObjectVersion":"s","RequirementsS3Path":"s","Schedulers":"i","SourceBucketArn":"s","StartupScriptS3ObjectVersion":"s","StartupScriptS3Path":"s","WebserverAccessMode":"s","WebserverUrl":"s","WebserverVpcEndpointService":"s","WeeklyMaintenanceWindowStart":"s","WorkerReplacementStrategy":"s"}',
+    '{"AirflowVersion":"s","Arn":"s","CeleryExecutorQueue":"s","DagS3Path":"s","DatabaseVpcEndpointService":"s","EndpointManagement":"s","EnvironmentClass":"s","ExecutionRoleArn":"s","IdentityCenterConfiguration":{"IdentityStoreId":"s","StartUrl":"s"},"KmsKey":"s","LoggingConfiguration":{"DagProcessingLogs":{"CloudWatchLogGroupArn":"s","Enabled":"b","LogLevel":"s"},"SchedulerLogs":{"CloudWatchLogGroupArn":"s","Enabled":"b","LogLevel":"s"},"TaskLogs":{"CloudWatchLogGroupArn":"s","Enabled":"b","LogLevel":"s"},"WebserverLogs":{"CloudWatchLogGroupArn":"s","Enabled":"b","LogLevel":"s"},"WorkerLogs":{"CloudWatchLogGroupArn":"s","Enabled":"b","LogLevel":"s"}},"MaxWebservers":"i","MaxWorkers":"i","MinWebservers":"i","MinWorkers":"i","Name":"s","NetworkConfiguration":{"SecurityGroupIds":{"[]":"s"},"SubnetIds":{"[]":"s"}},"PluginsS3ObjectVersion":"s","PluginsS3Path":"s","RequirementsS3ObjectVersion":"s","RequirementsS3Path":"s","Schedulers":"i","SourceBucketArn":"s","StartupScriptS3ObjectVersion":"s","StartupScriptS3Path":"s","WebserverAccessMode":"s","WebserverUrl":"s","WebserverVpcEndpointService":"s","WeeklyMaintenanceWindowStart":"s","WorkerReplacementStrategy":"s"}',
   ],
   [
     'AWS::MWAAServerless::Workflow',
@@ -4829,7 +4837,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::NetworkFirewall::ContainerAssociation',
-    '{"ContainerAssociationArn":"s","ContainerAssociationName":"s","ContainerMonitoringConfigurations":{"[]":{"AttributeFilters":{"[]":{"Key":"s","Value":"s"}},"ClusterArn":"s"}},"Description":"s","ResolvedCidrCount":"i","Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Type":"s"}',
+    '{"ContainerAssociationArn":"s","ContainerAssociationName":"s","ContainerMonitoringConfigurations":{"[]":{"AttributeFilterGroups":{"[]":{"AttributeFilters":{"[]":{"Key":"s","Negated":"b","Value":"s"}}}},"AttributeFilters":{"[]":{"Key":"s","Value":"s"}},"ClusterArn":"s"}},"Description":"s","ResolvedCidrCount":"i","Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Type":"s"}',
   ],
   [
     'AWS::NetworkFirewall::Firewall',
@@ -5719,6 +5727,10 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
     '{"CreatedAt":"s","Description":"s","KmsKeyId":"s","Name":"s","SharingEnabled":"b","SystemArn":"s","SystemId":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"UpdatedAt":"s"}',
   ],
   [
+    'AWS::ResilienceHubV2::TestTemplate',
+    '{"Actions":{"[]":{"ActionId":"s","ActionName":"s","StartAfter":{"[]":"s"}}},"CreatedAt":"s","Description":"s","EvaluationCriteria":"s","Name":"s","SharingEnabled":"b","Tags":{"[]":{"Key":"s","Value":"s"}},"TestBoundary":"s","TestTemplateArn":"s","Version":"s","VersionDescription":"s"}',
+  ],
+  [
     'AWS::ResilienceHubV2::UserJourney',
     '{"CreatedAt":"s","Description":"s","Name":"s","PolicyArn":"s","SystemIdentifier":"s","UpdatedAt":"s","UserJourneyId":"s"}',
   ],
@@ -6026,7 +6038,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::S3Tables::TableBucket',
-    '{"EncryptionConfiguration":{"KMSKeyArn":"s","SSEAlgorithm":"s"},"LoggingConfiguration":{"TargetBucket":"s","TargetObjectKeyFormat":{"PartitionedPrefix":{"PartitionDateSource":"s"}},"TargetPrefix":"s"},"MetricsConfiguration":{"Status":"s"},"ReplicationConfiguration":{"Role":"s","Rules":{"[]":{"Destinations":{"[]":{"DestinationTableBucketARN":"s"}}}}},"StorageClassConfiguration":{"StorageClass":"s"},"TableBucketARN":"s","TableBucketName":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"UnreferencedFileRemoval":{"NoncurrentDays":"i","Status":"s","UnreferencedDays":"i"}}',
+    '{"EncryptionConfiguration":{"KMSKeyArn":"s","SSEAlgorithm":"s"},"LoggingConfiguration":{"TargetBucket":"s","TargetObjectKeyFormat":{"PartitionedPrefix":{"PartitionDateSource":"s"}},"TargetPrefix":"s"},"MetricsConfiguration":{"Status":"s"},"ReplicationConfiguration":{"Role":"s","Rules":{"[]":{"Destinations":{"[]":{"DestinationTableBucketARN":"s","Metrics":{"Status":"s"}}}}}},"StorageClassConfiguration":{"StorageClass":"s"},"TableBucketARN":"s","TableBucketName":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"UnreferencedFileRemoval":{"NoncurrentDays":"i","Status":"s","UnreferencedDays":"i"}}',
   ],
   ['AWS::S3Tables::TableBucketPolicy', '{"TableBucketARN":"s"}'],
   [
@@ -6061,7 +6073,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ['AWS::SDB::Domain', '{"Description":"s","Id":"s"}'],
   [
     'AWS::SES::ConfigurationSet',
-    '{"ArchivingOptions":{"ArchiveArn":"s"},"DeliveryOptions":{"MaxDeliverySeconds":"n","SendingPoolName":"s","TlsPolicy":"s"},"Name":"s","ReputationOptions":{"ReputationMetricsEnabled":"b"},"SendingOptions":{"SendingEnabled":"b"},"SuppressionOptions":{"SuppressedReasons":{"[]":"s"},"ValidationOptions":{"ConditionThreshold":{"ConditionThresholdEnabled":"s","OverallConfidenceThreshold":{"ConfidenceVerdictThreshold":"s"}}}},"Tags":{"[]":{"Key":"s","Value":"s"}},"TrackingOptions":{"CustomRedirectDomain":"s","HttpsPolicy":"s"},"VdmOptions":{"DashboardOptions":{"EngagementMetrics":"s"},"GuardianOptions":{"OptimizedSharedDelivery":"s"}}}',
+    '{"ArchivingOptions":{"ArchiveArn":"s"},"DeliveryOptions":{"MaxDeliverySeconds":"n","SendingPoolName":"s","TlsPolicy":"s"},"Name":"s","ReputationOptions":{"ReputationMetricsEnabled":"b"},"SendingOptions":{"SendingEnabled":"b"},"SuppressionOptions":{"SuppressedReasons":{"[]":"s"},"ValidationOptions":{"ConditionThreshold":{"ConditionThresholdEnabled":"s","OverallConfidenceThreshold":{"ConfidenceVerdictThreshold":"s"}}}},"Tags":{"[]":{"Key":"s","Value":"s"}},"TrackingOptions":{"CustomRedirectDomain":"s","HttpsPolicy":"s","MessageThreading":{"ReplyRuleSetArn":"s","ReplyToDisplayName":"s","ReplyToLocalPartPrefix":"s","Status":"s"}},"VdmOptions":{"DashboardOptions":{"EngagementMetrics":"s"},"GuardianOptions":{"OptimizedSharedDelivery":"s"}}}',
   ],
   [
     'AWS::SES::ConfigurationSetEventDestination',
@@ -6965,7 +6977,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::VpcLattice::Service',
-    '{"Arn":"s","AuthType":"s","CertificateArn":"s","CreatedAt":"s","CustomDomainName":"s","DnsEntry":{"DomainName":"s","HostedZoneId":"s"},"Id":"s","IdleTimeoutSeconds":"i","LastUpdatedAt":"s","Name":"s","Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+    '{"Arn":"s","AuthType":"s","CertificateArn":"s","CreatedAt":"s","CustomDomainName":"s","DnsEntry":{"DomainName":"s","HostedZoneId":"s"},"Id":"s","IdleTimeoutSeconds":"i","LastUpdatedAt":"s","MaxRequestDurationSeconds":"i","Name":"s","Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
   ],
   [
     'AWS::VpcLattice::ServiceNetwork',

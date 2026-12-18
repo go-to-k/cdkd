@@ -12,20 +12,20 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **346**
+- Types: **347**
 - clean: **262**
 - refuses: **32**
 - no-mutable-property: **43**
 - not-measured: **0**
-- excluded: **9**
+- excluded: **10**
 
 ## Population
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1863**
+- Population: **1864**
 - Measured: **337**
-- Excluded from measurement (see each row for the missing prerequisite): **9**
+- Excluded from measurement (see each row for the missing prerequisite): **10**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
 - Not yet measured (baseline): **1176**
@@ -659,6 +659,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::RDS::DBSubnetGroup | clean | DBSubnetGroupDescription (ModifyDBSubnetGroup) |  | #8310 | 2026-12-15 |  |
 | AWS::RDS::OptionGroup | refuses | OptionConfigurations SERVER_AUDIT_EVENTS (ModifyOptionGroup) | `rds-option-group-patch` | #7238 | 2026-11-29 | drift --revert sent read-back settings RDS refuses: non-modifiable (SERVER_AUDIT_LOGGING) and valueless ones |
 | AWS::Redshift::Cluster | clean | AutomatedSnapshotRetentionPeriod (ModifyCluster) |  | #6676 | 2026-11-20 |  |
+| AWS::ResilienceHubV2::TestTemplate | excluded | none: prerequisite unavailable |  | #8601 |  | The type is unavailable in us-east-1. In eu-central-1, Cloud Control creates with an aws:fis:wait action (duration PT1M, PT10M) failed: "The actions run for 0 minutes", so no template existed to update. |
 | AWS::ResourceGroups::Group | clean | Description (UpdateGroup); ResourceQuery tag value (UpdateGroupQuery) |  | #6676 | 2026-11-20 |  |
 | AWS::Route53::DNSSEC | no-mutable-property | none: HostedZoneId is its only property and createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::Route53::HealthCheck | clean | HealthCheckConfig.ResourcePath (UpdateHealthCheck) |  | #7213 | 2026-11-29 |  |

@@ -497,7 +497,7 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
   ['AWS::CloudWatch::Alarm', ['/properties/AlarmName']],
   ['AWS::CloudWatch::AlarmMuteRule', ['/properties/Arn']],
   ['AWS::CloudWatch::Alert', ['/properties/SpaceId', '/properties/AlertId']],
-  ['AWS::CloudWatch::AnomalyDetector', ['/properties/Id']],
+  ['AWS::CloudWatch::AnomalyDetector', ['/properties/AnomalyDetectorId']],
   ['AWS::CloudWatch::CompositeAlarm', ['/properties/AlarmName']],
   ['AWS::CloudWatch::Dashboard', ['/properties/DashboardName']],
   ['AWS::CloudWatch::Domain', ['/properties/Arn']],
@@ -2050,6 +2050,7 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
     ['/properties/ServiceArn', '/properties/ServiceFunctionId'],
   ],
   ['AWS::ResilienceHubV2::System', ['/properties/SystemArn']],
+  ['AWS::ResilienceHubV2::TestTemplate', ['/properties/TestTemplateArn']],
   [
     'AWS::ResilienceHubV2::UserJourney',
     ['/properties/SystemIdentifier', '/properties/UserJourneyId'],

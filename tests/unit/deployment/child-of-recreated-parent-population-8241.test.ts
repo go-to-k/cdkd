@@ -245,6 +245,7 @@ const REGISTRY_TYPES_NOT_IN_SPEC: readonly string[] = [
   'AWS::Lambda::Layer',
   'AWS::ObservabilityAdmin::Connector',
   'AWS::QuickSight::Account',
+  'AWS::ResilienceHubV2::TestTemplate',
 ];
 
 describe('registry types outside the spec (#8241)', () => {
