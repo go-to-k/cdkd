@@ -35,6 +35,8 @@ import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import { withUnsettledProperties } from '../../state/unsettled-properties.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { withGuardReadRetry } from '../guard-read-retry.js';
 import { calculateResourceDrift } from '../../analyzer/drift-calculator.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import {
@@ -130,7 +132,8 @@ export async function unappliedSentKeys(args: {
 /**
  * The drain's step: add {@link unappliedSentKeys} to `record`'s
  * `unsettledProperties` (in place, as the drain installs the baseline) and say
- * so at `warn`. A missing route or `prior` (a create, a replacement) names
+ * so at `warn`. A missing route or `prior` (a create, a replacement), a
+ * `--no-wait` deploy (`CDKD_NO_WAIT`) and a key AWS is still changing name
  * nothing.
  */
 export async function markUnappliedSentKeys(
@@ -143,13 +146,52 @@ export async function markUnappliedSentKeys(
 ): Promise<void> {
   const provider = route?.provider;
   if (provider === undefined || prior === undefined) return;
-  const keys = await unappliedSentKeys({ provider, prior, record, readback });
+  // `--no-wait` returns before AWS applies: a read showing the old value
+  // proves nothing then.
+  if (process.env['CDKD_NO_WAIT'] === 'true') return;
+  const named = await unappliedSentKeys({ provider, prior, record, readback });
+  if (named.length === 0) return;
+  const keys = await notInTransition(provider, logicalId, record, named);
   if (keys.length === 0) return;
   const marked = withUnsettledProperties(record, keys);
   if (marked.unsettledProperties !== undefined) {
     record.unsettledProperties = marked.unsettledProperties;
   }
   logger.warn(
-    safeMsg`${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the update reported success, but the read right after it still shows the previous ${displaySafe(keys.join(', '))}; cdkd keeps ${keys.length === 1 ? 'it' : 'them'} unsettled, 'cdkd drift' reports ${keys.length === 1 ? 'it' : 'them'} against the template's value, and the next deploy sends ${keys.length === 1 ? 'it' : 'them'} again. If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#8610).`
+    safeMsg`${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the update reported success, but the read right after it still shows the previous ${displaySafe(keys.join(', '))}; cdkd keeps ${keys.length === 1 ? 'it' : 'them'} unsettled, 'cdkd drift' reports ${keys.length === 1 ? 'it' : 'them'} against the template's value, and the next deploy sends ${keys.length === 1 ? 'it' : 'them'} again. If the template spells a value AWS normalizes, use AWS's spelling; to keep what AWS holds instead, run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} (go-to-k/cdkd#8610).`
   );
+}
+
+/**
+ * `names` less those the provider reports AWS is still changing
+ * (`unsettledInTransition`, an async apply such as a DocDB instance class):
+ * the read right after such an update shows the old value until it lands.
+ * Asked only for named keys, so an ordinary deploy makes no call; a hook that
+ * throws names nothing (no evidence is no claim).
+ */
+async function notInTransition(
+  provider: ResourceProvider,
+  logicalId: string,
+  record: ResourceState,
+  names: readonly string[]
+): Promise<string[]> {
+  if (provider.unsettledInTransition === undefined) return [...names];
+  const inTransition = provider.unsettledInTransition.bind(provider);
+  try {
+    const moving = await withGuardReadRetry(
+      () =>
+        inTransition(
+          record.physicalId,
+          logicalId,
+          record.resourceType,
+          new Set(names),
+          record.properties,
+          record.properties
+        ),
+      logicalId
+    );
+    return names.filter((name) => !moving.has(name));
+  } catch {
+    return [];
+  }
 }

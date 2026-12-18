@@ -226,6 +226,49 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     expect(plainPayload[0]!.drifted.map((d) => d.logicalId)).toEqual(['Drifted']);
   });
 
+  it('--revert refuses an unapplied-write key, sends nothing for it, keeps the mark, exits non-zero (go-to-k/cdkd#8610)', async () => {
+    logLines.length = 0;
+    const recorded = { DeliveryStreamName: 'settled', DeliveryStreamType: 'KinesisStreamAsSource' };
+    const { saved, updates, stdout } = await runDrift(
+      stateWith({ settled: { properties: recorded, unsettledProperties: ['DeliveryStreamType'] } }),
+      ['--revert', '--yes']
+    );
+    // Only Drifted's revert reached update(); Settled sent nothing.
+    expect(updates).toBe(1);
+    const refusal = 'TestStack/Settled (AWS::KinesisFirehose::DeliveryStream): refused to revert DeliveryStreamType';
+    expect(logLines.some((l) => l.startsWith('error ') && l.includes(refusal))).toBe(true);
+    expect(logLines.join('\n')).toContain("'cdkd drift --accept' records what AWS holds");
+    // The plan names it before the confirmation too.
+    expect(stdout).toContain(refusal);
+    expect(saved?.resources['Settled']?.unsettledProperties ?? ['DeliveryStreamType']).toEqual([
+      'DeliveryStreamType',
+    ]);
+    expect(logLines.some((l) => l.includes('unapplied-write refused'))).toBe(true);
+    expect(exitSpy.mock.calls.some((call: unknown[]) => call[0] !== 0)).toBe(true);
+  });
+
+  it('--revert reverts the resource\'s other keys and still keeps the refused key\'s mark (go-to-k/cdkd#8610)', async () => {
+    logLines.length = 0;
+    // Drifted: DeliveryStreamType drifted in the observed comparison; its name
+    // was recorded renamed, which AWS never took (marked).
+    const { saved, updates } = await runDrift(
+      stateWith({
+        drifted: {
+          properties: { DeliveryStreamName: 'renamed', DeliveryStreamType: 'DirectPut' },
+          observedProperties: { DeliveryStreamName: 'drifted', DeliveryStreamType: 'DirectPut' },
+          unsettledProperties: ['DeliveryStreamName'],
+        },
+      }),
+      ['--revert', '--yes']
+    );
+    expect(updates).toBe(1);
+    expect(logLines.join('\n')).toContain('refused to revert DeliveryStreamName');
+    expect(logLines.join('\n')).toContain('Its other drifted properties are reverted.');
+    expect(saved?.resources['Drifted']?.unsettledProperties ?? ['DeliveryStreamName']).toEqual([
+      'DeliveryStreamName',
+    ]);
+  });
+
   it('the human report has no unsettled block when no record carries one', async () => {
     const { stdout } = await runDrift(stateWith({}), []);
     expect(stdout).not.toContain('unsettled');

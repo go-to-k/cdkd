@@ -11,6 +11,9 @@
 #      state record names DnsConfig unsettled.
 #   3. `cdkd drift` reports the service drifted at DnsConfig (exit 1). Before
 #      #8610 the post-write read was the baseline and drift reported no drift.
+#   3b. A second CDKD_TEST_UPDATE=true deploy keeps the mark; drift still exits 1.
+#   3c. `cdkd drift --revert --yes` refuses DnsConfig (exit 2), sends nothing
+#      for it and keeps the mark.
 #   4. `cdkd drift --accept --yes` records what AWS holds and clears the mark;
 #      a plain `cdkd drift` is clean again.
 #   5. Destroy; the service, namespace, VPC and the state file are gone.
@@ -176,12 +179,39 @@ echo "    OK: the deploy warned and the record names DnsConfig unsettled"
 echo "==> Phase 3: cdkd drift reports the service drifted at DnsConfig"
 DRIFT_JSON="$(run_drift 1 "phase 3 drift after the unapplied update" --json)"
 PATHS="$(jq -r '.[0].drifted[] | select(.logicalId == "Service") | .changes[].path' <<<"${DRIFT_JSON}")"
-if ! grep -qE '^DnsConfig(\.|$)' <<<"${PATHS}"; then
+if [ "${PATHS}" != "DnsConfig" ]; then
   echo "FAIL: drift did not report Service at DnsConfig (got paths: ${PATHS:-<none>}) (go-to-k/cdkd#8610)" >&2
   echo "${DRIFT_JSON}" >&2
   exit 1
 fi
 echo "    OK: drift reports Service at DnsConfig (exit 1)"
+
+# --- Phase 3b: a redeploy keeps the mark; --revert refuses it ---------
+echo "==> Phase 3b: redeploy CDKD_TEST_UPDATE=true; the mark persists and drift still reports it"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if [ "$(state_json | jq -c '.resources.Service.unsettledProperties // []')" != '["DnsConfig"]' ]; then
+  echo "FAIL: the redeploy cleared the DnsConfig mark while AWS still holds MULTIVALUE (go-to-k/cdkd#8610)" >&2
+  exit 1
+fi
+run_drift 1 "phase 3b drift after the redeploy" >/dev/null
+
+echo "==> Phase 3c: cdkd drift --revert --yes refuses DnsConfig and keeps the mark"
+REVERT_OUT="$(run_drift 2 "phase 3c drift --revert" --revert --yes)"
+if ! grep -qF "refused to revert DnsConfig" <<<"${REVERT_OUT}"; then
+  echo "FAIL: --revert did not name its refusal of DnsConfig (go-to-k/cdkd#8610)" >&2
+  echo "${REVERT_OUT}" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -c '.resources.Service.unsettledProperties // []')" != '["DnsConfig"]' ]; then
+  echo "FAIL: --revert cleared the DnsConfig mark (go-to-k/cdkd#8610)" >&2
+  exit 1
+fi
+if [ "$(live_policy)" != "MULTIVALUE" ]; then
+  echo "FAIL: --revert changed RoutingPolicy to '$(live_policy)'" >&2
+  exit 1
+fi
+echo "    OK: the redeploy kept the mark; --revert refused DnsConfig (exit 2) and kept it"
 
 # --- Phase 4: --accept settles it -------------------------------------
 echo "==> Phase 4: cdkd drift --accept --yes, then a clean drift"

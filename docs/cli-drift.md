@@ -139,9 +139,12 @@ the update changed, the previous value matched it there, and the new value does
 not, the deploy warns and records the property as unsettled. Drift compares an
 unsettled property against the value in state instead, and reports it drifted
 until AWS holds that value, `--accept` records what AWS holds, or a later
-deploy applies it (each deploy sends it again). A removed property, a value
+deploy applies it (each deploy sends it again). `--revert` refuses such a
+property and exits 2: it would send AWS the value AWS already holds. Its
+other drifted properties are reverted. A removed property, a value
 holding a dynamic reference or a mask, and a property the read cannot return
-are never recorded this way. If the template spells a value that AWS stores in
+are never recorded this way, and neither is one the provider reports AWS is
+still applying, nor any under `--no-wait`. If the template spells a value that AWS stores in
 another form, use AWS's form.
 
 CloudWatch Logs returns a resource policy's lists in a different order from

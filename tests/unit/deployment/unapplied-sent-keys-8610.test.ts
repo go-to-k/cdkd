@@ -12,6 +12,7 @@ import { unappliedSentKeys } from '../../../src/deployment/deploy-engine/observe
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { withUnsettledRecordChanges } from '../../../src/cli/commands/drift/unsettled-changes.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
+import type { PropertyDrift } from '../../../src/analyzer/drift-calculator.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
 
@@ -44,6 +45,9 @@ interface Update {
   afterRead: Record<string, unknown>;
   inPlace?: boolean;
   extra?: Partial<ResourceState>;
+  provisionedBy?: 'sdk' | 'cc-api';
+  /** Wraps the routed provider (a transition hook, say). */
+  wrap?: (provider: ResourceProvider) => ResourceProvider;
 }
 
 /** Drain an in-place update's own-write capture; returns the saved record and warnings. */
@@ -53,12 +57,19 @@ async function deploy(u: Update): Promise<{ record: ResourceState; warns: string
     logger: { debug: () => {}, warn: (m: string) => void warns.push(m) },
     options: { captureObservedState: true, dryRun: false },
     resolver: {} as never,
-    providerRegistry: realAws,
+    providerRegistry: u.wrap
+      ? ({
+          getProviderFor: (input: Parameters<typeof realAws.getProviderFor>[0]) => {
+            const route = realAws.getProviderFor(input);
+            return { ...route, provider: u.wrap!(route.provider) };
+          },
+        } as never)
+      : realAws,
     printingSecretsFor: () => undefined,
     fingerprintNoEchoValues: () => undefined,
     provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
   });
-  const base = { physicalId: 'p-1', resourceType: u.type, provisionedBy: 'sdk' as const };
+  const base = { physicalId: 'p-1', resourceType: u.type, provisionedBy: u.provisionedBy ?? ('sdk' as const) };
   const previous: Record<string, ResourceState> = {
     R: { ...base, properties: u.before, observedProperties: u.beforeRead, attributes: {}, dependencies: [] },
   };
@@ -267,3 +278,138 @@ describe('drift compares an unsettled key against the record (#8610)', () => {
     ).toEqual([]);
   });
 });
+
+describe('fix round: transition, --no-wait, Cloud Control, guards (#8610)', () => {
+  const withHook = (moving: (names: ReadonlySet<string>) => ReadonlySet<string> | Promise<never>) =>
+    (provider: ResourceProvider): ResourceProvider =>
+      Object.assign(Object.create(provider) as ResourceProvider, {
+        unsettledInTransition: async (_p: string, _l: string, _t: string, names: ReadonlySet<string>) =>
+          moving(names),
+      });
+
+  it('a key the provider reports still changing (an async apply) is not marked', async () => {
+    const { record, warns } = await deploy({ ...DROPPED_SOURCE, wrap: withHook((names) => names) });
+    expect(record.unsettledProperties).toBeUndefined();
+    expect(warns).toEqual([]);
+  });
+
+  it('a key the provider reports settled is marked; a throwing hook marks nothing', async () => {
+    expect((await deploy({ ...DROPPED_SOURCE, wrap: withHook(() => new Set()) })).record.unsettledProperties).toEqual([
+      'KinesisStreamSourceConfiguration',
+    ]);
+    const thrown = await deploy({
+      ...DROPPED_SOURCE,
+      wrap: withHook(() => Promise.reject(new Error('AccessDenied'))),
+    });
+    expect(thrown.record.unsettledProperties).toBeUndefined();
+  });
+
+  it('a --no-wait deploy (CDKD_NO_WAIT) marks nothing', async () => {
+    const before = process.env['CDKD_NO_WAIT'];
+    process.env['CDKD_NO_WAIT'] = 'true';
+    try {
+      const { record, warns } = await deploy(DROPPED_SOURCE);
+      expect(record.unsettledProperties).toBeUndefined();
+      expect(warns).toEqual([]);
+    } finally {
+      if (before === undefined) delete process.env['CDKD_NO_WAIT'];
+      else process.env['CDKD_NO_WAIT'] = before;
+    }
+  });
+
+  it('the warning names --accept as the way out of a value AWS never applies', async () => {
+    const { warns } = await deploy(DROPPED_SOURCE);
+    expect(warns.join('\n')).toContain("run 'cdkd drift --accept'");
+  });
+
+  it('a Cloud Control record the #8098 detector already marked: one mark, no second warning', async () => {
+    const NI = 'AWS::EC2::NetworkInterface';
+    const ips = (second: string) => ({
+      SubnetId: 'subnet-1',
+      PrivateIpAddresses: [
+        { PrivateIpAddress: '10.0.0.4', Primary: true },
+        { PrivateIpAddress: second, Primary: false },
+      ],
+    });
+    // #7099 / #8098: the update kept the previous value in the record and marked it.
+    const { record, warns } = await deploy({
+      type: NI,
+      provisionedBy: 'cc-api',
+      before: ips('10.0.0.5'),
+      beforeRead: ips('10.0.0.5'),
+      after: ips('10.0.0.5'),
+      afterRead: ips('10.0.0.5'),
+      extra: { unsettledProperties: ['PrivateIpAddresses'] },
+    });
+    expect(record.unsettledProperties).toEqual(['PrivateIpAddresses']);
+    expect(warns).toEqual([]);
+    // A Cloud Control record whose update DID record the new value is marked once.
+    const missed = await deploy({
+      type: NI,
+      provisionedBy: 'cc-api',
+      before: ips('10.0.0.5'),
+      beforeRead: ips('10.0.0.5'),
+      after: ips('10.0.0.6'),
+      afterRead: ips('10.0.0.5'),
+    });
+    expect(missed.record.unsettledProperties).toEqual(['PrivateIpAddresses']);
+    expect(missed.warns).toHaveLength(1);
+  });
+
+  const marked = {
+    physicalId: 'p-1',
+    resourceType: FIREHOSE,
+    attributes: {},
+    dependencies: [],
+    properties: firehose(STREAM_B),
+    observedProperties: firehose(STREAM_A),
+    unsettledProperties: ['KinesisStreamSourceConfiguration'],
+  } as ResourceState;
+  const arm = (resource: ResourceState, changes: PropertyDrift[] = [], provider = providerOf(FIREHOSE)) =>
+    withUnsettledRecordChanges({ resource, provider, aws: firehose(STREAM_A), changes });
+
+  it('drift arm: a recorded reference or mask is never compared', async () => {
+    for (const value of [source('{{resolve:ssm:/stream}}'), source('***')]) {
+      const resource = { ...marked, properties: { ...firehose(STREAM_B), KinesisStreamSourceConfiguration: value } };
+      expect(await arm(resource)).toEqual([]);
+    }
+  });
+
+  it('drift arm: a change under the key at a list index covers it; a longer key name does not', async () => {
+    const indexed = [{ path: 'KinesisStreamSourceConfiguration[0]', stateValue: 1, awsValue: 2 }];
+    expect(await arm(marked, indexed)).toEqual(indexed);
+    const other = [{ path: 'KinesisStreamSourceConfigurationX', stateValue: 1, awsValue: 2 }];
+    expect((await arm(marked, other)).map((c) => c.path)).toEqual([
+      'KinesisStreamSourceConfigurationX',
+      'KinesisStreamSourceConfiguration',
+    ]);
+  });
+
+  it('drift arm: a provider hook that throws adds nothing', async () => {
+    const throwing = Object.assign(Object.create(providerOf(FIREHOSE)) as ResourceProvider, {
+      getDriftUnknownPaths: () => {
+        throw new Error('boom');
+      },
+    });
+    const given = [{ path: 'DeliveryStreamName', stateValue: 'a', awsValue: 'b' }];
+    expect(await arm(marked, given, throwing)).toEqual(given);
+  });
+
+  it('security: an off-template echo the baseline masked keeps its own change; no whole-key change carries the plaintext', async () => {
+    const SECRET = 'plaintext-echo-value';
+    const resource = {
+      ...marked,
+      observedProperties: {
+        ...firehose(STREAM_A),
+        KinesisStreamSourceConfiguration: { ...source(STREAM_A), Echo: '***' },
+      },
+      observedMaskedLeaves: [['KinesisStreamSourceConfiguration', 'Echo']],
+    } as ResourceState;
+    const aws = { ...firehose(STREAM_A), KinesisStreamSourceConfiguration: { ...source(STREAM_A), Echo: SECRET } };
+    const observed = [{ path: 'KinesisStreamSourceConfiguration.Echo', stateValue: '***', awsValue: SECRET }];
+    const out = await withUnsettledRecordChanges({ resource, provider: providerOf(FIREHOSE), aws, changes: observed });
+    expect(out).toEqual(observed);
+    expect(out.filter((c) => c.path === 'KinesisStreamSourceConfiguration')).toEqual([]);
+  });
+});
+

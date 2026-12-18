@@ -47,6 +47,7 @@ import { maskedMemberRevertRefusal, revertWriteOnlyResendNames } from './revert-
 import { sdkRevertFillPaths, sdkRevertWriteOnlyNames } from './write-only-gaps.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
+import { refuseUnappliedMarkChanges, unappliedMarkRefusal } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
   customWriterRevertRefusal,
@@ -136,6 +137,8 @@ export async function runRevert(
   // update also sends, looked up ONCE so the plan (printed before the
   // confirmation) and the update read the same names. One lookup per region
   // and type, in that stack's own region scope, as the update's own is.
+  // go-to-k/cdkd#8610: changes under a key AWS was never seen taking leave the plan.
+  const unappliedRefusals = await refuseUnappliedMarkChanges(reports, regionScope);
   const writeOnlyResend = new Map<DriftedOutcome, readonly string[]>();
   // go-to-k/cdkd#8427: the SDK-routed ones among them, filled on both sides.
   const writeOnlyFilled = new Set<DriftedOutcome>();
@@ -374,6 +377,8 @@ export async function runRevert(
     writeOnlyFilled,
     maskedRefusals
   );
+  for (const [o, r] of unappliedRefusals)
+    out.write(`${unappliedMarkRefusal(r.stack, o, r.keys)}\n`);
 
   if (options.dryRun) {
     logger.info('--dry-run: AWS will NOT be modified. Re-run without --dry-run to apply.');
@@ -417,6 +422,12 @@ export async function runRevert(
     const driftedOutcomes = report.outcomes.flatMap((o) =>
       matchOutcome<DriftedOutcome[]>(o, {
         drifted: (d) => {
+          const unapplied = unappliedRefusals.get(d);
+          if (unapplied) {
+            tally.totalUnappliedRefused = (tally.totalUnappliedRefused ?? 0) + 1;
+            logger.error(unappliedMarkRefusal(unapplied.stack, d, unapplied.keys));
+            if (d.changes.length === 0) return [];
+          }
           // No write-ahead attestation change for a refused resource.
           const masked = maskedRefusals.get(d);
           if (masked) {
@@ -833,7 +844,9 @@ export async function runRevert(
 
   const { totalFailed, totalUnsupported, totalSucceeded, totalUnresolvable, totalSiblingRefused } =
     tally;
-  const resourceErrors = totalFailed + totalUnsupported + totalUnresolvable + totalSiblingRefused;
+  const unappliedRefused = tally.totalUnappliedRefused ?? 0;
+  const resourceErrors =
+    totalFailed + totalUnsupported + totalUnresolvable + totalSiblingRefused + unappliedRefused;
   const summaryParts = [`${totalSucceeded} reverted`];
   if (totalNotApplied > 0) summaryParts.push(`${totalNotApplied} not applied by AWS`);
   if (totalWithheld > 0) summaryParts.push(`${totalWithheld} withheld by cdkd`);
@@ -843,6 +856,7 @@ export async function runRevert(
   if (totalUnsupported > 0) summaryParts.push(`${totalUnsupported} update-not-supported`);
   if (totalSiblingRefused > 0) summaryParts.push(`${totalSiblingRefused} possible sibling writer`);
   if (totalUnresolvable > 0) summaryParts.push(`${totalUnresolvable} reference-unresolvable`);
+  if (unappliedRefused > 0) summaryParts.push(`${unappliedRefused} unapplied-write refused`);
   if (totalFailed > 0) summaryParts.push(`${totalFailed} failed`);
   if (writeAheadFailedStacks.length > 0) {
     summaryParts.push(`${writeAheadFailedStacks.length} stack(s) not reverted`);
@@ -891,7 +905,7 @@ export async function runRevert(
     throw new PartialFailureError(
       `Revert completed with ${resourceErrors} resource ` +
         `error(s) (${totalFailed} AWS update failure(s), ${totalUnsupported} ` +
-        `update-not-supported, ${totalUnresolvable + totalSiblingRefused} refused or unresolvable — those never ` +
+        `update-not-supported, ${totalUnresolvable + totalSiblingRefused + unappliedRefused} refused or unresolvable — those never ` +
         `reached provider.update; each per-resource message above names its cause and remedy, ` +
         `e.g. missing secretsmanager:GetSecretValue / ssm:GetParameter grants for an ` +
         `unresolvable reference). ` +
@@ -900,14 +914,9 @@ export async function runRevert(
         // reader supplies their own stack name, and `[stacks...]` is what
         // `cdkd drift --help` prints. The old `<stack>` disagreed with it.
         //
-        // **The fence does NOT report this site, and the first version of this
-        // comment said it did.** A hole inside a prose `'...'` span is inert
-        // under the model the fence's shape A rests on -- the operator selects
-        // the span WITH its quotes -- and it was reported only by an
-        // intermediate, wrong version of the command-tail walk that paired
-        // quotes naively. Review measured the over-report and the walk now
-        // blanks quoted runs before looking for holes. The reword is kept
-        // because it is right, not because a check demanded it.
+        // The fence does NOT report this site: a hole inside a prose `'...'`
+        // span is inert under its shape A (the operator selects the span WITH
+        // its quotes); the command-tail walk blanks quoted runs first.
         //
         // The placeholder is QUOTED, and an earlier version of this comment
         // argued the opposite -- that the brackets and the `...` are
@@ -952,6 +961,8 @@ export interface RevertTally {
   totalUnsupported: number;
   totalSucceeded: number;
   totalUnresolvable: number;
+  /** go-to-k/cdkd#8610: resources with a key refused for an unapplied-write mark. */
+  totalUnappliedRefused?: number;
   /**
    * go-to-k/cdkd#7025 step 6: every resource counted in `totalSucceeded`, with
    * the drifted paths its revert sent, for the post-revert verification.
