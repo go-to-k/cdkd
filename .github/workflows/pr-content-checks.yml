@@ -148,8 +148,9 @@ jobs:
 
   # A PR closing a `recurrence of #N` issue must name its class-closure test
   # (`Class-closure-test: <path>`, a test file the PR adds or modifies).
-  # The script reads the PR body, its file list and the closed issues' titles
-  # through the API; it fails closed on any unreadable one.
+  # The script reads the PR body and GitHub's own `closingIssuesReferences`
+  # (titles and bodies) through GraphQL, and the file list through REST; it
+  # fails closed on any unreadable one.
   class-closure:
     runs-on: ubuntu-latest
     timeout-minutes: 10

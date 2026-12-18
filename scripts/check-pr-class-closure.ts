@@ -6,7 +6,7 @@
  * space. Prose alone failed three times (#7037, the #7823 family, #8605 /
  * PR #8611), so this is the CI half (AGENTS.md Tooling Policy rule 1).
  *
- * Trigger: the PR body closes (GitHub's closing grammar) an issue whose TITLE
+ * Trigger: the PR closes (GitHub's `closingIssuesReferences`) an issue whose TITLE
  * or BODY contains `recurrence of #` (case-insensitive; `filing.md` puts it in
  * both). A class proved only by a review-found sibling has no mechanical
  * trigger and stays with the reviewer.
@@ -19,7 +19,7 @@
  * file is in the diff; it never counts phrases or pins other wording.
  *
  * Fails closed: an unreadable PR, file list or closed issue is an error, never a
- * pass. A closing reference to a PULL REQUEST is skipped (it is not an issue).
+ * pass.
  */
 import { foldAnnotationText } from './annotation-text.ts';
 import { execFileSync } from 'node:child_process';
@@ -27,23 +27,69 @@ import { fileURLToPath } from 'node:url';
 import { realpathSync } from 'node:fs';
 
 export const KEY = 'Class-closure-test';
-export const MAX_CLOSING_REFS = 20;
+export const MAX_CLOSING_REFS = 25;
 const POINTER = '.agents/skills/work-issues/references/implement.md §5-b';
 
+export interface ClosingIssue {
+  number: number;
+  title: string;
+  body: string;
+}
+
+export interface PrSnapshot {
+  body: string;
+  closing: ClosingIssue[];
+}
+
+export const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      body
+      closingIssuesReferences(first: ${MAX_CLOSING_REFS}) {
+        totalCount
+        nodes { number title body }
+      }
+    }
+  }
+}`;
+
 /**
- * Same grammar as `pr-inherit-issue-labels.yml`'s grep: `#N`, `owner/repo#N`, or
- * the issue URL, THIS repo only; the leading digits are the number, as its
- * `grep -oE '[0-9]+$'` over the match reads them (`Closes #123abc` -> 123).
+ * Read the PR body and the issues GitHub itself resolves as closed by it
+ * (`closingIssuesReferences`). That is the authoritative set: a `closes #N`
+ * quoted in prose or a code fence is not in it, and a regex over the body
+ * cannot tell those apart. Throws on any shape it cannot read (fail closed).
  */
-export function closedIssueNumbers(body: string, repo: string): number[] {
-  const r = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(
-    String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*:?\s+(?:https://github\.com/${r}/issues/|${r}#|#)(\d+)`,
-    'gi',
-  );
-  const out = new Set<number>();
-  for (const m of body.matchAll(re)) out.add(Number(m[1]));
-  return [...out].sort((a, b) => a - b);
+export function parseSnapshot(json: string): PrSnapshot {
+  const raw = JSON.parse(json) as {
+    errors?: unknown;
+    data?: { repository?: { pullRequest?: unknown } | null } | null;
+  };
+  if (raw.errors) throw new Error(`GraphQL errors: ${JSON.stringify(raw.errors)}`);
+  const pr = raw.data?.repository?.pullRequest as
+    | {
+        body?: unknown;
+        closingIssuesReferences?: { totalCount?: unknown; nodes?: unknown } | null;
+      }
+    | null
+    | undefined;
+  if (!pr) throw new Error('no pullRequest in the response');
+  const refs = pr.closingIssuesReferences;
+  if (!refs || !Array.isArray(refs.nodes) || typeof refs.totalCount !== 'number') {
+    throw new Error('no closingIssuesReferences in the response');
+  }
+  if (refs.totalCount > refs.nodes.length) {
+    throw new Error(
+      `${refs.totalCount} closing references; at most ${MAX_CLOSING_REFS} are read`,
+    );
+  }
+  const closing = refs.nodes.map((n: unknown) => {
+    const o = (n ?? {}) as { number?: unknown; title?: unknown; body?: unknown };
+    if (typeof o.number !== 'number' || typeof o.title !== 'string') {
+      throw new Error('a closing reference has no number or title');
+    }
+    return { number: o.number, title: o.title, body: typeof o.body === 'string' ? o.body : '' };
+  });
+  return { body: typeof pr.body === 'string' ? pr.body : '', closing };
 }
 
 /** Applied to an issue's title and to its body. */
@@ -148,41 +194,34 @@ export function main(argv: readonly string[], gh: Gh = realGh, env = process.env
     process.stderr.write('::error::usage: check-pr-class-closure.ts --repo <owner/name> --pr <N>\n');
     return 2;
   }
-  let body: string;
+  const [owner, name] = repo.split('/');
+  let snap: PrSnapshot;
   try {
-    body = gh(['api', `repos/${repo}/pulls/${pr}`, '--jq', '.body // ""']);
+    snap = parseSnapshot(
+      gh([
+        'api',
+        'graphql',
+        '-f',
+        `query=${QUERY}`,
+        '-F',
+        `owner=${owner}`,
+        '-F',
+        `name=${name}`,
+        '-F',
+        `number=${pr}`,
+      ]),
+    );
   } catch (e) {
-    process.stderr.write(`::error::could not read PR #${pr}: ${errText(e)}\n`);
-    return 1;
-  }
-  const refs = closedIssueNumbers(body, repo);
-  if (refs.length > MAX_CLOSING_REFS) {
     process.stderr.write(
-      `::error::the PR body has ${refs.length} closing references; at most ${MAX_CLOSING_REFS} are read.\n`,
+      `::error::could not read PR #${pr} and the issues it closes, so whether it closes a recurrence is unknown: ${errText(e)}\n`,
     );
     return 1;
   }
-  const recurrences: number[] = [];
-  for (const n of refs) {
-    let info: { title?: unknown; body?: unknown; pr?: unknown };
-    try {
-      info = JSON.parse(
-        gh(['api', `repos/${repo}/issues/${n}`, '--jq', '{title, body: (.body // ""), pr: (.pull_request != null)}']),
-      ) as typeof info;
-    } catch (e) {
-      process.stderr.write(
-        `::error::could not read closed issue #${n}, so whether it is a recurrence is unknown: ${errText(e)}\n`,
-      );
-      return 1;
-    }
-    if (info.pr === true) continue;
-    if (typeof info.title !== 'string') {
-      process.stderr.write(`::error::closed issue #${n} returned no title.\n`);
-      return 1;
-    }
-    const issueBody = typeof info.body === 'string' ? info.body : '';
-    if (mentionsRecurrence(info.title) || mentionsRecurrence(issueBody)) recurrences.push(n);
-  }
+  const { body } = snap;
+  const recurrences = snap.closing
+    .filter((i) => mentionsRecurrence(i.title) || mentionsRecurrence(i.body))
+    .map((i) => i.number);
+  const refs = snap.closing;
   if (recurrences.length === 0) {
     process.stdout.write(`Class-closure check: the PR closes no recurrence (${refs.length} closing reference(s)).\n`);
     return 0;

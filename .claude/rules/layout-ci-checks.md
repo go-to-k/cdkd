@@ -114,9 +114,9 @@ shared `gh-subject.ts`, run from `issue-conventions.yml` on `issues` /
 
 - `check-pr-non-english-text.ts` (+ `scripts/non-english-allowlist.txt`) over
   the PR DIFF. Detail: [layout-ci-pr-content.md](layout-ci-pr-content.md).
-- `check-pr-class-closure.ts` (job `class-closure`): a body closing an issue
-  whose title or body says `recurrence of #N` needs `Class-closure-test:
-  <path>` lines, each a `tests/**` `.test.ts` or `.test-d.ts` the PR adds or
-  modifies, or `Class-closure-test: none —
-  <reason>` (implement.md §5-b). One declared key, never other wording (Tooling
-  Policy rule 2); an unreadable body, file list or title fails closed.
+- `check-pr-class-closure.ts` (job `class-closure`): a PR whose GitHub-resolved
+  `closingIssuesReferences` hold an issue whose title or body says `recurrence
+  of #N` needs `Class-closure-test: <path>` lines, each a `tests/**`
+  `.test.ts` or `.test-d.ts` it adds or modifies, or `Class-closure-test: none —
+  <reason>` (implement.md §5-b). Not a body regex: quoted text must not
+  trigger. One declared key (Tooling Policy rule 2); unreadable fails closed.

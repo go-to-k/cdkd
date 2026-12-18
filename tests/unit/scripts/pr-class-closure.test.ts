@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
-  closedIssueNumbers,
   isTestPath,
   judge,
   main,
   MAX_CLOSING_REFS,
   parseDeclarations,
+  parseSnapshot,
   type Gh,
 } from '../../../scripts/check-pr-class-closure.js';
 
@@ -15,33 +15,46 @@ const TEST = 'tests/unit/cli/drift-sibling-population.test.ts';
 interface Fake {
   body: string;
   files?: string[];
-  /** Issue number -> title, `{ title, body }`, `'PR'` for a pull request, or an Error. */
-  issues: Record<number, string | { title: string; body: string } | Error>;
-  bodyError?: Error;
+  /**
+   * The issues GitHub's `closingIssuesReferences` resolves for the PR: number ->
+   * title or `{ title, body }`. Deliberately independent of `body`, as GitHub's
+   * resolution is: a quoted `closes #N` in the body is not in it.
+   */
+  issues: Record<number, string | { title: string; body: string }>;
+  totalCount?: number;
+  /** Replaces the GraphQL answer outright (an error, or a malformed document). */
+  gql?: Error | string;
   filesError?: Error;
 }
 
-/** Answers the three `gh api` calls the script makes, and records them. */
+/** Answers the GraphQL call and the files call the script makes, and records them. */
 function fakeGh(f: Fake): Gh & { calls: string[][] } {
   const calls: string[][] = [];
   const gh = ((args: readonly string[]) => {
     calls.push([...args]);
-    const path = args.find((a) => a.startsWith('repos/')) ?? '';
-    if (/\/pulls\/\d+$/.test(path)) {
-      if (f.bodyError) throw f.bodyError;
-      return f.body;
+    if (args[1] === 'graphql') {
+      if (f.gql instanceof Error) throw f.gql;
+      if (typeof f.gql === 'string') return f.gql;
+      const nodes = Object.entries(f.issues).map(([n, i]) => ({
+        number: Number(n),
+        ...(typeof i === 'string' ? { title: i, body: '' } : i),
+      }));
+      return JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              body: f.body,
+              closingIssuesReferences: { totalCount: f.totalCount ?? nodes.length, nodes },
+            },
+          },
+        },
+      });
     }
-    if (/\/pulls\/\d+\/files$/.test(path)) {
+    if (args.some((x) => x.endsWith('/files'))) {
       if (f.filesError) throw f.filesError;
       return (f.files ?? []).join('\n') + '\n';
     }
-    const n = Number(/\/issues\/(\d+)$/.exec(path)?.[1]);
-    const issue = f.issues[n];
-    if (issue === undefined) throw Object.assign(new Error('gh failed'), { stderr: 'HTTP 404' });
-    if (issue instanceof Error) throw issue;
-    if (issue === 'PR') return JSON.stringify({ title: 'a PR', body: '', pr: true });
-    const { title, body } = typeof issue === 'string' ? { title: issue, body: '' } : issue;
-    return JSON.stringify({ title, body, pr: false });
+    throw new Error(`unexpected gh call: ${args.join(' ')}`);
   }) as Gh & { calls: string[][] };
   gh.calls = calls;
   return gh;
@@ -63,20 +76,15 @@ function run(f: Fake): { rc: number; out: string; err: string; gh: ReturnType<ty
 
 const RECURRENCE = { 10: 'fix(drift): x is lost again (Recurrence of #5)' };
 
-describe('closedIssueNumbers', () => {
-  it('reads every closing keyword and form, this repo only', () => {
-    const body = [
-      'Closes #10',
-      'fixes: #11',
-      'Resolved go-to-k/cdkd#12',
-      'close https://github.com/go-to-k/cdkd/issues/13',
-      'Fixes go-to-k/cdk-local#99',
-      'Refs #98',
-      'Closes (#97)',
-      'Closes #14abc',
-    ].join('\n');
-    // `#14abc` reads as 14, as pr-inherit-issue-labels.yml's grep reads it.
-    expect(closedIssueNumbers(body, REPO)).toEqual([10, 11, 12, 13, 14]);
+describe('parseSnapshot', () => {
+  it('fails closed on GraphQL errors, a missing PR, or a missing reference list', () => {
+    expect(() => parseSnapshot(JSON.stringify({ errors: [{ message: 'x' }] }))).toThrow(/GraphQL/);
+    expect(() =>
+      parseSnapshot(JSON.stringify({ data: { repository: { pullRequest: null } } })),
+    ).toThrow();
+    expect(() =>
+      parseSnapshot(JSON.stringify({ data: { repository: { pullRequest: { body: '' } } } })),
+    ).toThrow(/closingIssuesReferences/);
   });
 });
 
@@ -130,6 +138,7 @@ describe('main (CLI over gh)', () => {
   it('passes a PR that closes no recurrence without reading its files', () => {
     const r = run({ body: 'Closes #20', issues: { 20: 'fix: something' } });
     expect(r.rc).toBe(0);
+    expect(r.out).toContain('1 closing reference(s)');
     expect(r.gh.calls.some((c) => c.some((a) => a.endsWith('/files')))).toBe(false);
   });
 
@@ -177,11 +186,30 @@ describe('main (CLI over gh)', () => {
     expect(run({ body: 'Closes #10', issues }).rc).toBe(0);
   });
 
+  it('a closes #N quoted in prose or a code fence does not trigger: GitHub resolves none', () => {
+    const body = [
+      'The probe printed: "This PR closes #10, a recurrence".',
+      '```',
+      'Closes #10',
+      '```',
+    ].join('\n');
+    const r = run({ body, issues: {} });
+    expect(r.rc).toBe(0);
+    expect(r.out).toContain('0 closing reference(s)');
+  });
+
+  it('a real closing reference triggers whatever the body text says', () => {
+    // GitHub's resolution is the authority: the set decides, not the body text.
+    const r = run({ body: '', files: [TEST], issues: RECURRENCE });
+    expect(r.rc).toBe(1);
+    expect(r.err).toContain('closes #10,');
+  });
+
   it('judges every closed issue: one recurrence among several triggers it', () => {
     const r = run({
-      body: 'Closes #20\nCloses #10\nFixes #30',
+      body: 'Closes #20\nCloses #10',
       files: [TEST],
-      issues: { ...RECURRENCE, 20: 'fix: a', 30: 'PR' },
+      issues: { ...RECURRENCE, 20: 'fix: a' },
     });
     expect(r.rc).toBe(1);
     expect(r.err).toContain('closes #10,');
@@ -196,23 +224,25 @@ describe('main (CLI over gh)', () => {
     expect(bare.err).toContain('needs a reason');
   });
 
-  it('fails CLOSED on an unreadable closed issue', () => {
-    const r = run({ body: 'Closes #10', issues: { 10: Object.assign(new Error('x'), { stderr: 'HTTP 403: rate limit' }) } });
+  it('fails CLOSED when the PR and its closed issues cannot be read', () => {
+    const gql = Object.assign(new Error('x'), { stderr: 'HTTP 403: rate limit' });
+    const r = run({ body: '', issues: {}, gql });
     expect(r.rc).toBe(1);
-    expect(r.err).toContain('could not read closed issue #10');
+    expect(r.err).toContain('could not read PR #1 and the issues it closes');
     expect(r.err).toContain('rate limit');
+    expect(run({ body: '', issues: {}, gql: 'not json' }).rc).toBe(1);
   });
 
-  it('fails CLOSED on an unreadable PR body or file list', () => {
-    expect(run({ body: '', bodyError: new Error('down'), issues: {} }).rc).toBe(1);
+  it('fails CLOSED on an unreadable file list', () => {
     const r = run({ body: 'Closes #10', filesError: new Error('down'), issues: RECURRENCE });
     expect(r.rc).toBe(1);
     expect(r.err).toContain('changed files');
   });
 
   it('refuses more closing references than it reads', () => {
-    const many = Array.from({ length: MAX_CLOSING_REFS + 1 }, (_, i) => `Closes #${i + 100}`).join('\n');
-    expect(run({ body: many, issues: {} }).rc).toBe(1);
+    const r = run({ body: '', issues: { 20: 'fix: a' }, totalCount: MAX_CLOSING_REFS + 1 });
+    expect(r.rc).toBe(1);
+    expect(r.err).toContain(`at most ${MAX_CLOSING_REFS} are read`);
   });
 
   it('folds a forged line break out of an echoed path', () => {
