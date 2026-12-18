@@ -35,6 +35,7 @@ import {
   readEfsReplication,
 } from './efs-replica-companions.js';
 import { BLUE_GREEN_ROWS } from './blue-green-companions.js';
+import { SECURITY_LAKE_ROWS } from './security-lake-companions.js';
 import { SNAPSHOT_COPY_ROWS } from './snapshot-copy-companions.js';
 import { withReadDeadline } from './companion-read-deadline.js';
 
@@ -683,6 +684,7 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
   },
   ...SNAPSHOT_COPY_ROWS,
   ...BLUE_GREEN_ROWS,
+  ...SECURITY_LAKE_ROWS,
 };
 
 /**

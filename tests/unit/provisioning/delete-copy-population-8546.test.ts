@@ -139,7 +139,7 @@ describe('same-service copy population (#8546)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBeLessThanOrEqual(2);
+    expect(baseline.length).toBeLessThanOrEqual(1);
   });
 
   it("a cross-service verdict is a type #8232's population decides", () => {
