@@ -283,7 +283,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // (`ownedIgnorePaths`), stays skipped.
   const pairRewritten = pairRewrittenBaselineKeys(
     canonicalized.baseline,
-    pairCanonicalized.baseline
+    pairCanonicalized.baseline,
+    pairCanonicalized.aws
   );
   // go-to-k/cdkd#6497: a read's echo of another member (a rotation
   // schedule's `AutomaticallyAfterDays` beside its `ScheduleExpression`) is
@@ -443,11 +444,14 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
  * it. A key `before` holds empty ({@link isCapturedEmpty}) never counts: its
  * skip is for a value another writer fills after the capture (#1498), which a
  * rule completing the baseline from the readback (an ApiGatewayV2 legacy tag
- * list, a Kafka mapping's `ConsumptionMode`) cannot tell apart. Pure.
+ * list, a Kafka mapping's `ConsumptionMode`) cannot tell apart. Nor does a
+ * key whose recorded value differs from `aws`: AWS moved since the capture,
+ * so a partial rewrite would expose what another writer set there. Pure.
  */
 export function pairRewrittenBaselineKeys(
   before: Record<string, unknown>,
-  after: Record<string, unknown>
+  after: Record<string, unknown>,
+  aws: Record<string, unknown>
 ): Set<string> {
   if (before === after) return new Set();
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
@@ -455,6 +459,7 @@ export function pairRewrittenBaselineKeys(
     [...keys].filter(
       (key) =>
         !isCapturedEmpty(ownValue(before, key)) &&
+        isDeepStrictEqual(ownValue(before, key), ownValue(aws, key)) &&
         (hasOwnKey(before, key) !== hasOwnKey(after, key) ||
           !isDeepStrictEqual(ownValue(before, key), ownValue(after, key)))
     )
