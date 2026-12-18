@@ -482,7 +482,7 @@ async function canaryCompanions(
   const cmd = pasteableAwsCommand(deps.mask);
   const region = deps.region;
   sink.billing = 'each layer version is kept as Lambda code storage until it is deleted';
-  // After the delete: no deadline signal (the pre-delete read is over).
+  // After the delete, under the report's own deadline signal (never the pre-delete read's).
   const lambda = deps.clients.lambda();
   sink.after = async (signal) => {
     const versions: number[] = [];

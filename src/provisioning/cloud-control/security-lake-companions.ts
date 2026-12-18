@@ -22,7 +22,9 @@ import type {
  * named here (`DELETE_COPY_VERDICTS`, `user-owned`).
  *
  * Security Lake keeps one data lake per region, and names what it makes for
- * it by the region, so the names below are this data lake's.
+ * it by the region, so the names below are this data lake's. They are the
+ * measured names (the rule's `_1_0_` is Security Lake's version), not read
+ * back: a renamed one makes its command fail, never delete something else.
  */
 
 function str(value: unknown): string | undefined {
@@ -52,6 +54,7 @@ async function securityLakeCompanions(
   const cmd = pasteableAwsCommand(deps.mask);
   sink.billing =
     'the bucket keeps billing for the data it stores, and the queues and function stay in the account';
+  // Not an ordering, but the one consequence worth saying below the list.
   sink.order =
     'Security Lake refuses to create a data lake in this region again while these remain.';
   const bucket = str(model['S3BucketArn'])?.match(/^arn:[^:]+:s3:::([^/]+)$/)?.[1];
