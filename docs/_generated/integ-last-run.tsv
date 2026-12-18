@@ -504,7 +504,7 @@ rds-dbinstance-getatt-attributes	2026-11-29T09:51:38Z	PASS	846	verify.sh	rc ok, 
 rds-dbinstance-param-group-storage-optimization	2026-11-30T14:49:57Z	PASS	975	verify.sh	rc ok, orph clean; swap+grow returned in storage-optimization, rebooted, same DbiResourceId
 rds-dbinstance-processor-features	2026-11-29T08:45:27Z	PASS	2108	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-snapshot-restore	2026-11-29T14:38:17Z	PASS	3340	verify.sh	rc ok, orph clean; #7208 full sweep
-rds-express-cluster	2026-12-18T06:27:14Z	PASS	1479	verify.sh	rc ok, orph clean; network mode + rollback restore (#8475)
+rds-express-cluster	2026-12-18T07:05:41Z	PASS	1308	verify.sh	rc ok, orph clean; network mode + rollback restore (#8475)
 rds-fix-forward-orphan	2026-11-29T19:34:16Z	PASS	1214	verify.sh	rc ok, orph clean, own state bucket for #7309
 rds-full-stack	2026-12-14T07:43:02Z	PASS	1182	verify.sh	PR 8297: rc ok, orph clean
 rds-multiaz-cluster	2026-11-28T22:21:21Z	PASS	4171	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
