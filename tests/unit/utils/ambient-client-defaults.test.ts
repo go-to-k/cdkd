@@ -56,6 +56,7 @@ vi.mock('@aws-sdk/client-s3tables', async () => {
 });
 
 import { AssumeRoleCommand, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import {
   ambientClientDefaults,
   ambientCredentialConfig,
@@ -65,12 +66,11 @@ import {
 import {
   awsClientDefaults,
   resetAwsClientDefaults,
-  SDK_CONNECTION_TIMEOUT_MS,
   setAssumedRoleCredentials,
 } from '../../../src/utils/aws-client-defaults.js';
 
-// awsClientDefaults()'s unproxied connect-timeout handler options (#8597).
-const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// awsClientDefaults()'s unproxied connect-bounded request handler (#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 import {
   AwsClients,
   resetAwsClients,

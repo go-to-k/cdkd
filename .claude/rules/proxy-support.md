@@ -17,8 +17,8 @@ Issue [#2388](https://github.com/go-to-k/cdkd/issues/2388); user docs in
 `src/**` must spread FIRST, so a site's explicit `credentials` wins — through
 `ambientClientDefaults()` outside `AwsClients` ([#3588](https://github.com/go-to-k/cdkd/issues/3588)).
 
-- Every arm bounds the connect (`SDK_CONNECTION_TIMEOUT_MS`, #8597); unproxied
-  it is handler OPTIONS only, never an instance. Proxied: a handler from
+- Every arm returns a `NodeHttpHandler` INSTANCE bounding the connect
+  (`SDK_CONNECTION_TIMEOUT_MS`, #8597): Kinesis ignores it in options. Proxied: a handler from
   `proxy-routing-agent.ts` PLUS an injected `defaultProvider` chain carrying
   it, as the SSO portal never sees a client's own handler.
 - An endpoint override (`setAwsEndpointOverrideSource`, `--aws-emulator`;
@@ -47,7 +47,7 @@ Every `new XClient(...)` under `src/**` whose identifier came from an
 drops the connect bound (and the proxy).
 
 - **Binds to the IMPORT plus the `Client` suffix, not either alone**: the import
-  alone matches commands and paginators.
+  alone also matches commands.
 - **A shared config bag is its own verdict (`shared-defaults`, blocks)**: two
   clients from one `const opts = { ...awsClientDefaults() }` share one routing
   agent; spread the bag INSIDE each client literal.

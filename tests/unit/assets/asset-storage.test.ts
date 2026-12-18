@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { ENUM_ABSENT_REGION } from '../_enum-absent-region.js';
 
 const { mockS3Send, mockEcrSend, mockLoggerInfo, mockLoggerDebug, mockLoggerWarn } = vi.hoisted(
@@ -84,10 +85,9 @@ import {
   spansThatRun,
   withPasteDir,
 } from '../utils/paste-harness.js';
-import { SDK_CONNECTION_TIMEOUT_MS } from '../../../src/utils/aws-client-defaults.js';
 
-// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 /** Every family, the opt-in clause break included (go-to-k/cdkd#3950). */
 const PAYLOADS = [...PASTE_PAYLOADS, CLAUSE_BREAK_PAYLOAD];

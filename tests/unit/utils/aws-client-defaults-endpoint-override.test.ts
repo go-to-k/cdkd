@@ -1,4 +1,5 @@
 import { STSClient } from '@aws-sdk/client-sts';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 
 import {
@@ -6,7 +7,6 @@ import {
   awsEndpointOverrideActive,
   resetAwsClientDefaults,
   runWithRealAws,
-  SDK_CONNECTION_TIMEOUT_MS,
   setAssumedRoleCredentials,
   setAwsEndpointOverrideSource,
   type AwsEndpointOverrideDefaults,
@@ -31,7 +31,7 @@ afterEach(() => {
 
 describe('awsClientDefaults under an endpoint override', () => {
   it('is untouched while no source is registered, or the source reports none', () => {
-    const plain = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+    const plain = { requestHandler: expect.any(NodeHttpHandler) };
     expect(awsClientDefaults()).toEqual(plain);
     setAwsEndpointOverrideSource(() => undefined);
     expect(awsClientDefaults()).toEqual(plain);

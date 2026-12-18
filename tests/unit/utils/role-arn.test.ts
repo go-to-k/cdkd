@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { AssumeRoleCommand, STSClient } from '@aws-sdk/client-sts';
@@ -50,11 +51,10 @@ import {
   resetAwsClientDefaults,
   setAssumedRoleCredentials,
   setPreAssumeEnvCredentials,
-  SDK_CONNECTION_TIMEOUT_MS,
 } from '../../../src/utils/aws-client-defaults.js';
 
-// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 /** The single mocked child logger every case in this file shares. */
 const roleArnLogger = getLogger().child('role-arn');

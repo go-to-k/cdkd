@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vite-plus/test';
 import {
@@ -10,11 +11,10 @@ import {
   resetAwsClientDefaults,
   setAssumedRoleCredentials,
   setPreAssumeEnvCredentials,
-  SDK_CONNECTION_TIMEOUT_MS,
 } from '../../../src/utils/aws-client-defaults.js';
 
-// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 // Issue #658: `cdkd local run-task --profile <p>` (without
 // `--assume-task-role`) used to resolve the profile for cdkd's OWN AWS

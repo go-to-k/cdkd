@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 import {
   awsClientDefaults,
   PROXY_ENV_VARS as PROXY_ENV_VARS_FOR_TEST,
   resetAwsClientDefaults,
-  SDK_CONNECTION_TIMEOUT_MS,
 } from '../../../src/utils/aws-client-defaults.ts';
 import { ProxyRoutingAgent } from '../../../src/utils/proxy-routing-agent.ts';
 
@@ -19,8 +19,8 @@ const PROXY_VARS = [
   'no_proxy',
 ] as const;
 
-// What the unproxied path returns: only the connect-timeout handler OPTIONS.
-const PLAIN = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// What the unproxied path returns: only the connect-bounded request handler.
+const PLAIN = { requestHandler: expect.any(NodeHttpHandler) };
 
 let saved: Record<string, string | undefined>;
 
@@ -65,11 +65,17 @@ async function agentsOf(defaults: ReturnType<typeof awsClientDefaults>): Promise
  */
 describe('awsClientDefaults', () => {
   describe('the unproxied path', () => {
-    it('returns only handler OPTIONS, so the SDK keeps its own agent defaults', () => {
-      // Options, not a `NodeHttpHandler`: the client builds its own handler the
-      // SDK way (go-to-k/cdkd#8597), so only the connect timeout differs.
+    it('returns only a request handler, and no credentials', () => {
+      // The handler bounds the connect (go-to-k/cdkd#8597); credentials stay
+      // the SDK's own chain.
       expect(awsClientDefaults()).toEqual(PLAIN);
       expect(awsClientDefaults({ profile: 'dev' })).toEqual(PLAIN);
+    });
+
+    it('routes nothing through a proxy agent', async () => {
+      for (const agent of await agentsOf(awsClientDefaults())) {
+        expect(agent).not.toBeInstanceOf(ProxyRoutingAgent);
+      }
     });
 
     it('is unaffected by NO_PROXY alone', () => {

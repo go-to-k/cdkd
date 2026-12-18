@@ -1,13 +1,13 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { resolveProfileCredentials } from '../../../src/cli/commands/local-start-api.js';
 import {
   resetAwsClientDefaults,
   setAssumedRoleCredentials,
-  SDK_CONNECTION_TIMEOUT_MS,
 } from '../../../src/utils/aws-client-defaults.js';
 
-// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 // Issue #654: `--profile <p>` should resolve to a concrete credential set
 // for forwarding to Lambda containers. The helper drives the SDK's default

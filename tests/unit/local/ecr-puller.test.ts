@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 // STS + ECR client mocks. The hoisted captures let each test set the
 // canned response per-call.
@@ -93,10 +94,9 @@ import { ECR_REGISTRY_HOST_FORMS, parseEcrRegistryHost } from '../../../src/util
 import { extractEcrRepoComponent } from '../../../src/local/ecs-task-resolver/image.js';
 import { resolveEcsTaskTarget } from '../../../src/local/ecs-task-resolver.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
-import { SDK_CONNECTION_TIMEOUT_MS } from '../../../src/utils/aws-client-defaults.js';
 
-// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 describe('parseEcrUri', () => {
   it('parses a same-region ECR URI', () => {

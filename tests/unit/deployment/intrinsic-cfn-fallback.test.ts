@@ -34,10 +34,10 @@ import {
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StateImportEntry, StateOutputReadEntry } from '../../../src/types/state.js';
-import { SDK_CONNECTION_TIMEOUT_MS } from '../../../src/utils/aws-client-defaults.js';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 
-// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 const warnSpy = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/utils/logger.js', () => {

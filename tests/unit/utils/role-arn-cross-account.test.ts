@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { AssumeRoleCommand, STSClient } from '@aws-sdk/client-sts';
 
 const mockStsSend = vi.fn();
@@ -42,10 +43,9 @@ import {
   clearCrossAccountCredentialsCache,
   parseIamRoleArn,
 } from '../../../src/utils/role-arn.js';
-import { SDK_CONNECTION_TIMEOUT_MS } from '../../../src/utils/aws-client-defaults.js';
 
-// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 describe('parseIamRoleArn', () => {
   it('parses a standard arn:aws:iam:: role ARN', () => {

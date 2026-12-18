@@ -1,4 +1,6 @@
 import { IAMClient } from '@aws-sdk/client-iam';
+import { KinesisClient } from '@aws-sdk/client-kinesis';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
@@ -39,7 +41,7 @@ afterEach(() => {
   resetAwsClientDefaults();
 });
 
-/** The connect timeout a handler instance or options bag resolves to. */
+/** The connect timeout a handler instance resolves to. */
 async function connectionTimeoutOf(handler: unknown): Promise<unknown> {
   const withProvider = handler as { configProvider?: Promise<{ connectionTimeout?: unknown }> };
   if (withProvider.configProvider !== undefined) {
@@ -80,15 +82,43 @@ describe('every awsClientDefaults arm bounds the TCP connect', () => {
     expect(SDK_CONNECTION_TIMEOUT_MS).toBeLessThanOrEqual(30_000);
   });
 
-  it('hands each call its own options bag on the plain path', () => {
+  it('hands each call its own handler on the plain path', () => {
     expect(awsClientDefaults().requestHandler).not.toBe(awsClientDefaults().requestHandler);
+  });
+
+  it('puts no socket cap on the plain path, so a pool wait never spends the bound', async () => {
+    // smithy starts the connect timer when the request is issued, so a request
+    // queued behind the SDK's default 50 sockets would time out waiting.
+    const handler = awsClientDefaults().requestHandler as unknown as {
+      configProvider: Promise<{
+        httpsAgent: { maxSockets: number };
+        httpAgentProvider: () => Promise<{ maxSockets: number }>;
+      }>;
+    };
+    const config = await handler.configProvider;
+    expect(config.httpsAgent.maxSockets).toBe(Infinity);
+    expect((await config.httpAgentProvider()).maxSockets).toBe(Infinity);
   });
 });
 
 describe('a real SDK client builds its handler with the bound', () => {
-  it('plain path: the client turns the options into its own handler', async () => {
+  it('plain path: the client keeps the injected handler', async () => {
     const client = new IAMClient({ ...awsClientDefaults(), region: 'us-east-1' });
     try {
+      expect(await connectionTimeoutOf(client.config.requestHandler)).toBe(
+        SDK_CONNECTION_TIMEOUT_MS
+      );
+    } finally {
+      client.destroy();
+    }
+  });
+
+  it('an HTTP/2-default client (Kinesis) gets the bounded HTTP/1.1 handler', async () => {
+    // Handed OPTIONS, Kinesis builds a `NodeHttp2Handler`, which ignores
+    // `connectionTimeout`; the instance is what bounds it.
+    const client = new KinesisClient({ ...awsClientDefaults(), region: 'us-east-1' });
+    try {
+      expect(client.config.requestHandler).toBeInstanceOf(NodeHttpHandler);
       expect(await connectionTimeoutOf(client.config.requestHandler)).toBe(
         SDK_CONNECTION_TIMEOUT_MS
       );
@@ -126,7 +156,16 @@ describe('no client under src/** overrides the handler the defaults supply', () 
           scanned++;
           const rel = relative(root, path);
           if (rel === join('utils', 'aws-client-defaults.ts')) continue;
-          if (/\brequestHandler\s*[:,}]/.test(readFileSync(path, 'utf8'))) offenders.push(rel);
+          const text = readFileSync(path, 'utf8');
+          // A literal key, or an assignment through a dotted or bracketed key
+          // (a bare `['requestHandler']` is also a TYPE index, which is fine).
+          if (
+            /\brequestHandler\s*(?:[:,}]|=(?!=))|\[\s*['"`]requestHandler['"`]\s*\]\s*=(?!=)/.test(
+              text
+            )
+          ) {
+            offenders.push(rel);
+          }
         }
       }
     };

@@ -139,7 +139,7 @@ export class AwsClients {
   } {
     // `awsClientDefaults()` FIRST, so an explicit `credentials` below still
     // wins — see the spread-order note in `aws-client-defaults.ts`. It returns
-    // only the connection-timeout handler options with no proxy set and no
+    // only the connect-bounded request handler with no proxy set and no
     // `--role-arn` assumed; once a role IS assumed it returns the role's credentials,
     // which is what makes the `profile` spread below non-credential-bearing.
     return {

@@ -81,7 +81,7 @@
  */
 
 import { defaultProvider } from '@aws-sdk/credential-provider-node';
-import { NodeHttpHandler, type NodeHttpHandlerOptions } from '@smithy/node-http-handler';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Agent as HttpsAgent } from 'node:https';
 import { rootCertificates } from 'node:tls';
@@ -208,12 +208,8 @@ export interface AwsClientDefaults {
    * (a replica, a state bucket) needs.
    */
   region?: string;
-  /**
-   * A handler INSTANCE when cdkd must supply the agent (a proxy, an endpoint
-   * override's CA), else the OPTIONS the client builds its own handler from —
-   * see {@link SDK_CONNECTION_TIMEOUT_MS} for why the plain path passes options.
-   */
-  requestHandler?: NodeHttpHandler | NodeHttpHandlerOptions;
+  /** Always present: every arm bounds the connect ({@link SDK_CONNECTION_TIMEOUT_MS}). */
+  requestHandler?: NodeHttpHandler;
   /** Present only under an endpoint override ({@link setAwsEndpointOverrideSource}). */
   endpoint?: string;
   credentials?: ReturnType<typeof defaultProvider> | AssumedRoleCredentials | CallerEnvCredentials;
@@ -393,19 +389,40 @@ export const PROXY_ENV_VARS = [
  * bound the stalled attempt fails fast and goes through the SDK's own retry,
  * which classifies `TimeoutError` as transient.
  *
- * Generous on purpose: the timer starts when the request is issued, so it also
- * covers waiting for a free pooled socket and, behind a proxy, the proxy's
+ * Generous on purpose: behind a proxy the timer also covers the proxy's
  * `CONNECT` round trip. A connect to an AWS endpoint takes milliseconds.
  *
  * Only the CONNECT is bounded — no `requestTimeout`: a control-plane call such
  * as a synchronous Lambda `Invoke` legitimately answers after minutes.
  *
- * On the plain (no proxy, no endpoint override) path the bound travels as
- * handler OPTIONS, not an instance, so each client still builds its own
- * handler the SDK's way: an instance would switch off the SDK's opt-in default
- * socket timeout and is the wrong handler class for an HTTP/2 client.
+ * Every arm hands the client a `NodeHttpHandler` INSTANCE, never handler
+ * options: a client whose SDK default is HTTP/2 (Kinesis) builds a
+ * `NodeHttp2Handler` from options, which ignores `connectionTimeout`. An
+ * HTTP/1.1 handler serves every control-plane call cdkd makes (the proxied arm
+ * always has). The cost is the SDK's env-gated default socket timeout
+ * (`AWS_ENABLE_DEFAULT_SOCKET_TIMEOUT_2026`), which the SDK skips for any
+ * supplied instance — as it always did behind a proxy.
  */
 export const SDK_CONNECTION_TIMEOUT_MS = 10_000;
+
+/**
+ * The plain path's handler: the SDK's own HTTP/1.1 handler plus the connect
+ * bound, built FRESH per call like every other arm's.
+ *
+ * `maxSockets: Infinity` (the SDK caps its agents at 50) because smithy starts
+ * the connect timer when the request is ISSUED: a request queued for a pooled
+ * socket would spend the bound waiting, so a 51st long synchronous `Invoke` on
+ * a shared client failed after 10 s instead of waiting. Every caller bounds its
+ * own in-flight requests (`--concurrency`, lib-storage's queue), and the
+ * proxied and endpoint-override agents were never capped.
+ */
+function plainRequestHandler(): NodeHttpHandler {
+  return new NodeHttpHandler({
+    connectionTimeout: SDK_CONNECTION_TIMEOUT_MS,
+    httpAgent: { maxSockets: Infinity },
+    httpsAgent: { maxSockets: Infinity },
+  });
+}
 
 let proxyConfigured: boolean | undefined;
 
@@ -773,9 +790,8 @@ function callerIdentityForOptOut(
 
 /**
  * With no proxy configured, no role assumed and no opt-out in play, returns
- * only the connection-timeout handler options
- * ({@link SDK_CONNECTION_TIMEOUT_MS}): the client otherwise builds exactly what
- * the SDK builds on its own.
+ * only the connect-bounded handler ({@link SDK_CONNECTION_TIMEOUT_MS}): the
+ * client's credentials and everything else stay the SDK's own.
  */
 export function awsClientDefaults(options: AwsClientDefaultsOptions = {}): AwsClientDefaults {
   // Inside a per-stack scope, a client built with no region of its own must
@@ -814,9 +830,7 @@ function credentialAndHandlerDefaults(options: AwsClientDefaultsOptions): AwsCli
   const optedOutOfPublishedRole = optedOut && assumedRoleCredentials !== undefined;
 
   if (!proxied) {
-    // Fresh options per call, like the handler below: a client may keep the
-    // object it was handed.
-    const plainHandler: NodeHttpHandlerOptions = { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS };
+    const plainHandler = plainRequestHandler();
     if (assumed) return { requestHandler: plainHandler, credentials: assumed };
     const caller = optedOutOfPublishedRole
       ? callerIdentityForOptOut(options, undefined)

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 /**
  * Re-resolution of a REDACTED cross-stack value (issue
@@ -149,10 +150,9 @@ import { resolveDynamicReferences } from '../../../src/deployment/intrinsic-reso
 import type { ExportIndexStore } from '../../../src/state/export-index-store.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { StateImportEntry } from '../../../src/types/state.js';
-import { SDK_CONNECTION_TIMEOUT_MS } from '../../../src/utils/aws-client-defaults.js';
 
-// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 const CONSUMER_REGION = 'ap-northeast-1';
 const PRODUCER_REGION = 'eu-west-1';

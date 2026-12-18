@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,11 +14,10 @@ import {
   setPreAssumeEnvCredentials,
   getAssumedRoleCredentials,
   PROXY_ENV_VARS,
-  SDK_CONNECTION_TIMEOUT_MS,
 } from '../../../src/utils/aws-client-defaults.ts';
 
-// The unproxied path always carries the connect-timeout handler options (#8597).
-const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
+// The unproxied path always carries the connect-bounded request handler (#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 import { AwsClients } from '../../../src/utils/aws-clients.ts';
 
 /**
