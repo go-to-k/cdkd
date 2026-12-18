@@ -110,7 +110,6 @@ cloudfront-function-url	2026-11-29T10:19:27Z	PASS	233	verify.sh	rc ok, orph clea
 cloudtrail-trail	2026-12-13T20:03:22Z	PASS	371	verify.sh	rc ok, orph clean
 cloudwatch	2026-12-03T15:38:23Z	PASS	446	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 cloudwatch-anomaly-detector	2026-12-18T13:53:17Z	PASS	366	verify.sh	rc ok, orph clean; #8608 3-min re-poll, no detector regrew
-cloudwatch-anomaly-detector	2026-12-18T13:03:26Z	PASS	175	verify.sh	rc ok; post-destroy detector re-created by band alarm race again, deleted by hand (#8608)
 cloudwatch-metric-stream-default-name	2026-11-29T11:25:02Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
 codebuild-drift-readback	2026-12-17T09:33:56Z	PASS	140	verify.sh	rc ok, orph clean
 codebuild-project	2026-12-17T09:40:27Z	PASS	180	verify.sh	rc ok, orph clean
