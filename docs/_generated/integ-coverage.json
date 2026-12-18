@@ -8551,6 +8551,7 @@
         "export",
         "export-imported-bucket-notification",
         "firehose-iceberg-destination",
+        "firehose-kinesis-source-replace",
         "firehose-msk-source",
         "force-delete-options",
         "gamelift-game-server-group",
@@ -8869,6 +8870,9 @@
         ],
         "firehose-iceberg-destination": [
           "l1"
+        ],
+        "firehose-kinesis-source-replace": [
+          "l2"
         ],
         "firehose-msk-source": [
           "l1"
@@ -9553,6 +9557,7 @@
         "drift-revert-firehose",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-ondemand",
+        "firehose-kinesis-source-replace",
         "getatt-cache-kinesis-lambda-ec2",
         "globaltable-stream-view-type",
         "kinesis-esm-filter",
@@ -9585,6 +9590,9 @@
           "literal"
         ],
         "dynamodb-ondemand": [
+          "l2"
+        ],
+        "firehose-kinesis-source-replace": [
           "l2"
         ],
         "getatt-cache-kinesis-lambda-ec2": [
@@ -9647,6 +9655,7 @@
         "cloudwatch-metric-stream-default-name",
         "drift-revert-firehose",
         "firehose-iceberg-destination",
+        "firehose-kinesis-source-replace",
         "firehose-msk-source",
         "log-pipeline",
         "stream-delete-redeploy"
@@ -9661,6 +9670,9 @@
         "firehose-iceberg-destination": [
           "l1",
           "literal"
+        ],
+        "firehose-kinesis-source-replace": [
+          "l1"
         ],
         "firehose-msk-source": [
           "l1",
@@ -11589,6 +11601,7 @@
         "event-driven",
         "export",
         "firehose-iceberg-destination",
+        "firehose-kinesis-source-replace",
         "firehose-msk-source",
         "full-stack-demo",
         "generated-name-lifecycle",
@@ -11775,6 +11788,9 @@
         ],
         "firehose-iceberg-destination": [
           "l1"
+        ],
+        "firehose-kinesis-source-replace": [
+          "l2"
         ],
         "firehose-msk-source": [
           "l1"
