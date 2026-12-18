@@ -464,10 +464,7 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     return ANOMALY_DETECTOR_READBACK_KEYS;
   }
 
-  /**
-   * A metric-math query's `Label` is schema write-only: `DescribeAnomalyDetectors`
-   * never returns it (measured), so drift cannot compare it.
-   */
+  /** A metric-math query's write-only `Label`: `DescribeAnomalyDetectors` never returns it (#8601). */
   getDriftUnknownPaths(_resourceType: string): string[] {
     return ['MetricMathAnomalyDetector.MetricDataQueries.*.Label'];
   }
@@ -680,17 +677,7 @@ function buildPutParams(
         EndTime: toDate(r['EndTime'], mask),
       }));
     }
-    // Same names on both sides; the enums pass through as AWS validates them.
-    if (configuration['AdaptationSpeed'] !== undefined) {
-      mapped.AdaptationSpeed = configuration[
-        'AdaptationSpeed'
-      ] as AnomalyDetectorConfiguration['AdaptationSpeed'];
-    }
-    if (configuration['OutlierFilteringStrength'] !== undefined) {
-      mapped.OutlierFilteringStrength = configuration[
-        'OutlierFilteringStrength'
-      ] as AnomalyDetectorConfiguration['OutlierFilteringStrength'];
-    }
+    copyTuning(configuration, mapped as Record<string, unknown>);
     params.Configuration = mapped;
   }
 
@@ -860,15 +847,14 @@ function configurationOf(
       EndTime: rangeTime(r.EndTime, recRanges[i]?.['EndTime']),
     }));
   }
-  // Returned only when set (an unset one reads back absent, not as its default).
-  for (const key of TUNING_KEYS) {
-    if (live?.[key] !== undefined) out[key] = live[key];
-  }
+  copyTuning(live as Record<string, unknown> | undefined, out);
   return out;
 }
 
 /** `Configuration` members both sides spell the same and AWS reads back only when set. */
 const TUNING_KEYS = ['AdaptationSpeed', 'OutlierFilteringStrength'] as const;
+const copyTuning = (from: Record<string, unknown> | undefined, to: Record<string, unknown>): void =>
+  TUNING_KEYS.forEach((k) => from?.[k] !== undefined && (to[k] = from[k]));
 
 /** The record's `Configuration`, in the read's shape. */
 function declaredConfiguration(properties: Record<string, unknown>): Record<string, unknown> {
@@ -878,9 +864,7 @@ function declaredConfiguration(properties: Record<string, unknown>): Record<stri
   if (Array.isArray(rec['ExcludedTimeRanges'])) {
     out['ExcludedTimeRanges'] = rec['ExcludedTimeRanges'];
   }
-  for (const key of TUNING_KEYS) {
-    if (rec[key] !== undefined) out[key] = rec[key];
-  }
+  copyTuning(rec, out);
   return out;
 }
 
