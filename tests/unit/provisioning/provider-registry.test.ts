@@ -68,7 +68,19 @@ describe('ProviderRegistry pre-flight (validateResourceTypes)', () => {
       expect(message).toContain(type);
       expect(message).toContain(refusal);
       expect(message).not.toContain('NON_PROVISIONABLE (Cloud Control API cannot manage it)');
+      // The escape hatch would route it to Cloud Control, which refuses it: no re-run hint.
+      expect(message).not.toContain('--allow-unsupported-types');
     }
+    // Beside a retryable type, the hint names only the retryable one.
+    let mixed = '';
+    try {
+      new ProviderRegistry().validateResourceTypes(
+        new Set(['AWS::LakeFormation::Permissions', 'AWS::AppMesh::Mesh'])
+      );
+    } catch (e) {
+      mixed = (e as Error).message;
+    }
+    expect(mixed).toMatch(/--allow-unsupported-types AWS::AppMesh::Mesh$/);
     const registry = new ProviderRegistry();
     expect(() => registry.validateResourceTypes(new Set(['AWS::LakeFormation::Permissions']))).toThrow(
       /Use AWS::LakeFormation::PrincipalPermissions/

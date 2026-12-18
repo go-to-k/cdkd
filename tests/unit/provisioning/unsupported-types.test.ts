@@ -5,6 +5,10 @@ import {
   SDK_PROVIDER_NON_PROVISIONABLE_TYPES,
   hasNoCloudControlHandlers,
   isNonProvisionable,
+  KEPT_DESPITE_CC_HANDLERS,
+  NO_CC_HANDLERS_REASON,
+  CC_REFUSES_REASON,
+  noCloudControlRouteReason,
   unsupportedTypeIssueUrl,
 } from '../../../src/provisioning/unsupported-types.js';
 
@@ -58,5 +62,25 @@ describe('CloudControlProvider.isSupportedResourceType (tier3-grounded)', () => 
     expect(isCC('Custom::MyThing')).toBe(false);
     expect(isCC('AWS::CloudFormation::CustomResource')).toBe(false);
     expect(isCC('Alexa::ASK::Skill')).toBe(false);
+  });
+});
+
+describe('noCloudControlRouteReason (#8602)', () => {
+  it('names a reason true for each kind of closed Cloud Control route', () => {
+    // A type AWS gave handlers but cdkd keeps on its SDK provider: never NON_PROVISIONABLE.
+    expect(noCloudControlRouteReason('AWS::CloudWatch::AnomalyDetector')).toBe(
+      KEPT_DESPITE_CC_HANDLERS.get('AWS::CloudWatch::AnomalyDetector')
+    );
+    expect(noCloudControlRouteReason('AWS::CloudWatch::AnomalyDetector')).not.toContain('NON_PROVISIONABLE');
+    expect(noCloudControlRouteReason('AWS::LakeFormation::Permissions')).toBe(CC_REFUSES_REASON);
+    expect(noCloudControlRouteReason('AWS::AppMesh::Mesh')).toBe(NO_CC_HANDLERS_REASON);
+    expect(noCloudControlRouteReason('AWS::FSx::FileSystem')).toBe(NO_CC_HANDLERS_REASON);
+    expect(noCloudControlRouteReason('AWS::S3::Bucket')).toBeUndefined();
+  });
+
+  it('keeps every kept-despite-handlers type in the closed-route set', () => {
+    for (const type of KEPT_DESPITE_CC_HANDLERS.keys()) {
+      expect(SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(type)).toBe(true);
+    }
   });
 });

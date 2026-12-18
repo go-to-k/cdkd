@@ -49,11 +49,16 @@ export function validateResourceTypes(this: ProviderRegistry, resourceTypes: Set
         return `  - ${type}\n      ${reason}\n      Request support: ${unsupportedTypeIssueUrl(type)}`;
       })
       .join('\n');
+    // A type Cloud Control refuses outright gets no re-run hint: the escape hatch
+    // routes it to Cloud Control, which is measured to refuse it.
+    const retryable = unsupportedTypes.filter((t) => !CC_REFUSES_EVERY_REQUEST.has(t));
     throw new Error(
       `The following resource types are not supported by cdkd:\n` +
         details +
-        `\n\nTo attempt deployment anyway (Cloud Control will likely fail for NON_PROVISIONABLE types), ` +
-        `re-run with: --allow-unsupported-types ${unsupportedTypes.join(',')}`
+        (retryable.length === 0
+          ? ''
+          : `\n\nTo attempt deployment anyway (Cloud Control will likely fail for NON_PROVISIONABLE types), ` +
+            `re-run with: --allow-unsupported-types ${retryable.join(',')}`)
     );
   }
 

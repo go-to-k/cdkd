@@ -5,7 +5,9 @@
  * produced by scripts/audit-provider-coverage.ts) and writes the tier-3 list
  * — AWS CloudFormation resource types AWS reports as
  * `ProvisioningType: NON_PROVISIONABLE` (Cloud Control API cannot
- * create/update/delete them) for which cdkd has no SDK provider — into
+ * create/update/delete them), or whose Cloud Control handlers refuse every
+ * request (`src/provisioning/cc-refused-types.ts`), for which cdkd has no SDK
+ * provider — into
  * src/provisioning/unsupported-types.generated.ts.
  *
  * Why a generated TS module and not a runtime JSON read: package.json `files`
@@ -89,7 +91,8 @@ function main(): void {
  *
  * AWS CloudFormation resource types AWS reports as
  * \`ProvisioningType: NON_PROVISIONABLE\` (Cloud Control API cannot
- * create/update/delete them) and for which cdkd has no SDK provider. cdkd
+ * create/update/delete them), or whose Cloud Control handlers refuse every
+ * request (\`cc-refused-types.ts\`), and for which cdkd has no SDK provider. cdkd
  * pre-flight rejects these fast with an actionable message instead of letting
  * the optimistic Cloud Control fallthrough fail mid-deploy.
  */

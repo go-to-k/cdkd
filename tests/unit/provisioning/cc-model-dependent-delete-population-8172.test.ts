@@ -67,10 +67,12 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
     'bare DeleteResource by its ARN to SUCCESS and read back NotFound after; a CloudFormation stack ' +
     'delete of the same pair left nothing either',
   'AWS::IAM::WorkloadIdentityProvider':
-    'measured 2026-12-18 (us-east-1, #8602): an ACCOUNT-scope NONE-scheme provider took a bare ' +
-    'DeleteResource by its ARN to SUCCESS and read back NotFound after, as from a stack delete. ' +
-    'Outbound signers (an ACM Private CA) were not measured; the delete handler lists them itself ' +
-    '(ListWorkloadIdentityProviderOutboundSigners), so it does not read them from the model',
+    'CONDITIONAL. Measured 2026-12-18 (us-east-1, #8602) only for a provider WITHOUT outbound ' +
+    'signers: an ACCOUNT-scope NONE-scheme provider took a bare DeleteResource by its ARN to ' +
+    'SUCCESS and read back NotFound after, as from a stack delete. A provider WITH outbound signers ' +
+    'is unmeasured (it needs an ACM Private CA): that it deletes from the identifier alone is ' +
+    'inferred only from its delete handler listing the signers itself ' +
+    '(ListWorkloadIdentityProviderOutboundSigners), not observed',
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');

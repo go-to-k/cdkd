@@ -9,7 +9,7 @@
  * gave a type handlers now fails here instead of leaving its route closed.
  *
  * A type kept on the SDK route although Cloud Control has handlers belongs in
- * `KEPT_DESPITE_CC_HANDLERS` below, with the reason Cloud Control cannot
+ * `KEPT_DESPITE_CC_HANDLERS` (`unsupported-types.ts`), with the reason Cloud Control cannot
  * address cdkd's resource.
  */
 import { readFileSync } from 'node:fs';
@@ -18,17 +18,13 @@ import { describe, it, expect } from 'vite-plus/test';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { loadProviderClasses, registerAllProviders } from '../../../src/provisioning/register-providers.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
-import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
+import {
+  KEPT_DESPITE_CC_HANDLERS,
+  SDK_PROVIDER_NON_PROVISIONABLE_TYPES,
+} from '../../../src/provisioning/unsupported-types.js';
 
 await loadProviderClasses();
 
-const KEPT_DESPITE_CC_HANDLERS: ReadonlyMap<string, string> = new Map([
-  [
-    'AWS::CloudWatch::AnomalyDetector',
-    "its physical id is a metric descriptor cdkd derives; Cloud Control's handlers address an " +
-      'opaque AnomalyDetectorId the CloudWatch API never returns (#4668)',
-  ],
-]);
 
 /**
  * Providers whose `disableCcApiFallback` is NOT about missing handlers, by the

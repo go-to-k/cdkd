@@ -272,7 +272,8 @@ Cloud Control cannot create, update or delete it, and cdkd has no SDK provider
 for it. A type whose Cloud Control handler refuses every request is unsupported
 too, although AWS reports it as provisionable: `AWS::LakeFormation::Permissions`
 is refused this way, and its error names `AWS::LakeFormation::PrincipalPermissions`
-as the type to use. The error names each type and the command to re-run:
+as the type to use and offers no re-run. The error names each type and the
+command to re-run:
 
 ```text
 The following resource types are not supported by cdkd:

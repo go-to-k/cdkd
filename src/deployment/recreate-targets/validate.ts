@@ -7,10 +7,7 @@ import {
 } from '../../provisioning/stateful-types.js';
 import { findActionableSdkUnwired } from '../../provisioning/property-coverage.js';
 import { recordedProtectionEvidence } from '../../provisioning/recorded-protection.js';
-import {
-  hasNoCloudControlHandlers,
-  NO_CC_HANDLERS_REASON,
-} from '../../provisioning/unsupported-types.js';
+import { noCloudControlRouteReason } from '../../provisioning/unsupported-types.js';
 import { ccBrokenReason, isCustomResource } from '../../provisioning/provider-registry.js';
 
 /**
@@ -248,7 +245,7 @@ export function validateRecreateTargets(input: {
    * Issue [#3887]: why Cloud Control cannot create `resourceType`, or
    * `undefined` when it can — `ProviderRegistry.ccRouteUnavailableReason`,
    * which also covers a provider's `disableCcApiFallback`. When omitted, the
-   * registry-free half ({@link hasNoCloudControlHandlers}) still refuses, so a
+   * registry-free half ({@link noCloudControlRouteReason}) still refuses, so a
    * caller that forgets it cannot re-open the delete-then-fail path for a
    * NON_PROVISIONABLE type.
    */
@@ -276,8 +273,7 @@ export function validateRecreateTargets(input: {
   const blockedCcBroken: RecreateTargetsValidation['blockedCcBroken'] = [];
   const ccRouteUnavailableReason =
     input.ccRouteUnavailableReason ??
-    ((resourceType: string): string | undefined =>
-      hasNoCloudControlHandlers(resourceType) ? NO_CC_HANDLERS_REASON : undefined);
+    ((resourceType: string): string | undefined => noCloudControlRouteReason(resourceType));
 
   const conflictSet = new Set(conflictingDirections);
 

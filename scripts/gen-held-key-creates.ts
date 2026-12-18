@@ -104,7 +104,6 @@ export const HOLDER_HELPERS = [
   'settleSharedPolicyTarget',
 ] as const;
 
-/** Reads a repo file; injectable so the unit test runs on fixtures. */
 export const COVERAGE_FILE = 'docs/_generated/provider-coverage.json';
 
 /** The Tier 3 types of the provider-coverage report: the types Cloud Control never serves. */
@@ -114,6 +113,7 @@ export function coverageTier3(coverageJson: string): string[] {
   return tier3.filter((t): t is string => typeof t === 'string');
 }
 
+/** Reads a repo file; injectable so the unit test runs on fixtures. */
 export type SourceHost = (repoPath: string) => string;
 const diskHost: SourceHost = (p) => readFileSync(resolve(repoRoot, p), 'utf8');
 

@@ -24,8 +24,20 @@ import { hasNoCloudControlHandlers } from '../../../src/provisioning/unsupported
 const root = resolve(__dirname, '../../..');
 const BASELINE = resolve(__dirname, 'cc-failed-create-unlocatable-baseline.txt');
 
-/** Types reviewed and found not to need a recovery, with why. None yet. */
-const REVIEWED_NO_RECOVERY: Readonly<Record<string, string>> = {};
+/** Types reviewed and found not to need a recovery, with why. */
+const REVIEWED_NO_RECOVERY: Readonly<Record<string, string>> = {
+  // #8602, us-east-1, Cloud Control CreateResource made to fail after its validation.
+  'AWS::IAM::WorkloadIdentityTemplate':
+    'measured 2026-12-18: a template naming a nonexistent provider (NotFound) and one whose ' +
+    'attestation policy IAM refused (InvalidRequest) each failed with the template ARN in the ' +
+    'FAILED event, and neither template existed afterwards',
+  'AWS::IAM::WorkloadIdentityProvider':
+    'measured 2026-12-18: an outbound signer naming a nonexistent Private CA failed (NotFound) with ' +
+    'the provider ARN in the FAILED event, and no provider existed afterwards. Invalid tags and an ' +
+    'ACCOUNT-scope PolicyDocument were refused by request validation before the handler ran; an ' +
+    'ORGANIZATION-scope PolicyDocument failing after the create needs AWS Organizations and was not ' +
+    'measured',
+};
 
 /** Every type whose primary identifier members are all top-level read-only properties. */
 function unlocatablePopulation(): string[] {
