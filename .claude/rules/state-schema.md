@@ -55,7 +55,7 @@ interface ResourceState {
   undeclaredWrittenKeys?: string[]; // no bump: drift skips these (#8255)
   ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509)
   lateReadPathsUnsetAtCapture?: string[]; // no bump: late-read paths a read left unset (#8456)
-  observedCaptureMissed?: true; // no bump: post-write read missed; drift partial (#8569)
+  observedCaptureMissed?: true; // no bump: no post-write baseline; drift partial (#8569, #8575)
   attributes?: Record<string, unknown>; // for Fn::GetAtt resolution
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)
   dependencies?: string[]; // for deletion order
@@ -113,7 +113,7 @@ Values are `unknown`: a LIST `Fn::GetAtt` persists a JSON **array**. Without `--
 
 So an attribute-only flip is an UPDATE with no provider call.
 
-Destroy reads them through `shouldRetainResource(deletionPolicy)`: `cdkd destroy` takes `state.deletionPolicy ?? template...DeletionPolicy`; template-less `cdkd state destroy` reads state only (pre-v5: deletes every resource).
+Destroy reads them through `shouldRetainResource(deletionPolicy)`: `cdkd destroy` takes `state.deletionPolicy ?? template...DeletionPolicy`; template-less `cdkd state destroy` reads state only (pre-v5: deletes all).
 
 `Snapshot` is honored by final-snapshot gating at both sites (`src/provisioning/final-snapshot.ts`, [provider-delete-path.md](provider-delete-path.md)); an uncovered shape refuses, `--skip-final-snapshot` opts out. `UpdateReplacePolicy: Snapshot` applies to replacement / recreate deletes.
 

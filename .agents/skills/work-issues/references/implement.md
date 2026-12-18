@@ -244,9 +244,9 @@ A subagent's Bash bypasses the PreToolUse hooks.
   Each runs `vp test run <its own suite>`, its files spelled out or inside
   `bash -c`: zsh passes an unquoted `$files` as ONE argument. Quote gotchas.md's
   EMPTY-list bullet into the prompt, and have the lane quote it into each
-  reviewer's prompt (#7683 run). The `tests/unit/scripts/*.test.ts` fences
-  (over 20 files) are CI's: `--changed` never selects a fence that READS files
-  rather than imports them (#7538), so read them in the PR's checks. Before
+  reviewer's prompt (#7683 run). `--changed` misses fences that READ files
+  (#7538): run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations}.test.ts`
+  locally before the first rx (#8568); the rest are rx's and CI's. Before
   EVERY push the lane runs `vp run gen:all-matrices` plus
   `vp run integ-ledger-normalize`, committing until `git status --porcelain`
   is empty — fix rounds and `verify.sh`-only edits too (3 CI rounds lost, #7683

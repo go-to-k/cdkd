@@ -1,12 +1,14 @@
 ------------------------ MODULE CdkdCaptureBaseline ------------------------
 (* The drift baseline a deploy captures right after its own write, and what
-   `cdkd drift` may claim about a record that has none (go-to-k/cdkd#8569).
+   `cdkd drift` may claim about a record that has none (go-to-k/cdkd#8569,
+   #8575).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/s3-bucket/read-state.ts
      src/deployment/deploy-engine/observed-capture.ts
      src/deployment/observed-capture-missed.ts
      src/deployment/rollback-executor/replay-observed-refresh.ts
+     src/deployment/deploy-engine/create.ts
 
    Code map:
      Head      read-state.ts:76 a read after own write takes up to
@@ -18,6 +20,12 @@
                read missed; observed-capture.ts:278 settleOwnWriteRead stamps
                the record (MarkMissed); the rollback replay's re-create takes
                the same stamp (replay-observed-refresh.ts:165, :168)
+     Pending   create.ts:446 the record is BUILT with the marker
+               (baselinePendingField, PendingMark); the drain replaces it with
+               the baseline.  A deploy that fails or is interrupted after the
+               write and before the drain (`--no-rollback`, Ctrl-C, a kill
+               after a per-resource save) saves the record as built
+               (FailBeforeDrain)
      Report    observed-capture-missed.ts:31 captureMissedOf: drift reports a
                marked record with no baseline as not compared (the drift
                command's compare step), never clean
@@ -37,21 +45,25 @@
    visible only against a captured baseline. *)
 EXTENDS Naturals
 
-CONSTANTS Attempts, ConfirmByGet, MarkMissed
+\* CanFail: whether a deploy may fail before its drain (FALSE keeps a #8569
+\* witness on its own read-miss counterexample).
+CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail
 
-VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report
+VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed
 
-vars == <<staleHead, readFails, phase, tries, baseline, marker, oob, report>>
+vars == <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed>>
 
 Init ==
   /\ staleHead \in BOOLEAN /\ readFails \in BOOLEAN
   /\ phase = "create" /\ tries = 0
   /\ baseline = FALSE /\ marker = FALSE /\ oob = FALSE /\ report = "none"
+  /\ failed = FALSE
 
+\* The write, and the record built with the pending marker (#8575).
 Create ==
   /\ phase = "create"
-  /\ phase' = "capture"
-  /\ UNCHANGED <<staleHead, readFails, tries, baseline, marker, oob, report>>
+  /\ phase' = "capture" /\ marker' = PendingMark
+  /\ UNCHANGED <<staleHead, readFails, tries, baseline, oob, report, failed>>
 
 \* One HEAD (plus the GET confirm when it answers 404).
 Head ==
@@ -62,18 +74,27 @@ Head ==
      ELSE IF ConfirmByGet THEN baseline' = TRUE /\ staleHead' = FALSE
      ELSE UNCHANGED <<baseline, staleHead>>
   /\ phase' = IF baseline' THEN "saved" ELSE "capture"
-  /\ UNCHANGED <<readFails, marker, oob, report>>
+  \* The drain installs the baseline and clears the marker.
+  /\ marker' = IF baseline' THEN FALSE ELSE marker
+  /\ UNCHANGED <<readFails, oob, report, failed>>
 
 \* Every attempt answered 404 / threw: the read is RESOURCE_NOT_FOUND.
 GiveUp ==
   /\ phase = "capture" /\ tries = Attempts
   /\ phase' = "saved" /\ marker' = MarkMissed
-  /\ UNCHANGED <<staleHead, readFails, tries, baseline, oob, report>>
+  /\ UNCHANGED <<staleHead, readFails, tries, baseline, oob, report, failed>>
+
+\* The deploy fails or is interrupted after the write, before the drain: the
+\* record is saved as built, whatever the read would have answered.
+FailBeforeDrain ==
+  /\ CanFail /\ phase = "capture"
+  /\ phase' = "saved" /\ failed' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, tries, baseline, marker, oob, report>>
 
 OutOfBand ==
   /\ phase = "saved" /\ ~oob
   /\ oob' = TRUE
-  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, report>>
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, report, failed>>
 
 Drift ==
   /\ phase = "saved"
@@ -81,9 +102,9 @@ Drift ==
                ELSE IF marker THEN "partial"
                ELSE "clean"   \* template-only: an undeclared change is unseen
   /\ phase' = "done"
-  /\ UNCHANGED <<staleHead, readFails, tries, baseline, marker, oob>>
+  /\ UNCHANGED <<staleHead, readFails, tries, baseline, marker, oob, failed>>
 
-Next == Create \/ Head \/ GiveUp \/ OutOfBand \/ Drift
+Next == Create \/ Head \/ GiveUp \/ FailBeforeDrain \/ OutOfBand \/ Drift
 
 Spec == Init /\ [][Next]_vars
 
@@ -94,6 +115,7 @@ TypeOK ==
 
 \* A clean drift report never hides an out-of-band change.
 NoSilentClean == report = "clean" => ~oob
-\* A bucket whose only trouble is the stale HEAD gets its baseline.
-StaleHeadBaselined == (phase = "done" /\ ~readFails) => baseline
+\* A bucket whose only trouble is the stale HEAD gets its baseline (on a
+\* deploy that reaches its drain).
+StaleHeadBaselined == (phase = "done" /\ ~readFails /\ ~failed) => baseline
 =============================================================================

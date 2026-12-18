@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # A bare S3 bucket created in us-east-1 gets its drift baseline right after the
 # create, so `cdkd drift` reports versioning and a website enabled out of band
-# (go-to-k/cdkd#8569).
+# (go-to-k/cdkd#8569). A `--no-rollback` deploy that fails after creating a
+# bare bucket keeps it marked, so `cdkd drift` reports it as not compared
+# rather than clean (go-to-k/cdkd#8575).
 set -euo pipefail
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
 # A destroy/leak assertion must distinguish "not found" from any other probe
@@ -40,29 +42,40 @@ STACK="CdkdDriftS3FreshBucketBaselineExample"
 # us-east-1 only (bin/app.ts): the create's pre-flight is sent there alone.
 REGION="us-east-1"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+# go-to-k/cdkd#8575: the --no-rollback stack (a bucket, then a refused queue).
+STACK2="CdkdDriftS3NoRollbackBaseline"
+STATE_KEY2="cdkd/${STACK2}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 BUCKET=""
+BUCKET2=""
 CLEANED_UP=0
+# The bucket name a stack's state records, empty when none.
+recorded_bucket() { # state key
+  aws s3 cp "s3://${STATE_BUCKET}/$1" - --region "${REGION}" --only-show-errors 2>/dev/null |
+    jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::S3::Bucket") | .value.physicalId' 2>/dev/null
+}
 cleanup() {
   [ "${CLEANED_UP}" = 1 ] && return 0
   CLEANED_UP=1
   (
     set +eu
     if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
-      if [ -z "${BUCKET}" ]; then
-        BUCKET=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors 2>/dev/null |
-          jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::S3::Bucket") | .value.physicalId' 2>/dev/null)
-      fi
-      node "${LOCAL_DIST}" state destroy "${STACK}" \
-        --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
+      [ -n "${BUCKET}" ] || BUCKET=$(recorded_bucket "${STATE_KEY}")
+      [ -n "${BUCKET2}" ] || BUCKET2=$(recorded_bucket "${STATE_KEY2}")
+      for s in "${STACK}" "${STACK2}"; do
+        node "${LOCAL_DIST}" state destroy "${s}" \
+          --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
+      done
     fi
-    # The bucket by the name its record held (versioning on: delete versions too).
-    case "${BUCKET}" in
-      cdkddrifts3freshbucketbaselineexample-bucket*)
-        aws s3 rm "s3://${BUCKET}" --recursive --region "${REGION}" >/dev/null 2>&1
-        aws s3api delete-bucket --bucket "${BUCKET}" --region "${REGION}" >/dev/null 2>&1
-        ;;
-    esac
+    # Each bucket by the name its record held (versioning on: delete versions too).
+    for b in "${BUCKET}" "${BUCKET2}"; do
+      case "${b}" in
+        cdkddrifts3freshbucketbaselineexample-bucket* | cdkddrifts3norollbackbaseline-bucket*)
+          aws s3 rm "s3://${b}" --recursive --region "${REGION}" >/dev/null 2>&1
+          aws s3api delete-bucket --bucket "${b}" --region "${REGION}" >/dev/null 2>&1
+          ;;
+      esac
+    done
     :
   )
 }
@@ -76,16 +89,18 @@ if [ ! -d node_modules ]; then pnpm install --ignore-workspace --prefer-offline;
 state_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
-# cdkd drift --json for the stack, its exit code in DRIFT_RC.
+# cdkd drift --json for a stack (default STACK), its exit code in DRIFT_RC.
 DRIFT_RC=0
-drift_json() {
+DRIFT_STACK="${STACK}"
+drift_json() { # [stack]
+  DRIFT_STACK="${1:-${STACK}}"
   DRIFT_RC=0
-  DRIFT_OUT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || DRIFT_RC=$?
-  jq -e --arg stack "${STACK}" '[.[] | select(.stack == $stack)] | length == 1' <<<"${DRIFT_OUT}" >/dev/null ||
+  DRIFT_OUT=$(node "${LOCAL_DIST}" drift "${DRIFT_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || DRIFT_RC=$?
+  jq -e --arg stack "${DRIFT_STACK}" '[.[] | select(.stack == $stack)] | length == 1' <<<"${DRIFT_OUT}" >/dev/null ||
     { echo "FAIL: unreadable drift report (rc ${DRIFT_RC}): ${DRIFT_OUT}" >&2; exit 1; }
 }
-report() { # jq filter over the stack's report
-  jq -r --arg stack "${STACK}" "[.[] | select(.stack == \$stack)][0] | $1" <<<"${DRIFT_OUT}"
+report() { # jq filter over the last drift_json stack's report
+  jq -r --arg stack "${DRIFT_STACK}" "[.[] | select(.stack == \$stack)][0] | $1" <<<"${DRIFT_OUT}"
 }
 
 cleanup
@@ -134,6 +149,40 @@ echo "==> Destroy and verify the bucket and state are gone"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
 assert_gone "bucket ${BUCKET} still exists" aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+
+echo "==> A --no-rollback deploy fails after creating a bare bucket: drift reports it not compared (#8575)"
+DEPLOY2_RC=0
+DEPLOY2_OUT=$(node "${LOCAL_DIST}" deploy "${STACK2}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --yes --no-rollback 2>&1) || DEPLOY2_RC=$?
+[ "${DEPLOY2_RC}" != 0 ] ||
+  { echo "FAIL: the --no-rollback deploy succeeded; its queue was meant to be refused: ${DEPLOY2_OUT}" >&2; exit 1; }
+grep -q 'RefusedQueue' <<<"${DEPLOY2_OUT}" ||
+  { echo "FAIL: the --no-rollback deploy failed elsewhere than the refused queue: ${DEPLOY2_OUT}" >&2; exit 1; }
+STATE2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY2}" - --region "${REGION}" --only-show-errors)
+BUCKET2_ID=$(jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::S3::Bucket") | .key' <<<"${STATE2}")
+BUCKET2=$(jq -r --arg id "${BUCKET2_ID}" '.resources[$id].physicalId' <<<"${STATE2}")
+[ -n "${BUCKET2_ID}" ] && [ -n "${BUCKET2}" ] || { echo "FAIL: the failed deploy kept no bucket record: ${STATE2}" >&2; exit 1; }
+case "${BUCKET2}" in
+  cdkddrifts3norollbackbaseline-bucket*) ;;
+  *) echo "FAIL: unexpected bucket name '${BUCKET2}' (cleanup sweeps by this prefix)" >&2; exit 1 ;;
+esac
+# The failed deploy never drained its capture: the record carries the marker.
+jq -e --arg id "${BUCKET2_ID}" '.resources[$id].observedProperties == null and .resources[$id].observedCaptureMissed == true' \
+  <<<"${STATE2}" >/dev/null ||
+  { echo "FAIL: the failed deploy's bucket record is not marked observedCaptureMissed (#8575): $(jq -c --arg id "${BUCKET2_ID}" '.resources[$id]' <<<"${STATE2}")" >&2; exit 1; }
+echo "    OK: the failed deploy kept the bucket marked, with no baseline"
+aws s3api put-bucket-versioning --bucket "${BUCKET2}" --region "${REGION}" \
+  --versioning-configuration Status=Enabled
+drift_json "${STACK2}"
+[ "${DRIFT_RC}" = 2 ] || { echo "FAIL: drift exit ${DRIFT_RC}, expected 2 (not compared): ${DRIFT_OUT}" >&2; exit 1; }
+[ "$(report '.drifted | length')" = 0 ] ||
+  { echo "FAIL: drift reported drift on a template-only comparison: ${DRIFT_OUT}" >&2; exit 1; }
+[ "$(jq -r --arg stack "${STACK2}" --arg id "${BUCKET2_ID}" '[.[] | select(.stack == $stack)][0].notCompared[] | select(.logicalId == $id) | .cause' <<<"${DRIFT_OUT}")" = captureMissed ] ||
+  { echo "FAIL: drift did not report ${BUCKET2_ID} as not compared (captureMissed): ${DRIFT_OUT}" >&2; exit 1; }
+echo "    OK: drift reported the failed deploy's bucket as not compared (captureMissed), exit 2"
+node "${LOCAL_DIST}" destroy "${STACK2}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
+assert_gone "bucket ${BUCKET2} still exists" aws s3api head-bucket --bucket "${BUCKET2}" --region "${REGION}"
+assert_gone "state ${STATE_KEY2} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY2}"
 CLEANED_UP=1
 trap - EXIT INT TERM
-echo "[verify] PASS: a fresh bare bucket got its drift baseline and out-of-band versioning and website were reported, clean destroy (#8569)"
+echo "[verify] PASS: a fresh bare bucket got its drift baseline and out-of-band versioning and website were reported (#8569); a failed --no-rollback deploy's bucket was reported not compared (#8575); clean destroy"
