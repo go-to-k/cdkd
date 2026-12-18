@@ -15,8 +15,8 @@ const TEST = 'tests/unit/cli/drift-sibling-population.test.ts';
 interface Fake {
   body: string;
   files?: string[];
-  /** Issue number -> title, `'PR'` for a pull request, or an Error for an unreadable one. */
-  issues: Record<number, string | Error>;
+  /** Issue number -> title, `{ title, body }`, `'PR'` for a pull request, or an Error. */
+  issues: Record<number, string | { title: string; body: string } | Error>;
   bodyError?: Error;
   filesError?: Error;
 }
@@ -39,7 +39,9 @@ function fakeGh(f: Fake): Gh & { calls: string[][] } {
     const issue = f.issues[n];
     if (issue === undefined) throw Object.assign(new Error('gh failed'), { stderr: 'HTTP 404' });
     if (issue instanceof Error) throw issue;
-    return JSON.stringify(issue === 'PR' ? { title: 'a PR', pr: true } : { title: issue, pr: false });
+    if (issue === 'PR') return JSON.stringify({ title: 'a PR', body: '', pr: true });
+    const { title, body } = typeof issue === 'string' ? { title: issue, body: '' } : issue;
+    return JSON.stringify({ title, body, pr: false });
   }) as Gh & { calls: string[][] };
   gh.calls = calls;
   return gh;
@@ -71,8 +73,10 @@ describe('closedIssueNumbers', () => {
       'Fixes go-to-k/cdk-local#99',
       'Refs #98',
       'Closes (#97)',
+      'Closes #14abc',
     ].join('\n');
-    expect(closedIssueNumbers(body, REPO)).toEqual([10, 11, 12, 13]);
+    // `#14abc` reads as 14, as pr-inherit-issue-labels.yml's grep reads it.
+    expect(closedIssueNumbers(body, REPO)).toEqual([10, 11, 12, 13, 14]);
   });
 });
 
@@ -93,13 +97,15 @@ describe('parseDeclarations', () => {
       [
         `Class-closure-test: \`${TEST}\` (the population)`,
         `- Class-closure-test: ./tests/unit/a.test.ts`,
+        'Class-closure-test: `tests/unit/b.test.ts`.',
+        'Class-closure-test: tests/unit/c.test.ts;',
         'Class-closure-test: none \u2014 the class is one write site',
         'Class-closure-test: none -- another reason',
         'Class-closure-test: none',
         'Some prose that mentions Class-closure-test: inline is not a line',
       ].join('\r\n'),
     );
-    expect(d.paths).toEqual([TEST, 'tests/unit/a.test.ts']);
+    expect(d.paths).toEqual([TEST, 'tests/unit/a.test.ts', 'tests/unit/b.test.ts', 'tests/unit/c.test.ts']);
     expect(d.noneReasons).toEqual(['the class is one write site', 'another reason', '']);
   });
 });
@@ -155,6 +161,20 @@ describe('main (CLI over gh)', () => {
     const r = run({ body: 'Closes #10\nClass-closure-test: src/x.ts', files: ['src/x.ts'], issues: RECURRENCE });
     expect(r.rc).toBe(1);
     expect(r.err).toContain('is not a test file');
+  });
+
+  it('triggers on an issue whose BODY alone says recurrence of #N', () => {
+    const issues = { 10: { title: 'fix: x is lost', body: 'Steps...\n\nThis is a recurrence of #5.' } };
+    const r = run({ body: 'Closes #10', files: [TEST], issues });
+    expect(r.rc).toBe(1);
+    expect(r.err).toContain('closes #10,');
+    const ok = run({ body: `Closes #10\nClass-closure-test: \`${TEST}\`.`, files: [TEST], issues });
+    expect(ok.rc).toBe(0);
+  });
+
+  it('does not trigger on a body that only mentions recurrence without #N', () => {
+    const issues = { 10: { title: 'fix: x', body: 'Not a recurrence; first report.' } };
+    expect(run({ body: 'Closes #10', issues }).rc).toBe(0);
   });
 
   it('judges every closed issue: one recurrence among several triggers it', () => {

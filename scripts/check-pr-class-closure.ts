@@ -7,7 +7,9 @@
  * PR #8611), so this is the CI half (AGENTS.md Tooling Policy rule 1).
  *
  * Trigger: the PR body closes (GitHub's closing grammar) an issue whose TITLE
- * contains `recurrence of #` (case-insensitive).
+ * or BODY contains `recurrence of #` (case-insensitive; `filing.md` puts it in
+ * both). A class proved only by a review-found sibling has no mechanical
+ * trigger and stays with the reviewer.
  * Requirement: the body carries `Class-closure-test: <path>` lines, every named
  * path is a test file (`tests/**` ending `.test.ts` / `.test-d.ts`) the PR adds
  * or modifies -- or one `Class-closure-test: none <sep> <reason>` line with a
@@ -28,11 +30,15 @@ export const KEY = 'Class-closure-test';
 export const MAX_CLOSING_REFS = 20;
 const POINTER = '.agents/skills/work-issues/references/implement.md §5-b';
 
-/** Same grammar as `pr-inherit-issue-labels.yml`: `#N`, `owner/repo#N`, or the issue URL, THIS repo only. */
+/**
+ * Same grammar as `pr-inherit-issue-labels.yml`'s grep: `#N`, `owner/repo#N`, or
+ * the issue URL, THIS repo only; the leading digits are the number, as its
+ * `grep -oE '[0-9]+$'` over the match reads them (`Closes #123abc` -> 123).
+ */
 export function closedIssueNumbers(body: string, repo: string): number[] {
   const r = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(
-    String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*:?\s+(?:https://github\.com/${r}/issues/|${r}#|#)(\d+)\b`,
+    String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*:?\s+(?:https://github\.com/${r}/issues/|${r}#|#)(\d+)`,
     'gi',
   );
   const out = new Set<number>();
@@ -40,8 +46,9 @@ export function closedIssueNumbers(body: string, repo: string): number[] {
   return [...out].sort((a, b) => a - b);
 }
 
-export function isRecurrenceTitle(title: string): boolean {
-  return /recurrence of #/i.test(title);
+/** Applied to an issue's title and to its body. */
+export function mentionsRecurrence(text: string): boolean {
+  return /recurrence of #/i.test(text);
 }
 
 export function isTestPath(p: string): boolean {
@@ -66,7 +73,12 @@ export function parseDeclarations(body: string): ClosureDecl {
       decl.noneReasons.push((none[1] ?? '').trim());
       continue;
     }
-    const token = (value.split(/\s+/)[0] ?? '').replace(/^`+|`+$/g, '').replace(/^\.\//, '');
+    // A path may sit in backticks with prose punctuation after it: `tests/x.test.ts`.
+    const token = (value.split(/\s+/)[0] ?? '')
+      .replace(/[.,;]+$/, '')
+      .replace(/^`+|`+$/g, '')
+      .replace(/[.,;]+$/, '')
+      .replace(/^\.\//, '');
     decl.paths.push(token);
   }
   return decl;
@@ -152,10 +164,10 @@ export function main(argv: readonly string[], gh: Gh = realGh, env = process.env
   }
   const recurrences: number[] = [];
   for (const n of refs) {
-    let info: { title?: unknown; pr?: unknown };
+    let info: { title?: unknown; body?: unknown; pr?: unknown };
     try {
       info = JSON.parse(
-        gh(['api', `repos/${repo}/issues/${n}`, '--jq', '{title, pr: (.pull_request != null)}']),
+        gh(['api', `repos/${repo}/issues/${n}`, '--jq', '{title, body: (.body // ""), pr: (.pull_request != null)}']),
       ) as typeof info;
     } catch (e) {
       process.stderr.write(
@@ -168,7 +180,8 @@ export function main(argv: readonly string[], gh: Gh = realGh, env = process.env
       process.stderr.write(`::error::closed issue #${n} returned no title.\n`);
       return 1;
     }
-    if (isRecurrenceTitle(info.title)) recurrences.push(n);
+    const issueBody = typeof info.body === 'string' ? info.body : '';
+    if (mentionsRecurrence(info.title) || mentionsRecurrence(issueBody)) recurrences.push(n);
   }
   if (recurrences.length === 0) {
     process.stdout.write(`Class-closure check: the PR closes no recurrence (${refs.length} closing reference(s)).\n`);

@@ -24,7 +24,7 @@ same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
   INDEX: run `git add -u` after it, checking the SECOND column of
   `git status --porcelain` (`^ M` misses `MM`).
 - **Start every verification command with `cd <worktree> &&`**: a cwd does
-  not persist, and the `integ-destroy` marker store is PER-WORKTREE.
+  not persist; the `integ-destroy` marker store is PER-WORKTREE.
 - **A hook-gated command carries no SIDE-EFFECTING preamble, and "gated" means
   EVERY PreToolUse hook in `.claude/settings.json`**: a denial aborts the whole
   string, so a write redirect, `cp` or `mv` is lost SILENTLY. Write the file
@@ -40,18 +40,19 @@ same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
 
 All green, then commit. The PR TITLE is release-please's subject: a
 `fix:` / `feat:` one with no `src/**` change is refused in CI (#2717). Push, open the PR from
-`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (#7417), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A), a `Class-closure-test:` line for a recurrence (§5-b) and NO `--label` (the workflow copies the issue's; #6108,
-#6255), then STOP: the CI wait (`ship.md`'s "Read the merge state" poll) is
+`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (#7417), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A), a `Class-closure-test:` line for a recurrence and NO `--label` (the workflow copies the issue's; #6108,
+#6255), then STOP: the CI wait (`ship.md`'s poll) is
 the parent's or a probe lane's.
 A `gh pr merge` refused over a PEER's (unattributed or stale) sentinel is never
 routed around: wait out a LIVE hunt with a BACKGROUND poll until the files the
-refusal NAMES are gone (`find`, never a zsh glob; #6928). Then retry
+refusal NAMES are gone (`find`, never a zsh glob; #6928): peers' live hunts
+may keep the dir non-empty. Then retry
 the verb ONCE; a stale one: ask, then destroy under
 `CDKD_BUGHUNT_OWNER=<that owner>` (#6227).
 
 **Whoever writes the PR BODY last owns re-checking it, and the TITLE**: the
-title is the squash subject, so a count a fix round changed in the body changes
-there too (#7762). `gh pr edit --body-file`
+title is the squash subject, so a count changed in the body changes there
+too (#7762). `gh pr edit --body-file`
 replaces the WHOLE body. Re-read: no CJK or
 hangul (what `scripts/check-gh-body-english.ts` refuses, NOT non-ASCII),
 `Closes #<n>` intact, no claude.ai link or `Claude-Session:` trailer in body or commit, whatever a harness
