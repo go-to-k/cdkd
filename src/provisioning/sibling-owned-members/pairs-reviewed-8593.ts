@@ -171,7 +171,7 @@ export const REVIEWED_NONE_PAIRS_8593: readonly (readonly [
     'AWS::EC2::CapacityReservation',
     'AWS::EC2::NatGateway',
     'AvailabilityZoneAddresses',
-    "CreateCapacityReservation never touches a NAT gateway; ec2 provider reads the NAT gateway's own AZ addresses (DescribeNatGateways); Cloud Control: NatGateway.AvailabilityZoneAddresses is the regional NAT's own config; shared AZ shape only",
+    "CreateCapacityReservation never touches a NAT gateway; ec2 read-network-state reads AvailabilityZoneAddresses only for a regional gateway with AutoProvisionZones disabled (no auto-expansion); Cloud Control: NatGateway.AvailabilityZoneAddresses is the regional NAT's own config; shared AZ shape only",
   ],
   [
     'AWS::EC2::CapacityReservation',
@@ -183,7 +183,7 @@ export const REVIEWED_NONE_PAIRS_8593: readonly (readonly [
     'AWS::EC2::ClientVpnTargetNetworkAssociation',
     'AWS::EC2::NatGateway',
     'AvailabilityZoneAddresses',
-    "AssociateClientVpnTargetNetwork associates a subnet with a Client VPN endpoint and never touches a NAT gateway; ec2 provider reads the NAT's own AZ addresses (DescribeNatGateways); Cloud Control: NatGateway.AvailabilityZoneAddresses is the NAT's own",
+    "AssociateClientVpnTargetNetwork associates a subnet with a Client VPN endpoint and never touches a NAT gateway; ec2 read-network-state reads AvailabilityZoneAddresses only for a regional gateway with AutoProvisionZones disabled (no auto-expansion); Cloud Control: NatGateway.AvailabilityZoneAddresses is the NAT's own",
   ],
   [
     'AWS::EC2::ClientVpnTargetNetworkAssociation',

@@ -51,6 +51,11 @@ describe('reviewed none pairs (#8593)', () => {
       expect(
         siblingRevertRefusal(outcome(parent, keys), new Set([parent, child]), { writeOnlyResend: [] })
       ).toBeUndefined();
+      const previous = Object.fromEntries(keys.map((k) => [k, 'a']));
+      const desired = Object.fromEntries(keys.map((k) => [k, 'b']));
+      expect(
+        siblingRevertRefusal(outcome(parent, keys), new Set([parent, child]), { previous, desired })
+      ).toBeUndefined();
     }
   );
 
