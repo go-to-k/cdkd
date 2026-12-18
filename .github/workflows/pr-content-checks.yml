@@ -35,8 +35,8 @@ on:
       - edited
     branches: [main]
 
-permissions:
-  contents: read
+# Nothing at the workflow level: each job lists only what it needs.
+permissions: {}
 
 concurrency:
   group: pr-content-checks-${{ github.event.pull_request.number }}
@@ -145,3 +145,37 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node --experimental-strip-types scripts/check-pr-non-english-text.ts
+
+  # A PR closing a `recurrence of #N` issue must name its class-closure test
+  # (`Class-closure-test: <path>`, a test file the PR adds or modifies).
+  # The script reads the PR body and GitHub's own `closingIssuesReferences`
+  # (titles and bodies) through GraphQL, and the file list through REST; it
+  # fails closed on any unreadable one.
+  class-closure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      # Same trust/bootstrap split as `pr-content` above.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository
+            && github.event.pull_request.head.sha
+            || github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1
+        with:
+          node-version: "26"
+          cache: false
+          run-install: false
+
+      - name: a PR closing a recurrence names its class-closure test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node --experimental-strip-types scripts/check-pr-class-closure.ts

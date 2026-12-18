@@ -65,11 +65,11 @@ const EXPECTED: readonly Expected[] = [
     file: 'pr-content-checks.yml',
     events: ['pull_request'],
     types: { pull_request: ['opened', 'synchronize', 'reopened', 'edited'] },
-    jobs: ['pr-content'],
-    scripts: ['scripts/check-pr-non-english-text.ts'],
+    jobs: ['pr-content', 'class-closure'],
+    scripts: ['scripts/check-pr-non-english-text.ts', 'scripts/check-pr-class-closure.ts'],
     // Unconditional: every PR event this workflow subscribes to is one it
     // should run for. An `if:` here would be a filter with nothing to filter.
-    jobIfs: { 'pr-content': null },
+    jobIfs: { 'pr-content': null, 'class-closure': null },
   },
   {
     file: 'pr-title-check.yml',
@@ -312,7 +312,7 @@ describe('the CI checks on GitHub artifacts are still wired up', () => {
     }
   });
 
-  it('the job holds exactly the permissions its checks need', () => {
+  it('each job holds exactly the permissions its checks need', () => {
     // `contents: read` must be RESTATED at the job, because a job-level block
     // replaces the workflow-level one rather than merging; losing it takes git
     // away from the diff check (go-to-k/cdkd#2736 round-2 review). Nothing
@@ -321,8 +321,15 @@ describe('the CI checks on GitHub artifacts are still wired up', () => {
     const doc = wf('pr-content-checks.yml');
     const jobs = doc['jobs'] as Record<string, { permissions?: Record<string, unknown> }>;
     expect(jobs['pr-content']?.permissions).toEqual({ contents: 'read' });
-    // And nothing above it may grant more: a fork PR's body reaches this job.
-    expect(doc['permissions']).toEqual({ contents: 'read' });
+    // The class-closure job reads the PR body, its file list and the closed
+    // issues' titles through the API, all read-only.
+    expect(jobs['class-closure']?.permissions).toEqual({
+      contents: 'read',
+      issues: 'read',
+      'pull-requests': 'read',
+    });
+    // And nothing above them may grant more: a fork PR's body reaches these jobs.
+    expect(doc['permissions']).toEqual({});
   });
 
   it('every reader of a report file is one of the two allowed readers', () => {
@@ -416,6 +423,7 @@ describe('the CI checks on GitHub artifacts are still wired up', () => {
       '|| github.event.pull_request.base.sha }}';
     for (const [file, job] of [
       ['pr-content-checks.yml', 'pr-content'],
+      ['pr-content-checks.yml', 'class-closure'],
       ['pr-title-check.yml', 'prefix-scope'],
       ['issue-conventions.yml', 'english-pr'],
     ] as const) {

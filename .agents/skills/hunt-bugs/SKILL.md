@@ -221,23 +221,24 @@ and its `implement.md` §5-b closes the class, not the instance). Then fix:
 
 For every finding, ask whether its root cause is a *class* (a recurrence of
 a CLOSED issue or a sibling a review turns up proves one); a class owes
-work-issues `implement.md` §5-b's three things. A class is
+work-issues `implement.md` §5-b's three things (its test on a
+`Class-closure-test:` PR-body line). A class is
 the same mechanism reachable from other types or paths. Typical shapes: a
 hand-maintained list a type can be missing from, a fail-open default (an
 unknown case treated as safe), a per-type special case where a general rule
 belongs, a read that trusts one answer from an eventually consistent API.
-Search open and closed issues for earlier findings with the same root cause.
+Search open and closed issues for the same root cause.
 
 Then, unasked, find the CHECK that should have caught it (a ledger, a
-generated table, a wire-harness probe). A finding inside its stated bounds
+generated table, a probe). A finding inside its stated bounds
 makes the BOUND the class: widen the check (or file it, as #7683) to list the
 whole population, not hunt siblings one by one. Measure each sibling found by
-reading, on AWS and by CloudFormation A/B; a code comment claiming a
-measurement is not one.
+reading, on AWS and by CloudFormation A/B; a code comment is not a
+measurement.
 
 If the class is real and no issue closes it yet (a cross-type audit, or a
 generated table with a CI gate), file one: the class, every known instance,
-the audit or gate that closes it, and its constraints (no performance or
+the closing audit or gate, and its constraints (no performance or
 safety regression). Its body says it is prevention, not a finding. If one
 exists, add the new instance to it as a comment.
 
