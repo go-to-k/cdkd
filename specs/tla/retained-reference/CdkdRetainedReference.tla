@@ -15,7 +15,7 @@
    readback, no conflicting recorded order, and successful app deletes.
    The scheduler may finish
    any ready delete first, including an unrelated policy. Waits models
-   the shared per-resource edge (implicit-delete-deps.ts:274), used in
+   the shared per-resource edge (implicit-delete-deps.ts:278), used in
    reverse creation order on destroy and directly by deploy removals
    (dependencies.ts:153). Project models the ordering imposed by the slots
    for paths crossing old copies (superseded-schedule.ts:36). The current

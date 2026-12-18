@@ -326,6 +326,20 @@ const KIND_FIXTURES: Record<string, { records: Records; before: string; after: s
     before: 'Fn',
     after: 'Subnet',
   },
+  'anomaly-band-alarm': {
+    records: {
+      BandAlarm: {
+        resourceType: 'AWS::CloudWatch::Alarm',
+        properties: {
+          ThresholdMetricId: 'ad1',
+          Metrics: [{ Id: 'ad1', Expression: 'ANOMALY_DETECTION_BAND(m1, 2)' }],
+        },
+      },
+      Detector: { resourceType: 'AWS::CloudWatch::AnomalyDetector' },
+    },
+    before: 'BandAlarm',
+    after: 'Detector',
+  },
 };
 
 describe('Connect campaign offboarding (#8313)', () => {
