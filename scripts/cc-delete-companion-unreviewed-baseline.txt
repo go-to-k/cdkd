@@ -87,7 +87,6 @@ AWS::PCS::Queue
 AWS::RDS::CustomDBEngineVersion
 AWS::RDS::DBCluster
 AWS::RDS::Integration
-AWS::Redshift::Cluster
 AWS::RedshiftServerless::ExpressConfiguration
 AWS::Route53Resolver::ResolverQueryLoggingConfig
 AWS::S3::Bucket

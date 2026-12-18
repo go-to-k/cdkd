@@ -546,6 +546,8 @@ describe('ordinary delete names what the service left in AWS (#8232)', () => {
           efs: () => ({ send: hang }),
           rds: () => ({ send: hang }),
           ecrIn: () => ({ send: hang }),
+          redshiftIn: () => ({ send: hang }),
+          redshiftServerlessIn: () => ({ send: hang }),
         },
       }),
       { debug: vi.fn(), warn: vi.fn() },

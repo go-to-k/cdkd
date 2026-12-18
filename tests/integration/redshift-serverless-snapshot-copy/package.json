@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-redshift-serverless-snapshot-copy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The destroy names the snapshots a Redshift Serverless copy configuration copied (#8557).",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

@@ -7,9 +7,10 @@
 # Cloud Control applies the update patch on top of that model and `UpdateRule`
 # refuses the empty list in the update's FAILED event (`Value '[]' at
 # 'match.httpMatch.headerMatches' failed to satisfy constraint`), on
-# `cdkd deploy` and on `cdkd drift --revert` alike. cdkd now re-sends the patch
-# once with that member removed
-# (`src/provisioning/cc-model-validation-empty-key-retry.ts`).
+# `cdkd deploy` and on `cdkd drift --revert` alike. cdkd removes that member
+# from the patch up front (go-to-k/cdkd#8128), and otherwise re-sends the patch
+# once with it removed on the refusal (go-to-k/cdkd#8034); both live in
+# `src/provisioning/cc-model-validation-empty-key-retry.ts`.
 #
 # Phases:
 #   1. Deploy a service, an HTTP listener and a rule (priority 20) whose match
@@ -17,8 +18,11 @@
 #      the Cloud Control route, AWS reports priority 20, and the premise holds:
 #      the Cloud Control read model carries `Match.HttpMatch.HeaderMatches: []`.
 #   2. UPDATE (CDKD_TEST_UPDATE=true: priority 25, nothing else). Assert the
-#      retry fired (the --verbose line), the priority reached AWS and the rule
-#      was not replaced (same ARN, same creation time).
+#      update exited 0 with the `[]` kept out (either mechanism; the retry's
+#      --verbose line names which), the priority reached AWS and the rule was
+#      not replaced (same ARN, same creation time). Then the premise: a direct
+#      Cloud Control priority patch, without cdkd, is still refused over the
+#      `[]`.
 #   3. Change the priority out of band (30). Assert `cdkd drift` reports the
 #      rule, then `cdkd drift --revert` restores 25, replaces nothing, and a
 #      second drift no longer reports it.
@@ -200,13 +204,54 @@ assert_empty_header_matches_premise() { # $1 = phase label
   echo "    premise $1: the Cloud Control read model carries Match.HttpMatch.HeaderMatches: []"
 }
 
-# The retry must have fired: a pass without it means AWS no longer refuses the
-# read-back `[]` (or another guard pre-empted it), and this fixture no longer
-# exercises go-to-k/cdkd#8033. The line names the SERVICE's camelCase path.
-assert_retry_fired() { # $1 = phase label, $2 = the --verbose log
-  grep -qF 'match.httpMatch.headerMatches (list); re-sending it with those members removed' "$2" ||
-    { echo "FAIL: premise gone $1: cdkd's empty-member retry did not fire for the rule, so this fixture no longer exercises go-to-k/cdkd#8033" >&2; exit 1; }
-  echo "    the empty-member retry fired $1"
+# Which of cdkd's two mechanisms kept the read-back `[]` out of the request:
+# the refusal retry (go-to-k/cdkd#8034, a --verbose line naming the SERVICE's
+# camelCase path), or the up-front removal of undeclared empty members before
+# every Cloud Control update (go-to-k/cdkd#8128), which logs no line of its
+# own. Either is #8033's fix; the caller already asserted exit 0, and the
+# phase asserts the value reached AWS. The up-front removal is told apart from
+# "AWS stopped refusing `[]`" by assert_aws_still_refuses_empty_header_matches.
+# Sentinels: the patch line proves the log covers the rule's Cloud Control
+# update, and a retry line citing #8033 without the parsed text is wording
+# drift, not "the retry did not fire".
+assert_empty_member_kept_out() { # $1 = phase label, $2 = the --verbose log
+  grep -qE "Generated [0-9]+ patch operations for ${RULE_LOGICAL}:" "$2" ||
+    { echo "FAIL: the --verbose log $1 has no patch line for ${RULE_LOGICAL}: cdkd's wording drifted, or no Cloud Control update was sent" >&2; exit 1; }
+  if grep -qF "${RULE_LOGICAL}: the update was refused over read-back empty match.httpMatch.headerMatches (list); re-sending it with those members removed" "$2"; then
+    echo "    the read-back [] was kept out $1 by the refusal retry (go-to-k/cdkd#8034)"
+    return 0
+  fi
+  if grep -F "${RULE_LOGICAL}: " "$2" | grep -qF 'go-to-k/cdkd#7799, #8033'; then
+    grep -F 'go-to-k/cdkd#7799, #8033' "$2" >&2
+    echo "FAIL: a retry line $1 cites #8033 without the expected text: cdkd's wording drifted" >&2
+    exit 1
+  fi
+  echo "    the read-back [] was kept out $1 up front (go-to-k/cdkd#8128; no retry needed)"
+}
+
+# The premise of #8033 itself: Cloud Control applies a patch on top of its read
+# model, and AWS still refuses the `[]` it carries. Sends a priority-only patch
+# (26) straight to Cloud Control, without cdkd: a SUCCESS means AWS accepts the
+# `[]` now, so a cdkd update passing proves nothing about either mechanism.
+assert_aws_still_refuses_empty_header_matches() {
+  local token status msg
+  token="$(aws cloudcontrol update-resource --region "${REGION}" --type-name AWS::VpcLattice::Rule \
+    --identifier "${RULE_ARN}" --patch-document '[{"op":"replace","path":"/Priority","value":26}]' \
+    --query 'ProgressEvent.RequestToken' --output text)" || return 1
+  for _ in $(seq 1 60); do
+    status="$(aws cloudcontrol get-resource-request-status --region "${REGION}" --request-token "${token}" \
+      --query 'ProgressEvent.OperationStatus' --output text)" || return 1
+    case "${status}" in SUCCESS | FAILED | CANCEL_COMPLETE) break ;; esac
+    sleep 3
+  done
+  msg="$(aws cloudcontrol get-resource-request-status --region "${REGION}" --request-token "${token}" \
+    --query 'ProgressEvent.StatusMessage' --output text)" || return 1
+  if [ "${status}" = "FAILED" ] && grep -qF "'match.httpMatch.headerMatches'" <<<"${msg}"; then
+    echo "    premise: Cloud Control's own patch over the read model is still refused over match.httpMatch.headerMatches"
+    return 0
+  fi
+  echo "FAIL: premise gone: a direct Cloud Control priority patch ended ${status} (${msg}), expected FAILED over match.httpMatch.headerMatches, so this fixture no longer exercises go-to-k/cdkd#8033" >&2
+  exit 1
 }
 
 # --- Phase 1: deploy --------------------------------------------------------
@@ -235,7 +280,7 @@ UPDATE_RC=0
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${WORK_DIR}/update.log" 2>&1 || UPDATE_RC=$?
 grep -vF 'DEBUG' "${WORK_DIR}/update.log" || true
 [ "${UPDATE_RC}" -eq 0 ] || { grep -F 'headerMatches' "${WORK_DIR}/update.log" || true; echo "FAIL: the priority-only update failed with exit ${UPDATE_RC} (go-to-k/cdkd#8033)" >&2; exit 1; }
-assert_retry_fired "on the update" "${WORK_DIR}/update.log"
+assert_empty_member_kept_out "on the update" "${WORK_DIR}/update.log"
 
 [ "$(rule_field priority)" = "25" ] ||
   { echo "FAIL: rule priority after the update '$(rule_field priority)', expected 25 (go-to-k/cdkd#8033)" >&2; exit 1; }
@@ -247,6 +292,10 @@ STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION
 [ "$(read_state "s['resources']['${RULE_LOGICAL}']['physicalId']")" = "${RULE_ARN}" ] ||
   { echo "FAIL: the rule's state physical id changed across the update" >&2; exit 1; }
 echo "    rule updated in place to priority 25"
+assert_aws_still_refuses_empty_header_matches ||
+  { echo "FAIL: the direct Cloud Control premise probe could not be read (see the aws error above)" >&2; exit 1; }
+[ "$(rule_field priority)" = "25" ] ||
+  { echo "FAIL: the refused premise probe changed the rule's priority to '$(rule_field priority)'" >&2; exit 1; }
 
 # --- Phase 3: out-of-band change, drift, revert -----------------------------
 echo "==> Phase 3: change the priority out of band (30), then drift --revert"
@@ -276,7 +325,7 @@ grep -vF 'DEBUG' "${WORK_DIR}/revert.log" || true
 [ "$(rule_field arn)" = "${RULE_ARN}" ] && [ "$(rule_field createdAt)" = "${RULE_CREATED}" ] ||
   { echo "FAIL: drift --revert replaced the rule (ARN or creation time changed)" >&2; exit 1; }
 [ "${REVERT_RC}" -eq 0 ] || { grep -F 'headerMatches' "${WORK_DIR}/revert.log" || true; echo "FAIL: cdkd drift --revert failed with exit ${REVERT_RC} (go-to-k/cdkd#8033)" >&2; exit 1; }
-assert_retry_fired "on the revert" "${WORK_DIR}/revert.log"
+assert_empty_member_kept_out "on the revert" "${WORK_DIR}/revert.log"
 [ "$(rule_field priority)" = "25" ] ||
   { echo "FAIL: drift --revert left priority '$(rule_field priority)', expected 25 (go-to-k/cdkd#8033)" >&2; exit 1; }
 

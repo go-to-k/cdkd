@@ -340,6 +340,11 @@ export const DELETE_COPY_VERDICTS: Readonly<
     evidence:
       'CrossRegionTrafficConfig routes traffic; copies nothing',
   },
+  'AWS::SecurityLake::DataLake': {
+    kind: 'user-owned',
+    evidence:
+      'measured on #8558: ReplicationConfiguration.Regions copies into the rollup region\'s data lake bucket, which that region\'s declared DataLake owns; the delete leaves it (and its own region\'s resources, a DELETE_COMPANION_ROWS row)',
+  },
   'AWS::Synthetics::Canary': {
     kind: 'removed',
     evidence:
