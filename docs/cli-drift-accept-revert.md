@@ -108,6 +108,7 @@ the resource:
 | `reverted` | AWS accepted the update. |
 | `not applied by AWS` | AWS accepted the update, but the re-read still shows the drift on a property the revert sent, and AWS does not hold the value sent there. Also counted in `reverted`. |
 | `not verified` | The re-read could not compare the resource. Also counted in `reverted`; does not change the exit code. |
+| `differ where nothing drifted before` | The re-read differs from cdkd state on a property that did not drift before the revert: a value the revert sent that AWS stores differently, or a change made outside cdkd meanwhile. Also counted in `reverted`; does not change the exit code. |
 | `failed` | The AWS update call failed. |
 | `update-not-supported` | The type cannot be updated in place. |
 | `possible sibling writer` | Another resource, in this stack or in another stack of the same state bucket and region, may manage a property the update would change, or another stack's state could not be read. |

@@ -97,6 +97,9 @@ describe('CognitoUserPoolProvider read-update round-trip', () => {
     // Class 2: empty-object placeholders must NOT reach the wire.
     expect(input.SmsConfiguration).toBeUndefined();
     expect(input.UserPoolAddOns).toBeUndefined();
+    // go-to-k/cdkd#8617: AWS stores `DeviceConfiguration: {}` as both members
+    // false, which turns device remembering ON; omitted, it stays off.
+    expect(input.DeviceConfiguration).toBeUndefined();
   });
 
   // Mechanical guard for Class 2 — non-empty SmsConfiguration / UserPoolAddOns
@@ -112,6 +115,7 @@ describe('CognitoUserPoolProvider read-update round-trip', () => {
       UserPoolName: 'p',
       SmsConfiguration: { SnsCallerArn: 'arn:aws:iam::0:role/SmsRole' },
       UserPoolAddOns: { AdvancedSecurityMode: 'ENFORCED' },
+      DeviceConfiguration: { ChallengeRequiredOnNewDevice: true },
     };
 
     await provider.update('L', PHYS_ID, 'AWS::Cognito::UserPool', observed, observed);
@@ -124,6 +128,7 @@ describe('CognitoUserPoolProvider read-update round-trip', () => {
 
     expect(input.SmsConfiguration).toEqual({ SnsCallerArn: 'arn:aws:iam::0:role/SmsRole' });
     expect(input.UserPoolAddOns).toEqual({ AdvancedSecurityMode: 'ENFORCED' });
+    expect(input.DeviceConfiguration).toEqual({ ChallengeRequiredOnNewDevice: true });
   });
 
   // Issue #6645. When state has `EmailVerificationMessage: ''` (the

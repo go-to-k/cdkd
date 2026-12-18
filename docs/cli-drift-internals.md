@@ -270,6 +270,16 @@ or a thrown stack read) is a `not verified` warning, not a failure. A key the
 provider reported narrowing (#1644) is not verified, since its answer is the
 value AWS applied. The re-read writes nothing.
 
+The same re-read also compares the paths the revert did NOT target
+(go-to-k/cdkd#8616). A revert re-sends the provider's whole read-back, so a
+placeholder AWS stores as a concrete value (a pipe's `LogConfiguration: {}`
+sent as `Level: OFF`) leaves drift that was not there before. A resource whose
+re-read differs at a path outside every path the detection reported before the
+revert is re-read after the same waits and then warned about by name; it does
+not change the exit code, since a change made outside cdkd meanwhile reads the
+same. The CI side of this class is `REVERT_PLACEHOLDER_CONCRETE` in the
+read-back revert check (`tests/unit/provisioning/sdk-wire-revert-readback.ts`).
+
 A resource whose baseline a
 [`cdkd import`](import-after.md#the-drift-baseline-an-import-records) run refused is
 **not** in that tally: detection declines to compare it at all, so it never

@@ -437,6 +437,16 @@ if [ "${RP_P2E}" != "example.com" ]; then
   exit 1
 fi
 echo "    software token cleared, WebAuthn relying party kept (${MFA_P2E_AFTER})"
+# go-to-k/cdkd#8617: the pool declares no device tracking, so the revert must
+# not send the read-back's empty DeviceConfiguration: AWS stores it as both
+# members false, which turns device remembering ON.
+DEVICE_P2E="$(aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}" \
+  --query 'UserPool.DeviceConfiguration' --output json)"
+if [ "${DEVICE_P2E}" != "null" ]; then
+  echo "FAIL: drift --revert turned device remembering on (issue #8617), DeviceConfiguration is ${DEVICE_P2E}" >&2
+  exit 1
+fi
+echo "    device remembering still off after the revert"
 set +e
 DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
 DRIFT_RC=$?

@@ -596,7 +596,13 @@ export async function update(
         'VerificationMessageTemplate'
       ] as VerificationMessageTemplateType;
     }
-    if (properties['DeviceConfiguration']) {
+    // go-to-k/cdkd#8617: the read-back's `{}` placeholder for a pool without
+    // device remembering is never sent: AWS stores it as both members `false`,
+    // which TURNS ON "always remember". Omitted, UpdateUserPool keeps it off.
+    if (
+      properties['DeviceConfiguration'] &&
+      !isEmptyObjectPlaceholder(properties['DeviceConfiguration'])
+    ) {
       updateParams.DeviceConfiguration = properties[
         'DeviceConfiguration'
       ] as DeviceConfigurationType;
