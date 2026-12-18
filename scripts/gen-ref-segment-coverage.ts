@@ -725,7 +725,7 @@ export function buildSnapshot(
  * read-only and tagging ones dropped (`cognito-identity:SetIdentityPoolRoles` -> `cognito-identity:Set`,
  * `apigateway:POST` -> `apigateway:POST`), sorted. The namespace stays so a reader can tell the
  * type's own service from a helper call (`iam:CreateServiceLinkedRole`). An action whose name
- * starts with a wildcard (`glue:*`, `s3:*Object`) may send any verb and stays as `namespace:*`
+ * starts with a wildcard (`glue:*`, `s3:*Object`) may send any verb and stays as `namespace:*`, a bare `*` as `*:*`
  * (go-to-k/cdkd#8583): dropping it read `AWS::SecurityLake::DataLake`'s create as making nothing
  * outside Security Lake. `undefined` when the schema has no create handler.
  */
@@ -736,6 +736,11 @@ export function createHandlerVerbs(schemaJson: string): string[] | undefined {
   const verbs = new Set<string>();
   for (const p of permissions) {
     if (typeof p !== 'string') continue;
+    // A bare `*` grants every action of every service.
+    if (p === '*') {
+      verbs.add('*:*');
+      continue;
+    }
     const colon = p.indexOf(':');
     if (colon <= 0) continue;
     const action = p.slice(colon + 1);

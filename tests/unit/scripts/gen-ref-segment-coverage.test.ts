@@ -351,6 +351,7 @@ describe('gen-ref-segment-coverage: snapshot capture', () => {
     expect(
       createHandlerVerbs(schema(['glue:*', 's3:*Object', 'sqs:Create*', 'ec2:Describe*', 'lambda:Get*', 'events:*']))
     ).toEqual(['events:*', 'glue:*', 's3:*', 'sqs:Create']);
+    expect(createHandlerVerbs(schema(['*', 'x:CreateY']))).toEqual(['*:*', 'x:Create']);
     expect(createHandlerVerbs(JSON.stringify({ handlers: {} }))).toBeUndefined();
     const snap = buildCreateVerbSnapshot(
       { tier1: ['AWS::X::Y'], tier2: ['AWS::X::Z', 'AWS::X::Gone'] },

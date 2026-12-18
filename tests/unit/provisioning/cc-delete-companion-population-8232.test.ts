@@ -78,6 +78,9 @@ describe('ordinary-delete companion population (#8232)', () => {
     // A delete wildcard is no removal; a named removal is.
     const deletes = JSON.stringify({ deleteActions: { 'AWS::A::B': ['a:DeleteB', 'x:*', 'z:DeleteThing'] } });
     expect(deleteCompanionPopulation(verbs, deletes).get('AWS::A::B')).toEqual(['x', 'y']);
+    // A bare `*` (captured as `*:*`) may create anywhere.
+    const bare = JSON.stringify({ createVerbs: { 'AWS::A::B': ['*:*'] } });
+    expect(deleteCompanionPopulation(bare, deletes).get('AWS::A::B')).toEqual(['*']);
   });
 
   it('every create action in another service that may create, wildcards included, reaches the capture (#8583)', () => {
@@ -113,7 +116,7 @@ describe('ordinary-delete companion population (#8232)', () => {
     }
     expect(missing).toEqual([]);
     // A literal floor: the wildcard arm is not vacuous (SCN::Instance and SecurityLake::DataLake).
-    expect(wildcardPairs).toBeGreaterThanOrEqual(9);
+    expect(wildcardPairs).toBeGreaterThanOrEqual(10);
   });
 
   it('flags the measured Logs integration by the services its delete cannot clean', () => {
