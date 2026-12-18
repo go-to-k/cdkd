@@ -207,7 +207,7 @@ drift-sg-sibling-rules	2026-12-11T06:16:55Z	PASS	361	verify.sh	rc ok, orph clean
 drift-sibling-query-logging-archive-rule	2026-12-13T21:27:56Z	PASS	171	verify.sh	rc ok, orph clean; #8255 PR #8272
 drift-sibling-recapture-subnet-ipv6	2026-12-13T21:27:56Z	PASS	166	verify.sh	rc ok, orph clean; #8255 PR #8272
 drift-sns-sibling-subscription	2026-12-15T16:53:07Z	PASS	155	verify.sh	rc ok, orph clean, us-west-2
-drift-unapplied-update	2026-12-18T13:51:11Z	PASS	206	verify.sh	rc ok, orph clean
+drift-unapplied-update	2026-12-18T22:59:44Z	PASS	195	verify.sh	rc ok, orph clean
 drift-verbatim-readback	2026-11-29T19:52:15Z	PASS	1855	verify.sh	rc ok, orph clean; SecretsManager ResourcePolicy revert (#7311)
 dsql	2026-11-29T11:35:48Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
