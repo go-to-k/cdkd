@@ -34,6 +34,7 @@ import type {
 } from '../../types/resource.js';
 import { asRecord } from './pipes/shared.js';
 import { PIPE_UNORDERED_PATHS, canonicalPipeTimestamps } from './pipes/readback-params.js';
+import { canonicalPipeLogOff } from './pipes/log-off.js';
 import { create, createPreflight, retireFailedCreate } from './pipes/create.js';
 import { waitForSettled } from './pipes/settle.js';
 import { update } from './pipes/update.js';
@@ -359,12 +360,15 @@ export class PipesPipeProvider implements ResourceProvider {
     return [...PIPE_UNORDERED_PATHS];
   }
 
-  /** go-to-k/cdkd#8448: a Kinesis starting timestamp compared as an instant. */
+  /**
+   * go-to-k/cdkd#8448: a Kinesis starting timestamp compared as an instant.
+   * go-to-k/cdkd#8616: a log configuration that logs nothing compared as none.
+   */
   canonicalizeDriftProperties(
     _resourceType: string,
     properties: Record<string, unknown>
   ): Record<string, unknown> {
-    return canonicalPipeTimestamps(properties);
+    return canonicalPipeLogOff(canonicalPipeTimestamps(properties));
   }
 
   /** As {@link canonicalizeDriftProperties}, for the unsettled proof. */
@@ -372,7 +376,7 @@ export class PipesPipeProvider implements ResourceProvider {
     _resourceType: string,
     properties: Record<string, unknown>
   ): Record<string, unknown> {
-    return canonicalPipeTimestamps(properties);
+    return canonicalPipeLogOff(canonicalPipeTimestamps(properties));
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

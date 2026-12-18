@@ -812,6 +812,7 @@ export async function runRevert(
   let totalNotApplied = 0;
   let totalWithheld = 0;
   let totalUnverified = 0;
+  let totalIntroduced = 0;
   for (const report of reports) {
     const reverted = tally.reverted.filter(
       (r) => r.stackName === report.stackName && r.region === report.region
@@ -827,6 +828,7 @@ export async function runRevert(
     totalNotApplied += verified.notApplied;
     totalWithheld += verified.withheld;
     totalUnverified += verified.unverified;
+    totalIntroduced += verified.introduced;
   }
 
   const { totalFailed, totalUnsupported, totalSucceeded, totalUnresolvable, totalSiblingRefused } =
@@ -836,6 +838,8 @@ export async function runRevert(
   if (totalNotApplied > 0) summaryParts.push(`${totalNotApplied} not applied by AWS`);
   if (totalWithheld > 0) summaryParts.push(`${totalWithheld} withheld by cdkd`);
   if (totalUnverified > 0) summaryParts.push(`${totalUnverified} not verified`);
+  if (totalIntroduced > 0)
+    summaryParts.push(`${totalIntroduced} differ where nothing drifted before`);
   if (totalUnsupported > 0) summaryParts.push(`${totalUnsupported} update-not-supported`);
   if (totalSiblingRefused > 0) summaryParts.push(`${totalSiblingRefused} possible sibling writer`);
   if (totalUnresolvable > 0) summaryParts.push(`${totalUnresolvable} reference-unresolvable`);

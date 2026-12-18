@@ -307,8 +307,8 @@ describe('cdkd drift --revert verifies each reverted resource (go-to-k/cdkd#7025
 
     await runRevert();
 
-    // Not retried: no reverted path differs on the first re-read.
-    expect(provider.readCurrentState).toHaveBeenCalledTimes(2);
+    // Re-read after each wait (go-to-k/cdkd#8616 warns about it, after a lag).
+    expect(provider.readCurrentState).toHaveBeenCalledTimes(4);
     expect(exitSpy).not.toHaveBeenCalled();
     expect(text(errorSpy)).not.toContain('not applied by AWS');
   });

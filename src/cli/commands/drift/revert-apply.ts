@@ -603,6 +603,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       logicalId: outcome.logicalId,
       resourceType: outcome.resourceType,
       paths: verifiedPaths,
+      driftedBefore: outcome.changes.map((change) => change.path),
       ...(updateResult?.withheld !== undefined && { withheld: updateResult.withheld }),
       differsFromSent: (live) =>
         sentDiffPaths(
