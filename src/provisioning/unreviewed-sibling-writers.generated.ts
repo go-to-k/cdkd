@@ -259,18 +259,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   [
     'AWS::CloudWatch::Alarm',
     [
-      { child: 'AWS::CloudWatch::AnomalyDetector', keys: ['Metrics'] },
-      {
-        child: 'AWS::CloudWatch::CompositeAlarm',
-        keys: [
-          'ActionConfiguration',
-          'ActionsEnabled',
-          'AlarmActions',
-          'AlarmDescription',
-          'InsufficientDataActions',
-          'OKActions',
-        ],
-      },
       {
         child: 'AWS::CloudWatch::LogAlarm',
         keys: [
@@ -289,30 +277,8 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
-    'AWS::CloudWatch::AnomalyDetector',
-    [
-      {
-        child: 'AWS::CloudWatch::Alarm',
-        keys: ['MetricMathAnomalyDetector', 'SingleMetricAnomalyDetector'],
-      },
-    ],
-  ],
-  [
     'AWS::CloudWatch::CompositeAlarm',
     [
-      {
-        child: 'AWS::CloudWatch::Alarm',
-        keys: [
-          'ActionConfiguration',
-          'ActionsEnabled',
-          'AlarmActions',
-          'AlarmDescription',
-          'AlarmName',
-          'AlarmRule',
-          'InsufficientDataActions',
-          'OKActions',
-        ],
-      },
       {
         child: 'AWS::CloudWatch::LogAlarm',
         keys: [

@@ -255,6 +255,30 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
         "a subscription's RedrivePolicy is its own dead-letter setting (SetSubscriptionAttributes); no SNS call writes a queue attribute, and the queue read emits the queue's own attributes only (GetQueueAttributes); Cloud Control: the Queue schema's RedrivePolicy is that same queue attribute, never the subscription's (#8570)",
       ],
       [
+        'AWS::CloudWatch::AnomalyDetector',
+        'AWS::CloudWatch::Alarm',
+        'Metrics',
+        "PutAnomalyDetector writes the detector only, never an alarm's Metrics; cloudwatch-alarm read-state emits the alarm's own Metrics (DescribeAlarms); Cloud Control: the Alarm schema's Metrics is that same alarm field (#8592)",
+      ],
+      [
+        'AWS::CloudWatch::Alarm',
+        'AWS::CloudWatch::AnomalyDetector',
+        'MetricMathAnomalyDetector / SingleMetricAnomalyDetector',
+        "both are the detector's create-only identity; PutMetricAlarm on an ANOMALY_DETECTION_BAND reads a model and never writes a declared detector; the detector read emits its own identity (DescribeAnomalyDetectors); Cloud Control: the AnomalyDetector schema's two descriptors are its create-only identity (#8592)",
+      ],
+      [
+        'AWS::CloudWatch::CompositeAlarm',
+        'AWS::CloudWatch::Alarm',
+        'ActionConfiguration / ActionsEnabled / AlarmActions / AlarmDescription / InsufficientDataActions / OKActions',
+        "PutCompositeAlarm writes the composite alarm only and reads its children's states, never their settings; cloudwatch-alarm read-state emits the metric alarm's own fields; Cloud Control: the Alarm schema's fields are that alarm's (#8592)",
+      ],
+      [
+        'AWS::CloudWatch::Alarm',
+        'AWS::CloudWatch::CompositeAlarm',
+        'ActionConfiguration / ActionsEnabled / AlarmActions / AlarmDescription / AlarmName / AlarmRule / InsufficientDataActions / OKActions',
+        "PutMetricAlarm writes that metric alarm only; a composite's AlarmRule names its children and nothing a child writes changes it; Cloud Control: the CompositeAlarm schema's fields are the composite's own (DescribeAlarms --alarm-types CompositeAlarm) (#8592)",
+      ],
+      [
         'AWS::Route53::RecordSet',
         'AWS::Route53::HostedZone',
         'records',
