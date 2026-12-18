@@ -38,28 +38,30 @@ To see which resources take it, [find the slowest resources](#find-the-slowest-r
 
 ### Find the slowest resources
 
-Every deploy, destroy and rollback records how long each resource took, so
-you can rank the resources of a finished run without deploying again. The
-newest run comes first in `cdkd events`; its id goes to `--run`:
+Every deploy and destroy records how long each resource took, so you can
+rank the resources of a finished run without deploying again. The newest run
+comes first in `cdkd events`; its id goes to `--run`:
 
 ```bash
 run=$(cdkd events MyStack --json | jq -r '.runs[0].runId')
 cdkd events MyStack --run "$run" --json | jq -r '
   map(select(.logicalId and .durationMs)) | sort_by(-.durationMs) | .[]
-  | "\(.durationMs)ms  \(.logicalId) (\(.resourceType)) \(.operation) [\(.provisionedBy)]"'
+  | "\(.durationMs)ms  \(.stackName)/\(.logicalId) (\(.resourceType)) \(.operation) [\(.provisionedBy // "?")]"'
 ```
 
 ```text
-371619ms  AuroraWriter (AWS::RDS::DBInstance) CREATE [sdk]
-79210ms  VpcEndpoint (AWS::EC2::VPCEndpoint) CREATE [cc-api]
-1840ms  Uploads5E5E9B2F (AWS::S3::Bucket) CREATE [sdk]
+371619ms  MyStack/AuroraWriter (AWS::RDS::DBInstance) CREATE [sdk]
+79210ms  MyStack/VpcEndpoint (AWS::EC2::VPCEndpoint) CREATE [cc-api]
+1840ms  MyStack/Uploads5E5E9B2F (AWS::S3::Bucket) CREATE [sdk]
 ```
 
 | Part | What it means |
 | --- | --- |
-| `durationMs` | How long the resource's create, update or delete took, failures included |
+| `durationMs` | How long the resource's create, update or delete took, failed and skipped attempts included |
 | `[sdk]` / `[cc-api]` | The route cdkd used; see [Resources on the Cloud Control route](#resources-on-the-cloud-control-route) |
-| A nested stack's resources | Listed in the parent's run, with the nested stack's name in `stackName` |
+| `[?]` | The record does not say which route was used |
+| A nested stack's resources | Listed in the parent's run under the nested stack's `stackName`; the parent's `AWS::CloudFormation::Stack` row includes their time |
+| Rollback steps | Carry no duration, so a rollback's own steps are not listed |
 
 Without `jq`, `cdkd events MyStack --run "$run"` prints the same events in
 the order they ran, each `RESOURCE_SUCCEEDED` row ending in its duration.
