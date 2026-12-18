@@ -116,13 +116,16 @@
           (update-in-place.ts:857-914) and kicks off a capture
           (update-in-place.ts:955) that only the success path drains.  P stays
           unsettled only when it was, the template declares it and AWS does
-          not show it yet (update-in-place.ts:689, unsettled-convergence.ts:346;
+          not show it yet (update-in-place.ts:689, unsettled-convergence.ts:457;
           an undeclared name is proven unless the provider's removal verdict
-          sees the read still holding it, unsettled-convergence.ts:466; a
+          sees the read still holding it, unsettled-convergence.ts:556; a
           keep-on-removal property sends nothing and has none).
           (A Cloud Control update also marks a name its read-back showed
           unapplied, update-in-place.ts:702; no provider here routes through
-          Cloud Control, so that write is modelled in late-apply/.)
+          Cloud Control, so that write is modelled in late-apply/.  The
+          success drain likewise marks a declared P the update changed when
+          its read still shows the previous snapshot, observed-capture.ts:336,
+          #8610; here every update lands (A6), so it never fires: late-apply/.)
        outcomes
           ok        success: the capture is drained into the record
                     (deploy-flow.ts:765).
@@ -323,7 +326,7 @@
          (cluster-rollback-restore.ts:63) is a snapshot holding Default.
      A6  A readback always reports P and AWS is never mid-change at the next
          deploy: the code also keeps a name unsettled when it is moving or the
-         read fails (unsettled-convergence.ts:420-422, :451-452), and refuses the update
+         read fails (unsettled-convergence.ts:531-533, :541-542), and refuses the update
          while it moves (unsettled-convergence.ts:129); neither writes P. *)
 EXTENDS Naturals
 
