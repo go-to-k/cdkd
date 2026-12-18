@@ -10,6 +10,7 @@
  * `properties`; `againstTemplate` compares `properties` whatever the record
  * holds, as drift does for a record with no observed baseline.
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import {
   undeclaredEmptyObservedKeys,
@@ -39,7 +40,7 @@ import {
 import { customResourceWrittenDriftKeys } from './custom-resource-written-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
-import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
+import { isCapturedEmpty, unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
@@ -274,6 +275,16 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         resource.properties ?? {}
       )
     : canonicalized;
+  // go-to-k/cdkd#8619: a top-level key whose recorded BASELINE value the pair
+  // rule rewrote holds what the provider derived from `properties` (Cognito's
+  // pre-#7128 leftover factor, #7172), so the re-capture skip below
+  // (`undeclaredWrittenKeys`, #8255), which goes by provenance alone, does not
+  // hide it. A key recorded empty, or one another writer owns
+  // (`ownedIgnorePaths`), stays skipped.
+  const pairRewritten = pairRewrittenBaselineKeys(
+    canonicalized.baseline,
+    pairCanonicalized.baseline
+  );
   // go-to-k/cdkd#6497: a read's echo of another member (a rotation
   // schedule's `AutomaticallyAfterDays` beside its `ScheduleExpression`) is
   // not configuration. `runRevert` strips its desired bag too.
@@ -374,7 +385,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   );
   const extraIgnorePaths = [
     // go-to-k/cdkd#8568: an empty-recorded key compared above leaves the skip.
-    ...observedIgnorePaths.filter((key) => !unsetKeys.includes(key)),
+    // go-to-k/cdkd#8619: so does a key the pair rule rewrote.
+    ...observedIgnorePaths.filter((key) => !unsetKeys.includes(key) && !pairRewritten.has(key)),
     ...ownedIgnorePaths,
     ...preFixIgnorePaths,
     ...readOnlyIgnorePaths,
@@ -422,6 +434,31 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     // declares stays compared.
     declaredProperties: resource.properties ?? {},
   });
+}
+
+/**
+ * The top-level keys whose value differs between `before` and `after`, the
+ * baseline ahead of and out of a provider's `canonicalizeDriftPair`
+ * (go-to-k/cdkd#8619). A key either side lacks counts when the other holds
+ * it. A key `before` holds empty ({@link isCapturedEmpty}) never counts: its
+ * skip is for a value another writer fills after the capture (#1498), which a
+ * rule completing the baseline from the readback (an ApiGatewayV2 legacy tag
+ * list, a Kafka mapping's `ConsumptionMode`) cannot tell apart. Pure.
+ */
+export function pairRewrittenBaselineKeys(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>
+): Set<string> {
+  if (before === after) return new Set();
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return new Set(
+    [...keys].filter(
+      (key) =>
+        !isCapturedEmpty(ownValue(before, key)) &&
+        (hasOwnKey(before, key) !== hasOwnKey(after, key) ||
+          !isDeepStrictEqual(ownValue(before, key), ownValue(after, key)))
+    )
+  );
 }
 
 /**
