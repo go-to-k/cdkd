@@ -16,6 +16,7 @@ import {
   cleanupDeleteOrder,
   removalNodeId,
 } from '../../../src/deployment/deploy-engine/replacement/cleanup-order.js';
+import { sortRollbackCreates } from '../../../src/deployment/rollback-executor/plan.js';
 import type { StackState, SupersededResourceRecord } from '../../../src/types/state.js';
 
 /**
@@ -26,7 +27,8 @@ import type { StackState, SupersededResourceRecord } from '../../../src/types/st
  * depends on the `before` one, directly or through another resource), and
  * every delete graph built from the records — `cdkd destroy` /
  * `cdkd state destroy` (`buildDeleteGraph`), the deploy's removal order
- * (`buildDeletionDependencies`) and its cleanup pass (`cleanupDeleteOrder`) —
+ * (`buildDeletionDependencies`), its cleanup pass (`cleanupDeleteOrder`) and a
+ * rollback's CREATE deletes (`sortRollbackCreates`, per-resource kinds only) —
  * still builds and keeps the recorded order. A control without the
  * contradiction shows each edge is applied.
  */
@@ -83,6 +85,17 @@ function destroyStep(state: StackState): Map<string, number> {
   return step;
 }
 
+/** The order a rollback deletes every record in, all as created by the failed deploy. */
+function rollbackOrder(state: StackState, reverse: boolean): string[] {
+  const ops = Object.entries(state.resources).map(([logicalId, r]) => ({
+    logicalId,
+    changeType: 'CREATE' as const,
+    resourceType: r.resourceType,
+  }));
+  if (reverse) ops.reverse();
+  return sortRollbackCreates(ops, state.resources).map((op) => op.logicalId);
+}
+
 /** Whether `waitsFor` (id -> ids deleted before it) holds a cycle. */
 function hasCycle(waitsFor: ReadonlyMap<string, ReadonlySet<string>>): boolean {
   const state = new Map<string, 'open' | 'done'>();
@@ -116,13 +129,28 @@ function waitsOn(
 }
 
 /** Every check below, for one edge `before` -> `after` over `records`. */
-function assertEveryGraph(records: Records, before: string, after: string): void {
+/**
+ * `perResource`: the edge is a per-resource kind, which a rollback's CREATE
+ * deletes read too (#8608); a type pair is not applied there.
+ */
+function assertEveryGraph(
+  records: Records,
+  before: string,
+  after: string,
+  perResource = false
+): void {
   // Control: without a contradiction the edge is applied everywhere.
   const control = stateOf(records);
   const controlStep = destroyStep(control);
   expect(controlStep.get(before)!).toBeLessThan(controlStep.get(after)!);
   const ids = new Set(Object.keys(records));
   expect(buildDeletionDependencies(ids, control, logger).get(after)).toContain(before);
+  // A rollback deleting them all as this deploy's creates (#8608), in either
+  // completion order.
+  for (const reverse of perResource ? [false, true] : []) {
+    const order = rollbackOrder(control, reverse);
+    expect(order.indexOf(before)).toBeLessThan(order.indexOf(after));
+  }
 
   for (const via of [false, true]) {
     const recorded = contradicted(records, before, after, via);
@@ -136,6 +164,12 @@ function assertEveryGraph(records: Records, before: string, after: string): void
     const removal = buildDeletionDependencies(all, state, logger);
     expect(hasCycle(removal)).toBe(false);
     expect(waitsOn(removal, before, after)).toBe(true);
+
+    // Rollback of creates: the recorded order survives.
+    for (const reverse of [false, true]) {
+      const order = rollbackOrder(state, reverse);
+      expect(order.indexOf(after)).toBeLessThan(order.indexOf(before));
+    }
 
     // Deploy cleanup pass over those removals: the recorded order survives.
     const nodes = Object.entries(recorded).map(([id, r]) => ({
@@ -419,7 +453,7 @@ describe('every per-resource edge kind yields to a recorded order (go-to-k/cdkd#
       // The fixture reaches this kind.
       expect(kind.compute(records, records, [])).toContainEqual({ before, after });
       expect(computeImplicitDeleteEdges(records)).toContainEqual({ before, after });
-      assertEveryGraph(records, before, after);
+      assertEveryGraph(records, before, after, true);
     }
   );
 });

@@ -1,6 +1,6 @@
 /**
  * go-to-k/cdkd#8608, the property twin of `specs/tla/band-recreate`'s
- * `NoRegrownDetector` (CdkdBandRecreate.tla:80): whatever mix of anomaly
+ * `NoRegrownDetector` (CdkdBandRecreate.tla:83): whatever mix of anomaly
  * detectors, band alarms, static alarms and recorded dependencies a stack
  * holds, no delete graph deletes a detector while a band alarm deleted in the
  * same pass still exists.
@@ -10,7 +10,8 @@
  * schedules it — `cdkd destroy` / `cdkd state destroy` level by level
  * (`buildDeleteGraph`), a deploy's removals and the cleanup of replaced old
  * copies in any order their wait sets allow (`buildDeletionDependencies`,
- * `cleanupDeleteOrder`); a resource deleted in the same level as a band alarm
+ * `cleanupDeleteOrder`), a rollback's CREATE deletes one at a time
+ * (`sortRollbackCreates`); a resource deleted in the same level as a band alarm
  * counts as concurrent, so it regrows too.
  *
  * CDKD_PBT_SEED explores another seed and CDKD_PBT_RUNS sets the run count.
@@ -21,6 +22,7 @@ import type { DeleteOrderingResource } from '../../../src/analyzer/implicit-dele
 import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
 import { buildDeletionDependencies } from '../../../src/deployment/deploy-engine/dependencies.js';
 import { cleanupDeleteOrder } from '../../../src/deployment/deploy-engine/replacement/cleanup-order.js';
+import { sortRollbackCreates } from '../../../src/deployment/rollback-executor/plan.js';
 import type { StackState } from '../../../src/types/state.js';
 
 const logger = { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -160,6 +162,18 @@ describe('no delete graph regrows an anomaly detector (go-to-k/cdkd#8608)', () =
           },
         }));
         expect(regrowsByLevels(kinds, levelsOfWaits(cleanupDeleteOrder(nodes), ids))).toBe(false);
+
+        // A rollback deleting them all as the failed deploy's creates, run one
+        // at a time in the order it returns, for either completion order.
+        for (const completed of [ids, [...ids].reverse()]) {
+          const ops = completed.map((logicalId) => ({
+            logicalId,
+            changeType: 'CREATE' as const,
+            resourceType: records[logicalId]!.resourceType,
+          }));
+          const order = sortRollbackCreates(ops, state.resources).map((op) => [op.logicalId]);
+          expect(regrowsByLevels(kinds, order)).toBe(false);
+        }
       }),
       { numRuns, ...(seed !== undefined && { seed }) }
     );

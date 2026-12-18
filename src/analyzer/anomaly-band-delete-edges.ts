@@ -6,7 +6,8 @@ const BAND_FUNCTION = /\bANOMALY_DETECTION_BAND\s*\(/i;
  * Whether an `AWS::CloudWatch::Alarm` bag alarms on an anomaly detection
  * band: a `ThresholdMetricId` (CloudWatch accepts it only for a band
  * threshold), or a `Metrics` entry whose `Expression` calls
- * `ANOMALY_DETECTION_BAND`.
+ * `ANOMALY_DETECTION_BAND`. The `Expression` arm backs `ThresholdMetricId`
+ * up; an expression that is still an intrinsic object is not matched.
  */
 function alarmsOnBand(bag: Record<string, unknown> | undefined): boolean {
   if (!bag) return false;

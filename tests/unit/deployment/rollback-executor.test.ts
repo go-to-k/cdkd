@@ -479,6 +479,45 @@ describe('sortRollbackCreates', () => {
     const sorted = sortRollbackCreates(ops, state).map((o) => o.logicalId);
     expect(sorted.indexOf('Policy')).toBeLessThan(sorted.indexOf('Role'));
   });
+
+  // go-to-k/cdkd#8608: no Ref links a band alarm to its anomaly detector, and
+  // CloudWatch re-creates a detector deleted while the alarm exists.
+  it('deletes a created band alarm before a created anomaly detector', () => {
+    const ops: CompletedOperation[] = [
+      { logicalId: 'Detector', changeType: 'CREATE', resourceType: 'AWS::CloudWatch::AnomalyDetector' },
+      { logicalId: 'BandAlarm', changeType: 'CREATE', resourceType: 'AWS::CloudWatch::Alarm' },
+    ];
+    const state = {
+      Detector: res({ resourceType: 'AWS::CloudWatch::AnomalyDetector' }),
+      BandAlarm: res({
+        resourceType: 'AWS::CloudWatch::Alarm',
+        properties: {
+          ThresholdMetricId: 'ad1',
+          Metrics: [{ Id: 'ad1', Expression: 'ANOMALY_DETECTION_BAND(m1, 2)' }],
+        },
+      }),
+    };
+    // Both completion orders: the alarm's delete goes first either way.
+    for (const order of [ops, [...ops].reverse()]) {
+      expect(sortRollbackCreates(order, state).map((o) => o.logicalId)).toEqual([
+        'BandAlarm',
+        'Detector',
+      ]);
+    }
+    expect(planRollback(ops, state).map((i) => i.op.logicalId)).toEqual(['BandAlarm', 'Detector']);
+  });
+
+  it('keeps a static alarm and a detector in completion order', () => {
+    const ops: CompletedOperation[] = [
+      { logicalId: 'Detector', changeType: 'CREATE', resourceType: 'AWS::CloudWatch::AnomalyDetector' },
+      { logicalId: 'Static', changeType: 'CREATE', resourceType: 'AWS::CloudWatch::Alarm' },
+    ];
+    const state = {
+      Detector: res({ resourceType: 'AWS::CloudWatch::AnomalyDetector' }),
+      Static: res({ resourceType: 'AWS::CloudWatch::Alarm', properties: { Threshold: 1 } }),
+    };
+    expect(sortRollbackCreates(ops, state).map((o) => o.logicalId)).toEqual(['Detector', 'Static']);
+  });
 });
 
 describe('planRollback ordering', () => {

@@ -1,7 +1,8 @@
 ------------------------- MODULE CdkdBandRecreate --------------------------
 (* An `AWS::CloudWatch::AnomalyDetector` and an `AWS::CloudWatch::Alarm` on
    its metric's ANOMALY_DETECTION_BAND deleted in one pass (a destroy, a
-   deploy's removals, the cleanup of replaced copies), with no recorded edge
+   deploy's removals, the cleanup of replaced copies, a rollback's deletes of
+   the resources a failed deploy created), with no recorded edge
    between them: the alarm names the metric, never the detector
    (go-to-k/cdkd#8608).
 
@@ -15,11 +16,13 @@
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/analyzer/anomaly-band-delete-edges.ts
      src/analyzer/implicit-delete-deps.ts
+     src/deployment/rollback-executor/plan.ts
 
    Code map:
-     Order          anomaly-band-delete-edges.ts:56, the per-resource kind
+     Order          anomaly-band-delete-edges.ts:57, the per-resource kind
                     `anomaly-band-alarm` (implicit-delete-deps.ts:280) that
-                    every delete graph reads: a band alarm before each
+                    every delete graph reads, a rollback's CREATE deletes
+                    included (plan.ts:260): a band alarm before each
                     detector deleted with it
      DeleteDetector the detector's delete (DeleteAnomalyDetector)
      DeleteAlarm    the alarm's delete (DeleteAlarms)
