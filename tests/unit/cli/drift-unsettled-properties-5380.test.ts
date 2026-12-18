@@ -240,9 +240,10 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     expect(logLines.join('\n')).toContain("'cdkd drift --accept' records what AWS holds");
     // The plan names it before the confirmation too.
     expect(stdout).toContain(refusal);
-    expect(saved?.resources['Settled']?.unsettledProperties ?? ['DeliveryStreamType']).toEqual([
-      'DeliveryStreamType',
-    ]);
+    // Either nothing was written for Settled, or the write kept the mark exactly.
+    if (saved !== undefined) {
+      expect(saved.resources['Settled']?.unsettledProperties).toEqual(['DeliveryStreamType']);
+    }
     expect(logLines.some((l) => l.includes('unapplied-write refused'))).toBe(true);
     expect(exitSpy.mock.calls.some((call: unknown[]) => call[0] !== 0)).toBe(true);
   });

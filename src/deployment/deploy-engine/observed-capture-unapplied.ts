@@ -186,7 +186,11 @@ async function notInTransition(
           record.resourceType,
           new Set(names),
           record.properties,
-          record.properties
+          // No `desiredProperties`: that argument asks for the post-update
+          // proof, where DocDB / Neptune answer none and leave the verdict to
+          // a value comparison. This IS that comparison's caller, so the
+          // provider must read AWS's status (pending modified values included).
+          undefined
         ),
       logicalId
     );

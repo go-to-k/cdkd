@@ -11,6 +11,7 @@ import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-
 import { unappliedSentKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { withUnsettledRecordChanges } from '../../../src/cli/commands/drift/unsettled-changes.js';
+import { unappliedMarkKeys } from '../../../src/cli/commands/drift/revert-unapplied-mark.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { PropertyDrift } from '../../../src/analyzer/drift-calculator.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -280,12 +281,53 @@ describe('drift compares an unsettled key against the record (#8610)', () => {
 });
 
 describe('fix round: transition, --no-wait, Cloud Control, guards (#8610)', () => {
+  // Honours the contract (types/resource/provider.ts): a `desiredProperties`
+  // argument asks for the post-update proof, where a status-reading provider
+  // (DocDB, Neptune) answers none.
   const withHook = (moving: (names: ReadonlySet<string>) => ReadonlySet<string> | Promise<never>) =>
     (provider: ResourceProvider): ResourceProvider =>
       Object.assign(Object.create(provider) as ResourceProvider, {
-        unsettledInTransition: async (_p: string, _l: string, _t: string, names: ReadonlySet<string>) =>
-          moving(names),
+        unsettledInTransition: async (
+          _p: string,
+          _l: string,
+          _t: string,
+          names: ReadonlySet<string>,
+          _recorded?: Record<string, unknown>,
+          desired?: Record<string, unknown>
+        ) => (desired !== undefined ? new Set<string>() : moving(names)),
       });
+
+  it('the real DocDB provider: an instance class pending modification is not marked; an applied-and-ignored one is', async () => {
+    const DOCDB = 'AWS::DocDB::DBInstance';
+    const instance = (cls: string) => ({ DBClusterIdentifier: 'cluster-1', DBInstanceClass: cls });
+    const update: Update = {
+      type: DOCDB,
+      before: instance('db.r5.large'),
+      beforeRead: instance('db.r5.large'),
+      after: instance('db.r5.xlarge'),
+      afterRead: instance('db.r5.large'),
+    };
+    // Only the SDK describe is stubbed: the provider's own verdict reads it.
+    const describing = (response: Record<string, unknown>) => (provider: ResourceProvider) =>
+      Object.assign(Object.create(provider) as ResourceProvider, {
+        describeDBInstance: async () => response,
+      });
+    const pending = await deploy({
+      ...update,
+      wrap: describing({ DBInstanceStatus: 'modifying', PendingModifiedValues: { DBInstanceClass: 'db.r5.xlarge' } }),
+    });
+    expect(pending.record.unsettledProperties).toBeUndefined();
+    const pendingOnly = await deploy({
+      ...update,
+      wrap: describing({ DBInstanceStatus: 'available', PendingModifiedValues: { DBInstanceClass: 'db.r5.xlarge' } }),
+    });
+    expect(pendingOnly.record.unsettledProperties).toBeUndefined();
+    const settled = await deploy({
+      ...update,
+      wrap: describing({ DBInstanceStatus: 'available', PendingModifiedValues: {} }),
+    });
+    expect(settled.record.unsettledProperties).toEqual(['DBInstanceClass']);
+  });
 
   it('a key the provider reports still changing (an async apply) is not marked', async () => {
     const { record, warns } = await deploy({ ...DROPPED_SOURCE, wrap: withHook((names) => names) });
@@ -411,5 +453,24 @@ describe('fix round: transition, --no-wait, Cloud Control, guards (#8610)', () =
     expect(out).toEqual(observed);
     expect(out.filter((c) => c.path === 'KinesisStreamSourceConfiguration')).toEqual([]);
   });
-});
 
+  it('revert: a hook that throws refuses every comparable marked key (refusing more is the safe side)', async () => {
+    const throwing = Object.assign(Object.create(providerOf(FIREHOSE)) as ResourceProvider, {
+      getDriftUnknownPaths: () => {
+        throw new Error('boom');
+      },
+    });
+    const record = {
+      ...marked,
+      // DeliveryStreamName is held by the baseline; a working comparator would not refuse it.
+      unsettledProperties: ['DeliveryStreamName', 'KinesisStreamSourceConfiguration'],
+    } as ResourceState;
+    expect(await unappliedMarkKeys(record, providerOf(FIREHOSE))).toEqual([
+      'KinesisStreamSourceConfiguration',
+    ]);
+    expect(await unappliedMarkKeys(record, throwing)).toEqual([
+      'DeliveryStreamName',
+      'KinesisStreamSourceConfiguration',
+    ]);
+  });
+});
