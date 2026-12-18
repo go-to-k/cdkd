@@ -18,6 +18,8 @@ import {
 import { describeFailureObserved } from '../getatt-refusals.js';
 import { displayMasked } from '../masking-display.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { injectiveKey } from '../../../state/record-keys.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 
 const warned = new WeakMap<IntrinsicFunctionResolver, Set<string>>();
 
@@ -76,11 +78,11 @@ export function warnAnomalyDetectorDescriptorServed(
     seen = new Set();
     warned.set(resolver, seen);
   }
-  const key = `${context.stackName ?? ''}\u0000${logicalId}`;
+  const key = injectiveKey(context.stackName ?? '', logicalId);
   if (seen.has(key)) return;
   seen.add(key);
   const cause = causeOf(resolver, outcome, context);
   resolver.logger.warn(
-    safeMsg`AnomalyDetector ${displayMasked(resolver, logicalId, context)}: Ref and Fn::GetAtt AnomalyDetectorId / Id keep resolving to cdkd's metric-descriptor id (the value before cdkd recorded the AWS-assigned AnomalyDetectorId CloudFormation returns), because ${cause}. Grant cloudwatch:DescribeAnomalyDetectors and run 'cdkd deploy' again to record the AWS id; consumers receive it from then on.`
+    safeMsg`AnomalyDetector ${displayMasked(resolver, logicalId, context)}: Ref and Fn::GetAtt AnomalyDetectorId / Id keep resolving to cdkd's metric-descriptor id (the value before cdkd recorded the AWS-assigned AnomalyDetectorId CloudFormation returns), because ${cause}. Grant cloudwatch:DescribeAnomalyDetectors and run ${proseQuoted(cdkdRemedy('cdkd deploy'))} again to record the AWS id; consumers receive it from then on.`
   );
 }
