@@ -154,7 +154,8 @@ exactly a `Ref` or `Fn::GetAtt` of it (issue #4701), or a literal object or
 list whose every intrinsic is a `Ref` or `Fn::GetAtt` of a template resource,
 one of them the replaced one, with no string holding a `{{resolve:` reference
 (issue #8603, a Firehose `KinesisStreamSourceConfiguration`). A `Fn::GetAtt` of
-a custom resource or nested stack never counts. AWS never returns a write-only
+a custom resource or nested stack never counts, and inside an object or list
+neither does a credential attribute (`SecretAccessKey`, `ClientSecret`). AWS never returns a write-only
 property, so a fresh `NoEcho` value there could not be confirmed and would
 replace the resource, while a plain reference resolves to a resource's id or
 attribute, which the engine compares with the record.

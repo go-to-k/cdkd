@@ -8,6 +8,7 @@ import { TemplateParser } from '../analyzer/template-parser.js';
 import { getCreateOnlyPropertyPaths } from '../provisioning/create-only-properties.js';
 import { tryGetTopLevelWriteOnlyProperties } from '../provisioning/write-only-properties.js';
 import { plainIdentOr, safeMsg } from '../utils/display-safe.js';
+import { isSecretCapableGetAtt } from '../utils/stringify.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { markNonRetryable } from './retryable-errors.js';
 import { reverseReplacementRewrittenNameTypes } from './replacement-name-holder.js';
@@ -403,16 +404,22 @@ export function isPlainReferenceTo(value: unknown, id: string, type: string | un
  * `Ref` / `Fn::GetAtt` ({@link isPlainReferenceTo}'s shape); `undefined` for
  * any other node.
  */
-function plainReferenceTarget(node: Record<string, unknown>): string | undefined {
+function plainReferenceTarget(
+  node: Record<string, unknown>
+): { id: string; attribute?: string } | undefined {
   const keys = Object.keys(node);
   if (keys.length !== 1) return undefined;
-  if (keys[0] === 'Ref') return typeof node['Ref'] === 'string' ? node['Ref'] : undefined;
+  if (keys[0] === 'Ref') return typeof node['Ref'] === 'string' ? { id: node['Ref'] } : undefined;
   if (keys[0] !== 'Fn::GetAtt') return undefined;
   const target = node['Fn::GetAtt'];
-  if (Array.isArray(target)) return typeof target[0] === 'string' ? target[0] : undefined;
+  if (Array.isArray(target)) {
+    return typeof target[0] === 'string' && typeof target[1] === 'string'
+      ? { id: target[0], attribute: target[1] }
+      : undefined;
+  }
   if (typeof target !== 'string') return undefined;
   const dot = target.indexOf('.');
-  return dot > 0 ? target.slice(0, dot) : undefined;
+  return dot > 0 ? { id: target.slice(0, dot), attribute: target.slice(dot + 1) } : undefined;
 }
 
 /**
@@ -423,9 +430,10 @@ function plainReferenceTarget(node: Record<string, unknown>): string | undefined
  * #3803 write-only exclusion guards a value that may be a fresh `NoEcho` one;
  * such a value has none: every leaf is a literal or a resource's id or
  * attribute, which the engine compares with the record. Any other intrinsic
- * (`Fn::Join`, `Fn::If`, `Fn::Sub`, a parameter's `Ref`), a `Fn::GetAtt` of a
- * custom resource or nested stack, or a string holding a `{{resolve:`
- * dynamic reference keeps the exclusion.
+ * (`Fn::Join`, `Fn::If`, `Fn::Sub`, a template parameter's `Ref`), a `Fn::GetAtt` that
+ * may be a secret ({@link isSecretCapableGetAtt}: a credential attribute, a
+ * custom resource, a nested stack's output), or a string holding a
+ * `{{resolve:` dynamic reference keeps the exclusion.
  */
 export function holdsOnlyPlainReferencesTo(
   value: unknown,
@@ -441,13 +449,22 @@ export function holdsOnlyPlainReferencesTo(
     if (Array.isArray(node)) return node.every(walk);
     const obj = node as Record<string, unknown>;
     const keys = Object.keys(obj);
-    if (keys.some((key) => key === 'Ref' || key === 'Condition' || key.startsWith('Fn::'))) {
+    if (keys.some((key) => key === 'Ref' || key.startsWith('Fn::'))) {
       const target = plainReferenceTarget(obj);
-      const type = target === undefined ? undefined : typeOf(target);
+      // A pseudo parameter (`AWS::Region`) is never a `NoEcho` value.
+      if (target?.attribute === undefined && keys[0] === 'Ref' && target?.id.startsWith('AWS::')) {
+        return true;
+      }
+      const type = target === undefined ? undefined : typeOf(target.id);
       // A resource of the template only: a parameter's `Ref` may be `NoEcho`.
       if (target === undefined || type === undefined) return false;
-      if (!isPlainReferenceTo(obj, target, type)) return false;
-      if (target === id) referencesId = true;
+      if (!isPlainReferenceTo(obj, target.id, type)) return false;
+      // A credential attribute (`SecretAccessKey`, `ClientSecret`) is a value
+      // the engine cannot confirm under a write-only property either.
+      if (target.attribute !== undefined && isSecretCapableGetAtt(type, target.attribute)) {
+        return false;
+      }
+      if (target.id === id) referencesId = true;
       return true;
     }
     return keys.every((key) => walk(obj[key]));

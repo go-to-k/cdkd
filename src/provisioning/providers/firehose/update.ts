@@ -307,8 +307,8 @@ export async function applyUpdate(
 
   // go-to-k/cdkd#8603: the source is create-only and UpdateDestination has no
   // member for it, so a changed source never reached AWS while the record took
-  // the new one. Replace instead (the engine falls back on this class), as
-  // CloudFormation does. Template path only: a replayed or read-back bag
+  // the new one. Refuse with the class `--replace` replaces on, as
+  // CloudFormation replaces the stream. Template path only: a replayed or read-back bag
   // carries what an earlier deploy recorded, which no update can apply either.
   if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
     const changedSource = CREATE_ONLY_SOURCE_KEYS.find(
@@ -318,7 +318,7 @@ export async function applyUpdate(
       throw new ResourceUpdateNotSupportedError(
         resourceType,
         logicalId,
-        `${changedSource} of a Firehose delivery stream cannot be changed in place — the stream is replaced`
+        `${changedSource} of a Firehose delivery stream cannot be changed in place. Re-deploy with ${deployReplaceCommand()} to replace the stream`
       );
     }
   }

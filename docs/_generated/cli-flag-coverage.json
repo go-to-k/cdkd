@@ -759,6 +759,7 @@
         "esm-replacement-rollback",
         "eventbridge-archive",
         "fallback-recreate-children",
+        "firehose-kinesis-source-replace",
         "fsx-openzfs",
         "fsx-windows",
         "generated-name-lifecycle",

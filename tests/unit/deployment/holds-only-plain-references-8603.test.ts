@@ -20,6 +20,8 @@ const TYPES: Readonly<Record<string, string>> = {
   Cr: 'Custom::Thing',
   CfnCr: 'AWS::CloudFormation::CustomResource',
   Nested: 'AWS::CloudFormation::Stack',
+  Key: 'AWS::IAM::AccessKey',
+  Client: 'AWS::Cognito::UserPoolClient',
 };
 const typeOf = (logicalId: string): string | undefined => TYPES[logicalId];
 
@@ -41,6 +43,8 @@ const SAFE_SIBLINGS: ReadonlyArray<[string, unknown]> = [
   ['a Ref of a custom resource (its physical id)', { Ref: 'Cr' }],
   ['a nested literal object', { A: { B: 'c' } }],
   ['a list of literals', ['a', 'b']],
+  ['a pseudo parameter Ref', { Ref: 'AWS::Region' }],
+  ['a literal IAM statement Condition', { Condition: { StringEquals: { 'aws:SourceAccount': 'x' } } }],
 ];
 const UNSAFE_SIBLINGS: ReadonlyArray<[string, unknown]> = [
   ['a Fn::Join', { 'Fn::Join': ['', ['a', { Ref: 'Other' }]] }],
@@ -49,15 +53,16 @@ const UNSAFE_SIBLINGS: ReadonlyArray<[string, unknown]> = [
   ['a Fn::Select', { 'Fn::Select': [0, ['a']] }],
   ['a Fn::ImportValue', { 'Fn::ImportValue': 'x' }],
   ['a parameter Ref (may be NoEcho)', { Ref: 'Param' }],
-  ['a pseudo parameter Ref', { Ref: 'AWS::Region' }],
   ['a GetAtt of a custom resource', { 'Fn::GetAtt': ['Cr', 'Value'] }],
   ['a GetAtt of an AWS::CloudFormation::CustomResource', { 'Fn::GetAtt': ['CfnCr', 'Value'] }],
   ['a GetAtt of a nested stack', { 'Fn::GetAtt': ['Nested', 'Outputs.X'] }],
+  ['a credential attribute (AccessKey SecretAccessKey)', { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] }],
+  ['a credential attribute (UserPoolClient ClientSecret)', { 'Fn::GetAtt': ['Client', 'ClientSecret'] }],
+  ['a credential-named attribute in the string spelling', { 'Fn::GetAtt': 'Other.Password' }],
   ['a secretsmanager dynamic reference', '{{resolve:secretsmanager:s:SecretString:k}}'],
   ['an ssm-secure dynamic reference', '{{resolve:ssm-secure:/p}}'],
   ['a plain ssm dynamic reference', '{{resolve:ssm:/p}}'],
   ['a Ref beside other keys', { Ref: 'Other', X: 1 }],
-  ['a Condition key', { Condition: 'C' }],
 ];
 // Containers the pair is placed in: a member, a deeper member, a list item.
 const CONTAINERS: ReadonlyArray<[string, (ref: unknown, sibling: unknown) => unknown]> = [

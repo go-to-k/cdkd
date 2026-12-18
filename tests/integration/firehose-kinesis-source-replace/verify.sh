@@ -176,8 +176,9 @@ echo "    diff previews the source as a possible replacement; --fail-on destruct
 
 # --- Phase 3: deploy the rename ----------------------------------------
 echo "==> Phase 3: deploy the stream rename"
+# The stream is stateful (DESTROY), so its replacement needs the opt-in.
 P3_PLAIN="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')" || {
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')" || {
   printf '%s\n' "${P3_PLAIN:-}" | sed 's/^/  /'
   echo "FAIL: #8603: the rename deploy failed (output above)" >&2
   exit 1
