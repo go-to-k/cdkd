@@ -274,7 +274,7 @@ that your template does not declare and that cdkd recorded unset or empty is
 not reverted either: the custom resource may own the value. Drift still
 reports it. The same holds for a custom resource of another stack in the same
 state bucket and region whose properties contain the resource's physical id
-or a recorded attribute such as its ARN,
+or an ARN it recorded,
 when drift read that stack (see
 [writers in other stacks](cli-drift.md#writers-in-other-stacks)). CDK's helper custom resources that write no property of the
 resource (`autoDeleteObjects`, `autoDeleteImages`, `BucketDeployment`,

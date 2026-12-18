@@ -7,6 +7,18 @@ import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
 import { isWritableParentType } from './cross-stack-writers.js';
 
+/**
+ * Whether a record holds a value cdkd cannot read (a `***` mask or a
+ * `{{resolve:...}}` reference): it may name any resource, so it counts as
+ * naming this one (fails closed).
+ */
+function holdsRedaction(value: unknown): boolean {
+  if (typeof value === 'string') return value === '***' || value.includes('{{resolve:');
+  if (Array.isArray(value)) return value.some(holdsRedaction);
+  if (typeof value === 'object' && value !== null) return Object.values(value).some(holdsRedaction);
+  return false;
+}
+
 /** Whether `value` holds `needle` as a string leaf, or inside one (an ARN, a `Fn::Join` result). */
 function namesValue(value: unknown, needle: string): boolean {
   if (typeof value === 'string') return value.includes(needle);
@@ -18,16 +30,26 @@ function namesValue(value: unknown, needle: string): boolean {
 }
 
 /**
- * The ids another stack can name `record` by: its physical id and each
- * string attribute it recorded (an ARN), never an empty one.
+ * The ids another stack can name `record` by: its physical id and each ARN it
+ * recorded as an attribute. Other attributes (a VPC id, a port) name other
+ * resources too, so they are not this one's.
  */
 function recordIds(
   record: { physicalId?: unknown; attributes?: Record<string, unknown> } | undefined
 ): string[] {
   if (record === undefined) return [];
-  return [record.physicalId, ...Object.values(record.attributes ?? {})].filter(
+  const arns = Object.values(record.attributes ?? {}).filter(
+    (v): v is string => typeof v === 'string' && v.startsWith('arn:')
+  );
+  const ids = [record.physicalId, ...arns].filter(
     (v): v is string => typeof v === 'string' && v !== ''
   );
+  // An ARN or URL id is often named by its last segment (a role, a queue).
+  const tails = ids
+    .filter((id) => id.startsWith('arn:') || id.includes('://'))
+    .map((id) => id.split(/[/:]/).pop() ?? '')
+    .filter((tail) => tail.length > 0);
+  return [...new Set([...ids, ...tails])];
 }
 
 /**
@@ -75,7 +97,7 @@ export function otherStackTypesNaming(
   if (ids.length === 0) return new Set();
   return new Set(
     Object.values(report.crossStackWriters?.siblings ?? {})
-      .filter((r) => ids.some((id) => namesValue(r.properties, id)))
+      .filter((r) => holdsRedaction(r.properties) || ids.some((id) => namesValue(r.properties, id)))
       .map((r) => r.resourceType)
   );
 }
@@ -94,7 +116,8 @@ export function unreadableWriterRevertRefusal(
   return (
     `the state of ${unreadable.length} other stack(s) in this region could not be read, ` +
     'and a resource there may manage a member of this resource. ' +
-    'Re-run when every stack can be read, or use --accept to keep the live value.'
+    'Re-run when every stack can be read (any cdkd write to a legacy record with no region ' +
+    'migrates it), or use --accept to keep the live value.'
   );
 }
 
@@ -212,7 +235,9 @@ export function customWriterRevertRefusal(
   const crossWriter =
     writer === undefined
       ? Object.values(report.crossStackWriters?.siblings ?? {}).find(
-          (r) => isWriterType(r.resourceType) && ids.some((id) => namesValue(r.properties, id))
+          (r) =>
+            isWriterType(r.resourceType) &&
+            (holdsRedaction(r.properties) || ids.some((id) => namesValue(r.properties, id)))
         )
       : undefined;
   if (writer === undefined && crossWriter === undefined) return undefined;

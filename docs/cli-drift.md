@@ -395,9 +395,11 @@ another stack of the same state bucket and region (a role imported with
 `Role.fromRoleArn` and granted from another stack, a cross-stack
 `connections.allowFrom` rule). `cdkd drift` reads the other stacks' state
 once per run, and only for a stack holding a type such a resource can write
-into. When another stack's state cannot be read, drift warns and names it,
-and `--revert` refuses each resource of such a type in the drifted stack
-(exit `2`).
+into. When another stack's state cannot be read, holds a damaged resource
+entry, or is a legacy record that names no region (and so may be this
+region's), drift warns and names it, and `--revert` refuses each resource of
+such a type in the drifted stack (exit `2`). Any cdkd write to that stack
+migrates a legacy record.
 
 A member nothing in those stacks writes is still reported, and `--revert` removes
 only that member: it sends the members such a resource wrote as they are live,

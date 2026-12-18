@@ -118,8 +118,13 @@ export function createCrossStackWriterLoader(
     );
     // A legacy `version: 1` record names no region, so it may be this one's,
     // and drift cannot read it: named, never guessed.
+    // One whose stack also has a region-scoped record was migrated and is read
+    // through that record.
+    const migrated = new Set(refs.filter((r) => r.region !== undefined).map((r) => r.stackName));
     const unreadableWriterStacks: string[] = refs
-      .filter((r) => r.region === undefined && r.stackName !== stackName)
+      .filter(
+        (r) => r.region === undefined && r.stackName !== stackName && !migrated.has(r.stackName)
+      )
       .map((r) => r.stackName);
     const loaded: Array<{ ref: { stackName: string; region: string }; rec: Loaded }> = [];
     for (let i = 0; i < others.length; i += LOAD_CONCURRENCY) {

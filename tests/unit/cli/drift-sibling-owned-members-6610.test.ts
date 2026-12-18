@@ -447,6 +447,52 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
     expect(update).not.toHaveBeenCalled();
   });
 
+  // go-to-k/cdkd#8605: the same refusal when the writer's record belongs to
+  // another stack of the region and names the app.
+  it.each([
+    ['names the app', 'app-id', 2],
+    ['names another app', 'other-app', 0],
+  ] as const)('refuses beside an unreviewed writer in another stack that %s (#8605)', async (_l, appId, exit) => {
+    const observed = { Name: 'app', Description: 'recorded' };
+    const branch = { AppId: appId, EnvironmentName: 'main' };
+    const update = vi.fn(async () => ({}));
+    mockRegistryGetProvider.mockImplementation((type) => ({
+      readCurrentState: async () =>
+        type === 'AWS::AmplifyGen3::App' ? { ...observed, Description: 'live' } : branch,
+      update,
+    }));
+    const own = stack({
+      App: {
+        resourceType: 'AWS::AmplifyGen3::App', physicalId: 'app-id', provisionedBy: 'cc-api',
+        properties: { ...observed, SourceConfig: { GitHubSource: { RepositoryUrl: 'https://example.invalid/r' } } },
+        observedProperties: observed,
+      },
+    });
+    const cons = stack({
+      Branch: {
+        resourceType: 'AWS::AmplifyGen3::Environment', physicalId: `${appId}|main`, provisionedBy: 'cc-api',
+        properties: branch, observedProperties: branch,
+      },
+    });
+    mockListStacks.mockResolvedValue([
+      { stackName: 'TestStack', region: 'us-east-1' },
+      { stackName: 'ConsStack', region: 'us-east-1' },
+    ]);
+    mockGetState.mockImplementation(async (name: string) => structuredClone(name === 'ConsStack' ? cons : own));
+
+    const refusal = 'possible sibling writer AWS::AmplifyGen3::Environment in another stack of this region';
+    expect((await runDrift(['--revert', '--dry-run'])) ?? 0).toBe(0);
+    if (exit === 2) {
+      expect(stdout).toContain(`NOT reverted — ${refusal}`);
+      expect(await runDrift(['--revert', '--yes'])).toBe(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(refusal));
+      expect(update).not.toHaveBeenCalled();
+    } else {
+      expect(stdout).not.toContain(refusal);
+      expect(stdout).toContain('provider.update on App');
+    }
+  });
+
   it.each([
     ['with', ['Queue'], 2],
     ['without', [], 0],

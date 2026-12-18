@@ -148,6 +148,8 @@ describe('createCrossStackWriterLoader', () => {
       { stackName: 'Other', region: 'us-east-1' },
       { stackName: 'Far', region: 'eu-west-1' },
       { stackName: 'Legacy' },
+      // A legacy key left beside its stack's migrated record is not named.
+      { stackName: 'Other' },
     ]);
     const out = await load('Prod', 'us-east-1', stateOf({ Role: role }));
     expect(Object.keys(out.siblings).sort()).toEqual([injectiveKey('Cons', 'Pol'), injectiveKey('Other', 'Q')].sort());
@@ -378,7 +380,7 @@ describe('other-stack writers naming the resource by a recorded attribute', () =
         Q: {
           resourceType: 'AWS::SQS::Queue',
           physicalId: 'https://sqs.us-east-1.amazonaws.com/111111111111/q',
-          attributes: { Arn: 'arn:aws:sqs:us-east-1:111111111111:q' },
+          attributes: { Arn: 'arn:aws:sqs:us-east-1:111111111111:q', VpcId: 'vpc-1' },
           properties: {},
         },
       }),
@@ -393,6 +395,11 @@ describe('other-stack writers naming the resource by a recorded attribute', () =
       },
     };
     expect([...otherStackTypesNaming(report, 'Q')]).toEqual(['AWS::SQS::QueuePolicy']);
+    // A non-ARN attribute names other resources too (a VPC): not this one.
+    (report.crossStackWriters.siblings[injectiveKey('Cons', 'P')] as WriterRecord).properties = {
+      VpcId: 'vpc-1',
+    };
+    expect([...otherStackTypesNaming(report, 'Q')]).toEqual([]);
   });
 });
 
@@ -419,5 +426,29 @@ describe('the loader reads at most a bounded number of records at once', () => {
       stateOf({ R: { resourceType: 'AWS::IAM::Role', physicalId: ROLE, properties: {} } })
     );
     expect(peak).toBe(8);
+  });
+});
+
+describe('other-stack writers naming the resource by a tail or behind a mask', () => {
+  const report = (properties: Record<string, unknown>) => ({
+    state: stateOf({
+      R: {
+        resourceType: 'AWS::IAM::Role',
+        physicalId: 'arn:aws:iam::111111111111:role/shared-role',
+        properties: {},
+      },
+    }),
+    crossStackWriters: {
+      siblings: { [injectiveKey('Cons', 'W')]: { resourceType: 'Custom::Writer', properties } },
+      unreadableWriterStacks: [],
+    },
+  });
+  it.each([
+    ['the bare name of an ARN id', { Role: 'shared-role' }, ['Custom::Writer']],
+    ['a masked value', { Role: '***' }, ['Custom::Writer']],
+    ['a dynamic reference', { Role: '{{resolve:ssm:/x}}' }, ['Custom::Writer']],
+    ['an unrelated name', { Role: 'other-role' }, []],
+  ])('%s', (_l, properties, expected) => {
+    expect([...otherStackTypesNaming(report(properties), 'R')]).toEqual(expected);
   });
 });
