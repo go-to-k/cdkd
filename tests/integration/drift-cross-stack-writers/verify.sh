@@ -81,14 +81,17 @@ physical_id() { # stack construct-path
   state_json "$1" | jq -r --arg p "$1/$2" \
     '[.resources[] | select(.constructPath == $p) | .physicalId] | if length == 1 then .[0] else error("no single record for " + $p) end'
 }
-# cdkd drift --json on one stack: "<drifted logical ids, sorted>|<notCompared count>".
+# cdkd drift --json on one stack: "<drifted logical ids, sorted>|<notCompared + notSupported count>".
+# Exit 0 (clean) and 1 (drift) are the only answers either arm expects.
 drifted_ids() { # stack
-  local report
-  report=$(cdkd drift "$1" --json) || true
+  local report rc=0
+  report=$(cdkd drift "$1" --json) || rc=$?
+  case "${rc}" in 0|1) ;; *) echo "FAIL: cdkd drift $1 exited ${rc}: ${report}" >&2; exit 1 ;; esac
   jq -r --arg stack "$1" '
     [.[] | select(.stack == $stack)] as $r |
     if ($r | length) != 1 then error("no single report for the stack") else
-    ([$r[0].drifted[].logicalId] | sort | join(",")) + "|" + ($r[0].notCompared | length | tostring) end
+    ([$r[0].drifted[].logicalId] | sort | join(",")) + "|" +
+    (($r[0].notCompared | length) + ($r[0].notSupported | length) | tostring) end
   ' <<<"${report}" || { echo "FAIL: unreadable drift report: ${report}" >&2; exit 1; }
 }
 expect_drift() { # stack, expected drifted_ids line, label
@@ -123,8 +126,10 @@ ROLE=$(physical_id "${PROD}" SharedRole/Resource)
 SG=$(physical_id "${PROD}" AppSg/Resource)
 CONS_POLICY=$(physical_id "${CONS}" ImportedRole/Policy/Resource)
 CONS_MANAGED=$(physical_id "${CONS}" ConsManaged/Resource)
-[ "$(ingress_ports)" = "443,5432,80" ] || { echo "FAIL: producer group ingress is '$(ingress_ports)'" >&2; exit 1; }
-inline_policies | grep -qx ".*${CONS_POLICY}.*" || { echo "FAIL: the consumer's policy is not on the role" >&2; exit 1; }
+PROD_POLICY=$(physical_id "${PROD}" SharedRole/DefaultPolicy/Resource)
+VPC=$(physical_id "${PROD}" Vpc/Resource)
+[ "$(ingress_ports)" = "80,443,5432" ] || { echo "FAIL: producer group ingress is '$(ingress_ports)'" >&2; exit 1; }
+inline_policies | tr , '\n' | grep -qxF "${CONS_POLICY}" || { echo "FAIL: the consumer's policy is not on the role" >&2; exit 1; }
 attached_names | grep -qF "${CONS_MANAGED}" || { echo "FAIL: the consumer's managed policy is not attached" >&2; exit 1; }
 expect_drift "${PROD}" "|0" "producer clean right after the consumer's first deploy"
 
@@ -147,7 +152,7 @@ expect_drift "${PROD}" "$(printf '%s\n' "${ROLE_ID}" "${SG_ID}" | sort | paste -
 CDKD_TEST_UPDATE=prod,cons cdkd drift "${PROD}" --revert --yes
 [ "$(ingress_ports)" = "443,8080" ] || { echo "FAIL: after --revert, ingress is '$(ingress_ports)' (expected 443,8080: no 22, no 5432)" >&2; exit 1; }
 echo "    OK: the out-of-band rule was revoked, the consumer's rule kept, its dropped rule not re-authorized"
-[ "$(inline_policies)" = "$(printf '%s\n' "${CONS_POLICY}" "$(state_json "${PROD}" | jq -r '[.resources[] | select(.resourceType == "AWS::IAM::Policy") | .physicalId][0]')" | sort | paste -sd, -)" ] ||
+[ "$(inline_policies)" = "$(printf '%s\n' "${CONS_POLICY}" "${PROD_POLICY}" | sort | paste -sd, -)" ] ||
   { echo "FAIL: after --revert, the role's inline policies are '$(inline_policies)'" >&2; exit 1; }
 consumer_actions | grep -q 'sqs:SendMessage' || { echo "FAIL: --revert rewrote the consumer's policy: $(consumer_actions)" >&2; exit 1; }
 attached_names | grep -qF "${CONS_MANAGED}" || { echo "FAIL: --revert detached the consumer's managed policy" >&2; exit 1; }
@@ -159,6 +164,7 @@ echo "==> Destroy both stacks and verify the role, group and state are gone"
 CDKD_TEST_UPDATE=prod,cons cdkd destroy "${CONS}" "${PROD}" --force
 assert_gone "role ${ROLE} still exists" aws iam get-role --role-name "${ROLE}"
 assert_gone "group ${SG} still exists" aws ec2 describe-security-groups --region "${REGION}" --group-ids "${SG}"
+assert_gone "VPC ${VPC} still exists" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC}"
 for s in "${CONS}" "${PROD}"; do
   assert_gone "state of ${s} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${s}/${REGION}/state.json"
 done

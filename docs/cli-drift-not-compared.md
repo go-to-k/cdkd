@@ -280,7 +280,8 @@ properties of the type's schema.
 `cdkd drift --revert` writes the recorded empty value back, as it does for any
 recorded property, and the re-read after the revert checks that AWS took it.
 It does not revert such a key while a custom resource of the stack depends on
-the resource ([when another resource may manage a property](cli-drift-accept-revert.md#when-another-resource-may-manage-a-property)).
+the resource, or one of another stack in the same state bucket and region
+contains its physical id or ARN ([when another resource may manage a property](cli-drift-accept-revert.md#when-another-resource-may-manage-a-property)).
 
 A later `cdkd deploy` that updates the resource in place, or a rollback that
 reverts it, can read such a key with another writer's value. That key is not

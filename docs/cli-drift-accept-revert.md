@@ -198,7 +198,7 @@ the plan lists each. An inline policy adopted with
 `cdkd drift --accept` is pinned to the document it
 had then: if the stack or tool that owns it later changes that document,
 drift reports the change and `--revert` puts the recorded document back, so
-accept again instead. An inline policy that a resource of the same stack writes (an
+accept again instead. An inline policy that a resource in the same stack or in another stack of the same state bucket and region writes (an
 `AWS::IAM::Policy` or `RolePolicy`) is different: drift compares it against
 that resource's template, so `--accept` does not silence an out-of-band edit
 of its document. `--revert` puts the template's document back; to keep the
@@ -273,7 +273,8 @@ a custom resource of the stack depends on a resource, a drifted property of it
 that your template does not declare and that cdkd recorded unset or empty is
 not reverted either: the custom resource may own the value. Drift still
 reports it. The same holds for a custom resource of another stack in the same
-state bucket and region whose properties name the resource's physical id,
+state bucket and region whose properties contain the resource's physical id
+or a recorded attribute such as its ARN,
 when drift read that stack (see
 [writers in other stacks](cli-drift.md#writers-in-other-stacks)). CDK's helper custom resources that write no property of the
 resource (`autoDeleteObjects`, `autoDeleteImages`, `BucketDeployment`,

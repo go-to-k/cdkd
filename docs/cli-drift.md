@@ -285,7 +285,7 @@ automation), run `cdkd drift --accept` instead: it records the member, and
 drift stops reporting it. An inline policy recorded this way is pinned to the document it
 had then: if the stack or tool that owns it later changes that document,
 drift reports the change and `--revert` puts the recorded document back, so
-accept again instead. An inline policy that a resource of the same stack writes (an
+accept again instead. An inline policy that a resource in the same stack or in another stack of the same state bucket and region writes (an
 `AWS::IAM::Policy` or `RolePolicy`) is different: drift compares it against
 that resource's template, so `--accept` does not silence an out-of-band edit
 of its document. `--revert` puts the template's document back; to keep the
@@ -301,7 +301,7 @@ in the stack can write each IAM list: an `AWS::IAM::UserToGroupAddition` adds
 users to a group, an `AWS::IAM::ManagedPolicy` attaches itself through its
 `Roles` / `Users` / `Groups`, and a role attaches a policy through its own
 `ManagedPolicyArns`. Drift leaves out of each compared list the members such
-a resource in the same stack currently writes, unless the template lists them
+a resource in the same stack or in another stack of the same state bucket and region currently writes, unless the template lists them
 too. So `--revert` neither removes nor re-adds those members. When a deploy
 makes such a resource stop writing a member (the
 policy drops the principal, is replaced under a new ARN, or is deleted; the
@@ -353,7 +353,7 @@ is matched that way too; Cloud Control replaces a changed rule list whole, so
 when such a group has these resources, its `--revert` refuses any change to its
 rule lists (re-create the group by deploying the stack without it and then
 with it, or by destroying and re-deploying the stack; a plain deploy plans no
-change after a drift) and reverts only its other properties. A rule nothing in the stack declares is still
+change after a drift) and reverts only its other properties. A rule no such resource declares is still
 reported, as in CloudFormation, and `--revert` revokes only that one. When a deploy removes
 such a resource, or replaces it with a different rule, its delete revokes the
 rule and the same deploy removes it from the group's recorded snapshot, so

@@ -107,7 +107,20 @@ vi.mock('../../../src/provisioning/write-only-properties.js', async (importOrigi
   };
 });
 
+// go-to-k/cdkd#8605: a pass-through spy, so a test can read which writer
+// loader each detection (the run's, and `--revert`'s re-read) was handed.
+vi.mock('../../../src/cli/commands/drift/detect.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../src/cli/commands/drift/detect.js')>();
+  return {
+    ...original,
+    runDriftForStack: vi.fn((...args: Parameters<typeof original.runDriftForStack>) =>
+      original.runDriftForStack(...args)
+    ),
+  };
+});
+
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+import { runDriftForStack } from '../../../src/cli/commands/drift/detect.js';
 import { SNSTopicProvider } from '../../../src/provisioning/providers/sns-topic-provider.js';
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
 
@@ -592,6 +605,21 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
       expect(unsubscribed).toEqual([STRANGER.Endpoint]);
       expect(subscribed).toEqual([]);
       expect(liveSubs).toEqual([INLINE, SIB]);
+    });
+
+    it("--revert's re-read gets the same writer loader as detection", async () => {
+      liveSubs = [INLINE, SIB, STRANGER];
+      const topicStack = stack({ Topic: await topicRecord([INLINE], [INLINE]) });
+      route(topicStack);
+      vi.mocked(runDriftForStack).mockClear();
+
+      expect((await runDrift(['--revert', '--yes'])) ?? 0).toBe(0);
+
+      const loaders = vi.mocked(runDriftForStack).mock.calls.map((c) => c[9]);
+      expect(loaders.length).toBeGreaterThanOrEqual(2);
+      for (const loader of loaders) expect(loader).toBe(loaders[0]);
+      const loaded = await loaders[0]!('TestStack', 'us-east-1', topicStack.state);
+      expect(Object.keys(loaded.siblings)).toHaveLength(1);
     });
 
     it('--revert refuses the topic while another stack of the region cannot be read', async () => {

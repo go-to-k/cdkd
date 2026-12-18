@@ -17,16 +17,67 @@ function namesValue(value: unknown, needle: string): boolean {
   return false;
 }
 
+/**
+ * The ids another stack can name `record` by: its physical id and each
+ * string attribute it recorded (an ARN), never an empty one.
+ */
+function recordIds(
+  record: { physicalId?: unknown; attributes?: Record<string, unknown> } | undefined
+): string[] {
+  if (record === undefined) return [];
+  return [record.physicalId, ...Object.values(record.attributes ?? {})].filter(
+    (v): v is string => typeof v === 'string' && v !== ''
+  );
+}
+
+/**
+ * go-to-k/cdkd#8605: every record a revert of `logicalId` treats as a possible
+ * writer of it: the stack's other records, then the other stacks' writers
+ * detection compared with. A revert guard enumerating siblings takes this, so
+ * a writer in another stack is never missed by one guard and seen by another.
+ */
+export function siblingRecordEntries(
+  report: Pick<StackDriftReport, 'state' | 'crossStackWriters'>,
+  logicalId: string
+): Array<[string, WriterRecordLike]> {
+  return [
+    ...Object.entries(report.state.resources ?? {}).filter(([lid]) => lid !== logicalId),
+    ...Object.entries(report.crossStackWriters?.siblings ?? {}),
+  ] as Array<[string, WriterRecordLike]>;
+}
+
+type WriterRecordLike = {
+  resourceType: string;
+  physicalId?: string;
+  properties?: Record<string, unknown>;
+  attributes?: Record<string, unknown>;
+};
+
 /** One type index per report. Write-ahead state updates only clear attestations. */
-export function stackResourceTypes(
-  report: Pick<StackDriftReport, 'state' | 'crossStackWriters'>
+export function stackResourceTypes(report: Pick<StackDriftReport, 'state'>): ReadonlySet<string> {
+  return new Set(Object.values(report.state.resources).map((r) => r.resourceType));
+}
+
+/**
+ * go-to-k/cdkd#8605: the types of the other stacks' records (same bucket and
+ * region) whose properties name `logicalId`'s physical id. A writer in another
+ * stack has no dependency edge here and reaches the resource only through a
+ * literal id, so a record that names it is the cross-stack counterpart of
+ * same-stack presence; one that does not cannot write it.
+ */
+export function otherStackTypesNaming(
+  report: Pick<StackDriftReport, 'state' | 'crossStackWriters'>,
+  logicalId: string
 ): ReadonlySet<string> {
-  // go-to-k/cdkd#8605: an unreviewed writer in another stack of the region can
-  // write a resource here as well as one in this stack.
-  return new Set([
-    ...Object.values(report.state.resources).map((r) => r.resourceType),
-    ...Object.values(report.crossStackWriters?.siblings ?? {}).map((r) => r.resourceType),
-  ]);
+  const resources = report.state.resources;
+  const record = hasOwnKey(resources, logicalId) ? resources[logicalId] : undefined;
+  const ids = recordIds(record);
+  if (ids.length === 0) return new Set();
+  return new Set(
+    Object.values(report.crossStackWriters?.siblings ?? {})
+      .filter((r) => ids.some((id) => namesValue(r.properties, id)))
+      .map((r) => r.resourceType)
+  );
 }
 
 /**
@@ -59,7 +110,9 @@ export function siblingRevertRefusal(
   types: ReadonlySet<string>,
   write?:
     | { writeOnlyResend: readonly string[] }
-    | { previous: Record<string, unknown>; desired: Record<string, unknown> }
+    | { previous: Record<string, unknown>; desired: Record<string, unknown> },
+  // go-to-k/cdkd#8605: `otherStackTypesNaming` for this resource.
+  otherStackTypes: ReadonlySet<string> = new Set()
 ): string | undefined {
   const candidates = UNREVIEWED_SIBLING_WRITERS.get(outcome.resourceType);
   if (!candidates) return undefined;
@@ -72,7 +125,12 @@ export function siblingRevertRefusal(
     for (const key of write.writeOnlyResend) changed.add(key);
   }
   for (const { child, keys } of candidates) {
-    if (!types.has(child)) continue;
+    const where = types.has(child)
+      ? 'in this stack'
+      : otherStackTypes.has(child)
+        ? 'in another stack of this region'
+        : undefined;
+    if (where === undefined) continue;
     for (const key of keys) {
       if (
         key === '*' ||
@@ -84,7 +142,7 @@ export function siblingRevertRefusal(
       ) {
         const target = key === '*' ? 'this resource' : key;
         return (
-          `possible sibling writer ${child} in this stack may manage ${target}. ` +
+          `possible sibling writer ${child} ${where} may manage ${target}. ` +
           'Check ownership and reconcile the live value manually, or use --accept to keep it.'
         );
       }
@@ -150,11 +208,11 @@ export function customWriterRevertRefusal(
   // go-to-k/cdkd#8605: a custom resource in another stack has no dependency
   // edge here; it reaches this resource through the physical id its
   // properties name.
-  const physicalId = record.physicalId;
+  const ids = recordIds(record);
   const crossWriter =
-    writer === undefined && typeof physicalId === 'string' && physicalId !== ''
+    writer === undefined
       ? Object.values(report.crossStackWriters?.siblings ?? {}).find(
-          (r) => isWriterType(r.resourceType) && namesValue(r.properties, physicalId)
+          (r) => isWriterType(r.resourceType) && ids.some((id) => namesValue(r.properties, id))
         )
       : undefined;
   if (writer === undefined && crossWriter === undefined) return undefined;

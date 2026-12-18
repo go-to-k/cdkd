@@ -51,6 +51,7 @@ import {
   stripSiblingOwnedParentMembers,
 } from '../../../provisioning/sibling-owned-members.js';
 import { withoutLostUndeclaredSgRules } from '../../../provisioning/sg-sibling-rules.js';
+import { writerLabel } from './cross-stack-writers.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { hasOwnKey, ownValue, nullPrototypeRecord } from '../../../utils/own-keys.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
@@ -222,7 +223,9 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   );
   if (logger !== undefined && scaledAway.length > 0) {
     const owners = scaledAway
-      .map((o) => safeMsg`${formatOwnedPath(o.path)} (set by ${o.owner}, ${o.ownerType})`)
+      .map(
+        (o) => safeMsg`${formatOwnedPath(o.path)} (set by ${writerLabel(o.owner)}, ${o.ownerType})`
+      )
       .join('; ');
     logger.info(
       safeMsg`${logicalId} (${resource.resourceType}): ${owners} — changed at runtime by its scaler, so not reported as drift; --revert keeps the live value.`

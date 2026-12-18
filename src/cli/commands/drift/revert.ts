@@ -51,6 +51,7 @@ import {
   siblingRevertRefusal,
   customWriterRevertRefusal,
   stackResourceTypes,
+  otherStackTypesNaming,
   unreadableWriterRevertRefusal,
   siblingRevertWarning,
 } from './revert-sibling.js';
@@ -161,7 +162,12 @@ export async function runRevert(
         const refuseSiblingWrite = (writeOnlyResend: readonly string[]) => {
           if (record.observedBaselineRefused) return false;
           const refusal =
-            siblingRevertRefusal(o, typesByReport.get(report)!, { writeOnlyResend }) ??
+            siblingRevertRefusal(
+              o,
+              typesByReport.get(report)!,
+              { writeOnlyResend },
+              otherStackTypesNaming(report, o.logicalId)
+            ) ??
             customWriterRevertRefusal(o, report) ??
             unreadableWriterRevertRefusal(o, report);
           if (!refusal) return false;

@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   createCrossStackWriterLoader,
   isWritableParentType,
+  writerLabel,
   type WriterRecord,
 } from '../../../src/cli/commands/drift/cross-stack-writers.js';
 import { injectiveKey } from '../../../src/state/record-keys.js';
@@ -15,6 +16,7 @@ import { UNREVIEWED_SIBLING_WRITERS } from '../../../src/provisioning/unreviewed
 import { withoutLostUndeclaredSgRules } from '../../../src/provisioning/sg-sibling-rules.js';
 import {
   customWriterRevertRefusal,
+  otherStackTypesNaming,
   stackResourceTypes,
   unreadableWriterRevertRefusal,
 } from '../../../src/cli/commands/drift/revert-sibling.js';
@@ -150,7 +152,8 @@ describe('createCrossStackWriterLoader', () => {
     const out = await load('Prod', 'us-east-1', stateOf({ Role: role }));
     expect(Object.keys(out.siblings).sort()).toEqual([injectiveKey('Cons', 'Pol'), injectiveKey('Other', 'Q')].sort());
     expect(out.siblings[injectiveKey('Cons', 'Pol')]).toMatchObject({ resourceType: 'AWS::IAM::Policy' });
-    expect(out.unreadableWriterStacks).toEqual([]);
+    // The legacy record names no region, so it may be this one's: named.
+    expect(out.unreadableWriterStacks).toEqual(['Legacy']);
     await load('Prod2', 'us-east-1', stateOf({ Role: role }));
     const reads = b.getState.mock.calls.map(([s, r]) => `${r}/${s}`).sort();
     expect(reads).toEqual(['us-east-1/Cons', 'us-east-1/Other', 'us-east-1/Prod']);
@@ -184,7 +187,9 @@ describe('createCrossStackWriterLoader', () => {
       { stackName: 'Cons', region: 'us-east-1' },
     ]);
     const out = await load('Prod', 'us-east-1', stateOf({ Role: role }));
-    expect(out.unreadableWriterStacks).toEqual(['Broken', 'Torn']);
+    // `Cons` holds a damaged entry beside a readable writer: both are kept
+    // apart, the readable writer used and the stack named.
+    expect(out.unreadableWriterStacks).toEqual(['Broken', 'Cons', 'Torn']);
     expect(Object.keys(out.siblings)).toEqual([injectiveKey('Cons', 'Pol')]);
   });
 
@@ -222,13 +227,16 @@ describe('a writer in another stack owns its member as a same-stack sibling does
     });
   }
 
-  it('a same-stack logical id equal to another stack writer key keeps both', () => {
+  it('a same-stack writer and another stack writer of the same logical id are both siblings', () => {
     const ctx = buildReadCurrentStateContext(
-      stateOf({ Parent: { resourceType: 'AWS::IAM::Role', physicalId: ROLE, properties: {} } }),
+      stateOf({
+        Parent: { resourceType: 'AWS::IAM::Role', physicalId: ROLE, properties: {} },
+        Writer: WRITER_CASES[0]!.writer as never,
+      }),
       'Parent',
-      { 'Cons/Parent': WRITER_CASES[0]!.writer }
+      { [injectiveKey('Cons', 'Writer')]: WRITER_CASES[1]!.writer }
     );
-    expect(Object.keys(ctx.siblings ?? {})).toEqual(['Cons/Parent']);
+    expect(Object.keys(ctx.siblings ?? {}).sort()).toEqual([injectiveKey('Cons', 'Writer'), 'Writer'].sort());
   });
 });
 
@@ -307,14 +315,17 @@ describe('revert refusals see writers in other stacks', () => {
     unreadableWriterStacks: unreadable,
   });
 
-  it('stackResourceTypes includes the types other stacks record', () => {
-    const types = stackResourceTypes({
-      state: stateOf({ R: { resourceType: 'AWS::IAM::Role', properties: {} } }),
+  it('otherStackTypesNaming counts only the other-stack records that contain the physical id', () => {
+    const report = {
+      state: stateOf({ R: { resourceType: 'AWS::IAM::Role', physicalId: ROLE, properties: {} } }),
       crossStackWriters: crossStackWriters({
-        'Cons/W': { resourceType: 'AWS::Lambda::Permission', properties: {} },
+        [injectiveKey('Cons', 'W')]: { resourceType: 'AWS::Lambda::Permission', properties: { Role: ROLE } },
+        [injectiveKey('Cons', 'X')]: { resourceType: 'AWS::RDS::DBInstance', properties: { Name: 'other' } },
       }),
-    });
-    expect([...types].sort()).toEqual(['AWS::IAM::Role', 'AWS::Lambda::Permission']);
+    };
+    expect([...otherStackTypesNaming(report, 'R')]).toEqual(['AWS::Lambda::Permission']);
+    expect([...stackResourceTypes(report)]).toEqual(['AWS::IAM::Role']);
+    expect([...otherStackTypesNaming(report, 'Missing')]).toEqual([]);
   });
 
   it('refuses a writable type beside an unreadable stack, and only then', () => {
@@ -349,5 +360,64 @@ describe('revert refusals see writers in other stacks', () => {
       customWriterRevertRefusal(outcome, { state, crossStackWriters: crossStackWriters({ 'C/Cr': cr('other') }) })
     ).toBeUndefined();
     expect(customWriterRevertRefusal(outcome, { state })).toBeUndefined();
+  });
+});
+
+describe('writerLabel', () => {
+  it('renders another stack writer as stack/id and keeps a logical id', () => {
+    expect(writerLabel(injectiveKey('Cons', 'Target'))).toBe('Cons/Target');
+    expect(writerLabel('Target')).toBe('Target');
+    expect(writerLabel('[not json')).toBe('[not json');
+  });
+});
+
+describe('other-stack writers naming the resource by a recorded attribute', () => {
+  it('an ARN the record holds counts as well as the physical id', () => {
+    const report = {
+      state: stateOf({
+        Q: {
+          resourceType: 'AWS::SQS::Queue',
+          physicalId: 'https://sqs.us-east-1.amazonaws.com/111111111111/q',
+          attributes: { Arn: 'arn:aws:sqs:us-east-1:111111111111:q' },
+          properties: {},
+        },
+      }),
+      crossStackWriters: {
+        siblings: {
+          [injectiveKey('Cons', 'P')]: {
+            resourceType: 'AWS::SQS::QueuePolicy',
+            properties: { Resource: 'arn:aws:sqs:us-east-1:111111111111:q' },
+          },
+        },
+        unreadableWriterStacks: [],
+      },
+    };
+    expect([...otherStackTypesNaming(report, 'Q')]).toEqual(['AWS::SQS::QueuePolicy']);
+  });
+});
+
+describe('the loader reads at most a bounded number of records at once', () => {
+  it('never more than 8 in flight', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const refs = Array.from({ length: 20 }, (_, i) => ({ stackName: `S${i}`, region: 'us-east-1' }));
+    const load = createCrossStackWriterLoader(
+      {
+        getState: async () => {
+          inFlight++;
+          peak = Math.max(peak, inFlight);
+          await new Promise((r) => setTimeout(r, 1));
+          inFlight--;
+          return { state: { resources: {} }, etag: 'e' } as never;
+        },
+      } as never,
+      refs
+    );
+    await load(
+      'Prod',
+      'us-east-1',
+      stateOf({ R: { resourceType: 'AWS::IAM::Role', physicalId: ROLE, properties: {} } })
+    );
+    expect(peak).toBe(8);
   });
 });
