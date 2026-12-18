@@ -223,6 +223,10 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
         'EnableGlobalWriteForwarding',
         'ReplicationSourceIdentifier',
         'SourceRegion',
+        // go-to-k/cdkd#8475: CreateDBCluster, both restore calls and, when
+        // either changed, ModifyDBCluster (`./rds/cluster-networking.ts`).
+        'EnableVPCNetworking',
+        'EnableInternetAccessGateway',
       ]),
     ],
     [

@@ -169,6 +169,9 @@ const DECLARED_ONLY_CLUSTER_KEYS = [
   'ClusterScalabilityType',
   // go-to-k/cdkd#8535: read as the managed secret's presence.
   'ManageMasterUserPassword',
+  // go-to-k/cdkd#8475: RDS's defaults follow WithExpressConfiguration.
+  'EnableVPCNetworking',
+  'EnableInternetAccessGateway',
 ] as const;
 
 /** go-to-k/cdkd#8510 / #8535: the DBInstance counterpart of {@link DECLARED_ONLY_CLUSTER_KEYS}. */

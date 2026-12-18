@@ -28,6 +28,7 @@ import {
   globalWriteForwardingFlag,
   globalWriteForwardingApplied,
 } from './cluster-members.js';
+import { clusterNetworkingCreateMembers } from './cluster-networking.js';
 import { clusterCreatePreflight } from './cluster-create-preflight.js';
 import {
   expressWriterIdentifier,
@@ -217,6 +218,8 @@ export async function createDBCluster(
             // provisioned and Serverless v2 clusters).
             ...clusterCreateScalarMembers(properties),
             ...(httpEndpoint !== undefined && { EnableHttpEndpoint: httpEndpoint }),
+            // go-to-k/cdkd#8475: the declared network mode flags.
+            ...clusterNetworkingCreateMembers(properties),
             // go-to-k/cdkd#5639: create-only (a change replaces the cluster).
             ...(properties['ClusterScalabilityType'] != null && {
               ClusterScalabilityType: properties[

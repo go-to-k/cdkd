@@ -2,8 +2,8 @@
   "summary": {
     "types": 153,
     "noReadback": 1,
-    "properties": 1629,
-    "read": 1526,
+    "properties": 1633,
+    "read": 1530,
     "unknown": 84,
     "baseline": 19,
     "gap": 0,
@@ -1928,6 +1928,10 @@
           "status": "read"
         },
         {
+          "property": "CrossRegionCopyConfiguration",
+          "status": "read"
+        },
+        {
           "property": "CrossRegionCopyTargets",
           "status": "read"
         },
@@ -1949,6 +1953,10 @@
         },
         {
           "property": "ExtendDeletion",
+          "status": "read"
+        },
+        {
+          "property": "PolicyClass",
           "status": "read"
         },
         {
@@ -6228,7 +6236,15 @@
           "status": "read"
         },
         {
+          "property": "EnableInternetAccessGateway",
+          "status": "read"
+        },
+        {
           "property": "EnableLocalWriteForwarding",
+          "status": "read"
+        },
+        {
+          "property": "EnableVPCNetworking",
           "status": "read"
         },
         {

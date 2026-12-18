@@ -45,7 +45,7 @@ import {
   recordedExpressWriterId,
 } from './express-writer.js';
 import { isRestoredRecord, recordedCreateOnlyDropsOf } from './cluster-restore.js';
-import { restoredOutsideGlobalCluster } from './cluster-update.js';
+import { restoredOutsideGlobalCluster } from './cluster-global-membership.js';
 import {
   RDS_DELETE_WAIT_MS,
   deleteAutomatedBackupsInput,

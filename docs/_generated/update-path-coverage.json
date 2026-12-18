@@ -1,9 +1,9 @@
 {
   "summary": {
     "types": 153,
-    "properties": 1620,
-    "update": 1182,
-    "replacement": 416,
+    "properties": 1624,
+    "update": 1185,
+    "replacement": 417,
     "allowListed": 22,
     "gap": 0,
     "outsideSchema": 13
@@ -1984,6 +1984,10 @@
           "status": "update"
         },
         {
+          "property": "CrossRegionCopyConfiguration",
+          "status": "update"
+        },
+        {
           "property": "CrossRegionCopyTargets",
           "status": "update"
         },
@@ -2006,6 +2010,11 @@
         {
           "property": "ExtendDeletion",
           "status": "update"
+        },
+        {
+          "property": "PolicyClass",
+          "status": "replacement",
+          "via": "create-only"
         },
         {
           "property": "PolicyDetails",
@@ -6559,7 +6568,15 @@
           "status": "update"
         },
         {
+          "property": "EnableInternetAccessGateway",
+          "status": "update"
+        },
+        {
           "property": "EnableLocalWriteForwarding",
+          "status": "update"
+        },
+        {
+          "property": "EnableVPCNetworking",
           "status": "update"
         },
         {

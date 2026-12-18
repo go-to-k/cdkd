@@ -13,6 +13,7 @@ import {
   type UpdateLifecyclePolicyCommandInput,
   type PolicyDetails,
   type CrossRegionCopyTarget,
+  type CrossRegionCopyConfiguration,
   type Exclusions,
 } from '@aws-sdk/client-dlm';
 import { getLogger } from '../../utils/logger.js';
@@ -64,114 +65,15 @@ import {
 import { orphanCommandRegionArg, reportPossibleOrphans } from './orphan-report.js';
 import { keptOnRemovalWarning } from './dlm-lifecycle-policy/kept-on-removal-warning.js';
 import { readLifecyclePolicyAbsence } from './dlm-lifecycle-policy/absence.js';
+import { projectDeclaredDriftPair, undeclaredDriftKeys } from '../drift-declared-projection.js';
 import {
-  filledDefaultsFrom,
-  projectDeclaredDriftPair,
-  undeclaredDriftKeys,
-} from '../drift-declared-projection.js';
-
-/**
- * A default policy's configuration fields: top-level in the template and in
- * `CreateLifecyclePolicy` / `UpdateLifecyclePolicy`, inside `PolicyDetails`
- * in `GetLifecyclePolicy` (go-to-k/cdkd#6854).
- */
-const DEFAULT_POLICY_SHORTHAND_KEYS = [
-  'CreateInterval',
-  'RetainInterval',
-  'CopyTags',
-  'ExtendDeletion',
-  'CrossRegionCopyTargets',
-  'Exclusions',
-] as const;
-
-/**
- * The members DLM fills into `PolicyDetails` (and a default policy's
- * shorthand fields) when the template omits them, each with the values it
- * fills (go-to-k/cdkd#6854). Only an undeclared member holding one of these is
- * left out of the comparison; any other undeclared member (a schedule's
- * `FastRestoreRule` / `ShareRules` / `CrossRegionCopyRules` added out of band,
- * which the next update's whole `PolicyDetails` would wipe) is reported.
- *
- * Measured us-east-1, 2026-11-23: a custom policy gains `ResourceLocations:
- * [CLOUD]`, `PolicyLanguage: STANDARD`, a schedule's `CopyTags: false`, a
- * create rule's `Location: CLOUD` and a count retain rule's `Interval: 0`; a
- * default policy gains `PolicyType`, `PolicyLanguage: SIMPLIFIED`,
- * `ResourceType` (its `DefaultPolicy`, which cannot change in place) and an
- * exclusion's empty `ExcludeVolumeTypes` / `ExcludeTags`. The default policy's
- * remaining fields take DLM's documented defaults (`CreateInterval` 1,
- * `RetainInterval` 7, `CopyTags` / `ExtendDeletion` / `ExcludeBootVolumes`
- * false): a wrong entry reports drift, it never hides a change.
- */
-const DLM_FILLED_DEFAULTS = filledDefaultsFrom({
-  ResourceLocations: [['CLOUD']],
-  PolicyLanguage: ['STANDARD', 'SIMPLIFIED'],
-  PolicyType: ['EBS_SNAPSHOT_MANAGEMENT'],
-  ResourceType: ['VOLUME', 'INSTANCE'],
-  CopyTags: [false],
-  Location: ['CLOUD'],
-  Interval: [0],
-  ExcludeVolumeTypes: [[]],
-  ExcludeTags: [[]],
-  CreateInterval: [1],
-  RetainInterval: [7],
-  ExtendDeletion: [false],
-  ExcludeBootVolumes: [false],
-});
-
-/** The configuration keys drift compares as declared only (go-to-k/cdkd#6854). */
-const DLM_CONFIGURATION_KEYS: readonly string[] = [
-  'PolicyDetails',
-  ...DEFAULT_POLICY_SHORTHAND_KEYS,
-];
-
-/**
- * Issue #5546: the properties `UpdateLifecyclePolicy` is not sent once the
- * template drops them, and which the policy therefore keeps. CloudFormation
- * keeps each one too: a CFn A/B in us-east-1 (2026-10-30) removed
- * `Description` alone and again beside a `State` + `RetainRule` change, then
- * `State` + `ExecutionRoleArn` together, then `PolicyDetails`; every update
- * was `UPDATE_COMPLETE`, CloudTrail's `UpdateLifecyclePolicy` request carried
- * no member for the removed property, and `GetLifecyclePolicy` still showed
- * the old value for three to four minutes after. #5004's A/B measured the
- * other six the same way. So cdkd sends no reset ('' is rejected for
- * `Description` anyway) and names what it kept.
- */
-const KEPT_ON_REMOVAL = [
-  'Description',
-  'ExecutionRoleArn',
-  'State',
-  'PolicyDetails',
-  'CreateInterval',
-  'RetainInterval',
-  'CopyTags',
-  'ExtendDeletion',
-  'CrossRegionCopyTargets',
-  'Exclusions',
-] as const;
-
-/**
- * The {@link KEPT_ON_REMOVAL} properties this update leaves live: the previous
- * side declared a value (a recorded explicit null declared nothing) and the
- * desired side sends none, since `toSdkFields` drops a null as absent. The
- * caller's `removedProperties` decides removal, plus a desired explicit null,
- * which that set does not count; a direct call (no context) compares the bags.
- * Nothing on `drift --revert`, whose previous side is an AWS readback, so no
- * template ever declared what its desired side lacks.
- */
-function keptRemovedNames(
-  properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
-  context: UpdateContext | undefined
-): string[] {
-  if (context?.desiredFromAwsReadback) return [];
-  const removed = context?.removedProperties;
-  return KEPT_ON_REMOVAL.filter(
-    (key) =>
-      previousProperties[key] != null &&
-      properties[key] == null &&
-      (removed === undefined || removed.has(key) || properties[key] === null)
-  );
-}
+  DEFAULT_POLICY_SHORTHAND_KEYS,
+  DLM_CONFIGURATION_KEYS,
+  DLM_FILLED_DEFAULTS,
+  KEPT_ON_REMOVAL,
+  REPLACE_ONLY_KEYS,
+  keptRemovedNames,
+} from './dlm-lifecycle-policy/policy-fields.js';
 
 /**
  * Issue #2080: `CreateLifecyclePolicy` carries no idempotency token and the
@@ -273,6 +175,10 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
         'ExtendDeletion',
         'CrossRegionCopyTargets',
         'Exclusions',
+        // go-to-k/cdkd#8474: a MultiAvailabilityZone policy's class
+        // (create-only) and its cross-Region copy setting.
+        'PolicyClass',
+        'CrossRegionCopyConfiguration',
       ]),
     ],
   ]);
@@ -283,9 +189,13 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
    * about none. `Tags` is diffed (UntagResource), a `DefaultPolicy` change is
    * refused toward `--replace`, and each {@link KEPT_ON_REMOVAL} property is
    * kept, as CloudFormation keeps it, and named in `update()`'s own warning.
+   * A `PolicyClass` change is refused like `DefaultPolicy`'s.
    */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
-    ['AWS::DLM::LifecyclePolicy', new Set<string>([...KEPT_ON_REMOVAL, 'Tags', 'DefaultPolicy'])],
+    [
+      'AWS::DLM::LifecyclePolicy',
+      new Set<string>([...KEPT_ON_REMOVAL, 'Tags', ...REPLACE_ONLY_KEYS]),
+    ],
   ]);
 
   private getClient(): DLMClient {
@@ -358,6 +268,10 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
             !id ||
             (summary.Description ?? '') !== description ||
             (summary.DefaultPolicy === true) !== isDefault ||
+            // go-to-k/cdkd#8474: the unfiltered list carries a MultiAvailabilityZone
+            // policy with its class (measured on #8474), so a create of one class
+            // matches only policies of that class.
+            summary.PolicyClass !== input.PolicyClass ||
             policiesCreatedByThisProcess.has(id)
           ) {
             continue;
@@ -391,9 +305,9 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
 
   /**
    * Map the CFn property shape to the SDK input shape (shared by create and
-   * update — every field name is PascalCase-identical). `Tags` and
-   * `DefaultPolicy` are intentionally NOT included: create wires them
-   * separately (update has neither parameter). `!= null` (not
+   * update — every field name is PascalCase-identical). `Tags`,
+   * `DefaultPolicy` and `PolicyClass` are intentionally NOT included: create
+   * wires them separately (update has none of them). `!= null` (not
    * `!== undefined`) so an explicit-null template value is treated as
    * absent instead of being passed to the SDK as `null`.
    */
@@ -427,6 +341,11 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       }),
       ...(properties['CrossRegionCopyTargets'] != null && {
         CrossRegionCopyTargets: properties['CrossRegionCopyTargets'] as CrossRegionCopyTarget[],
+      }),
+      ...(properties['CrossRegionCopyConfiguration'] != null && {
+        CrossRegionCopyConfiguration: properties[
+          'CrossRegionCopyConfiguration'
+        ] as CrossRegionCopyConfiguration,
       }),
       ...(properties['Exclusions'] != null && {
         Exclusions: properties['Exclusions'] as Exclusions,
@@ -487,6 +406,12 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
           DefaultPolicy: properties[
             'DefaultPolicy'
           ] as CreateLifecyclePolicyCommandInput['DefaultPolicy'],
+        }),
+        // go-to-k/cdkd#8474: create-only.
+        ...(properties['PolicyClass'] != null && {
+          PolicyClass: properties[
+            'PolicyClass'
+          ] as CreateLifecyclePolicyCommandInput['PolicyClass'],
         }),
         ...(tags && { Tags: tags }),
       } as CreateLifecyclePolicyCommandInput;
@@ -581,12 +506,12 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
-    if (
-      JSON.stringify(properties['DefaultPolicy']) !==
-      JSON.stringify(previousProperties['DefaultPolicy'])
-    ) {
-      // UpdateLifecyclePolicy has no DefaultPolicy parameter (CFn documents
-      // the property as "Update requires: Replacement"). The engine's
+    const replaceOnly = REPLACE_ONLY_KEYS.find(
+      (key) => JSON.stringify(properties[key]) !== JSON.stringify(previousProperties[key])
+    );
+    if (replaceOnly !== undefined) {
+      // UpdateLifecyclePolicy has no DefaultPolicy or PolicyClass parameter
+      // (CFn documents each as "Update requires: Replacement"). The engine's
       // --replace fallback recreates the policy.
       throw new ResourceUpdateNotSupportedError(
         resourceType,
@@ -600,7 +525,7 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
         // an argument. Nothing is lost by dropping it: the error's own
         // `ResourceUpdateNotSupportedError` head already renders
         // `<type> (<logicalId>) cannot be updated in place: ...`.
-        `DefaultPolicy cannot be changed in place; ` +
+        `${replaceOnly} cannot be changed in place; ` +
           `re-run with ${deployReplaceCommand()} to recreate the policy ` +
           `(--replace is a boolean flag and takes no resource id; it applies to every ` +
           `resource in the run whose in-place update is refused)`
@@ -614,8 +539,9 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     if (properties['PolicyDetails'] != null && shorthandSent.length > 0) {
       throw new ProvisioningError(
         `Failed to update DLM Lifecycle Policy ${logicalId}: PolicyDetails and ` +
-          `${shorthandSent.join(', ')} are both set; DLM takes a default policy's ` +
-          `fields either at the top level or inside PolicyDetails, not both`,
+          `${shorthandSent.join(', ')} are both set; DLM takes a default or ` +
+          `MultiAvailabilityZone policy's fields either at the top level or inside ` +
+          `PolicyDetails, not both`,
         resourceType,
         logicalId,
         physicalId
@@ -822,8 +748,9 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
    * and `Tags` (DLM tag map -> CFn list via `normalizeAwsTagsToCfn`), plus
    * the policy configuration from the same `GetLifecyclePolicy` answer
    * (go-to-k/cdkd#6854): a custom policy's `PolicyDetails`, and a default
-   * policy's shorthand fields (`CreateInterval` / `RetainInterval` /
-   * `CopyTags` / `ExtendDeletion` / `CrossRegionCopyTargets` / `Exclusions`),
+   * (or MultiAvailabilityZone) policy's shorthand fields (`CreateInterval` /
+   * `RetainInterval` / `CopyTags` / `ExtendDeletion` / `CrossRegionCopyTargets`
+   * / `CrossRegionCopyConfiguration` / `Exclusions`) and its `PolicyClass`,
    * which DLM returns inside `PolicyDetails` rather than at the top level:
    * lifted to the top level unless the record declares `PolicyDetails`, one
    * form only (see below).
@@ -863,9 +790,12 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       // in-place refusal sees the same value on a revert's previous side.
       const configuration: Record<string, unknown> = {};
       const isDefault = details !== undefined && policy.DefaultPolicy === true;
-      if (details !== undefined && (!isDefault || properties?.['PolicyDetails'] != null)) {
+      // go-to-k/cdkd#8474: a MultiAvailabilityZone policy (`PolicyClass`)
+      // takes the same top-level fields as a default one.
+      const isShorthand = isDefault || (details !== undefined && policy.PolicyClass !== undefined);
+      if (details !== undefined && (!isShorthand || properties?.['PolicyDetails'] != null)) {
         configuration['PolicyDetails'] = details;
-      } else if (isDefault) {
+      } else if (isShorthand) {
         for (const key of DEFAULT_POLICY_SHORTHAND_KEYS) {
           if (details[key] !== undefined) configuration[key] = details[key];
         }
@@ -873,6 +803,7 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       if (isDefault && typeof details['ResourceType'] === 'string') {
         configuration['DefaultPolicy'] = details['ResourceType'];
       }
+      if (policy.PolicyClass !== undefined) configuration['PolicyClass'] = policy.PolicyClass;
 
       return {
         ...(policy.Description !== undefined && { Description: policy.Description }),
@@ -892,7 +823,30 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(): string[] {
     // The policy configuration keys are shaped from the record (and hidden by getDriftUnknownPaths).
+    // `DefaultPolicy` and `PolicyClass` are fixed at creation: nothing reverts an unset one.
     return ['Description', 'ExecutionRoleArn', 'State', 'Tags'];
+  }
+
+  /**
+   * go-to-k/cdkd#8474: DLM reads a cross-Region copy configuration's
+   * `Destinations` back in its own order, not the order sent (measured
+   * us-east-1, 2026-12-18: `[us-west-2, us-east-2]` read back reversed), in
+   * both the top-level form and inside `PolicyDetails`; a schedule's
+   * `CrossRegionCopyRules` came back in a different order across runs of the
+   * same input. Every DLM cross-Region array is a set keyed by its target
+   * region, so all are compared unordered (an event policy's action
+   * `CrossRegionCopy` and the default policy's `CrossRegionCopyTargets` too,
+   * where order was preserved or unmeasured): a reorder can hide no change.
+   */
+  getDriftUnorderedPaths(_resourceType: string): string[] {
+    return [
+      'CrossRegionCopyConfiguration.Destinations',
+      'PolicyDetails.CrossRegionCopyConfiguration.Destinations',
+      'CrossRegionCopyTargets',
+      'PolicyDetails.CrossRegionCopyTargets',
+      'PolicyDetails.Schedules.CrossRegionCopyRules',
+      'PolicyDetails.Actions.CrossRegionCopy',
+    ];
   }
 
   /**
@@ -927,22 +881,19 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       properties,
       DLM_FILLED_DEFAULTS
     );
-    // A baseline captured before the readback emitted `DefaultPolicy` lacks
-    // it, while the readback (a revert's previous side) now holds it: give it
-    // the recorded value, or drift reports it and `update()` refuses the
-    // revert as a change of `DefaultPolicy` (go-to-k/cdkd#8510).
-    const declaredDefault = properties?.['DefaultPolicy'];
-    if (
-      declaredDefault !== undefined &&
-      declaredDefault !== null &&
-      !Object.hasOwn(pair.baseline, 'DefaultPolicy')
-    ) {
-      return Promise.resolve({
-        baseline: { ...pair.baseline, DefaultPolicy: declaredDefault },
-        aws: pair.aws,
-      });
+    // A baseline captured before the readback emitted `DefaultPolicy` (or
+    // `PolicyClass`, go-to-k/cdkd#8474) lacks it, while the readback (a
+    // revert's previous side) now holds it: give it the recorded value, or
+    // drift reports it and `update()` refuses the revert as a change of that
+    // key (go-to-k/cdkd#8510).
+    let filled = pair.baseline;
+    for (const key of REPLACE_ONLY_KEYS) {
+      const declared = properties?.[key];
+      if (declared !== undefined && declared !== null && !Object.hasOwn(filled, key)) {
+        filled = { ...filled, [key]: declared };
+      }
     }
-    return Promise.resolve(pair);
+    return Promise.resolve(filled === pair.baseline ? pair : { baseline: filled, aws: pair.aws });
   }
 
   /**

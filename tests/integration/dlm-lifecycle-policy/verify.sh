@@ -11,6 +11,9 @@
 #      The stack also holds an EVENT_BASED_POLICY naming the same fresh role
 #      (issue #7808): DLM refuses its create until IAM propagates the role, so
 #      the deploy only succeeds if cdkd retries it. Assert it exists.
+#   go-to-k/cdkd#8474: the standard policy's schedule carries two cross-Region
+#   copy rules, which DLM reads back in an unstable order; phase 1 asserts both
+#   reached AWS and phase 1b's zero drift proves they compare as a set.
 #   1b. Assert `cdkd drift` reports ZERO drift on the freshly-deployed policy
 #      (exit 0). GetLifecyclePolicy returns PolicyDetails with server-injected
 #      defaults (e.g. PolicyLanguage: SIMPLIFIED) the template never set; the
@@ -41,6 +44,11 @@
 #      (issue #5546, kept by CloudFormation too): assert AWS keeps it and the
 #      deploy warns once per policy, naming each kept property, and never
 #      prints the shared "CloudFormation would reset it" line for either.
+#   go-to-k/cdkd#8474: phase 1 also asserts the MultiAvailabilityZone policy is
+#   provisionedBy=sdk and AWS holds its PolicyClass and copy interval (6 HOURS,
+#   destinations us-west-2 and us-east-2, which DLM reads back reordered, so
+#   phase 1b's zero drift proves the list compares as a set); phase 2 asserts
+#   the interval is 12 HOURS on the same policy id.
 #   3. Destroy + assert the policies are gone from AWS and the cdkd state
 #      file is removed.
 #
@@ -145,9 +153,9 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Three AWS::DLM::LifecyclePolicy resources exist (standard + default + event), so
-# resolve ids deterministically from the stack outputs instead of the first
-# matching resourceType.
+# Four AWS::DLM::LifecyclePolicy resources exist (standard + default + event +
+# MultiAvailabilityZone), so resolve ids deterministically from the stack
+# outputs instead of the first matching resourceType.
 policy_id_from_state() { # usage: policy_id_from_state <OutputName>
   local output_name="$1"
   node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -219,6 +227,15 @@ if [ "${ENV_TAG_P1}" != "test" ] || [ "${DROPME_P1}" != "yes" ]; then
   exit 1
 fi
 echo "    policy is ENABLED with baseline description and tags (env=test, dropme=yes)"
+# go-to-k/cdkd#8474: both cross-Region copy rules reached AWS (read back as a
+# set; phase 1b's zero drift then proves cdkd compares them as one).
+COPY_RULES_P1="$(aws dlm get-lifecycle-policy --policy-id "${POLICY_ID_P1}" --region "${REGION}" \
+  --query "join(',', sort(Policy.PolicyDetails.Schedules[0].CrossRegionCopyRules[].TargetRegion || \`[]\`))" --output text)"
+if [ "${COPY_RULES_P1}" != "us-east-2,us-west-2" ]; then
+  echo "FAIL: Phase 1 expected cross-Region copy rules to us-east-2,us-west-2, got '${COPY_RULES_P1}' (#8474)" >&2
+  exit 1
+fi
+echo "    policy carries both cross-Region copy rules (us-east-2, us-west-2)"
 
 # The policy must route via the SDK provider (catch a routing flip).
 PROVISIONED_BY="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -229,6 +246,48 @@ if [ "${PROVISIONED_BY}" != "sdk" ]; then
   exit 1
 fi
 echo "    policy routed via SDK provider (provisionedBy=sdk)"
+
+# go-to-k/cdkd#8474: the MultiAvailabilityZone policy, on the SDK route, with
+# its class and copy setting read back from AWS.
+assert_multi_az_policy() { # usage: assert_multi_az_policy <policy id> <copy interval hours> <phase>
+  local by summary
+  by="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).state.resources;const k=Object.keys(r).filter(x=>x.startsWith("MultiAzPolicy"));if(k.length!==1){process.stdout.write("records:"+k.length);return;}process.stdout.write(r[k[0]].provisionedBy||"sdk")})')" || return 1
+  if [ "${by}" != "sdk" ]; then
+    echo "FAIL ($3): MultiAzPolicy is provisionedBy '${by}', expected sdk — PolicyClass / CrossRegionCopyConfiguration must not route it to Cloud Control (go-to-k/cdkd#8474)" >&2
+    exit 1
+  fi
+  # Read through the repo's own @aws-sdk/client-dlm, NOT the AWS CLI: a CLI
+  # whose model predates PolicyClass / CrossRegionCopyConfiguration (2.42.7)
+  # drops both from its output, which reads as '///'.
+  summary="$(POLICY_ID="$1" REGION="${REGION}" REPO_ROOT="$(cd "${PWD}/../../.." && pwd)" node -e '
+    const sdk = require(require.resolve("@aws-sdk/client-dlm", { paths: [process.env.REPO_ROOT] }));
+    new sdk.DLMClient({ region: process.env.REGION })
+      .send(new sdk.GetLifecyclePolicyCommand({ PolicyId: process.env.POLICY_ID }))
+      .then(({ Policy: p }) => {
+        const c = (p.PolicyDetails || {}).CrossRegionCopyConfiguration || {};
+        const i = c.CopyInterval || {};
+        process.stdout.write([p.PolicyClass, i.Interval, i.IntervalUnit,
+          (c.Destinations || []).map((d) => d.TargetRegion).sort().join(",")].join("/"));
+      })
+      .catch((e) => {
+        console.error(`FAIL: GetLifecyclePolicy ${process.env.POLICY_ID}: ${e.name}: ${e.message}`);
+        process.exit(1);
+      });')" || return 1
+  if [ "${summary}" != "MULTI_AVAILABILITY_ZONE_POLICY/$2/HOURS/us-east-2,us-west-2" ]; then
+    echo "FAIL ($3): MultiAvailabilityZone policy $1 reads '${summary}', expected MULTI_AVAILABILITY_ZONE_POLICY/$2/HOURS/us-east-2,us-west-2 (PolicyClass/CopyInterval/unit/destinations, go-to-k/cdkd#8474)" >&2
+    exit 1
+  fi
+  echo "    OK ($3): MultiAvailabilityZone policy $1 provisionedBy=sdk, ${summary}"
+}
+
+MULTI_AZ_POLICY_ID="$(policy_id_from_state MultiAzPolicyId)"
+if [ -z "${MULTI_AZ_POLICY_ID}" ]; then
+  echo "FAIL: no MultiAzPolicyId output in cdkd state after Phase 1 (#8474)" >&2
+  exit 1
+fi
+assert_multi_az_policy "${MULTI_AZ_POLICY_ID}" 6 "phase 1"
 
 # --- Phase 1b: zero-drift assertion (server-default guard, issue #1067) --
 echo "==> Phase 1b: assert cdkd drift reports NO drift on the freshly-deployed policy"
@@ -381,6 +440,12 @@ if [ "${DROPME_P2}" != "None" ] && [ -n "${DROPME_P2}" ]; then
 fi
 echo "    update reached AWS (DISABLED, env=changed, dropme removed)"
 
+if [ "$(policy_id_from_state MultiAzPolicyId)" != "${MULTI_AZ_POLICY_ID}" ]; then
+  echo "FAIL: the MultiAvailabilityZone policy was REPLACED by a copy interval change (#8474)" >&2
+  exit 1
+fi
+assert_multi_az_policy "${MULTI_AZ_POLICY_ID}" 12 "phase 2"
+
 # --- Phase 2b: shorthand-field removal (issue #1160 dlm batch) -----------
 echo "==> Phase 2b: re-deploy with CDKD_TEST_REMOVAL=true (all shorthand fields + Description dropped)"
 P2B_LOG="$(mktemp)"
@@ -473,10 +538,13 @@ echo "    event-based lifecycle policy deleted"
 assert_gone "default lifecycle policy ${DEFAULT_POLICY_ID_P1} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${DEFAULT_POLICY_ID_P1}" --region "${REGION}"
 echo "    default lifecycle policy deleted"
 
+assert_gone "MultiAvailabilityZone lifecycle policy ${MULTI_AZ_POLICY_ID} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${MULTI_AZ_POLICY_ID}" --region "${REGION}"
+echo "    MultiAvailabilityZone lifecycle policy deleted"
+
 assert_gone "IAM role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
 echo "    execution role deleted"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — AWS::DLM::LifecyclePolicy SDK provider: deploy + in-place update (incl. tag removal) + shorthand-field removal retained (#5004) + Description removal kept and warned (#5546) + destroy all passed"
+echo "[verify] PASS — AWS::DLM::LifecyclePolicy SDK provider: deploy + in-place update (incl. tag removal) + shorthand-field removal retained (#5004) + Description removal kept and warned (#5546) + MultiAvailabilityZone policy class and copy setting (#8474) + destroy all passed"

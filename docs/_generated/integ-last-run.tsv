@@ -176,7 +176,7 @@ diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph 
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 diff-superseded-old-copy	2026-12-11T06:16:55Z	PASS	80	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
-dlm-lifecycle-policy	2026-12-17T06:19:49Z	PASS	215	verify.sh	rc ok, orph clean
+dlm-lifecycle-policy	2026-12-18T03:21:30Z	PASS	236	verify.sh	rc ok, orph clean; multi-AZ policy + 2 copy rules (#8474)
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-17T08:31:04Z	PASS	316	verify.sh	Issue 8510 (PR 8520): rc ok, orph clean
 docdb-neptune	2026-12-17T08:31:04Z	PASS	5220	verify.sh	Issue 8510 (PR 8520): rc ok, orph clean
@@ -504,7 +504,7 @@ rds-dbinstance-getatt-attributes	2026-11-29T09:51:38Z	PASS	846	verify.sh	rc ok, 
 rds-dbinstance-param-group-storage-optimization	2026-11-30T14:49:57Z	PASS	975	verify.sh	rc ok, orph clean; swap+grow returned in storage-optimization, rebooted, same DbiResourceId
 rds-dbinstance-processor-features	2026-11-29T08:45:27Z	PASS	2108	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-snapshot-restore	2026-11-29T14:38:17Z	PASS	3340	verify.sh	rc ok, orph clean; #7208 full sweep
-rds-express-cluster	2026-12-11T06:16:55Z	PASS	1384	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
+rds-express-cluster	2026-12-18T07:05:41Z	PASS	1308	verify.sh	rc ok, orph clean; network mode + rollback restore (#8475)
 rds-fix-forward-orphan	2026-11-29T19:34:16Z	PASS	1214	verify.sh	rc ok, orph clean, own state bucket for #7309
 rds-full-stack	2026-12-14T07:43:02Z	PASS	1182	verify.sh	PR 8297: rc ok, orph clean
 rds-multiaz-cluster	2026-11-28T22:21:21Z	PASS	4171	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)

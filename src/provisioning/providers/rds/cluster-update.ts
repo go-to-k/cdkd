@@ -1,11 +1,6 @@
-import {
-  DescribeGlobalClustersCommand,
-  ModifyDBClusterCommand,
-  type ModifyDBClusterCommandInput,
-} from '@aws-sdk/client-rds';
+import { ModifyDBClusterCommand, type ModifyDBClusterCommandInput } from '@aws-sdk/client-rds';
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -63,6 +58,20 @@ import {
   clusterPortToSend,
   isClusterBusyRefusal,
 } from './cluster-members.js';
+import {
+  liveGlobalClusterMembership,
+  restoredOutsideGlobalCluster,
+} from './cluster-global-membership.js';
+import {
+  CLUSTER_NETWORKING_KEYS,
+  clusterNetworkingApplied,
+  clusterNetworkingCombinationRefusal,
+  clusterNetworkingMalformed,
+  clusterNetworkingModifyMembers,
+  clusterNetworkingRemovalWarning,
+  networkingFlag,
+  usableNetworkingFlag,
+} from './cluster-networking.js';
 import {
   securityGroupListChanged,
   GlobalClusterDetachError,
@@ -212,6 +221,16 @@ export async function updateDBCluster(
       'a string',
       usableInstanceClass,
     ],
+    // go-to-k/cdkd#8475: the network mode flags.
+    ...CLUSTER_NETWORKING_KEYS.map(
+      (key) =>
+        [
+          networkingFlag(properties[key]) === 'malformed',
+          key,
+          'true or false',
+          usableNetworkingFlag,
+        ] as const
+    ),
   ] as const) {
     if (!malformed) continue;
     if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
@@ -229,6 +248,15 @@ export async function updateDBCluster(
     );
     skippedKeys.push([key, usable]);
   }
+  // go-to-k/cdkd#8475: the network pair is never split, so a replay skipping
+  // one malformed flag keeps the other at its previous value too.
+  if (clusterNetworkingMalformed(properties)) {
+    for (const key of CLUSTER_NETWORKING_KEYS) {
+      if (!skippedKeys.some(([skipped]) => skipped === key)) {
+        skippedKeys.push([key, usableNetworkingFlag]);
+      }
+    }
+  }
   if (localWriteForwardingToSend(properties, previousProperties, context) === 'withheld') {
     this.logger.warn(
       safeMsg`DBCluster ${logicalId}: drift --revert does not turn local write forwarding (EnableLocalWriteForwarding) back on, because the template does not declare EnableLocalWriteForwarding: true; declare it and deploy, or turn it on with aws rds modify-db-cluster --enable-local-write-forwarding`
@@ -241,6 +269,20 @@ export async function updateDBCluster(
   // removal leaves the live replication as it is; the record keeps the template's
   // value, as CloudFormation's model does.
   // go-to-k/cdkd#8448: what `drift --revert` now reports but no call restores.
+  // go-to-k/cdkd#8475: a combination RDS refuses, before any call on a template
+  // update that would send it (a flag changed); an unchanged pair is not sent.
+  const networkingRefusal =
+    context?.replayingState === true || context?.desiredFromAwsReadback === true
+      ? undefined
+      : clusterNetworkingCombinationRefusal(properties, logicalId, {
+          previousProperties,
+          sent: clusterNetworkingModifyMembers(properties, previousProperties, context),
+        });
+  if (networkingRefusal !== undefined) {
+    throw markNonRetryable(
+      new ProvisioningError(networkingRefusal, resourceType, logicalId, physicalId)
+    );
+  }
   refuseUnrestorableRevert(
     properties,
     previousProperties,
@@ -422,6 +464,11 @@ export async function updateDBCluster(
       context
     );
     const scalarMembers = clusterModifyScalarMembers(properties, previousProperties, context);
+    const networkingMembers = clusterNetworkingModifyMembers(
+      properties,
+      previousProperties,
+      context
+    );
     const multiAzMembers = clusterModifyMultiAzMembers(
       properties,
       previousProperties,
@@ -535,6 +582,8 @@ export async function updateDBCluster(
       // go-to-k/cdkd#5639: only what changed; a removal keeps the live value,
       // except a removed EnableLocalWriteForwarding: true, which turns it off.
       ...scalarMembers,
+      // go-to-k/cdkd#8475: both declared flags when either changed; a removal keeps the mode.
+      ...networkingMembers,
       // go-to-k/cdkd#5639: a Multi-AZ DB cluster's instance class, and its
       // storage size and IOPS together; a removal keeps the live value.
       ...multiAzMembers,
@@ -652,6 +701,21 @@ export async function updateDBCluster(
         // change the same budget the deploy's update floor does.
         slowCcOperationTimeoutMs('AWS::RDS::DBCluster', 'UPDATE')
       );
+    }
+
+    // go-to-k/cdkd#8475: a removal keeps the network mode; say so.
+    const networkingRemoval = clusterNetworkingRemovalWarning(
+      properties,
+      previousProperties,
+      context,
+      logicalId
+    );
+    if (networkingRemoval !== undefined) this.logger.warn(networkingRemoval);
+
+    // go-to-k/cdkd#8475: a VPC move applies after ModifyDBCluster returns.
+    if (!noWait && Object.keys(networkingMembers).length > 0) {
+      const applied = clusterNetworkingApplied(networkingMembers);
+      await this.waitForClusterState(logicalId, physicalId, applied, 'network mode change');
     }
 
     // Describe to get updated attributes
@@ -918,69 +982,4 @@ export async function planGlobalClusterUpdate(
     )
   );
   return { kind: 'keep' };
-}
-
-/**
- * go-to-k/cdkd#5639: whether the live cluster's global cluster is
- * `desiredId` (`undefined`: none). Every global cluster is listed, as a
- * cluster can be in at most one. A failed read is `unreadable`, carrying
- * the failure's class, which callers keep apart from an answer: an add keeps
- * its refusal on either.
- */
-export async function liveGlobalClusterMembership(
-  this: RDSProvider,
-  physicalId: string,
-  desiredId: string | undefined
-): Promise<{ kind: 'answered'; member: boolean } | { kind: 'unreadable'; summary: string }> {
-  try {
-    const arn = (await this.describeDBCluster(physicalId))?.DBClusterArn;
-    if (typeof arn !== 'string' || arn === '') {
-      return { kind: 'unreadable', summary: 'DescribeDBClusters reported no cluster ARN' };
-    }
-    let liveId: string | undefined;
-    let marker: string | undefined;
-    do {
-      const page = await this.getClient().send(
-        new DescribeGlobalClustersCommand({ ...(marker !== undefined && { Marker: marker }) })
-      );
-      const holder = (page.GlobalClusters ?? []).find((global) =>
-        (global.GlobalClusterMembers ?? []).some((member) => member.DBClusterArn === arn)
-      );
-      if (holder !== undefined) {
-        liveId = holder.GlobalClusterIdentifier;
-        break;
-      }
-      marker = page.Marker;
-    } while (marker);
-    // A global cluster id in any spelling AWS takes: an ARN ends in it, and
-    // case does not count.
-    const idOf = (id: string | undefined): string | undefined =>
-      id === undefined ? undefined : (id.split(':').pop() ?? id).toLowerCase();
-    return { kind: 'answered', member: idOf(liveId) === idOf(desiredId) };
-  } catch (error) {
-    const failure = describeAwsFailure(error);
-    this.logger.debug(
-      safeMsg`Could not read an RDS cluster's global cluster membership: ${failure.summary}`
-    );
-    return { kind: 'unreadable', summary: failure.summary };
-  }
-}
-
-/**
- * Whether a detach from `globalClusterId` is to be skipped: only for a
- * restored record, and only when AWS answers that the cluster is not that
- * global cluster's member. A restored cluster a global cluster adopted later
- * (its `SourceDBClusterIdentifier`), or an unreadable membership, still
- * detaches, as before.
- */
-export async function restoredOutsideGlobalCluster(
-  this: RDSProvider,
-  properties: Record<string, unknown> | undefined,
-  physicalId: string,
-  globalClusterId: string,
-  acceptedDrops: ReadonlySet<string>
-): Promise<boolean> {
-  if (!isRestoredRecord(properties, acceptedDrops)) return false;
-  const live = await liveGlobalClusterMembership.call(this, physicalId, globalClusterId);
-  return live.kind === 'answered' && !live.member;
 }

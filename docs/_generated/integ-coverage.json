@@ -12721,6 +12721,7 @@
         "perf-cross-backend-check",
         "pipes-fix-forward-orphan",
         "pipes-input-template-removal",
+        "rds-express-cluster",
         "recreate-sns-topic-subscriptions",
         "refactor-command",
         "refactor-lambda-version",
@@ -13095,6 +13096,10 @@
         ],
         "pipes-input-template-removal": [
           "l2"
+        ],
+        "rds-express-cluster": [
+          "l1",
+          "literal"
         ],
         "recreate-sns-topic-subscriptions": [
           "l1",
