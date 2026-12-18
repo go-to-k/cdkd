@@ -43,76 +43,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
-  ['AWS::ApiGateway::ApiKey', [{ child: 'AWS::ApiGateway::Deployment', keys: ['StageKeys'] }]],
-  [
-    'AWS::ApiGateway::Deployment',
-    [{ child: 'AWS::ApiGateway::Stage', keys: ['StageDescription', 'StageName'] }],
-  ],
-  [
-    'AWS::ApiGateway::DomainName',
-    [
-      {
-        child: 'AWS::ApiGateway::DomainNameV2',
-        keys: [
-          'CertificateArn',
-          'EndpointAccessMode',
-          'EndpointConfiguration',
-          'RoutingMode',
-          'SecurityPolicy',
-        ],
-      },
-    ],
-  ],
-  [
-    'AWS::ApiGateway::Method',
-    [{ child: 'AWS::ApiGateway::GatewayResponse', keys: ['Integration', 'MethodResponses'] }],
-  ],
   ['AWS::ApiGateway::Stage', [{ child: 'AWS::ApiGateway::Deployment', keys: ['DeploymentId'] }]],
-  [
-    'AWS::ApiGatewayV2::Api',
-    [
-      { child: 'AWS::ApiGatewayV2::Integration', keys: ['CredentialsArn'] },
-      {
-        child: 'AWS::ApiGatewayV2::Route',
-        keys: ['RouteKey', 'RouteSelectionExpression', 'Target'],
-      },
-    ],
-  ],
-  [
-    'AWS::ApiGatewayV2::ApiGatewayManagedOverrides',
-    [
-      { child: 'AWS::ApiGatewayV2::ApiMapping', keys: ['Stage'] },
-      { child: 'AWS::ApiGatewayV2::Integration', keys: ['Integration'] },
-      { child: 'AWS::ApiGatewayV2::Route', keys: ['Route'] },
-      { child: 'AWS::ApiGatewayV2::Stage', keys: ['Stage'] },
-    ],
-  ],
-  [
-    'AWS::ApiGatewayV2::Integration',
-    [
-      {
-        child: 'AWS::ApiGatewayV2::IntegrationResponse',
-        keys: ['ContentHandlingStrategy', 'ResponseParameters', 'TemplateSelectionExpression'],
-      },
-      { child: 'AWS::ApiGatewayV2::Route', keys: ['RequestParameters'] },
-    ],
-  ],
-  [
-    'AWS::ApiGatewayV2::Route',
-    [
-      {
-        child: 'AWS::ApiGatewayV2::RouteResponse',
-        keys: ['ModelSelectionExpression', 'RouteResponseSelectionExpression'],
-      },
-    ],
-  ],
-  [
-    'AWS::ApiGatewayV2::RoutingRule',
-    [
-      { child: 'AWS::ApiGatewayV2::ApiGatewayManagedOverrides', keys: ['Actions'] },
-      { child: 'AWS::ApiGatewayV2::ApiMapping', keys: ['Actions'] },
-    ],
-  ],
   [
     'AWS::ApiGatewayV2::Stage',
     [{ child: 'AWS::ApiGatewayV2::Deployment', keys: ['DeploymentId'] }],
@@ -157,20 +88,12 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   ],
   ['AWS::AppSync::GraphQLApi', [{ child: 'AWS::AppSync::Resolver', keys: ['ResolverCountLimit'] }]],
   [
-    'AWS::ApplicationAutoScaling::ScalingPolicy',
-    [{ child: 'AWS::CloudWatch::Alarm', keys: ['TargetTrackingScalingPolicyConfiguration'] }],
-  ],
-  [
     'AWS::AutoScaling::AutoScalingGroup',
     [
       { child: 'AWS::ARCRegionSwitch::Plan', keys: ['*'] },
       { child: 'AWS::CodeDeploy::DeploymentGroup', keys: ['*'] },
       { child: 'AWS::RTBFabric::ResponderGateway', keys: ['*'] },
     ],
-  ],
-  [
-    'AWS::AutoScaling::ScalingPolicy',
-    [{ child: 'AWS::CloudWatch::Alarm', keys: ['TargetTrackingConfiguration'] }],
   ],
   ['AWS::B2BI::Profile', [{ child: 'AWS::B2BI::Partnership', keys: ['Email', 'Phone'] }]],
   [
@@ -244,19 +167,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::CloudFormation::ChangeSet', keys: ['NotificationARNs', 'TemplateURL'] }],
   ],
   [
-    'AWS::CloudFront::FieldLevelEncryptionProfile',
-    [
-      {
-        child: 'AWS::CloudFront::FieldLevelEncryptionConfig',
-        keys: ['FieldLevelEncryptionProfileConfig'],
-      },
-    ],
-  ],
-  [
-    'AWS::CloudFront::PublicKey',
-    [{ child: 'AWS::CloudFront::FieldLevelEncryptionConfig', keys: ['PublicKeyConfig'] }],
-  ],
-  [
     'AWS::CloudWatch::Alarm',
     [
       {
@@ -326,13 +236,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
-    'AWS::CloudWatch::MetricStream',
-    [
-      { child: 'AWS::CloudWatch::Alarm', keys: ['StatisticsConfigurations'] },
-      { child: 'AWS::CloudWatch::AnomalyDetector', keys: ['StatisticsConfigurations'] },
-    ],
-  ],
-  [
     'AWS::CodeArtifact::Domain',
     [{ child: 'AWS::CodeArtifact::Repository', keys: ['PermissionsPolicyDocument'] }],
   ],
@@ -342,18 +245,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       {
         child: 'AWS::Cognito::UserPoolRegionalConfigurationAttachment',
         keys: ['EmailConfiguration', 'LambdaConfig', 'SmsConfiguration', 'UserPoolTags'],
-      },
-      {
-        child: 'AWS::Cognito::UserPoolUser',
-        keys: [
-          'UserAttributeUpdateSettings',
-          'UserPoolAddOns',
-          'UserPoolName',
-          'UserPoolTags',
-          'UserPoolTier',
-          'UsernameAttributes',
-          'UsernameConfiguration',
-        ],
       },
     ],
   ],
@@ -458,10 +349,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::DocDB::DBInstance', keys: ['PreferredMaintenanceWindow'] }],
   ],
   [
-    'AWS::EC2::CapacityReservationFleet',
-    [{ child: 'AWS::EC2::CapacityReservation', keys: ['InstanceTypeSpecifications'] }],
-  ],
-  [
     'AWS::EC2::ClientVpnEndpoint',
     [
       {
@@ -471,60 +358,8 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
-    'AWS::EC2::EC2Fleet',
-    [
-      { child: 'AWS::EC2::Instance', keys: ['LaunchTemplateConfigs'] },
-      { child: 'AWS::EC2::NetworkInterface', keys: ['LaunchTemplateConfigs'] },
-      { child: 'AWS::EC2::Volume', keys: ['LaunchTemplateConfigs'] },
-    ],
-  ],
-  [
-    'AWS::EC2::FcaPolicy',
-    [
-      {
-        child: 'AWS::EC2::FcaPolicyAssociation',
-        keys: ['InstanceFcaPolicyDocument', 'NatFcaPolicyDocument', 'PcxFcaPolicyDocument'],
-      },
-    ],
-  ],
-  [
-    'AWS::EC2::GatewayRouteTableAssociation',
-    [{ child: 'AWS::EC2::Route', keys: ['RouteTableId'] }],
-  ],
-  ['AWS::EC2::Host', [{ child: 'AWS::EC2::Instance', keys: ['InstanceFamily', 'InstanceType'] }]],
-  ['AWS::EC2::IPAMPool', [{ child: 'AWS::EC2::FlowLog', keys: ['SourceResource'] }]],
-  [
     'AWS::EC2::Instance',
-    [
-      { child: 'AWS::AutoScaling::AutoScalingGroup', keys: ['LaunchTemplate'] },
-      { child: 'AWS::ElasticLoadBalancing::LoadBalancer', keys: ['SecurityGroups'] },
-    ],
-  ],
-  [
-    'AWS::EC2::NatGateway',
-    [
-      { child: 'AWS::EC2::CapacityReservation', keys: ['AvailabilityZoneAddresses'] },
-      { child: 'AWS::EC2::ClientVpnTargetNetworkAssociation', keys: ['AvailabilityZoneAddresses'] },
-      { child: 'AWS::EC2::Subnet', keys: ['AvailabilityZoneAddresses'] },
-      { child: 'AWS::EC2::Volume', keys: ['AvailabilityZoneAddresses'] },
-    ],
-  ],
-  [
-    'AWS::EC2::NetworkInsightsAccessScope',
-    [{ child: 'AWS::EC2::NetworkInsightsPath', keys: ['ExcludePaths', 'MatchPaths'] }],
-  ],
-  [
-    'AWS::EC2::NetworkInsightsPath',
-    [
-      {
-        child: 'AWS::EC2::TrafficMirrorFilterRule',
-        keys: ['FilterAtDestination', 'FilterAtSource'],
-      },
-      {
-        child: 'AWS::EC2::TransitGatewayMeteringPolicyEntry',
-        keys: ['FilterAtDestination', 'FilterAtSource'],
-      },
-    ],
+    [{ child: 'AWS::ElasticLoadBalancing::LoadBalancer', keys: ['SecurityGroups'] }],
   ],
   [
     'AWS::EC2::NetworkInterface',
@@ -535,76 +370,9 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
-  ['AWS::EC2::Snapshot', [{ child: 'AWS::EC2::Volume', keys: ['VolumeId'] }]],
-  [
-    'AWS::EC2::SpotFleet',
-    [
-      { child: 'AWS::EC2::CapacityReservation', keys: ['SpotFleetRequestConfigData'] },
-      {
-        child: 'AWS::EC2::ClientVpnTargetNetworkAssociation',
-        keys: ['SpotFleetRequestConfigData'],
-      },
-      { child: 'AWS::EC2::Instance', keys: ['SpotFleetRequestConfigData'] },
-      { child: 'AWS::EC2::Subnet', keys: ['SpotFleetRequestConfigData'] },
-      { child: 'AWS::EC2::Volume', keys: ['SpotFleetRequestConfigData'] },
-    ],
-  ],
-  [
-    'AWS::EC2::TransitGateway',
-    [
-      {
-        child: 'AWS::EC2::Route',
-        keys: [
-          'AssociationDefaultRouteTableId',
-          'DefaultRouteTableAssociation',
-          'DefaultRouteTablePropagation',
-          'PropagationDefaultRouteTableId',
-        ],
-      },
-      { child: 'AWS::EC2::TransitGatewayAttachment', keys: ['TransitGatewayCidrBlocks'] },
-    ],
-  ],
-  [
-    'AWS::EC2::TransitGatewayAttachment',
-    [{ child: 'AWS::EC2::TransitGateway', keys: ['Options'] }],
-  ],
-  [
-    'AWS::EC2::TransitGatewayPolicyTableEntry',
-    [
-      { child: 'AWS::EC2::TrafficMirrorFilterRule', keys: ['PolicyRule'] },
-      { child: 'AWS::EC2::TransitGatewayMeteringPolicyEntry', keys: ['PolicyRule'] },
-    ],
-  ],
-  [
-    'AWS::EC2::TransitGatewayVpcAttachment',
-    [
-      { child: 'AWS::EC2::TransitGateway', keys: ['Options'] },
-      { child: 'AWS::EC2::TransitGatewayConnect', keys: ['Options'] },
-    ],
-  ],
-  [
-    'AWS::EC2::VerifiedAccessEndpoint',
-    [{ child: 'AWS::EC2::ApplicationStatusCheck', keys: ['NetworkInterfaceOptions'] }],
-  ],
-  [
-    'AWS::EC2::VerifiedAccessGroup',
-    [
-      {
-        child: 'AWS::EC2::VerifiedAccessEndpoint',
-        keys: ['PolicyDocument', 'PolicyEnabled', 'SseSpecification'],
-      },
-    ],
-  ],
   [
     'AWS::EC2::VerifiedAccessInstance',
     [{ child: 'AWS::EC2::VerifiedAccessTrustProvider', keys: ['VerifiedAccessTrustProviders'] }],
-  ],
-  [
-    'AWS::EC2::Volume',
-    [
-      { child: 'AWS::EC2::Instance', keys: ['AvailabilityZone', 'AvailabilityZoneId'] },
-      { child: 'AWS::EC2::Snapshot', keys: ['SnapshotId'] },
-    ],
   ],
   [
     'AWS::ECR::PublicPremiumRepository',
@@ -646,13 +414,11 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
         child: 'AWS::ECS::CapacityProvider',
         keys: ['CapacityProviders', 'DefaultCapacityProviderStrategy'],
       },
-      { child: 'AWS::ECS::Service', keys: ['ServiceConnectDefaults'] },
     ],
   ],
   [
     'AWS::ECS::Service',
     [
-      { child: 'AWS::ECS::ExpressGatewayService', keys: ['NetworkConfiguration'] },
       {
         child: 'AWS::ECS::TaskSet',
         keys: [
@@ -666,7 +432,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
-  ['AWS::ECS::TaskDefinition', [{ child: 'AWS::ECS::Service', keys: ['PlacementConstraints'] }]],
   ['AWS::EKS::CertificateAuthority', [{ child: 'AWS::EKS::Cluster', keys: ['ClusterName'] }]],
   [
     'AWS::EKS::Cluster',
@@ -765,10 +530,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::AutoScaling::AutoScalingGroup', keys: ['AvailabilityZones'] }],
   ],
   [
-    'AWS::ElasticLoadBalancingV2::LoadBalancer',
-    [{ child: 'AWS::ElasticLoadBalancingV2::TargetGroup', keys: ['IpAddressType'] }],
-  ],
-  [
     'AWS::EntityResolution::IdMappingWorkflow',
     [
       {
@@ -790,13 +551,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     'AWS::EventSchemas::RegistryPolicy',
     [{ child: 'AWS::EventSchemas::Registry', keys: ['RegistryName'] }],
   ],
-  [
-    'AWS::Events::EventBus',
-    [
-      { child: 'AWS::Events::Archive', keys: ['KmsKeyIdentifier'] },
-      { child: 'AWS::Pipes::Pipe', keys: ['KmsKeyIdentifier'] },
-    ],
-  ],
+  ['AWS::Events::EventBus', [{ child: 'AWS::Pipes::Pipe', keys: ['KmsKeyIdentifier'] }]],
   [
     'AWS::FIS::ExperimentTemplate',
     [{ child: 'AWS::FIS::TargetAccountConfiguration', keys: ['RoleArn'] }],
@@ -835,19 +590,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   ['AWS::Glue::Crawler', [{ child: 'AWS::Glue::Trigger', keys: ['Schedule'] }]],
   ['AWS::Glue::Table', [{ child: 'AWS::Glue::TableOptimizer', keys: ['TableInput'] }]],
   ['AWS::Glue::Trigger', [{ child: 'AWS::Glue::Job', keys: ['Actions'] }]],
-  [
-    'AWS::IAM::Group',
-    [{ child: 'AWS::IAM::User', keys: ['ManagedPolicyArns', 'Path', 'Policies'] }],
-  ],
-  ['AWS::IAM::InstanceProfile', [{ child: 'AWS::EC2::Instance', keys: ['InstanceProfileName'] }]],
-  [
-    'AWS::IAM::Role',
-    [
-      { child: 'AWS::Cognito::UserPool', keys: ['Policies'] },
-      { child: 'AWS::RolesAnywhere::Profile', keys: ['ManagedPolicyArns'] },
-    ],
-  ],
-  ['AWS::IAM::User', [{ child: 'AWS::IAM::VirtualMFADevice', keys: ['Path'] }]],
+  ['AWS::IAM::Role', [{ child: 'AWS::RolesAnywhere::Profile', keys: ['ManagedPolicyArns'] }]],
   [
     'AWS::ImageBuilder::ContainerRecipe',
     [{ child: 'AWS::ImageBuilder::Image', keys: ['ImageOsVersionOverride', 'ParentImage'] }],
@@ -971,26 +714,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   ['AWS::Lambda::Runtime', [{ child: 'AWS::Lambda::RuntimeAlias', keys: ['ReleaseLifecycle'] }]],
-  [
-    'AWS::Lambda::Version',
-    [{ child: 'AWS::Lambda::Alias', keys: ['ProvisionedConcurrencyConfig'] }],
-  ],
   ['AWS::LicenseManager::License', [{ child: 'AWS::LicenseManager::Grant', keys: ['HomeRegion'] }]],
-  [
-    'AWS::Logs::DeliveryDestination',
-    [
-      {
-        child: 'AWS::Logs::Delivery',
-        keys: ['DeliveryDestinationPolicy', 'DeliveryDestinationType'],
-      },
-    ],
-  ],
-  [
-    'AWS::Logs::DeliverySource',
-    [{ child: 'AWS::Logs::Delivery', keys: ['DeliverySourceConfiguration'] }],
-  ],
-  ['AWS::Logs::Destination', [{ child: 'AWS::Logs::SubscriptionFilter', keys: ['RoleArn'] }]],
-  ['AWS::Logs::ResourcePolicy', [{ child: 'AWS::Logs::AccountPolicy', keys: ['PolicyDocument'] }]],
   [
     'AWS::MSK::Cluster',
     [
@@ -1247,21 +971,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
-  [
-    'AWS::RDS::DBClusterParameterGroup',
-    [{ child: 'AWS::RDS::DBCluster', keys: ['DBClusterParameterGroupName'] }],
-  ],
-  ['AWS::RDS::DBInstance', [{ child: 'AWS::RDS::DBSnapshot', keys: ['DBSnapshotIdentifier'] }]],
-  [
-    'AWS::RDS::DBProxy',
-    [
-      {
-        child: 'AWS::RDS::DBProxyEndpoint',
-        keys: ['EndpointNetworkType', 'VpcSecurityGroupIds', 'VpcSubnetIds'],
-      },
-    ],
-  ],
-  ['AWS::RDS::DBSnapshot', [{ child: 'AWS::RDS::DBInstance', keys: ['DBInstanceIdentifier'] }]],
   ['AWS::RTBFabric::Link', [{ child: 'AWS::RTBFabric::LinkRoutingRule', keys: ['GatewayId'] }]],
   [
     'AWS::Redshift::Cluster',
@@ -1309,10 +1018,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::RoboMaker::SimulationApplicationVersion', keys: ['CurrentRevisionId'] }],
   ],
   [
-    'AWS::Route53::HealthCheckSource',
-    [{ child: 'AWS::Route53::HealthCheck', keys: ['HealthCheckSourceConfig'] }],
-  ],
-  [
     'AWS::Route53GlobalResolver::DnsView',
     [{ child: 'AWS::Route53GlobalResolver::FirewallRule', keys: ['FirewallRulesFailOpen'] }],
   ],
@@ -1322,12 +1027,10 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       { child: 'AWS::IVSChat::LoggingConfiguration', keys: ['LoggingConfiguration'] },
       { child: 'AWS::IoTAnalytics::Dataset', keys: ['VersioningConfiguration'] },
       { child: 'AWS::MWAA::Environment', keys: ['LoggingConfiguration'] },
-      { child: 'AWS::S3::AccessPoint', keys: ['PublicAccessBlockConfiguration'] },
       { child: 'AWS::Timestream::ScheduledQuery', keys: ['NotificationConfiguration'] },
       { child: 'AWS::WAFv2::LoggingConfiguration', keys: ['LoggingConfiguration'] },
     ],
   ],
-  ['AWS::S3::MultiRegionAccessPoint', [{ child: 'AWS::S3::AccessPoint', keys: ['Regions'] }]],
   ['AWS::S3Tables::Namespace', [{ child: 'AWS::S3Tables::Table', keys: ['TableBucketARN'] }]],
   [
     'AWS::S3Tables::TableBucket',
@@ -1344,10 +1047,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   [
     'AWS::SMSVOICE::Pool',
     [{ child: 'AWS::SMSVOICE::NotifyConfiguration', keys: ['DeletionProtectionEnabled'] }],
-  ],
-  [
-    'AWS::SSM::MaintenanceWindowTask',
-    [{ child: 'AWS::SSM::Association', keys: ['TaskInvocationParameters'] }],
   ],
   ['AWS::SSMContacts::Plan', [{ child: 'AWS::SSMContacts::Contact', keys: ['ContactId'] }]],
   [
@@ -1436,13 +1135,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     'AWS::ServiceCatalog::ServiceAction',
     [{ child: 'AWS::ServiceCatalog::TagOption', keys: ['Definition'] }],
   ],
-  [
-    'AWS::StepFunctions::StateMachine',
-    [
-      { child: 'AWS::Events::Rule', keys: ['RoleArn'] },
-      { child: 'AWS::Pipes::Pipe', keys: ['RoleArn'] },
-    ],
-  ],
+  ['AWS::StepFunctions::StateMachine', [{ child: 'AWS::Pipes::Pipe', keys: ['RoleArn'] }]],
   [
     'AWS::VpcLattice::ResourceGateway',
     [{ child: 'AWS::VpcLattice::ResourceConfiguration', keys: ['ResourceConfigDnsResolution'] }],

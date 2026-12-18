@@ -4,6 +4,7 @@
  */
 import { SIBLING_OWNED_ROWS } from './rows.js';
 import { EC2_AUTO_SCALING_WRITERS, SCALABLE_DIMENSION_VERDICTS } from './scaling-owned.js';
+import { REVIEWED_NONE_PAIRS_8593 } from './pairs-reviewed-8593.js';
 
 /** A recorded verdict for one (child, parent, key) pair; see the module comment. */
 export interface SiblingWritePair {
@@ -292,6 +293,13 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
       ],
     ] as const
   ).map(([child, parent, key, evidence]): SiblingWritePair => ({
+    child,
+    parent,
+    key,
+    verdict: 'none',
+    evidence,
+  })),
+  ...REVIEWED_NONE_PAIRS_8593.map(([child, parent, key, evidence]): SiblingWritePair => ({
     child,
     parent,
     key,
