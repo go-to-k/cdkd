@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-17",
+  "generatedAt": "2026-12-18",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -351,7 +351,7 @@
     "AWS::CloudWatch::Alarm": ["AlarmName"],
     "AWS::CloudWatch::AlarmMuteRule": ["Arn"],
     "AWS::CloudWatch::Alert": ["SpaceId","AlertId"],
-    "AWS::CloudWatch::AnomalyDetector": ["Id"],
+    "AWS::CloudWatch::AnomalyDetector": ["AnomalyDetectorId"],
     "AWS::CloudWatch::CompositeAlarm": ["AlarmName"],
     "AWS::CloudWatch::Dashboard": ["DashboardName"],
     "AWS::CloudWatch::Domain": ["Arn"],
@@ -931,6 +931,8 @@
     "AWS::IAM::UserPolicy": ["PolicyName","UserName"],
     "AWS::IAM::UserToGroupAddition": ["Id"],
     "AWS::IAM::VirtualMFADevice": ["SerialNumber"],
+    "AWS::IAM::WorkloadIdentityProvider": ["Arn"],
+    "AWS::IAM::WorkloadIdentityTemplate": ["Arn"],
     "AWS::IVS::AdConfiguration": ["Arn"],
     "AWS::IVS::Channel": ["Arn"],
     "AWS::IVS::EncoderConfiguration": ["Arn"],
@@ -1068,6 +1070,7 @@
     "AWS::KinesisVideo::Stream": ["Name"],
     "AWS::LakeFormation::DataCellsFilter": ["TableCatalogId","DatabaseName","TableName","Name"],
     "AWS::LakeFormation::DataLakeSettings": ["CatalogId","UniqueId"],
+    "AWS::LakeFormation::Permissions": ["Id"],
     "AWS::LakeFormation::PrincipalPermissions": ["PrincipalIdentifier","ResourceIdentifier"],
     "AWS::LakeFormation::Resource": ["Id"],
     "AWS::LakeFormation::Tag": ["TagKey"],

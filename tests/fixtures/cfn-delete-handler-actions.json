@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-17",
+  "generatedAt": "2026-12-18",
   "deleteActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:DeleteCertificateAuthority","acm-pca:DescribeCertificateAuthority"],
@@ -349,6 +349,7 @@
     "AWS::CloudWatch::Alarm": ["cloudwatch:DeleteAlarms","cloudwatch:DescribeAlarms"],
     "AWS::CloudWatch::AlarmMuteRule": ["cloudwatch:DeleteAlarmMuteRule","cloudwatch:GetAlarmMuteRule"],
     "AWS::CloudWatch::Alert": ["cloudwatch:DeleteAlert","cloudwatch:GetAlert","cloudwatch:ListTagsForResource"],
+    "AWS::CloudWatch::AnomalyDetector": ["cloudwatch:DeleteAnomalyDetector","cloudwatch:DescribeAnomalyDetectors"],
     "AWS::CloudWatch::CompositeAlarm": ["cloudwatch:DeleteAlarms","cloudwatch:DescribeAlarms"],
     "AWS::CloudWatch::Dashboard": ["cloudwatch:DeleteDashboards","cloudwatch:GetDashboard"],
     "AWS::CloudWatch::Domain": ["cloudwatch:DeleteDomain","cloudwatch:GetDomain","cloudwatch:ListTagsForResource","sso:DeleteApplication","sso:DeleteApplicationAssignment"],
@@ -924,6 +925,8 @@
     "AWS::IAM::User": ["iam:DeleteAccessKey","iam:DeleteLoginProfile","iam:DeleteUser","iam:DeleteUserPolicy","iam:DetachUserPolicy","iam:GetLoginProfile","iam:GetUser","iam:GetUserPolicy","iam:ListAccessKeys","iam:ListAttachedUserPolicies","iam:ListGroupsForUser","iam:ListUserPolicies","iam:RemoveUserFromGroup"],
     "AWS::IAM::UserPolicy": ["iam:DeleteUserPolicy","iam:GetUserPolicy"],
     "AWS::IAM::VirtualMFADevice": ["iam:DeactivateMFADevice","iam:DeleteVirtualMFADevice"],
+    "AWS::IAM::WorkloadIdentityProvider": ["acm-pca:DeleteCertificateAuthorityAssociation","iam:DeleteWorkloadIdentityProvider","iam:DeleteWorkloadIdentityProviderOutboundSigner","iam:DisableWorkloadIdentityProviderOutboundSigner","iam:GetWorkloadIdentityProvider","iam:ListWorkloadIdentityProviderOutboundSigners"],
+    "AWS::IAM::WorkloadIdentityTemplate": ["iam:DeleteWorkloadIdentityTemplate","iam:DisassociateWorkloadIdentityTemplate","iam:GetWorkloadIdentityTemplate"],
     "AWS::IVS::AdConfiguration": ["ivs:DeleteAdConfiguration"],
     "AWS::IVS::Channel": ["ivs:DeleteChannel","ivs:UntagResource"],
     "AWS::IVS::EncoderConfiguration": ["ivs:DeleteEncoderConfiguration","ivs:UntagResource"],
@@ -1061,6 +1064,7 @@
     "AWS::KinesisVideo::Stream": ["kinesisvideo:DeleteStream","kinesisvideo:DescribeStream"],
     "AWS::LakeFormation::DataCellsFilter": ["lakeformation:DeleteDataCellsFilter","lakeformation:ListDataCellsFilter"],
     "AWS::LakeFormation::DataLakeSettings": ["lakeformation:GetDataLakeSettings","lakeformation:PutDataLakeSettings"],
+    "AWS::LakeFormation::Permissions": ["glue:GetDatabase","glue:GetTable","lakeformation:GetDataLakeSettings","lakeformation:ListPermissions","lakeformation:RevokePermissions"],
     "AWS::LakeFormation::PrincipalPermissions": ["glue:GetDatabase","glue:GetTable","lakeformation:ListPermissions","lakeformation:RevokePermissions"],
     "AWS::LakeFormation::Resource": ["iam:GetRole","iam:GetRolePolicy","iam:PutRolePolicy","lakeformation:DeregisterResource"],
     "AWS::LakeFormation::Tag": ["lakeformation:DeleteLFTag"],
