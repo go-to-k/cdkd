@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vite-plus/test';
 import fc from 'fast-check';
-import { withUndeclaredEmptyMembersRemoved } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
+import {
+  sendWithEmptyKeyRetry,
+  withUndeclaredEmptyMembersRemoved,
+} from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import { appliedModel, isPlainObject, toPointer } from '../../../src/provisioning/cc-patch-model.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 
@@ -128,5 +131,31 @@ describe('withUndeclaredEmptyMembersRemoved never empties an object (go-to-k/cdk
     const live = { Other: 0, Match: { HttpMatch: { HeaderMatches: [] } } };
     const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 1 }];
     expect(withUndeclaredEmptyMembersRemoved(patch, { Other: 1 }, live, ALL, true)).toEqual(patch);
+  });
+
+  it('looks up the schema when every candidate of an object would be kept back, so a narrower schema still removes one (review M1)', async () => {
+    // A removable, B not: the schema-free precheck must see both candidates,
+    // or the real pass, which removes A beside the kept B, never runs.
+    const live = { Other: 0, Obj: { A: [], B: [] } };
+    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 1 }];
+    let sent: readonly JsonPatchOp[] = [];
+    let lookups = 0;
+    await sendWithEmptyKeyRetry({
+      patch,
+      desired: { Other: 1 },
+      resourceType: 'AWS::Cdkd::Probe',
+      removable: () => {
+        lookups++;
+        return Promise.resolve((tokens: readonly string[]) => tokens.at(-1) !== 'B');
+      },
+      send: (ops) => {
+        sent = ops;
+        return Promise.resolve('ok');
+      },
+      readLiveModel: () => Promise.resolve(live),
+      onRetry: () => undefined,
+    });
+    expect(lookups).toBe(1);
+    expect(sent).toEqual([...patch, { op: 'remove', path: '/Obj/A' }]);
   });
 });

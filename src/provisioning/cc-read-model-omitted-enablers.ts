@@ -40,7 +40,8 @@ export interface OmittedEnabler {
 export const CC_READ_MODEL_OMITTED_ENABLERS: Readonly<Record<string, OmittedEnabler>> = {
   'AWS::Redshift::Cluster': {
     key: 'DestinationRegion',
-    with: ['SnapshotCopyRetentionPeriod', 'SnapshotCopyGrantName'],
+    // `SnapshotCopyGrantName` (a KMS-encrypted cluster's grant) is unmeasured, so it is not listed.
+    with: ['SnapshotCopyRetentionPeriod'],
   },
 };
 

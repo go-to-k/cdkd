@@ -187,13 +187,18 @@ function enumerate(db: SpecDb): { cases: Case[]; schemas: Map<string, RemovableM
 /** A model holding `leaf` at `path` (one element per array), or the ancestors alone. */
 const HELD = 'CdkdHeldSibling';
 
-function build(path: readonly string[], leaf: unknown, withLeaf: boolean): Record<string, unknown> {
+function build(
+  path: readonly string[],
+  leaf: unknown,
+  withLeaf: boolean,
+  withHeld = true
+): Record<string, unknown> {
   // The value at segment `i` onward: a one-element array per `[]`, an object
   // per key; the last segment is always a key. Every object below the root
   // also holds a non-empty sibling: a removal that would leave its object
   // empty is kept back (go-to-k/cdkd#8579), and the class net for that is
-  // `cc-emptied-parent-removals-8579.test.ts`.
-  const held = (i: number): Record<string, unknown> => (i > 0 ? { [HELD]: 1 } : {});
+  // `cc-emptied-parent-removals-8579.test.ts`; `withHeld: false` drops it.
+  const held = (i: number): Record<string, unknown> => (i > 0 && withHeld ? { [HELD]: 1 } : {});
   const below = (i: number): unknown => (path[i] === '[]' ? [below(i + 1)] : at(i));
   const at = (i: number): Record<string, unknown> => {
     const segment = path[i]!;
@@ -284,6 +289,42 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     expect(createOnlyOverlap('AWS::Cognito::UserPool', ['AliasAttributes'])).toBe(true);
     expect(cases.some((c) => c.resourceType === 'AWS::Cognito::UserPool' && c.path.join('.') === 'AliasAttributes')).toBe(true);
   });
+
+  it('a nested member that is its object\'s only member is kept back, through the send wrapper with the real schemas (#8579)', async () => {
+    const leaks: string[] = [];
+    let keptBack = 0;
+    for (const c of cases) {
+      if (c.path.length < 2) continue;
+      const live = { CdkdUnrelatedKey: 1, ...build(c.path, c.empty, true, false) };
+      for (const [entry, desired] of [
+        ['deploy', { CdkdUnrelatedKey: 2, ...build(c.path, c.empty, false, false) }],
+        ['revert', live],
+      ] as const) {
+        let sent: readonly JsonPatchOp[] | undefined;
+        await sendWithEmptyKeyRetry({
+          patch: [OTHER],
+          desired,
+          resourceType: c.resourceType,
+          removable: () => Promise.resolve(schemas.get(c.resourceType)),
+          desiredIsReadBack: entry === 'revert',
+          send: (ops) => {
+            sent = ops;
+            return Promise.resolve('ok');
+          },
+          readLiveModel: () => Promise.resolve(live),
+          onRetry: () => undefined,
+        });
+        if (JSON.stringify(sent) !== JSON.stringify([OTHER])) {
+          leaks.push(`${entry} ${c.resourceType} ${c.path.join('.')}`);
+        }
+      }
+      // Removed with a sibling (the arm above), kept back without one.
+      if (c.kept === undefined && !createOnlyOverlap(c.resourceType, c.path)) keptBack++;
+    }
+    expect(leaks.slice(0, 20)).toEqual([]);
+    expect(leaks).toHaveLength(0);
+    expect(keptBack).toBeGreaterThan(5_000);
+  }, 120_000);
 
   it('a drift --revert op value never carries the undeclared empty member below it (#8190)', async () => {
     // A revert's bag is the read model, so any op it writes, whole-object or

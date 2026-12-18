@@ -48,12 +48,11 @@ import {
  *   update's asynchronous `FAILED` status message (or a synchronous
  *   `ValidationException`), its path in the API's camelCase member names.
  *
- * `withUndeclaredEmptyMembersRemoved` (below, go-to-k/cdkd#8078) avoids the
- * refused round trip for an undeclared empty list or string of ANY type, and
- * `CC_READ_BACK_EMPTY_KEYS` (`cc-read-back-empty-keys.ts`) for a measured
- * empty map; this decides the same `remove` per refusal for what those leave
- * (a failed pre-send read, an empty map nobody measured). It re-sends
- * nothing declared (not go-to-k/cdkd#6684's general rule): the remove touches
+ * `withUndeclaredEmptyMembersRemoved` (below, go-to-k/cdkd#8078) avoids the refused round
+ * trip for an undeclared empty list or string of ANY type, and `CC_READ_BACK_EMPTY_KEYS`
+ * (`cc-read-back-empty-keys.ts`) for a measured empty map; this decides the same `remove`
+ * per refusal for what those leave (a failed pre-send read, an empty map nobody measured).
+ * It re-sends nothing declared (not go-to-k/cdkd#6684's general rule): the remove touches
  * only a member the request held empty and the desired bag does not set.
  */
 
@@ -600,7 +599,7 @@ export function schemaReplaceableKeys(resourceType: string): Promise<Replaceable
  *   `[]` is the template's and is sent, as CloudFormation sends it. A
  *   non-empty declared value is go-to-k/cdkd#8062's case and is left for the
  *   refusal to name. Array members are matched by index.
- * - No removal empties its object: a `{}` can switch a feature on (#8579).
+ * - No removal empties its object (`{}` can switch a feature on, #8579) unless `!keepObjects`.
  *
  * CloudFormation sends a handler the template alone, so a member no template
  * declares is never in its request; removing an empty one moves the request
@@ -612,7 +611,8 @@ export function withUndeclaredEmptyMembersRemoved(
   desired: Record<string, unknown>,
   liveModel: Record<string, unknown> | undefined,
   removable: RemovableMember,
-  desiredIsReadBack = false
+  desiredIsReadBack = false,
+  keepObjects = true
 ): JsonPatchOp[] {
   if (liveModel === undefined || patch.length === 0) return [...patch];
   const sent = appliedModel(liveModel, patch);
@@ -660,7 +660,7 @@ export function withUndeclaredEmptyMembersRemoved(
     }
   };
   walk(sent, []);
-  return [...patch, ...withoutParentEmptyingRemovals(sent, removals)];
+  return [...patch, ...(keepObjects ? withoutParentEmptyingRemovals(sent, removals) : removals)];
 }
 
 /**
@@ -751,15 +751,15 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   if (base !== respelled)
     args.onOmittedEnablerSent?.(base.slice(respelled.length).map((op) => op.path));
   let patch = [...base];
-  // The schema is looked up only when something could be removed. Without a
-  // type, or without its schema, nothing is.
+  // Look up the schema only if a candidate exists, before the keep-back a narrower schema lifts (#8579).
   if (
     withUndeclaredEmptyMembersRemoved(
       patch,
       args.desired,
       preRead,
       () => true,
-      args.desiredIsReadBack
+      args.desiredIsReadBack,
+      false
     ).length > patch.length
   ) {
     const lookup =
