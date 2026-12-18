@@ -148,14 +148,16 @@ describe('createCrossStackWriterLoader', () => {
       { stackName: 'Other', region: 'us-east-1' },
       { stackName: 'Far', region: 'eu-west-1' },
       { stackName: 'Legacy' },
-      // A legacy key left beside its stack's migrated record is not named.
+      // A legacy key left beside its stack's record in this region is not
+      // named; one whose stack moved to another region is.
       { stackName: 'Other' },
+      { stackName: 'Far' },
     ]);
     const out = await load('Prod', 'us-east-1', stateOf({ Role: role }));
     expect(Object.keys(out.siblings).sort()).toEqual([injectiveKey('Cons', 'Pol'), injectiveKey('Other', 'Q')].sort());
     expect(out.siblings[injectiveKey('Cons', 'Pol')]).toMatchObject({ resourceType: 'AWS::IAM::Policy' });
     // The legacy record names no region, so it may be this one's: named.
-    expect(out.unreadableWriterStacks).toEqual(['Legacy']);
+    expect(out.unreadableWriterStacks).toEqual(['Far', 'Legacy']);
     await load('Prod2', 'us-east-1', stateOf({ Role: role }));
     const reads = b.getState.mock.calls.map(([s, r]) => `${r}/${s}`).sort();
     expect(reads).toEqual(['us-east-1/Cons', 'us-east-1/Other', 'us-east-1/Prod']);
@@ -362,6 +364,15 @@ describe('revert refusals see writers in other stacks', () => {
       customWriterRevertRefusal(outcome, { state, crossStackWriters: crossStackWriters({ 'C/Cr': cr('other') }) })
     ).toBeUndefined();
     expect(customWriterRevertRefusal(outcome, { state })).toBeUndefined();
+    // A masked value may name any resource: it counts (fails closed).
+    expect(
+      customWriterRevertRefusal(outcome, {
+        state,
+        crossStackWriters: crossStackWriters({
+          [injectiveKey('C', 'Cr')]: { resourceType: 'Custom::AWS', properties: { Bucket: '***' } },
+        }),
+      })
+    ).toMatch(/in another stack names this resource/);
   });
 });
 
