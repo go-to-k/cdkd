@@ -6,6 +6,8 @@
  * API behavior establishes that it never does. A line leaves the baseline only
  * with a `none` row in `SIBLING_WRITE_PAIRS` (or a `SIBLING_OWNED_ROWS` row
  * for a writer cdkd can handle); the test pins one entry per baseline line.
+ * A record only: nothing reads it at runtime, the refusal comes from the
+ * baseline through `unreviewed-sibling-writers.generated.ts`.
  */
 export const KEPT_REFUSALS_8593: Readonly<
   Record<string, { readonly verdict: 'writer' | 'unsettled'; readonly why: string }>
