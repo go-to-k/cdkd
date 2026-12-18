@@ -62,7 +62,9 @@ export function oldBlueMembers(model: Record<string, unknown> | undefined): Memb
     .map((d) => (d as { SourceMember?: unknown } | null)?.SourceMember)
     .filter((arn) => !production.has(arn))
     .map(memberOf)
-    .filter((m): m is Member => m !== undefined);
+    // Fail closed: only the switchover's own rename (`<name>-old1`) is named,
+    // so a stale model naming production as a source names nothing.
+    .filter((m): m is Member => m !== undefined && /-old\d+$/.test(m.id));
   // Instances first: a cluster refuses its delete while it has instances.
   return members.sort((a, b) => Number(a.kind === 'cluster') - Number(b.kind === 'cluster'));
 }

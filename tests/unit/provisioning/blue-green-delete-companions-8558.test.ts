@@ -149,9 +149,27 @@ describe('RDS blue/green deployment delete names the old blue members (#8558)', 
         // A malformed pair naming production as a source.
         { SourceMember: db('app'), TargetMember: db('x') },
         { SourceMember: db('x'), TargetMember: db('y') },
+        // An -old name that is also a pair's target is production: dropped.
+        { SourceMember: db('z-old1'), TargetMember: db('w') },
+        { SourceMember: db('q-old1'), TargetMember: db('z-old1') },
       ],
     });
-    expect(members.map((m) => m.id)).toEqual(['app-old1']);
+    expect(members.map((m) => m.id)).toEqual(['app-old1', 'q-old1']);
+  });
+
+  it('a stale model naming production as the source names nothing (only an -old<N> rename is named)', () => {
+    const members = oldBlueMembers({
+      Status: 'SWITCHOVER_COMPLETED',
+      Target: db('app-green-xyz'),
+      SwitchoverDetails: [{ SourceMember: db('app'), TargetMember: db('app-green-xyz') }],
+    });
+    expect(members).toEqual([]);
+    expect(
+      oldBlueMembers({
+        Status: 'SWITCHOVER_COMPLETED',
+        SwitchoverDetails: [{ SourceMember: db('app-old2'), TargetMember: db('app') }],
+      }).map((m) => m.id)
+    ).toEqual(['app-old2']);
   });
 
   it('before a switchover (the delete removes the green copy) names nothing', async () => {
