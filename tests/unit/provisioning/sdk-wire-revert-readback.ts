@@ -21,6 +21,7 @@ import {
   REVERT_FAILED_READBACKS,
   REVERT_NO_PLACEHOLDERS,
   REVERT_PLACEHOLDER_ALLOWED,
+  REVERT_PLACEHOLDER_CONCRETE,
   REVERT_READBACK_EXEMPT,
 } from './sdk-wire-revert-readback-allowed.js';
 import { READBACK_ARMS } from './sdk-wire-revert-readback-arms.js';
@@ -74,6 +75,12 @@ export interface Hit {
   key: string;
   /** `sent`: an empty leaf or zero reached the wire; `changed`: another member did; `throws`. */
   kind: 'sent' | 'changed' | 'throws';
+  /**
+   * go-to-k/cdkd#8616: the placeholder put a non-empty leaf on the wire that
+   * the revert without it does not send (a pipe's `LogConfiguration: {}` sent
+   * as `{ Level: 'OFF' }`): AWS stores a value the record never held.
+   */
+  concrete?: boolean;
   detail: string;
 }
 
@@ -103,18 +110,37 @@ function flatInputs(lines: readonly string[]): Map<string, unknown> {
   return out;
 }
 
-/** The leaves that differ, as `<key>: <with> vs <without>`, and whether one sent an empty leaf. */
-function wireDelta(a: Outcome, b: Outcome): { lines: string[]; sentEmpty: boolean } {
+/**
+ * The leaves that differ, as `<key>: <with> vs <without>`, whether one sent an
+ * empty leaf, and whether one sent a non-empty leaf the other wire lacks or
+ * holds with another non-empty value.
+ */
+function wireDelta(
+  a: Outcome,
+  b: Outcome
+): { lines: string[]; sentEmpty: boolean; sentConcrete: boolean } {
   const [fa, fb] = [flatInputs(inputsOfOutcome(a)), flatInputs(inputsOfOutcome(b))];
   const lines: string[] = [];
   let sentEmpty = false;
+  let sentConcrete = false;
   for (const key of new Set([...fa.keys(), ...fb.keys()])) {
     const [va, vb] = [fa.get(key), fb.get(key)];
     if (va === vb) continue;
     if (fa.has(key) && isEmptyLeaf(va)) sentEmpty = true;
+    // A leaf of a call only the with-placeholder revert makes names that call
+    // (its id, its target), not a value the placeholder became.
+    const call = key.slice(0, key.indexOf(' '));
+    const inBothCalls = [...fb.keys()].some((k) => k.startsWith(`${call} `));
+    if (fa.has(key) && !fb.has(key) && inBothCalls && !isEmptyLeaf(va) && va !== undefined) {
+      sentConcrete = true;
+    }
+    // A concrete value both wires send that the placeholder changes.
+    if (fa.has(key) && fb.has(key) && !isEmptyLeaf(va) && !isEmptyLeaf(vb) && va !== undefined) {
+      sentConcrete = true;
+    }
     lines.push(`${key}: ${JSON.stringify(va)} vs ${JSON.stringify(vb)}`);
   }
-  return { lines, sentEmpty };
+  return { lines, sentEmpty, sentConcrete };
 }
 
 /**
@@ -299,10 +325,11 @@ async function checkOne(
       if (base.threw && !o.threw) {
         hits.set(key, { key, kind: 'throws', detail: base.message });
       } else if (!base.threw && !o.threw && base.wire !== o.wire) {
-        const { lines, sentEmpty } = wireDelta(base, o);
+        const { lines, sentEmpty, sentConcrete } = wireDelta(base, o);
         hits.set(key, {
           key,
           kind: sentEmpty ? 'sent' : 'changed',
+          ...(sentConcrete && { concrete: true }),
           detail: `revert of ${changedKey}: ${lines.slice(0, 6).join('; ') || '(wire differs outside the inputs)'}`,
         });
       }
@@ -410,6 +437,20 @@ export function describeRevertReadback(t: TypeCase): void {
     expect(
       allowed.map(([k]) => k).filter((k) => !hit.has(k)),
       'stale allow-list entries'
+    ).toEqual([]);
+    // go-to-k/cdkd#8616: a placeholder sent as a concrete value is stored by
+    // AWS, so a clean revert is not enough; the next drift must be clean too.
+    const concrete = r.hits.filter((h) => h.concrete === true);
+    expect(
+      concrete.filter((h) => !(h.key in REVERT_PLACEHOLDER_CONCRETE)).map((h) => `${h.key} ${h.detail}`),
+      'a read-back placeholder reached the wire as a concrete value AWS stores; name the measured follow-up cdkd drift (or the drift canonicalization that reads it back) in REVERT_PLACEHOLDER_CONCRETE'
+    ).toEqual([]);
+    const concreteKeys = new Set(concrete.map((h) => h.key));
+    expect(
+      Object.keys(REVERT_PLACEHOLDER_CONCRETE)
+        .filter((k) => k.startsWith(`${t.resourceType}#`))
+        .filter((k) => !concreteKeys.has(k)),
+      'stale REVERT_PLACEHOLDER_CONCRETE entries'
     ).toEqual([]);
   }, 60_000);
 }

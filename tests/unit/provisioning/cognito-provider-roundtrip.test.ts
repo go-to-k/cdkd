@@ -99,6 +99,28 @@ describe('CognitoUserPoolProvider read-update round-trip', () => {
     expect(input.UserPoolAddOns).toBeUndefined();
   });
 
+  // go-to-k/cdkd#8617: AWS stores `DeviceConfiguration: {}` as both members
+  // false, which turns device remembering ON. The read-back's placeholder
+  // (drift --revert) or a state record's (rollback replay) is left out, so it
+  // stays off; a template's declared `{}` is sent as create sends it.
+  it('a state-borne DeviceConfiguration placeholder is left out of UpdateUserPool, a declared one is sent', async () => {
+    const send = async (context?: { desiredFromAwsReadback?: boolean; replayingState?: boolean }) => {
+      mockSend.mockReset();
+      mockSend.mockResolvedValueOnce({}); // UpdateUserPool
+      mockSend.mockResolvedValueOnce({
+        UserPool: { Arn: `arn:aws:cognito-idp:us-east-1:0:userpool/${PHYS_ID}` },
+      }); // DescribeUserPool
+      const bag = { UserPoolName: 'p', DeviceConfiguration: {} };
+      await provider.update('L', PHYS_ID, 'AWS::Cognito::UserPool', bag, bag, context);
+      const call = mockSend.mock.calls.find((c) => c[0] instanceof UpdateUserPoolCommand);
+      return (call![0].input as Record<string, unknown>).DeviceConfiguration;
+    };
+    expect(await send({ desiredFromAwsReadback: true })).toBeUndefined();
+    // A rollback replaying a state record that holds the placeholder.
+    expect(await send({ replayingState: true })).toBeUndefined();
+    expect(await send()).toEqual({});
+  });
+
   // Mechanical guard for Class 2 — non-empty SmsConfiguration / UserPoolAddOns
   // (i.e. the user has actually configured them) MUST still reach AWS.
   // Otherwise the sanitize would silently swallow legitimate updates.
@@ -112,6 +134,7 @@ describe('CognitoUserPoolProvider read-update round-trip', () => {
       UserPoolName: 'p',
       SmsConfiguration: { SnsCallerArn: 'arn:aws:iam::0:role/SmsRole' },
       UserPoolAddOns: { AdvancedSecurityMode: 'ENFORCED' },
+      DeviceConfiguration: { ChallengeRequiredOnNewDevice: true },
     };
 
     await provider.update('L', PHYS_ID, 'AWS::Cognito::UserPool', observed, observed);
@@ -124,6 +147,7 @@ describe('CognitoUserPoolProvider read-update round-trip', () => {
 
     expect(input.SmsConfiguration).toEqual({ SnsCallerArn: 'arn:aws:iam::0:role/SmsRole' });
     expect(input.UserPoolAddOns).toEqual({ AdvancedSecurityMode: 'ENFORCED' });
+    expect(input.DeviceConfiguration).toEqual({ ChallengeRequiredOnNewDevice: true });
   });
 
   // Issue #6645. When state has `EmailVerificationMessage: ''` (the

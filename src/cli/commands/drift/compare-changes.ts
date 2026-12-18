@@ -10,6 +10,7 @@
  * `properties`; `againstTemplate` compares `properties` whatever the record
  * holds, as drift does for a record with no observed baseline.
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import {
   undeclaredEmptyObservedKeys,
@@ -39,7 +40,7 @@ import {
 import { customResourceWrittenDriftKeys } from './custom-resource-written-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
-import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
+import { isCapturedEmpty, unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
@@ -50,6 +51,8 @@ import {
   undeclaredGrantSiblingMembers,
   stripSiblingOwnedParentMembers,
 } from '../../../provisioning/sibling-owned-members.js';
+import { withoutLostUndeclaredSgRules } from '../../../provisioning/sg-sibling-rules.js';
+import { writerLabel } from './cross-stack-writers.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { hasOwnKey, ownValue, nullPrototypeRecord } from '../../../utils/own-keys.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
@@ -191,7 +194,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // leaves BOTH sides, so a baseline captured after the sibling's write (or
   // before the fix) compares clean; the table lives in
   // `provisioning/sibling-owned-members.ts`.
-  const siblingStripped = stripSiblingOwnedParentMembers(
+  const siblingOwnedStripped = stripSiblingOwnedParentMembers(
     resource.resourceType,
     resource.physicalId,
     protocolNormalized.baseline,
@@ -199,6 +202,17 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     resource.properties,
     readContext
   );
+  // go-to-k/cdkd#8605: a group rule nothing declares that AWS no longer holds
+  // (another stack's rule its own deploy revoked) is not a loss to report.
+  const siblingStripped = {
+    ...siblingOwnedStripped,
+    baseline: withoutLostUndeclaredSgRules(
+      resource.resourceType,
+      siblingOwnedStripped.baseline,
+      siblingOwnedStripped.aws,
+      resource.properties
+    ),
+  };
   // go-to-k/cdkd#7510: the strip above also gave the baseline the LIVE value
   // of each property a scaler record of the stack (an Application Auto
   // Scaling target, an EC2 Auto Scaling policy) owns at runtime, so it is not
@@ -210,7 +224,9 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   );
   if (logger !== undefined && scaledAway.length > 0) {
     const owners = scaledAway
-      .map((o) => safeMsg`${formatOwnedPath(o.path)} (set by ${o.owner}, ${o.ownerType})`)
+      .map(
+        (o) => safeMsg`${formatOwnedPath(o.path)} (set by ${writerLabel(o.owner)}, ${o.ownerType})`
+      )
       .join('; ');
     logger.info(
       safeMsg`${logicalId} (${resource.resourceType}): ${owners} — changed at runtime by its scaler, so not reported as drift; --revert keeps the live value.`
@@ -259,6 +275,17 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         resource.properties ?? {}
       )
     : canonicalized;
+  // go-to-k/cdkd#8619: a top-level key whose recorded BASELINE value the pair
+  // rule rewrote holds what the provider derived from `properties` (Cognito's
+  // pre-#7128 leftover factor, #7172), so the re-capture skip below
+  // (`undeclaredWrittenKeys`, #8255), which goes by provenance alone, does not
+  // hide it. A key recorded empty, or one another writer owns
+  // (`ownedIgnorePaths`), stays skipped.
+  const pairRewritten = pairRewrittenBaselineKeys(
+    canonicalized.baseline,
+    pairCanonicalized.baseline,
+    pairCanonicalized.aws
+  );
   // go-to-k/cdkd#6497: a read's echo of another member (a rotation
   // schedule's `AutomaticallyAfterDays` beside its `ScheduleExpression`) is
   // not configuration. `runRevert` strips its desired bag too.
@@ -359,7 +386,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   );
   const extraIgnorePaths = [
     // go-to-k/cdkd#8568: an empty-recorded key compared above leaves the skip.
-    ...observedIgnorePaths.filter((key) => !unsetKeys.includes(key)),
+    // go-to-k/cdkd#8619: so does a key the pair rule rewrote.
+    ...observedIgnorePaths.filter((key) => !unsetKeys.includes(key) && !pairRewritten.has(key)),
     ...ownedIgnorePaths,
     ...preFixIgnorePaths,
     ...readOnlyIgnorePaths,
@@ -407,6 +435,35 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     // declares stays compared.
     declaredProperties: resource.properties ?? {},
   });
+}
+
+/**
+ * The top-level keys whose value differs between `before` and `after`, the
+ * baseline ahead of and out of a provider's `canonicalizeDriftPair`
+ * (go-to-k/cdkd#8619). A key either side lacks counts when the other holds
+ * it. A key `before` holds empty ({@link isCapturedEmpty}) never counts: its
+ * skip is for a value another writer fills after the capture (#1498), which a
+ * rule completing the baseline from the readback (an ApiGatewayV2 legacy tag
+ * list, a Kafka mapping's `ConsumptionMode`) cannot tell apart. Nor does a
+ * key whose recorded value differs from `aws`: AWS moved since the capture,
+ * so a partial rewrite would expose what another writer set there. Pure.
+ */
+export function pairRewrittenBaselineKeys(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Set<string> {
+  if (before === after) return new Set();
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return new Set(
+    [...keys].filter(
+      (key) =>
+        !isCapturedEmpty(ownValue(before, key)) &&
+        isDeepStrictEqual(ownValue(before, key), ownValue(aws, key)) &&
+        (hasOwnKey(before, key) !== hasOwnKey(after, key) ||
+          !isDeepStrictEqual(ownValue(before, key), ownValue(after, key)))
+    )
+  );
 }
 
 /**

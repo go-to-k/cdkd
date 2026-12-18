@@ -2,6 +2,7 @@
  * `cdkd drift`: the per-resource outcome union, the stack report and the exit-code errors.
  * Split out of `../drift.ts`, which re-exports the public names.
  */
+import type { CrossStackWriters } from './cross-stack-writers.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
@@ -479,6 +480,12 @@ export interface StackDriftReport {
    * and a flag only; never printed.
    */
   producerRegions: ProducerRegionEvidence;
+  /**
+   * The writers the bucket's other stacks record in this region, read once by
+   * detection and reused by `--revert` (go-to-k/cdkd#8605). Absent on a report
+   * built without them: the stack's own records are then the only siblings.
+   */
+  crossStackWriters?: CrossStackWriters;
 }
 
 /**

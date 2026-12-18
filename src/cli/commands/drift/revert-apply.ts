@@ -62,6 +62,8 @@ import { withWriteOnlyGapsFilled, withoutUnreadWriteOnlyLeaves } from './write-o
 import {
   siblingRevertRefusal,
   stackResourceTypes,
+  otherStackTypesNaming,
+  siblingRecordEntries,
   siblingRevertWarning,
 } from './revert-sibling.js';
 
@@ -127,7 +129,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         outcome.resourceType,
         newProperties,
         revertPrevious,
-        Object.entries(report.state.resources ?? {}).filter(([lid]) => lid !== outcome.logicalId),
+        siblingRecordEntries(report, outcome.logicalId),
         revertPrevious['GroupName'] ?? stateResource.properties?.['GroupName']
       );
     }
@@ -177,10 +179,12 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     }
     // A write-only graft can replace a whole list outside the planned paths,
     // and an unsettled key can have a newer previous value than detection saw.
-    const refusal = siblingRevertRefusal(outcome, args.stackTypes ?? stackResourceTypes(report), {
-      previous: previousSent,
-      desired: sentProperties,
-    });
+    const refusal = siblingRevertRefusal(
+      outcome,
+      args.stackTypes ?? stackResourceTypes(report),
+      { previous: previousSent, desired: sentProperties },
+      otherStackTypesNaming(report, outcome.logicalId)
+    );
     if (refusal) {
       tally.totalSiblingRefused++;
       logger.warn(siblingRevertWarning(report, outcome, refusal));
@@ -253,14 +257,12 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             // as unset.
             declaredSetProperties: declaredSetProperties(stateResource.properties),
             // go-to-k/cdkd#6641: a group's revert never revokes a rule a
-            // standalone rule record of the stack holds by id.
+            // standalone rule record holds by id.
             ...(outcome.resourceType === 'AWS::EC2::SecurityGroup' && {
               siblingSgRuleIds: new Set(
                 siblingRecordedSgRuleIds(
                   stateResource.physicalId,
-                  Object.entries(report.state.resources ?? {}).filter(
-                    ([lid]) => lid !== outcome.logicalId
-                  )
+                  siblingRecordEntries(report, outcome.logicalId)
                 ).keys()
               ),
             }),
@@ -601,6 +603,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       logicalId: outcome.logicalId,
       resourceType: outcome.resourceType,
       paths: verifiedPaths,
+      driftedBefore: outcome.changes.map((change) => change.path),
       ...(updateResult?.withheld !== undefined && { withheld: updateResult.withheld }),
       differsFromSent: (live) =>
         sentDiffPaths(

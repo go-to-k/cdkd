@@ -34,6 +34,12 @@ export interface RevertedResource {
   /** The drifted `changes[].path` values this resource's revert targeted. */
   paths: readonly string[];
   /**
+   * go-to-k/cdkd#8616: every path the detection before the revert reported
+   * for this resource, targeted or not. A re-read difference outside them is
+   * one the revert itself made.
+   */
+  driftedBefore?: readonly string[];
+  /**
    * Of the paths a re-read reports, the ones where AWS does not hold what the
    * revert SENT (see {@link sentDiffPaths}). Bound to the bag the update was
    * handed, which holds resolved secrets: it is compared, never printed.
@@ -134,6 +140,11 @@ export interface RevertVerifyResult {
   withheld: number;
   /** Resources whose re-read could not be compared. */
   unverified: number;
+  /**
+   * go-to-k/cdkd#8616: resources whose re-read differs from cdkd state at a
+   * path the detection before the revert did not report (warned, not failed).
+   */
+  introduced: number;
 }
 
 /**
@@ -179,6 +190,9 @@ export async function verifyRevertedStack(
   // paths, masked through that re-read outcome's printing bag.
   let stillDiffering = new Map<RevertedResource, string[]>();
   let unverified = 0;
+  // go-to-k/cdkd#8616: the latest re-read's paths outside what drifted
+  // before the revert, per resource; cleared when a later re-read has none.
+  const introducedPaths = new Map<RevertedResource, string[]>();
   for (let attempt = 0; attempt <= delays.length && pending.length > 0; attempt++) {
     if (attempt > 0) await sleep(delays[attempt - 1]!);
     // The re-read is the detection the run already printed, so its own
@@ -208,7 +222,7 @@ export async function verifyRevertedStack(
           safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but cdkd could not verify it: the re-read failed (${describeAwsFailure(failure).detail}).`
         );
       }
-      return { notApplied: 0, withheld: 0, unverified: unverified + pending.length };
+      return { notApplied: 0, withheld: 0, unverified: unverified + pending.length, introduced: 0 };
     }
     const byId = new Map(fresh.outcomes.map((o) => [o.logicalId, o]));
     const next: RevertedResource[] = [];
@@ -217,13 +231,32 @@ export async function verifyRevertedStack(
       const outcome = byId.get(r.logicalId);
       const reason = unverifiableReason(outcome);
       if (reason !== undefined) {
+        introducedPaths.delete(r);
         unverified++;
         logger.warn(
           safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but cdkd could not verify it: ${reason}.`
         );
         continue;
       }
-      if (outcome?.kind !== 'drifted') continue;
+      if (outcome?.kind !== 'drifted') {
+        introducedPaths.delete(r);
+        continue;
+      }
+      const before = r.driftedBefore;
+      const introduced =
+        before === undefined
+          ? []
+          : outcome.changes
+              .map((c) => c.path)
+              .filter((p) => !before.some((target) => overlaps(p, target)));
+      if (introduced.length > 0) {
+        introducedPaths.set(
+          r,
+          introduced.map((p) => reportPath(displayDriftPath(outcome, p)))
+        );
+      } else {
+        introducedPaths.delete(r);
+      }
       // Two answers must agree before a path fails: the re-detection still
       // reports it against state, AND AWS does not hold what was sent there.
       // Only the first's paths print: they are redacted as the outcome is
@@ -234,6 +267,7 @@ export async function verifyRevertedStack(
       } catch {
         // A provider canonicalizer that throws on the re-read's shape. Its
         // text is not printed: the bags it read hold resolved secrets.
+        introducedPaths.delete(r);
         unverified++;
         logger.warn(
           safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but cdkd could not verify it: comparing the re-read with the value sent failed.`
@@ -244,7 +278,11 @@ export async function verifyRevertedStack(
         .map((c) => c.path)
         .filter((p) => r.paths.some((target) => overlaps(p, target)))
         .filter((p) => notAsSent.some((q) => overlaps(p, q)));
-      if (differing.length === 0) continue;
+      if (differing.length === 0) {
+        // Re-read again too: an introduced path may be a read that lags.
+        if (introduced.length > 0) next.push(r);
+        continue;
+      }
       next.push(r);
       stillDiffering.set(
         r,
@@ -254,6 +292,7 @@ export async function verifyRevertedStack(
     pending = next;
   }
   let withheldCount = 0;
+  pending = pending.filter((r) => stillDiffering.has(r));
   for (const r of pending) {
     const differing = stillDiffering.get(r) ?? [];
     const paths = differing.join(', ');
@@ -271,5 +310,17 @@ export async function verifyRevertedStack(
       safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): not applied by AWS — AWS accepted the update without applying the reverted value; a re-read still differs from cdkd state at ${paths}.`
     );
   }
-  return { notApplied: pending.length - withheldCount, withheld: withheldCount, unverified };
+  // A warning, not a failure: the revert applied what it targeted, and a
+  // change made outside cdkd while it ran reads the same.
+  for (const [r, paths] of introducedPaths) {
+    logger.warn(
+      safeMsg`  ! ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but a re-read now differs from cdkd state at ${paths.join(', ')}, which did not drift before the revert. Unless it was changed outside cdkd meanwhile, the revert sent a value there that AWS stores differently (re-running --revert sends it again); please report it.`
+    );
+  }
+  return {
+    notApplied: pending.length - withheldCount,
+    withheld: withheldCount,
+    unverified,
+    introduced: introducedPaths.size,
+  };
 }

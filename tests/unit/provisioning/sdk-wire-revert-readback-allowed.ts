@@ -103,9 +103,10 @@ export const REVERT_FAILED_READBACKS: Record<string, Reason> = {
   },
 };
 
-// A placeholder the revert sends whose AWS behavior is the one measured.
+// A placeholder the revert sends whose AWS behavior is the one measured: the
+// revert succeeded and a follow-up `cdkd drift` was clean (re-measured, #8616).
 const REVERT_OK = (type: string) =>
-  `measured: a ${type} revert after an unrelated drift, with this member unset, succeeded (#7025)`;
+  `measured: a ${type} revert after an unrelated drift, with this member unset, succeeded and left the next drift clean (#7025, #8616)`;
 
 /**
  * `<Type>#<read-back path>` -> what AWS does with that placeholder as the
@@ -144,7 +145,6 @@ export const REVERT_PLACEHOLDER_ALLOWED: Record<string, string> = {
   'AWS::Cognito::UserPool#AccountRecoverySetting': REVERT_OK('user pool'),
   'AWS::Cognito::UserPool#AdminCreateUserConfig': REVERT_OK('user pool'),
   'AWS::Cognito::UserPool#AutoVerifiedAttributes': REVERT_OK('user pool'),
-  'AWS::Cognito::UserPool#DeviceConfiguration': REVERT_OK('user pool'),
   'AWS::Cognito::UserPool#EmailConfiguration': REVERT_OK('user pool'),
   'AWS::Cognito::UserPool#LambdaConfig': REVERT_OK('user pool'),
   'AWS::Cognito::UserPool#SmsConfiguration': REVERT_OK('user pool'),
@@ -196,7 +196,7 @@ export const REVERT_PLACEHOLDER_ALLOWED: Record<string, string> = {
   'AWS::Pipes::Pipe#Enrichment': REVERT_OK('pipe'),
   'AWS::Pipes::Pipe#EnrichmentParameters': REVERT_OK('pipe'),
   'AWS::Pipes::Pipe#KmsKeyIdentifier': REVERT_OK('pipe'),
-  'AWS::Pipes::Pipe#LogConfiguration': 'measured: a pipe revert after an unrelated drift, with logging unset, succeeded (#7025, issuecomment-7189290072)',
+  'AWS::Pipes::Pipe#LogConfiguration': "measured: a pipe revert after an unrelated drift, with logging unset, succeeded (#7025, issuecomment-7189290072); it is sent as `{ Level: 'OFF' }`, which AWS stores (REVERT_PLACEHOLDER_CONCRETE, #8616)",
   'AWS::Pipes::Pipe#LogConfiguration.IncludeExecutionData': 'measured: a pipe revert after an unrelated drift, with logging unset, succeeded (#7025, issuecomment-7189290072)',
   'AWS::S3Tables::TableBucket#ReplicationConfiguration.Rules': 'unreachable: a replication configuration always holds at least one rule',
   'AWS::SQS::Queue#KmsMasterKeyId': 'measured: a Queue revert after an unrelated drift, with this member unset, succeeded (#7025, issuecomment-7189833531)',
@@ -210,4 +210,19 @@ export const REVERT_PLACEHOLDER_ALLOWED: Record<string, string> = {
   'AWS::ServiceDiscovery::Service#Description': 'measured: a Service revert after an unrelated drift, with this member unset, succeeded (#7025, issuecomment-7189833531)',
   'AWS::StepFunctions::StateMachine#LoggingConfiguration.Destinations': 'measured: a StateMachine revert after an unrelated drift, with this member unset, succeeded (#7025, issuecomment-7189833531)',
   'AWS::WAFv2::WebACL#TokenDomains': 'measured: `TokenDomains: []` accepted (#6986)',
+};
+
+/**
+ * go-to-k/cdkd#8616: `<Type>#<read-back path>` -> why a placeholder the
+ * revert sends as a CONCRETE value (a `changed` hit: the provider turns `{}`
+ * into AWS's spelling of "none", as a pipe's `LogConfiguration: {}` into
+ * `{ Level: 'OFF' }`) leaves the next `cdkd drift` clean. AWS stores what it
+ * was sent, so the next read reports a value the record never held; a
+ * revert succeeding proves nothing here. Each reason names the measured
+ * follow-up `cdkd drift`, or the drift canonicalization that reads the stored
+ * value back as the placeholder.
+ */
+export const REVERT_PLACEHOLDER_CONCRETE: Record<string, string> = {
+  'AWS::Pipes::Pipe#LogConfiguration':
+    "canonicalized: the revert sends `{}` as `{ Level: 'OFF' }`, which AWS stores; drift reads a lone `Level: OFF` as no logging (`canonicalPipeLogOff`), measured clean on a follow-up `cdkd drift` (#8616)",
 };

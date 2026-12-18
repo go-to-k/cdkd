@@ -1,0 +1,31 @@
+# Drift cross-stack writers
+
+Exercises members that one cdkd stack writes into a resource of another stack
+of the same state bucket and region (Refs #8605). Before the fix, `cdkd drift`
+on the producer reported them as drift and `cdkd drift --revert` deleted the
+consumer's inline policy, detached its managed policy, revoked its ingress
+rules, or wrote back an older document of its policy.
+
+- Stack `CdkdDriftCrossStackWritersProd`: an IAM role, a one-AZ public VPC and
+  a security group with one inline CIDR ingress rule.
+- Stack `CdkdDriftCrossStackWritersCons`: an SQS queue whose consume grant goes
+  to the producer's role imported with `Role.fromRoleArn` (an
+  `AWS::IAM::Policy` here), an `AWS::IAM::ManagedPolicy` attached to that role,
+  a client security group, and two `AWS::EC2::SecurityGroupIngress` rules on
+  the producer's group (one from the client group, one from a CIDR).
+
+`CDKD_TEST_UPDATE` tokens: `prod` changes the producer's role and group so
+its deploy re-captures their drift baselines with the consumer's members
+inside; `cons` adds a send grant to the consumer's policy and drops its CIDR
+rule.
+
+`verify.sh` deploys both stacks and requires the producer to read clean. It
+re-deploys the producer under `prod` (still clean), then the consumer under
+`prod,cons`, and requires the producer to stay clean although its baselines
+hold the consumer's old policy document and dropped rule. It then adds an
+ingress rule and an inline policy to the producer out of band: `drift` must
+name the role and the group, and `drift --revert --yes` must remove exactly
+those two, keep the consumer's policy (with its new document), attachment and
+rule, and not re-authorize the dropped rule. Both stacks then read clean. It
+destroys both stacks and checks that the role, the group and both state
+records are gone.

@@ -523,6 +523,95 @@ describe.each(['Role', 'User', 'Group'] as const)(
   }
 );
 
+// go-to-k/cdkd#8605: the same writers recorded by ANOTHER stack of the bucket
+// (a consumer granting a role it imported with `Role.fromRoleArn`), against a
+// baseline captured with no context, which absorbed their members.
+describe.each(['Role', 'User', 'Group'] as const)(
+  'cdkd drift on an AWS::IAM::%s granted by another stack (go-to-k/cdkd#8605)',
+  (k) => {
+    beforeEach(setUp);
+    afterEach(() => exitSpy.mockRestore());
+
+    async function arrange(absorbed: boolean, changedAfterCapture = false): Promise<void> {
+      live.managed.push(SIB_ARN);
+      live.inline.set('SibInline', DOC('sqs:*'));
+      live.inline.set('SibStandalone', DOC('sns:*'));
+      if (k === 'User') live.groups.push('sib-group');
+      let observed: Record<string, unknown> | undefined;
+      if (absorbed) {
+        const provider = k === 'Role' ? new IAMRoleProvider() : new IAMUserGroupProvider();
+        observed = await (
+          provider as unknown as {
+            readCurrentState: (
+              p: string,
+              l: string,
+              t: string,
+              props: Record<string, unknown>,
+              c: unknown
+            ) => Promise<Record<string, unknown>>;
+          }
+        ).readCurrentState(NAME[k], 'Subject', TYPE(k), principalRecord(k).properties ?? {}, {
+          siblings: {},
+        });
+      }
+      resources = { Subject: principalRecord(k, observed) };
+      const consumer = siblings(k);
+      if (changedAfterCapture) {
+        // The consumer re-deployed its policy after this stack's capture.
+        live.inline.set('SibInline', DOC('sqs:ReceiveMessage'));
+        consumer['SibPolicy']!.properties = {
+          ...consumer['SibPolicy']!.properties,
+          PolicyDocument: DOC('sqs:ReceiveMessage'),
+        };
+      }
+      mockListStacks.mockResolvedValue([
+        { stackName: 'TestStack', region: 'us-east-1' },
+        { stackName: 'ConsStack', region: 'us-east-1' },
+      ]);
+      mockGetState.mockImplementation(async (name: string) =>
+        name === 'ConsStack'
+          ? {
+              state: {
+                version: 3,
+                stackName: 'ConsStack',
+                region: 'us-east-1',
+                resources: structuredClone(consumer),
+                outputs: {},
+                lastModified: 0,
+              },
+              etag: '"c"',
+            }
+          : stackState()
+      );
+    }
+
+    it.each([
+      ['template-only', false],
+      ['observed, absorbing the consumer\'s members', true],
+    ] as const)('%s baseline: clean, and --revert removes only the out-of-band members', async (_l, absorbed) => {
+      await arrange(absorbed);
+      expect(await runDrift([])).toBe(0);
+      grantOutOfBand(k);
+      expect(await runDrift(['--revert', '--yes'])).toBe(0);
+      expect(writes).toEqual(expectedRemovals(k));
+      expect(live.managed).toEqual([SIB_ARN]);
+      expect([...live.inline.keys()]).toEqual(['SibInline', 'SibStandalone']);
+      if (k === 'User') expect(live.groups).toEqual(['sib-group']);
+      writes.length = 0;
+      expect(await runDrift([])).toBe(0);
+    });
+
+    it("a consumer policy re-written after this stack's capture is neither drift nor rewritten, and the revert's re-read agrees", async () => {
+      await arrange(true, true);
+      expect(await runDrift([])).toBe(0);
+      grantOutOfBand(k);
+      expect(await runDrift(['--revert', '--yes'])).toBe(0);
+      expect(writes).toEqual(expectedRemovals(k));
+      expect(live.inline.get('SibInline')).toEqual(DOC('sqs:ReceiveMessage'));
+    });
+  }
+);
+
 describe('the observed baseline\'s recorded members (go-to-k/cdkd#6627)', () => {
   beforeEach(setUp);
   afterEach(() => exitSpy.mockRestore());
