@@ -1,11 +1,12 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
-import type { StackState } from '../types/state.js';
+import type { PropertyChange, StackState } from '../types/state.js';
+import type { SyntheticCreateOnly, SyntheticReads } from '../analyzer/diff-calculator/shared.js';
 import {
   ReplacementRulesRegistry,
   type ReplacementSiblings,
 } from '../analyzer/replacement-rules.js';
 import { TemplateParser } from '../analyzer/template-parser.js';
-import { getCreateOnlyPropertyPaths } from '../provisioning/create-only-properties.js';
+import { getCreateOnlyPropertyPaths, valueAtPath } from '../provisioning/create-only-properties.js';
 import { tryGetTopLevelWriteOnlyProperties } from '../provisioning/write-only-properties.js';
 import { plainIdentOr, safeMsg } from '../utils/display-safe.js';
 import { isSecretCapableGetAtt } from '../utils/stringify.js';
@@ -43,10 +44,11 @@ export interface RecreateTargetReplacedReader {
  * referencing property is create-only is then itself replaced whenever the
  * recreate gives the target a new physical id (an AWS-assigned one always
  * moves), and its own readers in turn. This walks the same edges and asks the
- * same question the diff's synthetic changes ask: the replacement registry
- * with no values, and, for a property the registry does not classify, a
- * whole-property create-only path of the CFn schema — write-only too only when
- * the property holds the replaced resource through plain references only
+ * same question the diff's synthetic changes ask ({@link createOnlyCeilingOf}):
+ * the replacement registry with no values, and, for a property the registry
+ * does not classify, a create-only path of the CFn schema (a nested one when
+ * the value at it holds the target, go-to-k/cdkd#8609) — write-only too only
+ * when the value holds the replaced resource through public references only
  * ({@link holdsOnlyPlainReferencesTo}).
  *
  * Whether the id actually moves is known for certain only once the target is
@@ -153,44 +155,40 @@ export async function findReplacedReadersOfRecreateTargets(input: {
     }
   }
 
-  // Per type: every whole-property create-only key, and those that raise a
-  // ceiling only through plain references ({@link holdsOnlyPlainReferencesTo}).
-  const schemaCreateOnly = new Map<
-    string,
-    Promise<{ whole: ReadonlySet<string>; confirmable: ReadonlySet<string> }>
-  >();
-  const wholeCreateOnlyKeys = (
-    type: string
-  ): Promise<{ whole: ReadonlySet<string>; confirmable: ReadonlySet<string> }> => {
-    let pending = schemaCreateOnly.get(type);
+  // Per type: the create-only shape the diff's synthetic ceilings read
+  // ({@link createOnlyCeilingOf}), so this list asks exactly their question.
+  const shapes = new Map<string, Promise<SyntheticCreateOnly>>();
+  const shapeOf = (type: string): Promise<SyntheticCreateOnly> => {
+    let pending = shapes.get(type);
     if (!pending) {
-      pending = (async () => {
-        const whole = new Set(
-          (await getCreateOnlyPropertyPaths(type))
-            .filter((path) => path.length === 1)
-            .map((path) => path[0]!)
-        );
-        if (whole.size === 0) return { whole, confirmable: whole };
-        // As the diff's loader: an unknown write-only list makes no key
-        // confirmable, and a write-only key is not.
-        const writeOnly = await tryGetTopLevelWriteOnlyProperties(type);
-        if (writeOnly === undefined) return { whole, confirmable: new Set<string>() };
-        return { whole, confirmable: new Set([...whole].filter((key) => !writeOnly.has(key))) };
-      })();
-      schemaCreateOnly.set(type, pending);
+      pending = syntheticCreateOnlyOf(type);
+      shapes.set(type, pending);
     }
     return pending;
   };
   const isCreateOnly = async (
     type: string,
     key: string,
-    plainReference: boolean,
+    value: unknown,
+    replacedId: string,
     siblings?: ReplacementSiblings
   ): Promise<boolean> => {
     if (rules.requiresReplacement(type, key, undefined, undefined, siblings)) return true;
     if (rules.isClassified(type, key)) return false;
-    const keys = await wholeCreateOnlyKeys(type);
-    return plainReference ? keys.whole.has(key) : keys.confirmable.has(key);
+    return createOnlyCeilingOf(
+      rules,
+      (v) => parser.extractReferences(v),
+      type,
+      key,
+      await shapeOf(type),
+      {
+        value,
+        upstreams: [replacedId],
+        typeOf: (logicalId) => resources[logicalId]?.Type,
+        writeOnlyThroughReferences: true,
+      },
+      siblings
+    ).requiresReplacement;
   };
 
   const found: RecreateTargetReplacedReader[] = [];
@@ -209,16 +207,15 @@ export async function findReplacedReadersOfRecreateTargets(input: {
         if (stableTargets.has(replacedId) && idOnly.get(replacedId)?.get(readerId)?.has(key)) {
           continue;
         }
-        const plain = holdsOnlyPlainReferencesTo(
-          resource.Properties?.[key],
-          replacedId,
-          (logicalId) => resources[logicalId]?.Type
-        );
         const siblings = {
           oldProperties: record.properties ?? {},
           newProperties: resource.Properties ?? {},
         };
-        if (await isCreateOnly(resource.Type, key, plain, siblings)) properties.push(key);
+        if (
+          await isCreateOnly(resource.Type, key, resource.Properties?.[key], replacedId, siblings)
+        ) {
+          properties.push(key);
+        }
       }
       if (properties.length === 0) continue;
       replaced.add(readerId);
@@ -364,6 +361,90 @@ function recreateKeepsPhysicalId(
 }
 
 /**
+ * A type's create-only shape as the synthetic ceilings read it
+ * ({@link createOnlyCeilingOf}): its whole-property keys, the nested paths of
+ * every other key (go-to-k/cdkd#8609), and the keys whose value may be a
+ * fresh `NoEcho` one (write-only; `'all'` when that list is unknown). The
+ * write-only list is asked only when the type has a create-only path.
+ */
+export async function syntheticCreateOnlyOf(type: string): Promise<SyntheticCreateOnly> {
+  const paths = await getCreateOnlyPropertyPaths(type);
+  const whole = new Set(paths.filter((path) => path.length === 1).map((path) => path[0]!));
+  const nested = new Map<string, Array<readonly string[]>>();
+  for (const path of paths) {
+    if (path.length < 2 || whole.has(path[0]!)) continue;
+    const list = nested.get(path[0]!) ?? [];
+    list.push(path);
+    nested.set(path[0]!, list);
+  }
+  if (whole.size === 0 && nested.size === 0) return { whole, nested, unconfirmable: new Set() };
+  const writeOnly = await tryGetTopLevelWriteOnlyProperties(type);
+  if (writeOnly === undefined) return { whole, nested, unconfirmable: 'all' };
+  return {
+    whole,
+    nested,
+    unconfirmable: new Set([...whole, ...nested.keys()].filter((key) => writeOnly.has(key))),
+  };
+}
+
+/**
+ * The replacement ceiling of a promoted reader's property, which the engine
+ * may lower once it has resolved the value (go-to-k/cdkd#3662). The diff's
+ * synthetic changes and the `--recreate-via-*` reader list both ask it.
+ *
+ * The registry answers first, with `undefined` old / new values. Where the
+ * registry has no opinion on the property, the CFn schema decides, as in the
+ * ordinary diff (go-to-k/cdkd#3803):
+ *
+ * - A WHOLE-property create-only path raises the ceiling.
+ * - A NESTED create-only path (`ComputeResources.SpotIamFleetRole`) raises it
+ *   only when the template value AT that path references one of
+ *   `reads.upstreams` (go-to-k/cdkd#8609), marked `nestedCreateOnlyCeiling`:
+ *   the engine then compares the resolved value at the nested paths, never
+ *   the whole property, so a moved MUTABLE sibling never replaces a resource
+ *   CloudFormation updates in place. A path the template value cannot be
+ *   walked to (an intrinsic above it, a `*` list) raises none here; the
+ *   engine's resolved check decides it.
+ * - A WRITE-ONLY create-only property (or any, when the write-only list is
+ *   unknown) raises none, unless `reads.writeOnlyThroughReferences` and the
+ *   value at the path holds one of the upstreams through public references
+ *   only (go-to-k/cdkd#4701, #8603, #8609, {@link holdsOnlyPlainReferencesTo}).
+ */
+export function createOnlyCeilingOf(
+  rules: Pick<ReplacementRulesRegistry, 'requiresReplacement' | 'isClassified'>,
+  extractReferences: (value: unknown) => ReadonlySet<string>,
+  resourceType: string,
+  propKey: string,
+  createOnly: SyntheticCreateOnly | undefined,
+  reads: SyntheticReads,
+  siblings?: ReplacementSiblings
+): Pick<PropertyChange, 'requiresReplacement' | 'nestedCreateOnlyCeiling'> {
+  if (rules.requiresReplacement(resourceType, propKey, undefined, undefined, siblings)) {
+    return { requiresReplacement: true };
+  }
+  if (rules.isClassified(resourceType, propKey) || createOnly === undefined) {
+    return { requiresReplacement: false };
+  }
+  const confirmable = createOnly.unconfirmable !== 'all' && !createOnly.unconfirmable.has(propKey);
+  const publicReferences = (value: unknown): boolean =>
+    reads.writeOnlyThroughReferences &&
+    reads.upstreams.some((id) => holdsOnlyPlainReferencesTo(value, id, reads.typeOf));
+  if (createOnly.whole.has(propKey)) {
+    return { requiresReplacement: confirmable || publicReferences(reads.value) };
+  }
+  for (const path of createOnly.nested?.get(propKey) ?? []) {
+    const at = valueAtPath(reads.value, path.slice(1));
+    if (!at.resolved || at.value === undefined) continue;
+    const held = extractReferences(at.value);
+    if (!reads.upstreams.some((id) => held.has(id))) continue;
+    if (confirmable || publicReferences(at.value)) {
+      return { requiresReplacement: true, nestedCreateOnlyCeiling: true };
+    }
+  }
+  return { requiresReplacement: false };
+}
+
+/**
  * Is `value` exactly `{ Ref: id }`, or exactly a `Fn::GetAtt` of `id` (either
  * spelling) whose producer `type` is neither a custom resource nor a nested
  * stack? go-to-k/cdkd#4701: such a create-only property of a replaced
@@ -429,11 +510,20 @@ function plainReferenceTarget(
  * holds the replaced stream as `{ KinesisStreamARN: { Fn::GetAtt } }`). The
  * #3803 write-only exclusion guards a value that may be a fresh `NoEcho` one;
  * such a value has none: every leaf is a literal or a resource's id or
- * attribute, which the engine compares with the record. Any other intrinsic
- * (`Fn::Join`, `Fn::If`, `Fn::Sub`, a template parameter's `Ref`), a `Fn::GetAtt` that
- * may be a secret ({@link isSecretCapableGetAtt}: a credential attribute, a
- * custom resource, a nested stack's output), or a string holding a
- * `{{resolve:` dynamic reference keeps the exclusion.
+ * attribute, which the engine compares with the record.
+ *
+ * go-to-k/cdkd#8609: a `Fn::Join` (a literal delimiter and a literal list) or
+ * a `Fn::Sub` (either form) is admitted too when every part is one of those:
+ * a literal, a pseudo parameter (`AWS::Region`), a plain reference to a
+ * template resource, or a `${Id}` / `${Id.Attr}` of one (a `formatArn`-built
+ * ARN). Its value is built from public parts only, so the engine compares it
+ * with the record as it compares a bare reference.
+ *
+ * Any other intrinsic (`Fn::If`, `Fn::Select`, `Fn::ImportValue`, a template
+ * parameter's `Ref` or `${Param}`), a `Fn::GetAtt` that may be a secret
+ * ({@link isSecretCapableGetAtt}: a credential attribute, a custom resource,
+ * a nested stack's output), or a string holding a `{{resolve:` dynamic
+ * reference keeps the exclusion.
  */
 export function holdsOnlyPlainReferencesTo(
   value: unknown,
@@ -443,29 +533,74 @@ export function holdsOnlyPlainReferencesTo(
   if (isPlainReferenceTo(value, id, typeOf(id))) return true;
   if (value === null || typeof value !== 'object') return false;
   let referencesId = false;
+  // A reference to a template resource whose value is public: its id, or an
+  // attribute no reader may treat as a secret.
+  const publicReference = (target: { id: string; attribute?: string }): boolean => {
+    const type = typeOf(target.id);
+    // A resource of the template only: a parameter's `Ref` may be `NoEcho`.
+    if (type === undefined) return false;
+    if (target.attribute !== undefined) {
+      if (!isPlainReferenceTo({ 'Fn::GetAtt': [target.id, target.attribute] }, target.id, type)) {
+        return false;
+      }
+      // A credential attribute (`SecretAccessKey`, `ClientSecret`) is a value
+      // the engine cannot confirm under a write-only property either.
+      if (isSecretCapableGetAtt(type, target.attribute)) return false;
+    }
+    if (target.id === id) referencesId = true;
+    return true;
+  };
+  const literal = (text: unknown): boolean =>
+    typeof text === 'string' && !text.includes('{{resolve:');
+  // `Fn::Sub`'s `${Name}` / `${Name.Attr}` placeholders; `${!...}` is literal.
+  const subPlaceholders = (template: string, variables: Record<string, unknown>): boolean => {
+    for (const match of template.matchAll(/\$\{([^}]*)\}/g)) {
+      const name = match[1]!.trim();
+      if (name.startsWith('!')) continue;
+      if (Object.hasOwn(variables, name)) continue;
+      if (name.startsWith('AWS::')) continue;
+      const dot = name.indexOf('.');
+      const target =
+        dot > 0 ? { id: name.slice(0, dot), attribute: name.slice(dot + 1) } : { id: name };
+      if (!publicReference(target)) return false;
+    }
+    return true;
+  };
   const walk = (node: unknown): boolean => {
-    if (typeof node === 'string') return !node.includes('{{resolve:');
+    if (typeof node === 'string') return literal(node);
     if (node === null || typeof node !== 'object') return true;
     if (Array.isArray(node)) return node.every(walk);
     const obj = node as Record<string, unknown>;
     const keys = Object.keys(obj);
     if (keys.some((key) => key === 'Ref' || key.startsWith('Fn::'))) {
+      if (keys.length === 1 && keys[0] === 'Fn::Join') {
+        const join = obj['Fn::Join'];
+        return (
+          Array.isArray(join) &&
+          join.length === 2 &&
+          literal(join[0]) &&
+          Array.isArray(join[1]) &&
+          join[1].every(walk)
+        );
+      }
+      if (keys.length === 1 && keys[0] === 'Fn::Sub') {
+        const sub = obj['Fn::Sub'];
+        if (typeof sub === 'string') return literal(sub) && subPlaceholders(sub, {});
+        if (!Array.isArray(sub) || sub.length !== 2 || !literal(sub[0])) return false;
+        const variables = sub[1];
+        if (variables === null || typeof variables !== 'object' || Array.isArray(variables)) {
+          return false;
+        }
+        const map = variables as Record<string, unknown>;
+        return Object.values(map).every(walk) && subPlaceholders(sub[0] as string, map);
+      }
       const target = plainReferenceTarget(obj);
       // A pseudo parameter (`AWS::Region`) is never a `NoEcho` value.
       if (target?.attribute === undefined && keys[0] === 'Ref' && target?.id.startsWith('AWS::')) {
         return true;
       }
-      const type = target === undefined ? undefined : typeOf(target.id);
-      // A resource of the template only: a parameter's `Ref` may be `NoEcho`.
-      if (target === undefined || type === undefined) return false;
-      if (!isPlainReferenceTo(obj, target.id, type)) return false;
-      // A credential attribute (`SecretAccessKey`, `ClientSecret`) is a value
-      // the engine cannot confirm under a write-only property either.
-      if (target.attribute !== undefined && isSecretCapableGetAtt(type, target.attribute)) {
-        return false;
-      }
-      if (target.id === id) referencesId = true;
-      return true;
+      if (target === undefined) return false;
+      return publicReference(target);
     }
     return keys.every((key) => walk(obj[key]));
   };

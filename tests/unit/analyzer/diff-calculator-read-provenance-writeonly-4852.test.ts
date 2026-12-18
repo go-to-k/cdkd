@@ -80,8 +80,14 @@ describe('a write-only create-only read-derived leaf (#4852 with #4701)', () => 
     expect(await ceilingOf({ 'Fn::GetAtt': ['Bucket', 'Arn'] })).toBe(true);
   });
 
-  it('any other shape keeps the write-only exclusion (an in-place ceiling)', async () => {
+  it('a Fn::Join of public parts raises it too (go-to-k/cdkd#8609)', async () => {
     expect(await ceilingOf({ 'Fn::Join': ['', [{ 'Fn::GetAtt': ['Bucket', 'Arn'] }]] })).toBe(
+      true
+    );
+  });
+
+  it('any other shape keeps the write-only exclusion (an in-place ceiling)', async () => {
+    expect(await ceilingOf({ 'Fn::Select': [0, [{ 'Fn::GetAtt': ['Bucket', 'Arn'] }]] })).toBe(
       false
     );
   });

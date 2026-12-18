@@ -24,7 +24,7 @@ import type { PassedSecretBackfill } from './diff-calculator/redaction-masks.js'
 import {
   promoteReadProvenanceDependents,
   loadSyntheticCreateOnlyPaths,
-  syntheticRequiresReplacement,
+  syntheticCeiling,
   promoteReplacementDependents,
 } from './diff-calculator/promotion.js';
 import {
@@ -42,6 +42,7 @@ import {
 } from './diff-calculator/compare.js';
 import {
   type SyntheticCreateOnly,
+  type SyntheticReads,
   type IntrinsicResolveFn,
   INTRINSIC_KEYS,
   type CanonicalizePropertiesFn,
@@ -162,19 +163,19 @@ export class DiffCalculator {
     );
   }
 
-  syntheticRequiresReplacement(
+  syntheticCeiling(
     resourceType: string,
     propKey: string,
     syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
-    plainReference: boolean,
+    reads: SyntheticReads,
     siblings?: ReplacementSiblings
-  ): boolean {
-    return syntheticRequiresReplacement.call(
+  ): Pick<PropertyChange, 'requiresReplacement' | 'nestedCreateOnlyCeiling'> {
+    return syntheticCeiling.call(
       this,
       resourceType,
       propKey,
       syntheticCreateOnlyPaths,
-      plainReference,
+      reads,
       siblings
     );
   }

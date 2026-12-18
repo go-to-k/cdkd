@@ -41,11 +41,29 @@ export function keepOnlineReshardingInPlace(
 ): void {
   for (const [logicalId, change] of changes) {
     if (change.changeType !== 'UPDATE') continue;
-    if (change.resourceType !== 'AWS::ElastiCache::ReplicationGroup') continue;
-    if (!usesOnlineResharding(desiredTemplate.Resources[logicalId]?.UpdatePolicy)) continue;
+    const updatePolicy = desiredTemplate.Resources[logicalId]?.UpdatePolicy;
     for (const pc of change.propertyChanges ?? []) {
       const top = pc.path.split(/[.[]/)[0] ?? pc.path;
-      if (ONLINE_RESHARDING_PROPERTIES.includes(top)) pc.requiresReplacement = false;
+      if (onlineReshardingKeepsInPlace(change.resourceType, top, updatePolicy)) {
+        pc.requiresReplacement = false;
+      }
     }
   }
+}
+
+/**
+ * Whether {@link keepOnlineReshardingInPlace} keeps `key` of a resource of
+ * `resourceType` declaring `updatePolicy` in place: the deploy engine's
+ * resolved create-only check asks it too (go-to-k/cdkd#8609).
+ */
+export function onlineReshardingKeepsInPlace(
+  resourceType: string,
+  key: string,
+  updatePolicy: unknown
+): boolean {
+  return (
+    resourceType === 'AWS::ElastiCache::ReplicationGroup' &&
+    ONLINE_RESHARDING_PROPERTIES.includes(key) &&
+    usesOnlineResharding(updatePolicy)
+  );
 }

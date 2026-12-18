@@ -38,12 +38,27 @@ export function keepVersionUpgradeInPlace(
 ): void {
   for (const [logicalId, change] of changes) {
     if (change.changeType !== 'UPDATE') continue;
-    const property = VERSION_UPGRADE_PROPERTIES.get(change.resourceType);
-    if (property === undefined) continue;
-    if (!enablesVersionUpgrade(desiredTemplate.Resources[logicalId]?.UpdatePolicy)) continue;
+    const updatePolicy = desiredTemplate.Resources[logicalId]?.UpdatePolicy;
     for (const pc of change.propertyChanges ?? []) {
       const top = pc.path.split(/[.[]/)[0] ?? pc.path;
-      if (top === property) pc.requiresReplacement = false;
+      if (versionUpgradeKeepsInPlace(change.resourceType, top, updatePolicy)) {
+        pc.requiresReplacement = false;
+      }
     }
   }
+}
+
+/**
+ * Whether {@link keepVersionUpgradeInPlace} keeps `key` of a resource of
+ * `resourceType` declaring `updatePolicy` in place: the deploy engine's
+ * resolved create-only check asks it too (go-to-k/cdkd#8609).
+ */
+export function versionUpgradeKeepsInPlace(
+  resourceType: string,
+  key: string,
+  updatePolicy: unknown
+): boolean {
+  return (
+    VERSION_UPGRADE_PROPERTIES.get(resourceType) === key && enablesVersionUpgrade(updatePolicy)
+  );
 }

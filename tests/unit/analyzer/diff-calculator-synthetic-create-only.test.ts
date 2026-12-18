@@ -609,7 +609,7 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
         physicalId: 'api-1',
         resourceType: 'AWS::ApiGateway::RestApi',
         properties: { Name: 'api' },
-        attributes: {},
+        attributes: { Password: 'api-1' },
       };
       state.resources['Plain'] = {
         physicalId: 'r-1',
@@ -629,7 +629,10 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
           Resources: {
             Api: { Type: 'AWS::ApiGateway::RestApi', Properties: { Name: 'api' } },
             Plain: { Type: READER, Properties: { RestApiId: { Ref: 'Api' } } },
-            Built: { Type: READER, Properties: { RestApiId: { 'Fn::Join': ['', [{ Ref: 'Api' }]] } } },
+            Built: {
+              Type: READER,
+              Properties: { RestApiId: { 'Fn::Join': ['', [{ 'Fn::GetAtt': ['Api', 'Password'] }]] } },
+            },
           },
         },
         new Set(['Api']),
@@ -638,7 +641,8 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
 
       expect(readerAsked.count).toBeGreaterThanOrEqual(2);
       expect(changeOf(changes, 'Plain', 'RestApiId')?.requiresReplacement).toBe(true);
-      // Built from the reference: unknown write-only keeps it in place (#3803).
+      // Built from a credential-named attribute (no public reference, #8609):
+      // unknown write-only keeps it in place (#3803).
       const built = changeOf(changes, 'Built', 'RestApiId');
       expect(built?.replacementPropagated).toBe(true);
       expect(built?.requiresReplacement).toBe(false);
@@ -654,7 +658,7 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
         physicalId: 'api-1',
         resourceType: 'AWS::ApiGateway::RestApi',
         properties: { Name: 'api' },
-        attributes: {},
+        attributes: { Password: 'api-1' },
       };
       state.resources['Plain'] = {
         physicalId: 'dep-1',
@@ -783,10 +787,28 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
         expect(pc?.requiresReplacement).toBe(true);
       });
 
-      it('keeps it in place when a sibling member is built by another intrinsic (#3803 kept)', async () => {
+      it('replaces it when the member is a Fn::Join / Fn::Sub ARN of public parts (go-to-k/cdkd#8609)', async () => {
+        for (const built of [
+          { 'Fn::Join': ['', [{ 'Fn::GetAtt': ['Stream', 'Arn'] }]] },
+          { 'Fn::Sub': ['${Stream.Arn}', {}] },
+        ]) {
+          const t = template({ 'Fn::GetAtt': ['Role', 'Arn'] });
+          (
+            t.Resources['Fh']!.Properties!['KinesisStreamSourceConfiguration'] as Record<string, unknown>
+          )['KinesisStreamARN'] = built;
+          const changes = await diff(firehoseState(), t);
+          const pc = changeOf(changes, 'Fh', 'KinesisStreamSourceConfiguration');
+          expect(pc?.replacementPropagated).toBe(true);
+          expect(pc?.requiresReplacement).toBe(true);
+        }
+      });
+
+      it('keeps it in place when a sibling member is built from a credential attribute (#3803 kept)', async () => {
+        const state = firehoseState();
+        state.resources['Role']!.attributes = { Arn: ROLE, Password: ROLE };
         const changes = await diff(
-          firehoseState(),
-          template({ 'Fn::Join': ['', ['arn:aws:iam::123456789012:role/', 'fh']] })
+          state,
+          template({ 'Fn::Join': ['', [{ 'Fn::GetAtt': ['Role', 'Password'] }]] })
         );
 
         const pc = changeOf(changes, 'Fh', 'KinesisStreamSourceConfiguration');
@@ -961,13 +983,14 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
       expect(pc?.requiresReplacement).toBe(false);
     });
 
-    it('raises none either when the read itself sits under the sub-path (residual: in place)', async () => {
+    it('raises a NESTED ceiling when the read itself sits under the sub-path (go-to-k/cdkd#8609)', async () => {
       const pc = await glueDiff(
         { Name: { 'Fn::GetAtt': ['Cr', 'Text'] }, ConnectionType: 'JDBC' },
         { Name: 'text-a', ConnectionType: 'JDBC' }
       );
       expect(pc?.inPlacePropagated).toBe(true);
-      expect(pc?.requiresReplacement).toBe(false);
+      expect(pc?.requiresReplacement).toBe(true);
+      expect(pc?.nestedCreateOnlyCeiling).toBe(true);
     });
   });
 

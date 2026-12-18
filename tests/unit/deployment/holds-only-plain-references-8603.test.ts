@@ -45,10 +45,13 @@ const SAFE_SIBLINGS: ReadonlyArray<[string, unknown]> = [
   ['a list of literals', ['a', 'b']],
   ['a pseudo parameter Ref', { Ref: 'AWS::Region' }],
   ['a literal IAM statement Condition', { Condition: { StringEquals: { 'aws:SourceAccount': 'x' } } }],
+  // go-to-k/cdkd#8609: built from public parts only.
+  ['a Fn::Join of public parts', { 'Fn::Join': ['', ['a', { Ref: 'Other' }]] }],
+  ['a Fn::Sub of a resource', { 'Fn::Sub': '${Other}' }],
 ];
 const UNSAFE_SIBLINGS: ReadonlyArray<[string, unknown]> = [
-  ['a Fn::Join', { 'Fn::Join': ['', ['a', { Ref: 'Other' }]] }],
-  ['a Fn::Sub', { 'Fn::Sub': '${Other}' }],
+  ['a Fn::Join of a parameter', { 'Fn::Join': ['', ['a', { Ref: 'Param' }]] }],
+  ['a Fn::Sub of a parameter', { 'Fn::Sub': '${Param}' }],
   ['a Fn::If', { 'Fn::If': ['C', 'a', 'b'] }],
   ['a Fn::Select', { 'Fn::Select': [0, ['a']] }],
   ['a Fn::ImportValue', { 'Fn::ImportValue': 'x' }],
@@ -103,11 +106,38 @@ describe('holdsOnlyPlainReferencesTo (go-to-k/cdkd#8603)', () => {
     expect(holdsOnlyPlainReferencesTo('T', 'T', typeOf)).toBe(false);
   });
 
-  it('a reference to the replaced resource inside another intrinsic is not plain', () => {
+  it('a reference inside a Fn::Join / Fn::Sub of public parts counts (go-to-k/cdkd#8609)', () => {
     expect(
       holdsOnlyPlainReferencesTo({ M: { 'Fn::Join': ['', [{ Ref: 'T' }]] } }, 'T', typeOf)
+    ).toBe(true);
+    expect(holdsOnlyPlainReferencesTo({ M: { 'Fn::Sub': '${T.Arn}' } }, 'T', typeOf)).toBe(true);
+  });
+
+  it.each<[string, unknown]>([
+    ['a Fn::Sub variable map holding a parameter', { 'Fn::Sub': ['${V}-${T}', { V: { Ref: 'Param' } }] }],
+    [
+      'a Fn::Sub variable map holding a credential attribute',
+      { 'Fn::Sub': ['${V}-${T}', { V: { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] } }] },
+    ],
+    ['a string Fn::Sub carrying a dynamic reference', { 'Fn::Sub': '{{resolve:ssm-secure:/p}}-${T}' }],
+    [
+      'an array Fn::Sub template carrying a dynamic reference',
+      { 'Fn::Sub': ['{{resolve:ssm-secure:/p}}-${T}', {}] },
+    ],
+    ['a Fn::Join delimiter carrying a dynamic reference', { 'Fn::Join': ['{{resolve:ssm:/x}}', [{ Ref: 'T' }, 'a']] }],
+    ['a Fn::Sub of a parameter placeholder', { 'Fn::Sub': '${Param}-${T}' }],
+    ['a Fn::Sub of a credential placeholder', { 'Fn::Sub': '${Key.SecretAccessKey}-${T}' }],
+  ])('%s keeps the exclusion (go-to-k/cdkd#8609)', (_name, value) => {
+    expect(holdsOnlyPlainReferencesTo({ M: value }, 'T', typeOf)).toBe(false);
+  });
+
+  it('a reference inside any other intrinsic is not plain', () => {
+    expect(
+      holdsOnlyPlainReferencesTo({ M: { 'Fn::Select': [0, [{ Ref: 'T' }]] } }, 'T', typeOf)
     ).toBe(false);
-    expect(holdsOnlyPlainReferencesTo({ M: { 'Fn::Sub': '${T.Arn}' } }, 'T', typeOf)).toBe(false);
+    expect(holdsOnlyPlainReferencesTo({ M: { 'Fn::If': ['C', { Ref: 'T' }, 'x'] } }, 'T', typeOf)).toBe(
+      false
+    );
   });
 });
 
@@ -138,18 +168,18 @@ describe('every write-only create-only whole property raises the ceiling through
     const rules = (calc as unknown as { replacementRules: { isClassified(t: string, k: string): boolean } })
       .replacementRules;
     const member = { M: { 'Fn::GetAtt': ['T', 'Arn'] }, R: { 'Fn::GetAtt': ['Other', 'Arn'] } };
-    const built = { M: { 'Fn::GetAtt': ['T', 'Arn'] }, R: { 'Fn::Join': ['', ['a']] } };
+    const built = { M: { 'Fn::GetAtt': ['T', 'Arn'] }, R: { 'Fn::Select': [0, ['a']] } };
     let checked = 0;
     for (const [type, key] of population) {
       if (rules.isClassified(type, key)) continue;
       const paths = new Map([[type, { whole: new Set([key]), unconfirmable: new Set([key]) }]]);
       const ask = (value: unknown): boolean =>
-        calc.syntheticRequiresReplacement(
-          type,
-          key,
-          paths,
-          holdsOnlyPlainReferencesTo(value, 'T', typeOf)
-        );
+        calc.syntheticCeiling(type, key, paths, {
+          value,
+          upstreams: ['T'],
+          typeOf,
+          writeOnlyThroughReferences: true,
+        }).requiresReplacement;
       expect([type, key, ask(member)]).toEqual([type, key, true]);
       expect([type, key, ask(built)]).toEqual([type, key, false]);
       checked++;

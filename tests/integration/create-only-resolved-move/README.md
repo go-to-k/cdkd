@@ -1,0 +1,35 @@
+# create-only-resolved-move
+
+Create-only values that move only once resolved, because a resource they read
+is replaced in the same deploy (go-to-k/cdkd#8609). CloudFormation replaces the
+reader; before the fix cdkd updated it in place and the provider decided.
+
+- **`Fh`** — a Firehose delivery stream reads its Kinesis stream through an ARN
+  built by `Stack.formatArn` (a `Fn::Join` of literals, pseudo parameters and
+  `Ref` of the stream), in the create-only, write-only
+  `KinesisStreamSourceConfiguration`. Renaming the stream replaces it.
+- **`ComputeEnv`** — an AWS Batch managed EC2 Spot compute environment
+  (`minvCpus: 0`, so no instance runs) whose create-only, nested
+  `ComputeResources.SpotIamFleetRole` reads a role. Renaming the role replaces
+  it. The property is owned by a conditional rule the diff evaluates without
+  values, so only the deploy, once the role's new ARN is resolved, sees the
+  move. A **job queue** reads the environment; the plan never promotes it, so
+  the deploy re-points it at the replacement once the replacement exists.
+
+## What it verifies
+
+1. **Phase 1 (deploy)**: the delivery stream reads `cdkd-integ-crm-source-a`;
+   the compute environment uses `cdkd-integ-crm-spotfleet-a`.
+2. **Phase 2 (diff, `CDKD_TEST_UPDATE=true`)**: the Firehose source is marked
+   as a possible replacement, and `cdkd diff --fail-on destructive` exits 1.
+3. **Phase 3 (deploy, `CDKD_TEST_UPDATE=true`)**: both readers are replaced;
+   AWS holds the new stream and role, the job queue sends to the new compute
+   environment (updated in place), the state records agree, and the old
+   delivery stream, compute environment and role are gone.
+4. **Phase 4 (destroy)**: everything and the state file are gone.
+
+## Run
+
+```bash
+STATE_BUCKET=<bucket> AWS_REGION=us-east-1 ./verify.sh
+```

@@ -38,14 +38,13 @@ import {
 import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
 import { withRebaselinedFingerprints } from '../../masked-property-fingerprints.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
-import { approveLateReplacement } from '../../deployment-approval.js';
-import { findDestructiveChanges } from '../../../analyzer/destructive-changes.js';
-import { STACK_UNDER_OTHER_PREFIX } from '../../../state/cross-prefix-stack-scan.js';
 import { setAtCoordinate } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
+import { lateReplacementApproval } from './late-approval.js';
+import { nestedCeilingMoved, raiseResolvedCreateOnlyReplacements } from './create-only-moves.js';
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
@@ -134,68 +133,16 @@ export async function provisionUpdate(
     readOnce,
     provenChangedAt,
   } = compared;
-  // A replacement the readback proves is decided here, after
-  // `--require-approval` asked about the diff, which could not read AWS and
-  // showed none. So it is asked about now (`approveLateReplacement`), ONCE for
-  // the resource, whichever of its paths proved it: one answer replaces the
-  // resource or keeps it. A kept one warns why; the rest of the deploy goes on.
-  // A resource another path replaces anyway (a create-only template edit, a
-  // `--recreate-via-*` target), the up-front prompt already asked about: it is
-  // replaced without a second question, and nothing says it is kept.
-  // go-to-k/cdkd#4705: the plan-time cross-prefix check never saw this
-  // replacement either, so it is asked first (`stage` 'late'). Its refusal
-  // (another prefix records the stack, or the check failed) is warned in full
-  // and keeps the resource, as a "no" does, but counts as unaddressed
-  // (`crossPrefixKept`): the deploy exits 2 unless --allow-unaddressed. A 403
-  // warns and proceeds.
-  let replacedAnyway = false;
-  let lateApproval: Promise<boolean> | undefined;
-  let lateCrossPrefixRefused = false;
-  const approveReplacementOf = (pc: PropertyChange): Promise<boolean> => {
-    if (replacedAnyway) return Promise.resolve(true);
-    const { noEchoPromoted: _promoted, ...asReplacement } = pc;
-    const asChange: ResourceChange = {
-      ...change,
-      changeType: 'UPDATE',
-      propertyChanges: [{ ...asReplacement, requiresReplacement: true }],
-    };
-    lateApproval ??= (async () => {
-      const crossPrefixGate = engine.options.onDestructivePlan;
-      if (crossPrefixGate !== undefined) {
-        try {
-          await crossPrefixGate(
-            stackName,
-            findDestructiveChanges(stackName, [asChange], stateResources, template),
-            'late'
-          );
-        } catch (error) {
-          if (!(error instanceof CdkdError) || error.code !== STACK_UNDER_OTHER_PREFIX) throw error;
-          lateCrossPrefixRefused = true;
-          if (counts) counts.crossPrefixKept = (counts.crossPrefixKept ?? 0) + 1;
-          engine.logger.warn(error.message);
-          return false;
-        }
-      }
-      return approveLateReplacement({
-        options: engine.options,
-        stackName,
-        change: asChange,
-        records: stateResources,
-        template,
-        // go-to-k/cdkd#4705: the prompt may have waited, as the up-front one.
-        onAsked: () => engine.generatedNameGuard?.noteApprovalPrompted(),
-      });
-    })();
-    return lateApproval;
-  };
-  const lateReplacementDeclined = new Set<string>();
-  // Why a `differs` on such a path is not acted on: the warning names it.
-  const differsWhy = (key: string): string =>
-    !lateReplacementDeclined.has(key)
-      ? 'differs; the provider is not known to report this property exactly, so the difference may be its normalization'
-      : lateCrossPrefixRefused
-        ? 'differs; the replacement was refused: see the state-prefix warning above'
-        : `differs; the replacement was not approved (--require-approval=${engine.options.requireApproval ?? 'never'})`;
+  // The ONE late question for a replacement decided after the up-front prompt
+  // (`late-approval.ts`, go-to-k/cdkd#4656 / #4705 / #8609).
+  const late = lateReplacementApproval(engine, {
+    stackName,
+    change,
+    stateResources,
+    template,
+    counts,
+  });
+  const approveReplacementOf = late.approve;
   // go-to-k/cdkd#4656: the MIGRATION deploy (`witnessMigrates`) takes the
   // echo-fidelity readback even when its witness settles every value (so no
   // block below would read), before the skip just below can return.
@@ -391,6 +338,19 @@ export async function provisionUpdate(
   // the MAC of what the resource was last sent.
   const keepMac = keptNoEchoMacSink(engine, logicalId, parameterCreateOnlyPaths);
   for (const key of parameterCreateOnlyPaths) keepMac(key);
+  // go-to-k/cdkd#8609: the bags both resolved create-only checks compare, and
+  // the keys a ceiling below judges (the backstop leaves them to it).
+  const createOnlyInputs = {
+    engine,
+    logicalId,
+    resourceType,
+    template,
+    current: currentPropsAsWritten,
+    desired: desiredForSkipCheckAsWritten,
+  };
+  const ceilingKeys = new Set(
+    (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
+  );
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) {
     const lowered: PropertyChange[] = [];
     for (const pc of change.propertyChanges) {
@@ -412,7 +372,11 @@ export async function provisionUpdate(
       // replacement whatever AWS holds at the masked ones.
       // A masked property whose template moved (go-to-k/cdkd#4451) moved,
       // whatever its two `***` say.
-      const moved = movedAsWritten(pc.path);
+      // A NESTED create-only ceiling compares at its nested paths (#8609).
+      const nested = pc.nestedCreateOnlyCeiling === true;
+      const moved = nested
+        ? await nestedCeilingMoved(createOnlyInputs, pc.path, freshLeaves.length > 0)
+        : movedAsWritten(pc.path);
       // A propagated CEILING whose value MOVED is kept, unless the type's
       // own conditional rule reads the move as in place (issue #4134) --
       // the same predicate the diff applies to a template edit. A
@@ -436,7 +400,7 @@ export async function provisionUpdate(
         lowered.push(pc);
         continue;
       }
-      if (freshLeaves.length > 0) {
+      if (freshLeaves.length > 0 && !nested) {
         // A Type change replaces anyway, and the record's provider
         // describes the OLD type: no read, and nothing to report.
         if (typeChanged) {
@@ -530,7 +494,7 @@ export async function provisionUpdate(
         : 'differs';
     };
     const lowered: PropertyChange[] = [];
-    replacedAnyway =
+    late.replacedAnyway =
       recreateDirectionFor(engine.options, stackName, logicalId) !== undefined ||
       lostWithParent !== undefined ||
       (change.propertyChanges ?? []).some(
@@ -586,6 +550,8 @@ export async function provisionUpdate(
           safeMsg`${logicalId}.${pc.path} is a create-only property fed by a NoEcho parameter, and AWS, which reports it exactly, holds a different value: ${logicalId} is replaced.`
         );
         lowered.push({ ...pc, requiresReplacement: true });
+        // The plan promoted none of its readers (go-to-k/cdkd#8609).
+        if (!late.replacedAnyway) engine.replacementRun.replacedFromInPlaceRow.add(logicalId);
         continue;
       } else {
         // Maintainer decision 1 on #4043: never replaced on a readback's
@@ -594,9 +560,9 @@ export async function provisionUpdate(
         // and a `differs` names why it is not trusted (#4656).
         const staleOnly = staleCoordinates.some((coordinate) => coordinate[0] === pc.path);
         if (verdict === 'differs' && provenChangedAt(pc.path, read)) {
-          lateReplacementDeclined.add(pc.path);
+          late.declined.add(pc.path);
         }
-        const why = verdict === 'differs' ? differsWhy(pc.path) : verdict;
+        const why = verdict === 'differs' ? late.differsWhy(pc.path) : verdict;
         engine.logger.warn(
           staleOnly
             ? safeMsg`${logicalId}.${pc.path} is a create-only property whose recorded value is only the NoEcho mask, and cdkd cannot confirm AWS holds its current value (${why}). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
@@ -789,6 +755,26 @@ export async function provisionUpdate(
     );
   }
 
+  // go-to-k/cdkd#8609: a create-only value that moved only once resolved.
+  if (
+    !typeChanged &&
+    lostWithParent === undefined &&
+    recreateDirectionFor(engine.options, stackName, logicalId) === undefined
+  ) {
+    await raiseResolvedCreateOnlyReplacements({
+      ...createOnlyInputs,
+      change,
+      templateProperties: desiredProps,
+      judged: (key) =>
+        ceilingKeys.has(key) ||
+        confirmedPaths.has(key) ||
+        pendingParameterLeaves.has(key) ||
+        otherFreshAt(key).length > 0 ||
+        unsettledNames.has(key),
+      approve: approveReplacementOf,
+      declinedWhy: late.declinedWhy,
+    });
+  }
   // Check if this update requires resource replacement (immutable property changed)
   // `typeChanged ||` (issue #3036): a Type change is a replacement by
   // definition, never an in-place update — the in-place arm below would
@@ -815,7 +801,8 @@ export async function provisionUpdate(
     approveLate: approveReplacementOf,
     // A cross-prefix refusal counted the resource kept; the seam fails it instead.
     uncountCrossPrefixKept: () => {
-      if (lateCrossPrefixRefused && counts?.crossPrefixKept !== undefined) counts.crossPrefixKept--;
+      if (late.crossPrefixRefused && counts?.crossPrefixKept !== undefined)
+        counts.crossPrefixKept--;
     },
   });
   const propertyDrivenReplacement =

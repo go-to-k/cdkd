@@ -410,7 +410,7 @@ describe('a write-only create-only property holding a plain reference (go-to-k/c
             Plain: { Type: READER, Properties: { RestApiId: { Ref: 'Api' } } },
             Built: {
               Type: READER,
-              Properties: { RestApiId: { 'Fn::Join': ['', [{ Ref: 'Api' }]] } },
+              Properties: { RestApiId: { 'Fn::Select': [0, [{ Ref: 'Api' }]] } },
             },
           },
         },

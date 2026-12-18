@@ -15,7 +15,31 @@ import { declaredIamPathMove } from '../../provisioning/providers/iam-user-group
  */
 export interface SyntheticCreateOnly {
   readonly whole: ReadonlySet<string>;
+  /**
+   * go-to-k/cdkd#8609: per top-level key that is NOT whole-property
+   * create-only, its NESTED create-only paths (full segment arrays, the key
+   * first). Absent on a hand-built value: no nested ceiling.
+   */
+  readonly nested?: ReadonlyMap<string, ReadonlyArray<readonly string[]>>;
+  /**
+   * Keys (whole, or holding a nested path) whose value may be a fresh
+   * `NoEcho` one: the write-only keys, or `'all'` when that list is unknown.
+   */
   readonly unconfirmable: ReadonlySet<string> | 'all';
+}
+
+/**
+ * What a synthetic change's ceiling reads (go-to-k/cdkd#8609): the property's
+ * TEMPLATE value, the upstream ids it was promoted for, and whether a
+ * write-only property may raise a ceiling through public references to them
+ * (`holdsOnlyPlainReferencesTo`). The in-place passes do not: their value may
+ * have moved for a reason no reference shape rules out.
+ */
+export interface SyntheticReads {
+  readonly value: unknown;
+  readonly upstreams: readonly string[];
+  readonly typeOf: (logicalId: string) => string | undefined;
+  readonly writeOnlyThroughReferences: boolean;
 }
 
 /**

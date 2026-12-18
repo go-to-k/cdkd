@@ -2249,6 +2249,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "create-only-resolved-move",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -2411,6 +2412,9 @@
           "l2"
         ],
         "cc-to-sdk-reroute-vpc-endpoint": [
+          "l2"
+        ],
+        "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
@@ -2746,6 +2750,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "create-only-resolved-move",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -2901,6 +2906,9 @@
           "l2"
         ],
         "cc-to-sdk-reroute-vpc-endpoint": [
+          "l2"
+        ],
+        "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
@@ -3270,6 +3278,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "create-only-resolved-move",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -3425,6 +3434,9 @@
           "l2"
         ],
         "cc-to-sdk-reroute-vpc-endpoint": [
+          "l2"
+        ],
+        "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
@@ -3752,6 +3764,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "create-only-resolved-move",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -3912,6 +3925,9 @@
           "l2"
         ],
         "cc-to-sdk-reroute-vpc-endpoint": [
+          "l2"
+        ],
+        "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
@@ -4637,6 +4653,7 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "cc-update-read-back-defaults",
         "codebuild-project",
+        "create-only-resolved-move",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -4829,6 +4846,9 @@
         ],
         "codebuild-project": [
           "l1"
+        ],
+        "create-only-resolved-move": [
+          "l2"
         ],
         "creation-policy-cfn-init": [
           "l2"
@@ -5243,6 +5263,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "create-only-resolved-move",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -5395,6 +5416,9 @@
           "l2"
         ],
         "cc-to-sdk-reroute-vpc-endpoint": [
+          "l2"
+        ],
+        "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
@@ -5720,6 +5744,7 @@
         "cc-update-read-back-defaults",
         "cc-write-only-reapplied-inputs",
         "codebuild-project",
+        "create-only-resolved-move",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -5935,6 +5960,9 @@
         ],
         "codebuild-project": [
           "l1"
+        ],
+        "create-only-resolved-move": [
+          "l2"
         ],
         "creation-policy-cfn-init": [
           "l2"
@@ -6393,6 +6421,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "create-only-resolved-move",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -6551,6 +6580,9 @@
           "l2"
         ],
         "cc-to-sdk-reroute-vpc-endpoint": [
+          "l2"
+        ],
+        "create-only-resolved-move": [
           "l2"
         ],
         "creation-policy-cfn-init": [
@@ -8564,6 +8596,7 @@
         "cloudtrail-trail",
         "cloudwatch-metric-stream-default-name",
         "composite-stack",
+        "create-only-resolved-move",
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",
         "cross-stack-export-in-use",
@@ -8803,6 +8836,9 @@
         "composite-stack": [
           "l2",
           "literal"
+        ],
+        "create-only-resolved-move": [
+          "l2"
         ],
         "cross-backend-same-stack": [
           "l2",
@@ -9605,6 +9641,7 @@
       "integs": [
         "cache-streaming",
         "cc-write-only-create-only",
+        "create-only-resolved-move",
         "destroy-nested-cross-region",
         "drift-revert-firehose",
         "dynamodb-globaltable-replica-settings",
@@ -9628,6 +9665,9 @@
           "l2"
         ],
         "cc-write-only-create-only": [
+          "l2"
+        ],
+        "create-only-resolved-move": [
           "l2"
         ],
         "destroy-nested-cross-region": [
@@ -9705,6 +9745,7 @@
       "resourceType": "AWS::KinesisFirehose::DeliveryStream",
       "integs": [
         "cloudwatch-metric-stream-default-name",
+        "create-only-resolved-move",
         "drift-revert-firehose",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
@@ -9715,6 +9756,9 @@
       "signals": {
         "cloudwatch-metric-stream-default-name": [
           "literal"
+        ],
+        "create-only-resolved-move": [
+          "l1"
         ],
         "drift-revert-firehose": [
           "l1"
@@ -11631,6 +11675,7 @@
         "conditions",
         "connect-instance",
         "context-test",
+        "create-only-resolved-move",
         "cross-stack-export-in-use",
         "cross-stack-references",
         "custom-resource-provider",
@@ -11767,6 +11812,9 @@
           "l2"
         ],
         "context-test": [
+          "l2"
+        ],
+        "create-only-resolved-move": [
           "l2"
         ],
         "cross-stack-export-in-use": [
