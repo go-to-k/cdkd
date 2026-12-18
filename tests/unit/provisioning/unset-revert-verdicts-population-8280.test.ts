@@ -55,9 +55,12 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8559: -2 cc-api Cloud Map Service Description and HealthCheckConfig, measured
 // to reset on removal.
 // #8568: -1 sdk S3 Bucket ObjectLockConfiguration (measured irreversible).
-const BASELINE_PAIRS = 12180;
+// #8601: +11 cc-api pairs a schema refresh added beside unmeasured siblings: the new
+// ResilienceHubV2 TestTemplate (8; us-east-1 answers TypeNotFound), MWAA Environment
+// IdentityCenterConfiguration and Teams, VpcLattice Service MaxRequestDurationSeconds.
+const BASELINE_PAIRS = 12191;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '78fb4c3f46def78cf00c583cf49728ebd5524eb1844d0ef6ab1dd98bc3d15983';
+const BASELINE_DIGEST = 'b03c2a9e5e0e4efecf3bc6088543fdeb75362d0c593a8f0b10f44bad86b40ed7';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

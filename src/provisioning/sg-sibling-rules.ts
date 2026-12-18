@@ -446,3 +446,69 @@ export function withoutStoppedSiblingSgRules(
   }
   return out;
 }
+
+/**
+ * go-to-k/cdkd#8605: for an `AWS::EC2::SecurityGroup`, `baseline` without each
+ * rule the group's template does not declare inline and AWS no longer holds,
+ * the IAM grant keys' one-way rule (go-to-k/cdkd#6627) for a group's rules.
+ *
+ * Such a rule was in the group when cdkd recorded the baseline and was written
+ * by something other than this group's template: a standalone rule of another
+ * stack (whose own deploy revoked it, and which no deploy of this stack can
+ * see), or a console edit. Its owner removed it, so drift does not report the
+ * loss and `--revert` never re-authorizes access nothing declares. A rule the
+ * template declares stays compared, and so does every rule AWS holds and the
+ * allow-all egress AWS creates with a group declaring no egress list.
+ * Non-mutating; returned by identity when nothing is dropped.
+ */
+export function withoutLostUndeclaredSgRules(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  if (resourceType !== 'AWS::EC2::SecurityGroup') return baseline;
+  let out = baseline;
+  for (const direction of ['ingress', 'egress'] as const) {
+    const key = LIST_KEY[direction];
+    const list = out[key];
+    if (!Array.isArray(list)) continue;
+    const keep = new Set<string>();
+    let unidentified = false;
+    for (const source of [properties?.[key], aws[key]]) {
+      if (!Array.isArray(source)) continue;
+      for (const entry of source) {
+        const identity = sgRuleOwnershipIdentity(entry, direction);
+        if (identity === undefined) unidentified = true;
+        else keep.add(identity);
+      }
+    }
+    // A declared or live rule cdkd cannot identify could be any recorded one,
+    // so this direction drops nothing (fails closed).
+    if (unidentified) continue;
+    // The allow-all egress AWS creates with a group whose template declares no
+    // egress list stays compared: drift reports its removal and `--revert`
+    // puts it back.
+    if (direction === 'egress' && !Array.isArray(properties?.[key])) {
+      for (const cidr of ['0.0.0.0/0', '::/0']) {
+        const identity = sgRuleOwnershipIdentity(
+          {
+            IpProtocol: '-1',
+            FromPort: -1,
+            ToPort: -1,
+            [cidr === '::/0' ? 'CidrIpv6' : 'CidrIp']: cidr,
+          },
+          direction
+        );
+        if (identity !== undefined) keep.add(identity);
+      }
+    }
+    const kept = (list as CfnSgRule[]).filter((rule) => {
+      const identity = sgRuleOwnershipIdentity(rule, direction);
+      // A rule cdkd cannot identify stays compared (fails closed).
+      return identity === undefined || keep.has(identity);
+    });
+    if (kept.length !== list.length) out = { ...out, [key]: kept };
+  }
+  return out;
+}

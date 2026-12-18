@@ -1,7 +1,7 @@
 {
   "summary": {
     "targetCount": 28,
-    "nestedKeyCount": 1538,
+    "nestedKeyCount": 1540,
     "wholeDeliveredPathCount": 772,
     "shapeClean": 182,
     "shapeHandled": 50,
@@ -501,7 +501,7 @@
       "providerFile": "cloudwatch-anomaly-detector-provider.ts",
       "sdkClientPackage": "@aws-sdk/client-cloudwatch",
       "keyStyle": "exact",
-      "nestedKeyCount": 31,
+      "nestedKeyCount": 33,
       "wholeDeliveredPaths": [
         "Dimensions.Name",
         "Dimensions.Value",
@@ -534,7 +534,7 @@
       "shapeEntries": [],
       "shapeCleanCount": 3,
       "unmatchedDefinitions": [
-        "Configuration"
+        "MetricConfiguration"
       ],
       "usedSegmentRenames": []
     },

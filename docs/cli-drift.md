@@ -278,12 +278,14 @@ compared (its read failed, or its baseline was refused), the principal
 reports such an attachment instead, and `--revert` detaches it from the
 principal. `--accept` in such a run records it on the principal only, so a
 later run that compares the policy reports it again, on the policy.
-If a member was granted on purpose, by another stack or by your
-organization's automation, run `cdkd drift --accept` instead: it records the
-member, and drift stops reporting it. An inline policy recorded this way is pinned to the document it
+A member that a resource of another cdkd stack in the same state bucket and
+region writes is that resource's, as below. If a member was granted on
+purpose by anything else (a CloudFormation stack, your organization's
+automation), run `cdkd drift --accept` instead: it records the member, and
+drift stops reporting it. An inline policy recorded this way is pinned to the document it
 had then: if the stack or tool that owns it later changes that document,
 drift reports the change and `--revert` puts the recorded document back, so
-accept again instead. An inline policy that a resource of the same stack writes (an
+accept again instead. An inline policy that a resource in the same stack or in another stack of the same state bucket and region writes (an
 `AWS::IAM::Policy` or `RolePolicy`) is different: drift compares it against
 that resource's template, so `--accept` does not silence an out-of-band edit
 of its document. `--revert` puts the template's document back; to keep the
@@ -299,7 +301,7 @@ in the stack can write each IAM list: an `AWS::IAM::UserToGroupAddition` adds
 users to a group, an `AWS::IAM::ManagedPolicy` attaches itself through its
 `Roles` / `Users` / `Groups`, and a role attaches a policy through its own
 `ManagedPolicyArns`. Drift leaves out of each compared list the members such
-a resource in the same stack currently writes, unless the template lists them
+a resource in the same stack or in another stack of the same state bucket and region currently writes, unless the template lists them
 too. So `--revert` neither removes nor re-adds those members. When a deploy
 makes such a resource stop writing a member (the
 policy drops the principal, is replaced under a new ARN, or is deleted; the
@@ -323,8 +325,9 @@ security groups (`connections.allowFrom(otherGroup, ...)`,
 `AWS::EC2::SecurityGroupIngress` or `AWS::EC2::SecurityGroupEgress`, and
 keeps CIDR rules in the group's own `SecurityGroupIngress` /
 `SecurityGroupEgress`. Drift leaves out of the group's lists every rule such a
-resource in the same stack adds, unless the group's template lists it too, so
-`--revert` never revokes it. Such a resource that records its rule's `sgr-`
+resource adds, in the same stack or in another stack of the same state bucket
+and region, unless the group's template lists it too, so `--revert` never
+revokes it. Such a resource that records its rule's `sgr-`
 id owns exactly the live rule carrying that id: a change to the rule's
 protocol, ports or peer out of band (which keeps the id) is reported on that
 resource, and a rule someone adds at the resource's declared protocol, ports
@@ -350,7 +353,7 @@ is matched that way too; Cloud Control replaces a changed rule list whole, so
 when such a group has these resources, its `--revert` refuses any change to its
 rule lists (re-create the group by deploying the stack without it and then
 with it, or by destroying and re-deploying the stack; a plain deploy plans no
-change after a drift) and reverts only its other properties. A rule nothing in the stack declares is still
+change after a drift) and reverts only its other properties. A rule no such resource declares is still
 reported, as in CloudFormation, and `--revert` revokes only that one. When a deploy removes
 such a resource, or replaces it with a different rule, its delete revokes the
 rule and the same deploy removes it from the group's recorded snapshot, so
@@ -361,14 +364,19 @@ egress rule AWS creates with it, as CloudFormation's group does, and drift
 compares it: revoking it out of band is reported and `--revert` re-authorizes
 it. A snapshot recorded before cdkd read that rule back holds no egress rule
 for such a group and reports nothing until `cdkd state refresh-observed --yes`
-re-reads it. An egress rule a resource in another stack adds to such a
-group is reported too, and `--revert` revokes it; only rules a resource in the
-same stack adds are left out.
+re-reads it. An egress rule added from outside cdkd's state bucket (a
+CloudFormation stack, the console) is reported too, and `--revert` revokes it.
+
+A rule your template does not list, which cdkd recorded in the group's
+snapshot and AWS no longer holds, is not reported, and `--revert` never
+re-authorizes it. Such a rule was added by something other than the group's
+template, such as another stack whose own deploy has since revoked it. The
+allow-all egress rule above is the exception.
 
 The same rule covers the other resources that write into another resource's
 property:
 
-| Resource in the stack | Writes into | Drift leaves out |
+| Writing resource | Writes into | Drift leaves out |
 | --- | --- | --- |
 | `AWS::SNS::Subscription` | `AWS::SNS::Topic` `Subscription` | that subscription (matched by protocol and endpoint) |
 | `AWS::ECS::ClusterCapacityProviderAssociations` | `AWS::ECS::Cluster` `CapacityProviders`, `DefaultCapacityProviderStrategy` | both lists, unless the cluster's template sets them |
@@ -380,10 +388,23 @@ property:
 | `AWS::Route53::QueryLoggingConfig` | `AWS::Route53::HostedZone` `QueryLoggingConfig` | the config, unless the zone's template sets it |
 | `AWS::AccessAnalyzer::ArchiveRule` | `AWS::AccessAnalyzer::Analyzer` `ArchiveRules` | that rule (matched by name) |
 
-A member nothing in the stack writes is still reported, and `--revert` removes
+### Writers in other stacks
+
+These resources count wherever they are recorded: in the drifted stack, or in
+another stack of the same state bucket and region (a role imported with
+`Role.fromRoleArn` and granted from another stack, a cross-stack
+`connections.allowFrom` rule). `cdkd drift` reads the other stacks' state
+once per run, and only for a stack holding a type such a resource can write
+into. When another stack's state cannot be read, holds a damaged resource
+entry, or is a legacy record that names no region (and so may be this
+region's), drift warns and names it, and `--revert` refuses each resource of
+such a type in the drifted stack (exit `2`). Any cdkd write to that stack
+migrates a legacy record.
+
+A member nothing in those stacks writes is still reported, and `--revert` removes
 only that member: it sends the members such a resource wrote as they are live,
 so they are neither removed nor added again. When a deploy removes such a
-resource, or changes what it writes, the same deploy removes what it stopped
+resource of the same stack, or changes what it writes, the same deploy removes what it stopped
 writing from the other resource's recorded snapshot.
 
 ### Values an auto scaler sets

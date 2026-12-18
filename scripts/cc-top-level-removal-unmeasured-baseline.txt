@@ -768,7 +768,7 @@ AWS::MSK::Cluster ClientAuthentication ConfigurationInfo EncryptionInfo Enhanced
 AWS::MSK::Configuration LatestRevision
 AWS::MSK::Replicator LogDelivery Tags
 AWS::MSK::VpcConnection Tags
-AWS::MWAA::Environment AirflowConfigurationOptions AirflowVersion DagS3Path EnvironmentClass ExecutionRoleArn LoggingConfiguration MaxWebservers MaxWorkers MinWebservers MinWorkers NetworkConfiguration PluginsS3ObjectVersion PluginsS3Path RequirementsS3ObjectVersion RequirementsS3Path Schedulers SourceBucketArn StartupScriptS3ObjectVersion StartupScriptS3Path Tags WebserverAccessMode WeeklyMaintenanceWindowStart
+AWS::MWAA::Environment AirflowConfigurationOptions AirflowVersion EnvironmentClass IdentityCenterConfiguration LoggingConfiguration MaxWebservers MaxWorkers MinWebservers MinWorkers PluginsS3ObjectVersion PluginsS3Path RequirementsS3ObjectVersion RequirementsS3Path Schedulers StartupScriptS3ObjectVersion StartupScriptS3Path Tags Teams WebserverAccessMode WeeklyMaintenanceWindowStart
 AWS::MWAAServerless::Workflow Code Description Environment LoggingConfiguration NetworkConfiguration Tags TriggerMode
 AWS::Macie::AllowList Description Tags
 AWS::Macie::CustomDataIdentifier Tags
@@ -1003,6 +1003,7 @@ AWS::ResilienceHubV2::Policy SharingEnabled
 AWS::ResilienceHubV2::Service Assertions AssociatedSystems DependencyDiscovery Description DevOpsAgentConfiguration InputSources PermissionModel PolicyArn ReportConfiguration Tags
 AWS::ResilienceHubV2::ServiceFunction Description
 AWS::ResilienceHubV2::System SharingEnabled
+AWS::ResilienceHubV2::TestTemplate Actions Description EvaluationCriteria SharingEnabled Tags VersionDescription
 AWS::ResourceExplorer2::Index Tags
 AWS::ResourceExplorer2::View Filters IncludedProperties Tags
 AWS::ResourceGroups::Group Resources
@@ -1198,7 +1199,7 @@ AWS::VerifiedPermissions::Policy Name
 AWS::VerifiedPermissions::PolicyStore DeletionProtection
 AWS::VerifiedPermissions::PolicyTemplate Name
 AWS::VoiceID::Domain Description Tags
-AWS::VpcLattice::Service CertificateArn DnsEntry
+AWS::VpcLattice::Service CertificateArn DnsEntry MaxRequestDurationSeconds
 AWS::VpcLattice::ServiceNetworkServiceAssociation DnsEntry
 AWS::VpcLattice::TargetGroup Config
 AWS::WAFv2::LoggingConfiguration LoggingFilter RedactedFields

@@ -2,7 +2,7 @@
   "specVersion": "0.1.241",
   "summary": {
     "sdkTypes": 134,
-    "sdkPairs": 397,
+    "sdkPairs": 398,
     "sdkMoving": 89,
     "ccTypes": 1623,
     "ccPairs": 5821,
@@ -464,6 +464,12 @@
       "attribute": "Arn",
       "verdict": "never",
       "reason": "the ARN is built from create-only inputs"
+    },
+    {
+      "type": "AWS::CloudWatch::AnomalyDetector",
+      "attribute": "AnomalyDetectorId",
+      "verdict": "never",
+      "reason": "an id AWS mints at create, fixed for the resource life"
     },
     {
       "type": "AWS::CloudWatch::AnomalyDetector",

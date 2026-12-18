@@ -112,6 +112,10 @@ export const PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<string, stri
     '{"ActionConfiguration":"object","ActionConfiguration.AlarmTagsPropagation":"object","ActionConfiguration.AlarmTagsPropagation.ExcludedTagKeys":"array","ActionConfiguration.AlarmTagsPropagation.IncludedTagKeys":"array","AlarmActions":"array","Dimensions":"array","Dimensions[]":"object","EvaluationCriteria":"object","EvaluationCriteria.PromQLCriteria":"object","EvaluationWindow":"object","EvaluationWindow.SlidingWindow":"object","EvaluationWindow.WallClockWindow":"object","InsufficientDataActions":"array","Metrics":"array","Metrics[]":"object","Metrics[].MetricStat":"object","Metrics[].MetricStat.Metric":"object","Metrics[].MetricStat.Metric.Dimensions":"array","Metrics[].MetricStat.Metric.Dimensions[]":"object","OKActions":"array","Tags":"array","Tags[]":"object","WarmUpConfiguration":"object"}',
   ],
   [
+    'AWS::CloudWatch::AnomalyDetector',
+    '{"Configuration":"object","Configuration.ExcludedTimeRanges":"array","Configuration.ExcludedTimeRanges[]":"object","Dimensions":"array","Dimensions[]":"object","MetricCharacteristics":"object","MetricMathAnomalyDetector":"object","MetricMathAnomalyDetector.MetricDataQueries":"array","MetricMathAnomalyDetector.MetricDataQueries[]":"object","MetricMathAnomalyDetector.MetricDataQueries[].MetricStat":"object","MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric":"object","MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric.Dimensions":"array","MetricMathAnomalyDetector.MetricDataQueries[].MetricStat.Metric.Dimensions[]":"object","SingleMetricAnomalyDetector":"object","SingleMetricAnomalyDetector.Dimensions":"array","SingleMetricAnomalyDetector.Dimensions[]":"object"}',
+  ],
+  [
     'AWS::CodeBuild::Project',
     '{"Artifacts":"object","BuildBatchConfig":"object","BuildBatchConfig.Restrictions":"object","BuildBatchConfig.Restrictions.ComputeTypesAllowed":"array","BuildBatchConfig.Restrictions.FleetsAllowed":"array","Cache":"object","Cache.Modes":"array","Environment":"object","Environment.DockerServer":"object","Environment.DockerServer.SecurityGroupIds":"array","Environment.EnvironmentVariables":"array","Environment.EnvironmentVariables[]":"object","Environment.Fleet":"object","Environment.RegistryCredential":"object","FileSystemLocations":"array","FileSystemLocations[]":"object","LogsConfig":"object","LogsConfig.CloudWatchLogs":"object","LogsConfig.S3Logs":"object","SecondaryArtifacts":"array","SecondaryArtifacts[]":"object","SecondarySourceVersions":"array","SecondarySourceVersions[]":"object","SecondarySources":"array","SecondarySources[]":"object","SecondarySources[].Auth":"object","SecondarySources[].BuildStatusConfig":"object","SecondarySources[].GitSubmodulesConfig":"object","Source":"object","Source.Auth":"object","Source.BuildStatusConfig":"object","Source.GitSubmodulesConfig":"object","Tags":"array","Tags[]":"object","Triggers":"object","Triggers.FilterGroups":"array","Triggers.FilterGroups[]":"array","Triggers.FilterGroups[][]":"object","Triggers.PullRequestBuildPolicy":"object","Triggers.PullRequestBuildPolicy.ApproverRoles":"array","Triggers.ScopeConfiguration":"object","VpcConfig":"object","VpcConfig.SecurityGroupIds":"array","VpcConfig.Subnets":"array"}',
   ],
@@ -393,7 +397,7 @@ export const PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<string, stri
   ],
   [
     'AWS::S3Tables::TableBucket',
-    '{"EncryptionConfiguration":"object","LoggingConfiguration":"object","LoggingConfiguration.TargetObjectKeyFormat":"object","LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix":"object","MetricsConfiguration":"object","ReplicationConfiguration":"object","ReplicationConfiguration.Rules":"array","ReplicationConfiguration.Rules[]":"object","ReplicationConfiguration.Rules[].Destinations":"array","ReplicationConfiguration.Rules[].Destinations[]":"object","StorageClassConfiguration":"object","Tags":"array","Tags[]":"object","UnreferencedFileRemoval":"object"}',
+    '{"EncryptionConfiguration":"object","LoggingConfiguration":"object","LoggingConfiguration.TargetObjectKeyFormat":"object","LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix":"object","MetricsConfiguration":"object","ReplicationConfiguration":"object","ReplicationConfiguration.Rules":"array","ReplicationConfiguration.Rules[]":"object","ReplicationConfiguration.Rules[].Destinations":"array","ReplicationConfiguration.Rules[].Destinations[]":"object","ReplicationConfiguration.Rules[].Destinations[].Metrics":"object","StorageClassConfiguration":"object","Tags":"array","Tags[]":"object","UnreferencedFileRemoval":"object"}',
   ],
   [
     'AWS::S3Vectors::VectorBucket',
@@ -3037,6 +3041,10 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
     '{"Admins":{"$":"array","[]":{"$":"object"}},"AuthorizedSessionTagValueList":{"$":"array"},"CreateDatabaseDefaultPermissions":{"$":"array","[]":{"$":"object","Permissions":{"$":"array"},"Principal":{"$":"object"}}},"CreateTableDefaultPermissions":{"$":"array","[]":{"$":"object","Permissions":{"$":"array"},"Principal":{"$":"object"}}},"ExternalDataFilteringAllowList":{"$":"array","[]":{"$":"object"}},"Parameters":{"$":"object"},"ReadOnlyAdmins":{"$":"array","[]":{"$":"object"}},"TrustedResourceOwners":{"$":"array"}}',
   ],
   [
+    'AWS::LakeFormation::Permissions',
+    '{"DataLakePrincipal":{"$":"object"},"Permissions":{"$":"array"},"PermissionsWithGrantOption":{"$":"array"},"Resource":{"$":"object","DataLocationResource":{"$":"object"},"DatabaseResource":{"$":"object"},"TableResource":{"$":"object","TableWildcard":{"$":"object"}},"TableWithColumnsResource":{"$":"object","ColumnNames":{"$":"array"},"ColumnWildcard":{"$":"object","ExcludedColumnNames":{"$":"array"}}}}}',
+  ],
+  [
     'AWS::LakeFormation::PrincipalPermissions',
     '{"Permissions":{"$":"array"},"PermissionsWithGrantOption":{"$":"array"},"Principal":{"$":"object"},"Resource":{"$":"object","Catalog":{"$":"object"},"DataCellsFilter":{"$":"object"},"DataLocation":{"$":"object"},"Database":{"$":"object"},"LFTag":{"$":"object","TagValues":{"$":"array"}},"LFTagPolicy":{"$":"object","Expression":{"$":"array","[]":{"$":"object","TagValues":{"$":"array"}}}},"Table":{"$":"object","TableWildcard":{"$":"object"}},"TableWithColumns":{"$":"object","ColumnNames":{"$":"array"},"ColumnWildcard":{"$":"object","ExcludedColumnNames":{"$":"array"}}}}}',
   ],
@@ -3457,7 +3465,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::MWAA::Environment',
-    '{"AirflowConfigurationOptions":{"$":"object"},"LoggingConfiguration":{"$":"object","DagProcessingLogs":{"$":"object"},"SchedulerLogs":{"$":"object"},"TaskLogs":{"$":"object"},"WebserverLogs":{"$":"object"},"WorkerLogs":{"$":"object"}},"NetworkConfiguration":{"$":"object","SecurityGroupIds":{"$":"array"},"SubnetIds":{"$":"array"}},"Tags":{"$":"object"}}',
+    '{"AirflowConfigurationOptions":{"$":"object"},"IdentityCenterConfiguration":{"$":"object"},"LoggingConfiguration":{"$":"object","DagProcessingLogs":{"$":"object"},"SchedulerLogs":{"$":"object"},"TaskLogs":{"$":"object"},"WebserverLogs":{"$":"object"},"WorkerLogs":{"$":"object"}},"NetworkConfiguration":{"$":"object","SecurityGroupIds":{"$":"array"},"SubnetIds":{"$":"array"}},"Tags":{"$":"object"},"Teams":{"$":"object"}}',
   ],
   [
     'AWS::MWAAServerless::Workflow',
@@ -3487,7 +3495,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::NetworkFirewall::ContainerAssociation',
-    '{"ContainerMonitoringConfigurations":{"$":"array","[]":{"$":"object","AttributeFilters":{"$":"array","[]":{"$":"object"}}}},"Tags":{"$":"array","[]":{"$":"object"}}}',
+    '{"ContainerMonitoringConfigurations":{"$":"array","[]":{"$":"object","AttributeFilterGroups":{"$":"array","[]":{"$":"object","AttributeFilters":{"$":"array","[]":{"$":"object"}}}},"AttributeFilters":{"$":"array","[]":{"$":"object"}}}},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   [
     'AWS::NetworkFirewall::Firewall',

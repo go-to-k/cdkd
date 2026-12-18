@@ -1,0 +1,79 @@
+import * as cdk from 'aws-cdk-lib';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
+import type { Construct } from 'constructs';
+
+/**
+ * go-to-k/cdkd#8605: resources another cdkd stack writes into.
+ *
+ * `CDKD_TEST_UPDATE` tokens (monotonic): `prod` changes the producer's own
+ * role and group, so its deploy re-captures their drift baselines with the
+ * consumer's members in them; `cons` makes the consumer change its grant's
+ * document and drop its CIDR ingress rule.
+ */
+const modes = (): string[] => (process.env.CDKD_TEST_UPDATE ?? '').split(',');
+
+export class DriftCrossStackWritersProdStack extends cdk.Stack {
+  readonly role: iam.Role;
+  readonly vpc: ec2.Vpc;
+  readonly appSg: ec2.SecurityGroup;
+
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const v2 = modes().includes('prod');
+    this.role = new iam.Role(this, 'SharedRole', {
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+      maxSessionDuration: cdk.Duration.hours(v2 ? 2 : 1),
+    });
+    this.role.addToPolicy(new iam.PolicyStatement({ actions: ['sqs:ListQueues'], resources: ['*'] }));
+    this.vpc = new ec2.Vpc(this, 'Vpc', {
+      maxAzs: 1,
+      natGateways: 0,
+      subnetConfiguration: [{ name: 'pub', subnetType: ec2.SubnetType.PUBLIC }],
+    });
+    this.appSg = new ec2.SecurityGroup(this, 'AppSg', { vpc: this.vpc, description: 'producer group' });
+    this.appSg.addIngressRule(ec2.Peer.ipv4('10.0.0.0/16'), ec2.Port.tcp(v2 ? 8080 : 80), 'producer own');
+  }
+}
+
+export interface ConsProps extends cdk.StackProps {
+  role: iam.IRole;
+  vpc: ec2.IVpc;
+  appSg: ec2.ISecurityGroup;
+}
+
+export class DriftCrossStackWritersConsStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props: ConsProps) {
+    super(scope, id, props);
+    const v2 = modes().includes('cons');
+    const queue = new sqs.Queue(this, 'WorkQueue', { removalPolicy: cdk.RemovalPolicy.DESTROY });
+    // The role imported by ARN: its grant is an AWS::IAM::Policy in THIS stack.
+    const imported = iam.Role.fromRoleArn(this, 'ImportedRole', props.role.roleArn);
+    queue.grantConsumeMessages(imported);
+    if (v2) queue.grantSendMessages(imported);
+    new iam.ManagedPolicy(this, 'ConsManaged', {
+      roles: [imported],
+      statements: [new iam.PolicyStatement({ actions: ['sqs:GetQueueUrl'], resources: [queue.queueArn] })],
+    });
+    const clientSg = new ec2.SecurityGroup(this, 'ClientSg', { vpc: props.vpc, description: 'consumer group' });
+    new ec2.CfnSecurityGroupIngress(this, 'PeerIngress', {
+      groupId: props.appSg.securityGroupId,
+      ipProtocol: 'tcp',
+      fromPort: 443,
+      toPort: 443,
+      sourceSecurityGroupId: clientSg.securityGroupId,
+      description: 'from consumer',
+    });
+    if (!v2) {
+      new ec2.CfnSecurityGroupIngress(this, 'CidrIngress', {
+        groupId: props.appSg.securityGroupId,
+        ipProtocol: 'tcp',
+        fromPort: 5432,
+        toPort: 5432,
+        cidrIp: '10.1.0.0/16',
+        description: 'consumer cidr',
+      });
+    }
+  }
+}

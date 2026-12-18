@@ -177,9 +177,13 @@ export async function readTableBucketConfigs(
       return defined({
         Role: c.role,
         Rules: (c.rules ?? []).map((rule) => ({
-          Destinations: (rule.destinations ?? []).map((d) => ({
-            DestinationTableBucketARN: d.destinationTableBucketARN,
-          })),
+          Destinations: (rule.destinations ?? []).map((d) =>
+            defined({
+              DestinationTableBucketARN: d.destinationTableBucketARN,
+              // Read back only when set (an unset one is absent, not `disabled`).
+              Metrics: d.metrics === undefined ? undefined : defined({ Status: d.metrics.status }),
+            })
+          ),
         })),
       });
     },

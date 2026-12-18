@@ -110,6 +110,7 @@ cloudfront-function-url	2026-11-29T10:19:27Z	PASS	233	verify.sh	rc ok, orph clea
 cloudtrail-trail	2026-12-13T20:03:22Z	PASS	371	verify.sh	rc ok, orph clean
 cloudwatch	2026-12-03T15:38:23Z	PASS	446	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 cloudwatch-anomaly-detector	2026-12-18T13:53:17Z	PASS	366	verify.sh	rc ok, orph clean; #8608 3-min re-poll, no detector regrew
+cloudwatch-anomaly-detector	2026-12-18T13:03:26Z	PASS	175	verify.sh	rc ok; post-destroy detector re-created by band alarm race again, deleted by hand (#8608)
 cloudwatch-metric-stream-default-name	2026-11-29T11:25:02Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
 codebuild-drift-readback	2026-12-17T09:33:56Z	PASS	140	verify.sh	rc ok, orph clean
 codebuild-project	2026-12-17T09:40:27Z	PASS	180	verify.sh	rc ok, orph clean
@@ -117,7 +118,7 @@ codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_
 codecommit	2026-12-03T15:38:23Z	PASS	241	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 codedeploy-lambda-deployment-group	2026-12-15T20:25:25Z	PASS	1307	verify.sh	8e474f075 rc ok, 13 destroyed, orph clean, us-east-1
 cognito	2026-12-15T10:13:50Z	PASS	270	verify.sh	rc ok, orph clean
-cognito-custom-attribute-add	2026-11-29T13:56:58Z	PASS	205	verify.sh	rc ok, orph clean; #7208 full sweep
+cognito-custom-attribute-add	2026-12-18T18:57:25Z	PASS	270	verify.sh	rc ok, orph clean
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-lambda-triggers	2026-12-12T02:52:30Z	PASS	85	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)
 cognito-remove-protection-temp-password	2026-11-29T12:35:12Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -184,6 +185,7 @@ docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 f
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
 drift-cc-unset-keys	2026-12-15T07:30:52Z	PASS	190	verify.sh	rc ok, orph clean
+drift-cross-stack-writers	2026-12-18T13:04:53Z	PASS	183	verify.sh	rc ok, orph clean
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
@@ -269,7 +271,7 @@ eventbridge	2026-12-16T17:16:05Z	PASS	325	verify.sh	rc ok, orph clean; Phase 1.1
 eventbridge-api-destination	2026-11-29T12:54:20Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-archive	2026-12-13T20:00:08Z	PASS	147	verify.sh	rc ok, orph clean
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbridge-pipes	2026-12-17T03:46:45Z	PASS	390	verify.sh	rc ok, orph clean
+eventbridge-pipes	2026-12-18T18:26:02Z	PASS	416	verify.sh	rc ok, orph clean
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbus-policy	2026-12-11T13:24:05Z	PASS	200	verify.sh	rc ok, orph clean; PR #8051 1639cde4f
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
@@ -585,7 +587,7 @@ s3-object-lock	2026-12-08T19:18:04Z	PASS	102	verify.sh	rc ok, orph clean; Phase 
 s3-replication-and-filter	2026-12-08T17:45:54Z	PASS	135	verify.sh	rc ok, orph clean (#7873 self-logging arm: {LogFilePrefix} then {}; probe reverting the fix FAILs assert_self_logging)
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)
-s3-tables	2026-12-17T03:21:00Z	PASS	381	verify.sh	rc ok, orph clean
+s3-tables	2026-12-18T13:03:26Z	PASS	378	verify.sh	rc ok, orph clean; #8601 replication Metrics
 s3-vectors	2026-12-16T02:16:24Z	PASS	201	verify.sh	rc ok, orph clean (#8389 own-write logging note)
 sagemaker-domain-vpc	2026-12-13T16:12:50Z	PASS	596	verify.sh	rc ok, orph clean, #8232 r1 EFS+NFS groups named
 schedule-group-rename-rollback	2026-12-15T16:19:30Z	PASS	225	verify.sh	rc ok, orph clean, us-east-1

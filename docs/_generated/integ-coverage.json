@@ -2256,6 +2256,7 @@
         "docdb-global-cluster",
         "docdb-neptune",
         "docdb-restore",
+        "drift-cross-stack-writers",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -2431,6 +2432,9 @@
           "l2"
         ],
         "docdb-restore": [
+          "l2"
+        ],
+        "drift-cross-stack-writers": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -2749,6 +2753,7 @@
         "docdb-global-cluster",
         "docdb-neptune",
         "docdb-restore",
+        "drift-cross-stack-writers",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -2917,6 +2922,9 @@
           "l2"
         ],
         "docdb-restore": [
+          "l2"
+        ],
+        "drift-cross-stack-writers": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -3269,6 +3277,7 @@
         "docdb-global-cluster",
         "docdb-neptune",
         "docdb-restore",
+        "drift-cross-stack-writers",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -3437,6 +3446,9 @@
           "l2"
         ],
         "docdb-restore": [
+          "l2"
+        ],
+        "drift-cross-stack-writers": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -3747,6 +3759,7 @@
         "docdb-global-cluster",
         "docdb-neptune",
         "docdb-restore",
+        "drift-cross-stack-writers",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -3920,6 +3933,9 @@
           "l2"
         ],
         "docdb-restore": [
+          "l2"
+        ],
+        "drift-cross-stack-writers": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -4223,6 +4239,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "docdb-neptune",
+        "drift-cross-stack-writers",
         "drift-revert-arrays",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -4336,6 +4353,9 @@
           "l2"
         ],
         "docdb-neptune": [
+          "l2"
+        ],
+        "drift-cross-stack-writers": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -4533,6 +4553,7 @@
       "resourceType": "AWS::EC2::SecurityGroupIngress",
       "integs": [
         "alb",
+        "drift-cross-stack-writers",
         "drift-revert-arrays",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -4547,6 +4568,9 @@
       "signals": {
         "alb": [
           "literal"
+        ],
+        "drift-cross-stack-writers": [
+          "l1"
         ],
         "drift-revert-arrays": [
           "l1"
@@ -4621,6 +4645,7 @@
         "docdb-global-cluster",
         "docdb-neptune",
         "docdb-restore",
+        "drift-cross-stack-writers",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -4827,6 +4852,9 @@
           "l2"
         ],
         "docdb-restore": [
+          "l2"
+        ],
+        "drift-cross-stack-writers": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -5222,6 +5250,7 @@
         "docdb-global-cluster",
         "docdb-neptune",
         "docdb-restore",
+        "drift-cross-stack-writers",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -5387,6 +5416,9 @@
           "l2"
         ],
         "docdb-restore": [
+          "l2"
+        ],
+        "drift-cross-stack-writers": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -5696,6 +5728,7 @@
         "docdb-global-cluster",
         "docdb-neptune",
         "docdb-restore",
+        "drift-cross-stack-writers",
         "drift-firewall-rule-group",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
@@ -5925,6 +5958,9 @@
           "l2"
         ],
         "docdb-restore": [
+          "l2"
+        ],
+        "drift-cross-stack-writers": [
           "l2"
         ],
         "drift-firewall-rule-group": [
@@ -6361,6 +6397,7 @@
         "docdb-global-cluster",
         "docdb-neptune",
         "docdb-restore",
+        "drift-cross-stack-writers",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -6535,6 +6572,9 @@
           "l2"
         ],
         "docdb-restore": [
+          "l2"
+        ],
+        "drift-cross-stack-writers": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -8387,6 +8427,7 @@
         "codebuild-webhook",
         "cross-stack-replace-consumer-rollback",
         "custom-resource-provider",
+        "drift-cross-stack-writers",
         "drift-verbatim-readback",
         "export",
         "export-imported-bucket-notification",
@@ -8426,6 +8467,9 @@
         ],
         "custom-resource-provider": [
           "l2"
+        ],
+        "drift-cross-stack-writers": [
+          "literal"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -8529,6 +8573,7 @@
         "diff-superseded-old-copy",
         "dlm-lifecycle-policy",
         "docdb-neptune",
+        "drift-cross-stack-writers",
         "drift-revert",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
@@ -8797,6 +8842,9 @@
           "literal"
         ],
         "docdb-neptune": [
+          "l2"
+        ],
+        "drift-cross-stack-writers": [
           "l2"
         ],
         "drift-revert": [
@@ -12683,6 +12731,7 @@
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
+        "drift-cross-stack-writers",
         "drift-revert-arrays",
         "drift-revert-create-only",
         "drift-s3-fresh-bucket-baseline",
@@ -12921,6 +12970,9 @@
         ],
         "diff-superseded-old-copy": [
           "l1"
+        ],
+        "drift-cross-stack-writers": [
+          "l2"
         ],
         "drift-revert-arrays": [
           "l2"

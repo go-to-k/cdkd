@@ -56,7 +56,9 @@ type Verdict =
   /** Omitted-name behavior cannot be measured without a separate subscription. */
   | { requiresSubscription: 'Oracle Database@AWS' }
   /** Undecided, tracked by a filed issue. */
-  | { open: string };
+  | { open: string }
+  /** Measured: the handler names it, and the schema's pattern takes any first character. */
+  | { handlerNamedAnyFirst: string };
 
 const REVIEWED: Record<string, Verdict> = {
   'AWS::ODB::AutonomousDatabaseBackup.DisplayName': { requiresSubscription: 'Oracle Database@AWS' },
@@ -181,6 +183,14 @@ const REVIEWED: Record<string, Verdict> = {
   'AWS::VpcLattice::ResourceConfiguration.ResourceConfigurationGroupId': {
     notGenerated: 'references a resource configuration group',
   },
+  // #8601: an un-named Cloud Control create (us-east-1) got a random
+  // `[A-Za-z0-9_-]` name; the pattern `^[A-Za-z0-9_.-]+$` refuses no first character.
+  'AWS::IAM::WorkloadIdentityProvider.ProviderName': {
+    handlerNamedAnyFirst: 'fLMdJBTNJbARMrCpB1gmT3LrA-GEWavPqBg624',
+  },
+  'AWS::IAM::WorkloadIdentityTemplate.Name': {
+    notGenerated: 'required on a caller-authored template; IAM renders it from a TemplateDefinition',
+  },
 };
 
 const limits = JSON.parse(
@@ -249,6 +259,42 @@ describe('Cloud Control handler names that may start with a digit (#8086)', () =
     expect(Object.keys(REVIEWED).filter((key) => 'requiresSubscription' in REVIEWED[key]!)).toEqual([
       'AWS::ODB::AutonomousDatabaseBackup.DisplayName',
     ]);
+  });
+
+  // A handler-named verdict must agree with its capture row and its live create
+  // (`cc-handler-un-named-create-ledger.json`).
+  const ledgerRows = (
+    JSON.parse(
+      readFileSync(
+        new URL('../../fixtures/cc-handler-un-named-create-ledger.json', import.meta.url),
+        'utf8'
+      )
+    ) as { rows: Record<string, { verdict: string; detail: string }> }
+  ).rows;
+  const fitsRow = (key: string, name: string): void => {
+    const row = rows.find((r) => r.key === key)!;
+    if (row.pattern !== undefined) expect(name, key).toMatch(new RegExp(row.pattern));
+    if (row.maxLength !== undefined) expect(name.length, key).toBeLessThanOrEqual(row.maxLength);
+  };
+  it.each(
+    Object.entries(REVIEWED).flatMap(([key, v]) =>
+      'handlerNamedAnyFirst' in v ? [[key, v.handlerNamedAnyFirst] as const] : []
+    )
+  )('%s: an any-first-character verdict stands only where the schema admits one', (key, sample) => {
+    expect(rows.find((r) => r.key === key)!.letterFirstBySchema, key).not.toBe(true);
+    expect(ledgerRows[key]?.verdict, key).toBe('handlerNamed');
+    expect(ledgerRows[key]!.detail.startsWith(sample), key).toBe(true);
+    fitsRow(key, sample);
+  });
+  it.each(
+    Object.entries(REVIEWED).flatMap(([key, v]) =>
+      'handlerLetterPrefix' in v ? [[key, v.handlerLetterPrefix] as const] : []
+    )
+  )('%s: a letter-prefix verdict is a letter first, as its live create named it', (key, prefix) => {
+    expect(prefix, key).toMatch(/^(?:[A-Za-z]|<letter>)/);
+    expect(ledgerRows[key]?.verdict, key).toBe('handlerNamed');
+    expect(ledgerRows[key]!.detail.startsWith(prefix), key).toBe(true);
+    fitsRow(key, `${prefix.replace('<letter>', 'a')}a1`);
   });
 
   it('names every #8086 type through the property the capture shows', () => {

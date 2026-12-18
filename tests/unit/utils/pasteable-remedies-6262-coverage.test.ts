@@ -366,7 +366,8 @@ describe('state commands: no state found', () => {
           (async () => undefined) as never,
           'refuse',
           (() => undefined) as never,
-          {} as never
+          {} as never,
+          (() => undefined) as never
         ),
     ],
   ])('%s points at state list with the flag', async (_name, run) => {

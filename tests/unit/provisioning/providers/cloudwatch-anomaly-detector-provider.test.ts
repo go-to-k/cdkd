@@ -295,6 +295,53 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
       });
     });
 
+    // #8601: the Put replaces the whole Configuration (measured), so a removed
+    // member is reset by omitting it.
+    it('sends AdaptationSpeed / OutlierFilteringStrength, and omits a removed one', async () => {
+      const tuple = { Namespace: 'AWS/SQS', MetricName: 'NumberOfMessagesSent', Stat: 'Sum' };
+      mockSend.mockResolvedValueOnce({});
+      await provider.update(
+        'Detector',
+        'AWS/SQS:NumberOfMessagesSent:Sum',
+        TYPE,
+        { ...tuple, Configuration: { AdaptationSpeed: 'FAST', OutlierFilteringStrength: 'STRICT' } },
+        tuple
+      );
+      expect(putInput()['Configuration']).toEqual({
+        AdaptationSpeed: 'FAST',
+        OutlierFilteringStrength: 'STRICT',
+      });
+      mockSend.mockClear();
+      mockSend.mockResolvedValueOnce({});
+      await provider.update(
+        'Detector',
+        'AWS/SQS:NumberOfMessagesSent:Sum',
+        TYPE,
+        { ...tuple, Configuration: { AdaptationSpeed: 'FAST' } },
+        { ...tuple, Configuration: { AdaptationSpeed: 'FAST', OutlierFilteringStrength: 'STRICT' } }
+      );
+      expect(putInput()['Configuration']).toEqual({ AdaptationSpeed: 'FAST' });
+    });
+
+    // #8601: CloudFormation resets the tuning when Configuration is removed
+    // entirely (measured), as a Put with no Configuration does.
+    it('sends no Configuration when the template removes it', async () => {
+      const tuple = { Namespace: 'AWS/SQS', MetricName: 'NumberOfMessagesSent', Stat: 'Sum' };
+      mockSend.mockResolvedValueOnce({});
+      await provider.update(
+        'Detector',
+        'AWS/SQS:NumberOfMessagesSent:Sum',
+        TYPE,
+        tuple,
+        { ...tuple, Configuration: { AdaptationSpeed: 'FAST' } }
+      );
+      expect(putInput()).toEqual({
+        Namespace: 'AWS/SQS',
+        MetricName: 'NumberOfMessagesSent',
+        Stat: 'Sum',
+      });
+    });
+
     it('wraps AWS errors in ProvisioningError', async () => {
       mockSend.mockRejectedValueOnce(new Error('boom'));
       await expect(

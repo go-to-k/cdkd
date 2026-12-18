@@ -12,7 +12,7 @@ Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#
 
 Source: `@aws-cdk/aws-service-spec` 0.1.241; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
-- SDK-provider types: **134**, pairs classified by hand: **397** (moving: **89**)
+- SDK-provider types: **134**, pairs classified by hand: **398** (moving: **89**)
 - Cloud Control types: **1623**, pairs: **5821** — by rule: `no-in-place-update` 997, `creation-timestamp` 398, `own-identity` 657, `primary-identifier` 586, `arn-template` 125, `update-timestamp` 387, `creator` 26, `owner-account` 30, `identifier-arn-member` 90, `update-marker` 146, `parent-fixed` 2, `operational-status` 666; by hand: **94**; in the baseline: **1617**
 
 ## SDK-provider types (hand classification)
@@ -179,6 +179,7 @@ Source: `@aws-cdk/aws-service-spec` 0.1.241; create-only properties from the liv
 
 ### `AWS::CloudWatch::AnomalyDetector`
 
+- `AnomalyDetectorId`: never — an id AWS mints at create, fixed for the resource life
 - `Id`: never — an id AWS mints at create, fixed for the resource life
 
 ### `AWS::CodeBuild::Project`

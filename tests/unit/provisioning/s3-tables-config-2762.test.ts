@@ -863,6 +863,76 @@ describe('S3 Tables configuration properties (go-to-k/cdkd#2762)', () => {
       expect(result).toEqual({ ...FULL_BUCKET, Tags: [] });
     });
 
+    // #8601: a destination's Metrics is answered only when set (measured).
+    it("reads a replication destination's Metrics back only when AWS answers one", async () => {
+      mockSend.mockResolvedValueOnce({ name: 'tb', arn: BUCKET_ARN });
+      mockSend.mockResolvedValueOnce({ tags: {} });
+      for (let i = 0; i < 4; i++) mockSend.mockRejectedValueOnce(notFound());
+      mockSend.mockResolvedValueOnce({
+        versionToken: 'v',
+        configuration: {
+          role: ROLE_ARN,
+          rules: [
+            {
+              destinations: [
+                { destinationTableBucketARN: DEST_ARN, metrics: { status: 'enabled' } },
+                { destinationTableBucketARN: `${DEST_ARN}2` },
+              ],
+            },
+          ],
+        },
+      });
+      mockSend.mockResolvedValueOnce({ tableBucketLoggingStatus: {} });
+
+      const result = (await provider.readCurrentState(BUCKET_ARN, 'B', BUCKET)) as Record<
+        string,
+        unknown
+      >;
+
+      expect(result['ReplicationConfiguration']).toEqual({
+        Role: ROLE_ARN,
+        Rules: [
+          {
+            Destinations: [
+              { DestinationTableBucketARN: DEST_ARN, Metrics: { Status: 'enabled' } },
+              { DestinationTableBucketARN: `${DEST_ARN}2` },
+            ],
+          },
+        ],
+      });
+    });
+
+    it("sends a replication destination's Metrics on create", async () => {
+      mockSend.mockResolvedValueOnce({ arn: BUCKET_ARN });
+      mockSend.mockResolvedValue({});
+      await provider.create('B', BUCKET, {
+        TableBucketName: 'tb',
+        ReplicationConfiguration: {
+          Role: ROLE_ARN,
+          Rules: [
+            {
+              Destinations: [
+                { DestinationTableBucketARN: DEST_ARN, Metrics: { Status: 'disabled' } },
+              ],
+            },
+          ],
+        },
+      });
+      expect(sent().find(([name]) => name === PutTableBucketReplicationCommand.name)?.[1]).toEqual({
+        tableBucketARN: BUCKET_ARN,
+        configuration: {
+          role: ROLE_ARN,
+          rules: [
+            {
+              destinations: [
+                { destinationTableBucketARN: DEST_ARN, metrics: { status: 'disabled' } },
+              ],
+            },
+          ],
+        },
+      });
+    });
+
     it('emits every TableBucket configuration key at its default when unset, but no ReplicationConfiguration or LoggingConfiguration', async () => {
       mockSend.mockResolvedValueOnce({ name: 'tb', arn: BUCKET_ARN });
       mockSend.mockResolvedValueOnce({ tags: {} });

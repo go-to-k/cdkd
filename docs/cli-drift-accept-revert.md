@@ -108,9 +108,10 @@ the resource:
 | `reverted` | AWS accepted the update. |
 | `not applied by AWS` | AWS accepted the update, but the re-read still shows the drift on a property the revert sent, and AWS does not hold the value sent there. Also counted in `reverted`. |
 | `not verified` | The re-read could not compare the resource. Also counted in `reverted`; does not change the exit code. |
+| `differ where nothing drifted before` | The re-read differs from cdkd state on a property that did not drift before the revert: a value the revert sent that AWS stores differently, or a change made outside cdkd meanwhile. Also counted in `reverted`; does not change the exit code. |
 | `failed` | The AWS update call failed. |
 | `update-not-supported` | The type cannot be updated in place. |
-| `possible sibling writer` | Another resource in this stack may manage a property the update would change. |
+| `possible sibling writer` | Another resource, in this stack or in another stack of the same state bucket and region, may manage a property the update would change, or another stack's state could not be read. |
 | `reference-unresolvable` | cdkd could not work out a secret value to send. |
 
 What to do for each:
@@ -192,12 +193,13 @@ policies; [cdkd drift](cli-drift.md) lists them. A key only AWS holds there
 was added out of band, and the revert sends your template's document whole.
 An IAM role's, user's or group's managed policies, inline policies,
 permissions boundary and group memberships are another: the revert removes
-each one that your template does not declare and no other resource of the
-stack writes, and the plan lists each. An inline policy adopted with
+each one that your template does not declare and no other resource writes,
+in this stack or in another stack of the same state bucket and region, and
+the plan lists each. An inline policy adopted with
 `cdkd drift --accept` is pinned to the document it
 had then: if the stack or tool that owns it later changes that document,
 drift reports the change and `--revert` puts the recorded document back, so
-accept again instead. An inline policy that a resource of the same stack writes (an
+accept again instead. An inline policy that a resource in the same stack or in another stack of the same state bucket and region writes (an
 `AWS::IAM::Policy` or `RolePolicy`) is different: drift compares it against
 that resource's template, so `--accept` does not silence an out-of-band edit
 of its document. `--revert` puts the template's document back; to keep the
@@ -271,7 +273,11 @@ an `AwsCustomResource` that turns on a bucket's website or tags a queue. While
 a custom resource of the stack depends on a resource, a drifted property of it
 that your template does not declare and that cdkd recorded unset or empty is
 not reverted either: the custom resource may own the value. Drift still
-reports it. CDK's helper custom resources that write no property of the
+reports it. The same holds for a custom resource of another stack in the same
+state bucket and region whose properties contain the resource's physical id
+or an ARN it recorded,
+when drift read that stack (see
+[writers in other stacks](cli-drift.md#writers-in-other-stacks)). CDK's helper custom resources that write no property of the
 resource (`autoDeleteObjects`, `autoDeleteImages`, `BucketDeployment`,
 `logRetention`, bucket notifications) do not count.
 

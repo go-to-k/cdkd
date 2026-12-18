@@ -107,7 +107,20 @@ vi.mock('../../../src/provisioning/write-only-properties.js', async (importOrigi
   };
 });
 
+// go-to-k/cdkd#8605: a pass-through spy, so a test can read which writer
+// loader each detection (the run's, and `--revert`'s re-read) was handed.
+vi.mock('../../../src/cli/commands/drift/detect.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../src/cli/commands/drift/detect.js')>();
+  return {
+    ...original,
+    runDriftForStack: vi.fn((...args: Parameters<typeof original.runDriftForStack>) =>
+      original.runDriftForStack(...args)
+    ),
+  };
+});
+
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+import { runDriftForStack } from '../../../src/cli/commands/drift/detect.js';
 import { SNSTopicProvider } from '../../../src/provisioning/providers/sns-topic-provider.js';
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
 
@@ -434,6 +447,52 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
     expect(update).not.toHaveBeenCalled();
   });
 
+  // go-to-k/cdkd#8605: the same refusal when the writer's record belongs to
+  // another stack of the region and names the app.
+  it.each([
+    ['names the app', 'app-id', 2],
+    ['names another app', 'other-app', 0],
+  ] as const)('refuses beside an unreviewed writer in another stack that %s (#8605)', async (_l, appId, exit) => {
+    const observed = { Name: 'app', Description: 'recorded' };
+    const branch = { AppId: appId, EnvironmentName: 'main' };
+    const update = vi.fn(async () => ({}));
+    mockRegistryGetProvider.mockImplementation((type) => ({
+      readCurrentState: async () =>
+        type === 'AWS::AmplifyGen3::App' ? { ...observed, Description: 'live' } : branch,
+      update,
+    }));
+    const own = stack({
+      App: {
+        resourceType: 'AWS::AmplifyGen3::App', physicalId: 'app-id', provisionedBy: 'cc-api',
+        properties: { ...observed, SourceConfig: { GitHubSource: { RepositoryUrl: 'https://example.invalid/r' } } },
+        observedProperties: observed,
+      },
+    });
+    const cons = stack({
+      Branch: {
+        resourceType: 'AWS::AmplifyGen3::Environment', physicalId: `${appId}|main`, provisionedBy: 'cc-api',
+        properties: branch, observedProperties: branch,
+      },
+    });
+    mockListStacks.mockResolvedValue([
+      { stackName: 'TestStack', region: 'us-east-1' },
+      { stackName: 'ConsStack', region: 'us-east-1' },
+    ]);
+    mockGetState.mockImplementation(async (name: string) => structuredClone(name === 'ConsStack' ? cons : own));
+
+    const refusal = 'possible sibling writer AWS::AmplifyGen3::Environment in another stack of this region';
+    expect((await runDrift(['--revert', '--dry-run'])) ?? 0).toBe(0);
+    if (exit === 2) {
+      expect(stdout).toContain(`NOT reverted — ${refusal}`);
+      expect(await runDrift(['--revert', '--yes'])).toBe(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(refusal));
+      expect(update).not.toHaveBeenCalled();
+    } else {
+      expect(stdout).not.toContain(refusal);
+      expect(stdout).toContain('provider.update on App');
+    }
+  });
+
   it.each([
     ['with', ['Queue'], 2],
     ['without', [], 0],
@@ -542,6 +601,89 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
       expect(liveInsights).toBe('disabled');
       expect(capacityPuts).toEqual([]);
       expect(liveProviders).toEqual(['FARGATE', 'FARGATE_SPOT']);
+    });
+  });
+
+  // go-to-k/cdkd#8605: the writer lives in ANOTHER stack of the bucket (a
+  // consumer subscribing to a topic it imported). Through the real command:
+  // the listing, the per-run loader, detection, `--revert` and its re-read.
+  describe('a writer recorded by another stack of the region (go-to-k/cdkd#8605)', () => {
+    const route = (topic: { state: StackState; etag: string }, consRegion = 'us-east-1') => {
+      mockListStacks.mockResolvedValue([
+        { stackName: 'TestStack', region: 'us-east-1' },
+        { stackName: 'ConsStack', region: consRegion },
+      ]);
+      mockGetState.mockImplementation(async (name: string, region: string) => {
+        if (name === 'TestStack') return topic;
+        if (name === 'ConsStack' && region === consRegion) {
+          return { ...stack({ Sub: subscriptionRecord }), etag: '"c"' };
+        }
+        return null;
+      });
+    };
+
+    it.each([
+      ['captured before the consumer subscribed', [INLINE]],
+      ['captured after the consumer subscribed', [INLINE, SIB]],
+    ])('reports no drift (baseline %s)', async (_label, baseline) => {
+      liveSubs = [INLINE, SIB];
+      route(stack({ Topic: await topicRecord([INLINE], baseline) }));
+
+      expect((await runDrift([])) ?? 0).toBe(0);
+    });
+
+    it('a consumer in another REGION owns nothing here', async () => {
+      liveSubs = [INLINE, SIB];
+      route(stack({ Topic: await topicRecord([INLINE], [INLINE]) }), 'eu-west-1');
+
+      expect(await runDrift([])).toBe(1);
+    });
+
+    it.each([
+      ['captured before the consumer subscribed', [INLINE]],
+      ['captured after the consumer subscribed', [INLINE, SIB]],
+    ])('--revert unsubscribes only the out-of-band subscription, and its re-read agrees (baseline %s)', async (_label, baseline) => {
+      liveSubs = [INLINE, SIB, STRANGER];
+      route(stack({ Topic: await topicRecord([INLINE], baseline) }));
+
+      expect((await runDrift(['--revert', '--yes'])) ?? 0).toBe(0);
+
+      expect(unsubscribed).toEqual([STRANGER.Endpoint]);
+      expect(subscribed).toEqual([]);
+      expect(liveSubs).toEqual([INLINE, SIB]);
+    });
+
+    it("--revert's re-read gets the same writer loader as detection", async () => {
+      liveSubs = [INLINE, SIB, STRANGER];
+      const topicStack = stack({ Topic: await topicRecord([INLINE], [INLINE]) });
+      route(topicStack);
+      vi.mocked(runDriftForStack).mockClear();
+
+      expect((await runDrift(['--revert', '--yes'])) ?? 0).toBe(0);
+
+      const loaders = vi.mocked(runDriftForStack).mock.calls.map((c) => c[9]);
+      expect(loaders.length).toBeGreaterThanOrEqual(2);
+      for (const loader of loaders) expect(loader).toBe(loaders[0]);
+      const loaded = await loaders[0]!('TestStack', 'us-east-1', topicStack.state);
+      expect(Object.keys(loaded.siblings)).toHaveLength(1);
+    });
+
+    it('--revert refuses the topic while another stack of the region cannot be read', async () => {
+      liveSubs = [INLINE, SIB, STRANGER];
+      mockListStacks.mockResolvedValue([
+        { stackName: 'TestStack', region: 'us-east-1' },
+        { stackName: 'BrokenStack', region: 'us-east-1' },
+      ]);
+      const topic = stack({ Topic: await topicRecord([INLINE], [INLINE]) });
+      mockGetState.mockImplementation(async (name: string) => {
+        if (name === 'TestStack') return topic;
+        throw new Error('AccessDenied');
+      });
+
+      expect(await runDrift(['--revert', '--yes'])).toBe(2);
+
+      expect(unsubscribed).toEqual([]);
+      expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/BrokenStack/);
     });
   });
 });

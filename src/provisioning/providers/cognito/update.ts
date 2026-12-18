@@ -596,10 +596,10 @@ export async function update(
         'VerificationMessageTemplate'
       ] as VerificationMessageTemplateType;
     }
-    if (properties['DeviceConfiguration']) {
-      updateParams.DeviceConfiguration = properties[
-        'DeviceConfiguration'
-      ] as DeviceConfigurationType;
+    // go-to-k/cdkd#8617: AWS stores `{}` as "always remember"; a state-borne one means none.
+    const device = properties['DeviceConfiguration'];
+    if (device && !(stateBorneDesired && isEmptyObjectPlaceholder(device))) {
+      updateParams.DeviceConfiguration = device as DeviceConfigurationType;
     }
     // Class 2 sanitize: `UserPoolAddOns: {}` would be rejected because
     // `AdvancedSecurityMode` is a required sub-field.

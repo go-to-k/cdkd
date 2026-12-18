@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-drift-cross-stack-writers",
+  "version": "1.0.0",
+  "private": true,
+  "description": "IAM policies and security-group rules another cdkd stack writes into a resource are owned by that stack: drift does not report them and drift --revert neither removes nor rewrites them (#8605)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

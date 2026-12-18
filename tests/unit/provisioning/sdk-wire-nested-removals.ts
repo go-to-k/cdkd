@@ -402,7 +402,9 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'WarmUpConfiguration': '#7683',
   },
   'AWS::CloudWatch::AnomalyDetector': {
-    'Configuration': '#7683',
+    // #8601 (after #7683's older members): CloudFormation resets a removed
+    // AdaptationSpeed / OutlierFilteringStrength, as the whole-Configuration Put does.
+    'Configuration': '#8601',
     'Configuration.ExcludedTimeRanges.*': '#7683',
   },
   'AWS::CodeBuild::Project': {
@@ -1338,7 +1340,10 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'MetricsConfiguration': '#7683',
     'ReplicationConfiguration': REQUIRED_MEMBERS_ONLY,
     'ReplicationConfiguration.Rules.*': REQUIRED_MEMBERS_ONLY,
-    'ReplicationConfiguration.Rules.*.Destinations.*': REQUIRED_MEMBERS_ONLY,
+    // #8601: CloudFormation drops a removed Metrics (live read back absent), as
+    // the whole-config PutTableBucketReplication cdkd sends does.
+    'ReplicationConfiguration.Rules.*.Destinations.*': '#8601',
+    'ReplicationConfiguration.Rules.*.Destinations.*.Metrics': REQUIRED_MEMBERS_ONLY,
     'StorageClassConfiguration': '#7683',
     'UnreferencedFileRemoval': '#7683',
   },

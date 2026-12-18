@@ -1605,6 +1605,15 @@
       "detail": "handler chose GvNHm9ctFB1WkNKFq49fsEjbP-vbLBAWTyRudi",
       "region": "us-east-2"
     },
+    "AWS::IAM::WorkloadIdentityProvider.ProviderName": {
+      "verdict": "handlerNamed",
+      "detail": "fLMdJBTNJbARMrCpB1gmT3LrA-GEWavPqBg624 (Scheme NONE, #8601)",
+      "region": "us-east-1"
+    },
+    "AWS::IAM::WorkloadIdentityTemplate.Name": {
+      "verdict": "notGenerated",
+      "detail": "required on a caller-authored template; IAM renders it from a TemplateDefinition (schema anyOf)"
+    },
     "AWS::IVS::AdConfiguration.Name": {
       "verdict": "createdUnnamed",
       "detail": "empty string",

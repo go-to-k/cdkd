@@ -214,6 +214,17 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
       ]
     ),
   ]),
+  ...rows('AWS::CloudWatch::AnomalyDetector', [
+    [
+      'MetricMathAnomalyDetector.MetricDataQueries.*.Label',
+      notReturned(
+        'DescribeAnomalyDetectors',
+        measuredEv(8601, 'a detector put with a Label on both queries read back with none'),
+        ['DescribeAnomalyDetectorsCommand: AnomalyDetector.MetricMathAnomalyDetector.MetricDataQueries[].Label'],
+        'the SDK shape models it, but AWS leaves it out of the answer; the schema marks it write-only'
+      ),
+    ],
+  ]),
   ...rows('AWS::DocDB::DBCluster', [
     [
       'GlobalClusterIdentifier',

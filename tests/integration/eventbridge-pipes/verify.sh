@@ -295,9 +295,16 @@ read -r REV_BS REV_INPUT <<<"$(aws pipes describe-pipe --name "${PIPE}" --region
   --query '[SourceParameters.SqsQueueParameters.BatchSize, TargetParameters.InputTemplate]' --output text)"
 [ "${REV_BS}" = "2" ] || { echo "FAIL: BatchSize after drift --revert is '${REV_BS}', expected 2" >&2; exit 1; }
 [ "${REV_INPUT}" = "${TEMPLATE_INPUT}" ] || { echo "FAIL: InputTemplate after drift --revert is '${REV_INPUT}', expected '${TEMPLATE_INPUT}'" >&2; exit 1; }
+# go-to-k/cdkd#8616: the revert re-sends the read-back's empty
+# LogConfiguration placeholder, which UpdatePipe can only spell as Level OFF,
+# and AWS stores it. Read after the pipe settles: right after the update
+# DescribePipe can still answer without it, which hid this from the check.
+wait_pipe_settled
+REV_LOG_LEVEL=$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query 'LogConfiguration.Level' --output text)
+[ "${REV_LOG_LEVEL}" = "OFF" ] || { echo "FAIL: LogConfiguration.Level after drift --revert is '${REV_LOG_LEVEL}', expected OFF (the placeholder the revert sends; go-to-k/cdkd#8616)" >&2; exit 1; }
 DRIFTED=$(pipe_drift_paths)
-[ -z "${DRIFTED}" ] || { echo "FAIL: drift after the revert still reports '${DRIFTED}'" >&2; exit 1; }
-echo "    OK: reverted, and drift is clean again"
+[ -z "${DRIFTED}" ] || { echo "FAIL: drift after the revert still reports '${DRIFTED}' (a lone Level OFF must read as no logging; go-to-k/cdkd#8616)" >&2; exit 1; }
+echo "    OK: reverted, and drift is clean again (AWS holds Level OFF, read as no logging)"
 
 echo "==> Named-replacement collision (Source switch on the named pipe) — must FAIL without --replace"
 COLLIDE_LOG="$(mktemp)"
