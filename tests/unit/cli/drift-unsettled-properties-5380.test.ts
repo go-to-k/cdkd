@@ -256,15 +256,20 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
         drifted: {
           properties: { DeliveryStreamName: 'renamed', DeliveryStreamType: 'DirectPut' },
           observedProperties: { DeliveryStreamName: 'drifted', DeliveryStreamType: 'DirectPut' },
-          unsettledProperties: ['DeliveryStreamName'],
+          // ENC: a failed deploy's mark the revert settles, so the record is rewritten.
+          unsettledProperties: ['DeliveryStreamName', ENC],
         },
       }),
-      ['--revert', '--yes']
+      ['--revert', '--yes'],
+      undefined,
+      // The refused key reads as still changing: it must not refuse the whole revert.
+      async (names) => new Set([...names].filter((n) => n === 'DeliveryStreamName'))
     );
     expect(updates).toBe(1);
     expect(logLines.join('\n')).toContain('refused to revert DeliveryStreamName');
     expect(logLines.join('\n')).toContain('Its other drifted properties are reverted.');
-    expect(saved?.resources['Drifted']?.unsettledProperties ?? ['DeliveryStreamName']).toEqual([
+    expect(saved).toBeDefined();
+    expect(saved?.resources['Drifted']?.unsettledProperties).toEqual([
       'DeliveryStreamName',
     ]);
   });
