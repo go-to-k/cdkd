@@ -1,0 +1,29 @@
+# drift-unapplied-update
+
+A Cloud Map service whose `DnsConfig.RoutingPolicy` changes MULTIVALUE ->
+WEIGHTED (go-to-k/cdkd#8610).
+
+`UpdateService` has no member for the routing policy: the update reports
+success and the service keeps MULTIVALUE, as CloudFormation leaves it
+(go-to-k/cdkd#5373). The state record then holds WEIGHTED while AWS holds
+MULTIVALUE. Before #8610 the read right after the update became the drift
+baseline, so `cdkd drift` reported no drift. Now the deploy names `DnsConfig`
+unsettled and drift compares it against the record.
+
+## What it verifies
+
+1. **Phase 1 (deploy)**: RoutingPolicy MULTIVALUE; `cdkd drift` is clean.
+2. **Phase 2 (deploy, `CDKD_TEST_UPDATE=true`)**: the deploy warns that the
+   read after the update still shows the previous `DnsConfig`; AWS keeps
+   MULTIVALUE; the record holds WEIGHTED with `unsettledProperties:
+   ["DnsConfig"]`.
+3. **Phase 3 (drift)**: `cdkd drift --json` exits 1 and reports `Service` at
+   `DnsConfig`.
+4. **Phase 4 (drift --accept)**: the mark is cleared and drift is clean.
+5. **Phase 5 (destroy)**: the service, namespace, VPC and state file are gone.
+
+## Run
+
+```bash
+STATE_BUCKET=<bucket> AWS_REGION=us-east-1 ./verify.sh
+```

@@ -5,6 +5,7 @@ import { settleOwnWriteRead, type OwnWriteRead } from '../observed-capture-misse
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
+import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
 import {
   stampCcUnsetKeysAtCapture,
   stampProviderOf,
@@ -163,9 +164,8 @@ export class ObservedCapture {
    * Errors are swallowed at the Promise level — readCurrentState
    * failing must not fail the deploy. The map entry resolves to
    * `undefined` for failures and for providers without
-   * `readCurrentState`; both translate to "no observedProperties" at
-   * the merge step, which is fine: drift falls back to comparing
-   * against `properties`.
+   * `readCurrentState`: "no observedProperties" at the merge step
+   * (drift falls back to comparing against `properties`).
    */
   kickOffObservedCapture(
     provider: ResourceProvider,
@@ -332,16 +332,16 @@ export class ObservedCapture {
           const route = stampProviderOf(this.deps.providerRegistry, target);
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
           stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(read, target, prior));
+          // #8610: a key the update sent that this read shows AWS never took.
+          await markUnappliedSentKeys(this.deps.logger, route, logicalId, target, prior, observed);
         }
-        // NOTHING CLEARS `observedBaselineRefused` HERE (issue #2944): no
-        // marked record reaches this loop (the auto-refresh skips them, and a
-        // post-write capture's record `provisionResource` already REBUILT from
-        // the template, dropping the field), so the contract is "a real CREATE
-        // / UPDATE clears the refusal". Two arms keep a record marked: an
-        // unverifiable-parameter refusal survives an IN-PLACE update, which
-        // takes no capture (issue #3462; see
-        // `ResourceState.observedBaselineRefusalReason`), and the metadata-only
-        // update issues no provider call, so earns no baseline.
+        // NOTHING CLEARS `observedBaselineRefused` HERE (issue #2944): no marked
+        // record reaches this loop (the auto-refresh skips them; a post-write
+        // capture's record was REBUILT from the template, dropping the field):
+        // "a real CREATE / UPDATE clears the refusal". Two arms keep a record
+        // marked: an unverifiable-parameter refusal survives an IN-PLACE update,
+        // which takes no capture (#3462, `observedBaselineRefusalReason`), and
+        // the metadata-only update issues no provider call, so no baseline.
       }
     }
     return installed + captured;

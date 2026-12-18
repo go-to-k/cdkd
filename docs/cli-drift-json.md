@@ -87,7 +87,8 @@ Details the table leaves out:
 - `warnings` is left out when there are none.
 - An `unsettled` entry names a resource whose last update failed after it
   had started changing a property, or sent a change that AWS had not shown
-  yet when cdkd read it back, with those property names under
+  yet when cdkd read it back (such a property is also reported under
+  `drifted` while AWS does not hold the value in state), with those property names under
   `properties` (never their values). AWS may hold either the recorded value
   or the attempted one. The next `cdkd deploy` sends them again, and a
   successful `--accept` or `--revert` of the resource clears them. The key is

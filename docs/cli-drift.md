@@ -131,6 +131,19 @@ compared
 instead of clean, until `cdkd state refresh-observed` or the next deploy takes
 one.
 
+An update can report success without AWS taking a value: Cloud Map keeps a
+service's `DnsConfig.RoutingPolicy`, as CloudFormation does. The snapshot the
+deploy took right after is then what AWS still holds, while state holds the
+new value. When that read still matches the previous snapshot at a property
+the update changed, the previous value matched it there, and the new value does
+not, the deploy warns and records the property as unsettled. Drift compares an
+unsettled property against the value in state instead, and reports it drifted
+until AWS holds that value, `--accept` records what AWS holds, or a later
+deploy applies it (each deploy sends it again). A removed property, a value
+holding a dynamic reference or a mask, and a property the read cannot return
+are never recorded this way. If the template spells a value that AWS stores in
+another form, use AWS's form.
+
 CloudWatch Logs returns a resource policy's lists in a different order from
 one read to the next: `PolicyDocument` on `AWS::Logs::ResourcePolicy` (a JSON
 string) and `ResourcePolicyDocument` on `AWS::Logs::LogGroup`. Drift compares

@@ -332,6 +332,117 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * Drift's comparator for one resource type, as the unsettled convergence
+ * applies it to a sent value against a read (go-to-k/cdkd#8610: the deploy's
+ * post-write capture and `cdkd drift` ask the SAME question through it).
+ */
+export interface SentValueComparator {
+  readonly provider: ResourceProvider;
+  readonly resourceType: string;
+  readonly ignorePaths: readonly string[];
+  readonly unorderedPaths: readonly string[];
+  readonly writeOnlyPaths: ReadonlyArray<readonly string[]>;
+  readonly canonical: (bag: Record<string, unknown>) => Record<string, unknown>;
+  readonly sentScalarTypes: Awaited<ReturnType<typeof scalarTypeTreeFor>>;
+}
+
+/** The {@link SentValueComparator} of `resourceType` on `provider`. */
+export async function sentValueComparator(
+  provider: ResourceProvider,
+  resourceType: string
+): Promise<SentValueComparator> {
+  const ignorePaths = provider.getDriftUnknownPaths?.(resourceType) ?? [];
+  const unorderedPaths = provider.getDriftUnorderedPaths?.(resourceType) ?? [];
+  // go-to-k/cdkd#8428: an unknown path through a list (a listener OIDC
+  // action's write-only `ClientSecret`) leaves both sides, as in drift.
+  const listPaths = unknownListPaths(ignorePaths);
+  // A Cloud Control read never returns a write-only value and that provider
+  // declares only its masked members (#8506): there, the write-only positions (list
+  // ones included) leave the sent side wherever the read holds nothing. An
+  // SDK read may return one (S3 `ExpiredObjectDeleteMarker`), whose absence
+  // is then unsettled: its provider's unknown paths above decide.
+  const writeOnlyPaths =
+    provider instanceof CloudControlProvider ? getSettledWriteOnlyPropertyPaths(resourceType) : [];
+  const canonical = (bag: Record<string, unknown>): Record<string, unknown> =>
+    withoutUnreadWriteOnlyLeaves(
+      provider.canonicalizeUnsettledProperties?.(resourceType, bag) ?? bag,
+      {},
+      listPaths
+    );
+  const sentScalarTypes = await scalarTypeTreeFor(resourceType);
+  return {
+    provider,
+    resourceType,
+    ignorePaths,
+    unorderedPaths,
+    writeOnlyPaths,
+    canonical,
+    sentScalarTypes,
+  };
+}
+
+/** `desired` folded onto what the provider's writer sends ({@link sentFold}). */
+export function sentDesiredOf(
+  cmp: SentValueComparator,
+  desired: Record<string, unknown>
+): Record<string, unknown> {
+  return sentFold(cmp.provider, cmp.resourceType, desired);
+}
+
+/**
+ * Whether `live` does NOT hold what `desired[name]` (declared, not removed)
+ * sends, under drift's comparator: the convergence's "stays unsettled" for one
+ * name. `sentDesired` is `desired` through {@link sentDesiredOf}. A name the
+ * fold drops is held while AWS holds nothing there; `Tags` merge (a desired
+ * tag missing from the resource); the provider's `unsettledValueSettled`
+ * verdict wins; otherwise the read differs from the sent value (the read's
+ * write-only gaps and the provider's unknown paths leave both sides, the
+ * sent scalars compare by text, go-to-k/cdkd#8430). Pure: no AWS call.
+ */
+export function sentValueUnheld(
+  cmp: SentValueComparator,
+  name: string,
+  desired: Record<string, unknown>,
+  sentDesired: Record<string, unknown>,
+  live: Record<string, unknown>
+): boolean {
+  if (MERGE_SEMANTICS_KEYS.has(name)) return !tagsHeld(desired[name], live[name]);
+  // A name or member the fold drops is never sent: settled only while AWS
+  // holds nothing there (an emptied S3 notification list still holding the
+  // old targets is not).
+  if (heldWhereFoldDropped(desired[name], sentDesired[name], live[name])) return true;
+  if (sentDesired[name] === undefined) return false;
+  const verdict = cmp.provider.unsettledValueSettled?.(
+    cmp.resourceType,
+    name,
+    desired,
+    live[name],
+    live
+  );
+  if (verdict !== undefined) return !verdict;
+  return (
+    calculateResourceDrift(
+      cmp.canonical(
+        withoutUnreadWriteOnlyLeaves(
+          { [name]: sentDesired[name] },
+          { [name]: live[name] },
+          cmp.writeOnlyPaths
+        )
+      ),
+      cmp.canonical({ [name]: live[name] }),
+      {
+        ignorePaths: cmp.ignorePaths,
+        unorderedPaths: cmp.unorderedPaths,
+        resourceType: cmp.resourceType,
+        declaredProperties: sentDesired,
+        // go-to-k/cdkd#8430: the desired bag is what the update sent.
+        sentScalarTypes: cmp.sentScalarTypes,
+      }
+    ).length > 0
+  );
+}
+
+/**
  * The unsettled names that stay unsettled after a successful `update()`: one
  * AWS is still changing, or whose live value does not match what the update
  * sent (the template folded by `canonicalizeDesiredProperties`, go-to-k/cdkd#8445)
@@ -420,32 +531,11 @@ async function keptAfterUpdate(
     const live = await readLive(args, names);
     if (live === undefined) return [...moving].sort();
     if (live === 'unreadable') return [...names].sort();
-    const ignorePaths = provider.getDriftUnknownPaths?.(args.resourceType) ?? [];
-    const unorderedPaths = provider.getDriftUnorderedPaths?.(args.resourceType) ?? [];
-    // go-to-k/cdkd#8428: an unknown path through a list (a listener OIDC
-    // action's write-only `ClientSecret`) leaves both sides, as in drift.
-    const listPaths = unknownListPaths(ignorePaths);
-    // A Cloud Control read never returns a write-only value and that provider
-    // declares only its masked members (#8506): there, the write-only positions (list
-    // ones included) leave the sent side wherever the read holds nothing. An
-    // SDK read may return one (S3 `ExpiredObjectDeleteMarker`), whose absence
-    // is then unsettled: its provider's unknown paths above decide.
-    const writeOnlyPaths =
-      provider instanceof CloudControlProvider
-        ? getSettledWriteOnlyPropertyPaths(args.resourceType)
-        : [];
-    const canonical = (bag: Record<string, unknown>): Record<string, unknown> =>
-      withoutUnreadWriteOnlyLeaves(
-        provider.canonicalizeUnsettledProperties?.(args.resourceType, bag) ?? bag,
-        {},
-        listPaths
-      );
-    // go-to-k/cdkd#8445: what the update SENT, in the read's spelling (an S3
-    // lifecycle rule's `false` marker is never sent; a Kinesis `ALL` metric
-    // is sent expanded), folded over the WHOLE bag, since a fold may read
-    // siblings. The read already holds that spelling, so it is left as read.
+    const cmp = await sentValueComparator(provider, args.resourceType);
+    const { ignorePaths, unorderedPaths, canonical } = cmp;
+    // go-to-k/cdkd#8445: what the update SENT, in the read's spelling, folded
+    // over the WHOLE bag, since a fold may read siblings.
     const sentDesired = sentFold(provider, args.resourceType, desired);
-    const sentScalarTypes = await scalarTypeTreeFor(args.resourceType);
     const kept: string[] = [];
     for (const name of names) {
       if (moving.has(name)) {
@@ -453,7 +543,7 @@ async function keptAfterUpdate(
         continue;
       }
       if (MERGE_SEMANTICS_KEYS.has(name)) {
-        if (!tagsHeld(desired[name], live[name])) kept.push(name);
+        if (sentValueUnheld(cmp, name, desired, sentDesired, live)) kept.push(name);
         continue;
       }
       if (!Object.hasOwn(live, name)) continue;
@@ -506,44 +596,7 @@ async function keptAfterUpdate(
         }
         continue;
       }
-      // A name or member the fold drops is never sent: settled only while AWS
-      // holds nothing there (an emptied S3 notification list still holding
-      // the old targets is not).
-      if (heldWhereFoldDropped(desired[name], sentDesired[name], live[name])) {
-        kept.push(name);
-        continue;
-      }
-      if (sentDesired[name] === undefined) continue;
-      const verdict = provider.unsettledValueSettled?.(
-        args.resourceType,
-        name,
-        desired,
-        live[name],
-        live
-      );
-      if (verdict !== undefined) {
-        if (!verdict) kept.push(name);
-        continue;
-      }
-      const drift = calculateResourceDrift(
-        canonical(
-          withoutUnreadWriteOnlyLeaves(
-            { [name]: sentDesired[name] },
-            { [name]: live[name] },
-            writeOnlyPaths
-          )
-        ),
-        canonical({ [name]: live[name] }),
-        {
-          ignorePaths,
-          unorderedPaths,
-          resourceType: args.resourceType,
-          declaredProperties: sentDesired,
-          // go-to-k/cdkd#8430: the desired bag is what the update sent.
-          sentScalarTypes,
-        }
-      );
-      if (drift.length > 0) kept.push(name);
+      if (sentValueUnheld(cmp, name, desired, sentDesired, live)) kept.push(name);
     }
     return kept.sort();
   } catch {

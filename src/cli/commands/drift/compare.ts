@@ -8,6 +8,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { PrincipalUniqueIdResolver } from '../../../analyzer/drift-principal-normalize.js';
 import { computeDriftChanges } from './compare-changes.js';
+import { withUnsettledRecordChanges } from './unsettled-changes.js';
 import { captureMissedOf } from '../../../deployment/observed-capture-missed.js';
 import type { ProducerRegionEvidence } from '../../../deployment/producer-regions-scope.js';
 import {
@@ -305,7 +306,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
         `written.`
     );
   }
-  const changes = await computeDriftChanges({
+  const compared = await computeDriftChanges({
     resource,
     logicalId,
     provider,
@@ -318,6 +319,9 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
     ...(notComparedPolicyArns && { notComparedPolicyArns }),
   });
+  // go-to-k/cdkd#8610: an unsettled key is decided against the record, which
+  // the observed baseline (AWS's own read) cannot show it disagrees with.
+  const changes = await withUnsettledRecordChanges({ resource, provider, aws, changes: compared });
   // Issue #1914: redacted BEFORE the outcome exists, so no reader can be
   // added later that sees the plaintext. Every consumer of a drifted
   // outcome — the human report, the `--json` payload, both plans, and the
