@@ -264,7 +264,7 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
         'AWS::CloudWatch::Alarm',
         'AWS::CloudWatch::AnomalyDetector',
         'MetricMathAnomalyDetector / SingleMetricAnomalyDetector',
-        "both are the detector's create-only identity; PutMetricAlarm on an ANOMALY_DETECTION_BAND reads a model and never writes a declared detector; the detector read emits its own identity (DescribeAnomalyDetectors) (#8592)",
+        "both are the detector's create-only identity; PutMetricAlarm on an ANOMALY_DETECTION_BAND reads a model and never writes a declared detector; the detector read emits its own identity (DescribeAnomalyDetectors); Cloud Control: the AnomalyDetector schema's two descriptors are its create-only identity (#8592)",
       ],
       [
         'AWS::CloudWatch::CompositeAlarm',
