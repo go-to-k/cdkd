@@ -209,6 +209,10 @@ if [ "${DESC}" != "input-v1 (child)" ]; then
   echo "FAIL: ${ROLE}'s description is '${DESC}', expected 'input-v1 (child)'" >&2
   exit 1
 fi
+# Back to v1, so the later phases start from the stack they assume.
+unset CDKD_TEST_UPDATE
+run_cdkd deploy "${STACK}"
+expect_rc 0 "redeploy v1 after Phase 1c"
 
 echo "==> Phase 2: the nested stack refuses under --no-rollback; Marker is untouched"
 CDKD_TEST_UPDATE=v2 run_cdkd deploy "${STACK}" --require-approval=broadening --no-rollback

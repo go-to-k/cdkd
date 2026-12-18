@@ -170,6 +170,9 @@ export async function requireDeploymentApproval(args: {
     (c) =>
       c.changeType === 'UPDATE' &&
       c.resourceType === NESTED_STACK_TYPE &&
+      // go-to-k/cdkd#8589: a row whose recorded type differs replaces another resource.
+      Object.hasOwn(args.records, c.logicalId) &&
+      args.records[c.logicalId]?.resourceType === NESTED_STACK_TYPE &&
       !c.attributeChanges?.length
   );
   const outputsMayChange =

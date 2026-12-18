@@ -60,6 +60,16 @@ const ROWS: Record<string, Row> = {
     },
     record: record(NESTED),
   },
+  // The template turns another resource into a nested stack: a replacement.
+  typeSwap: {
+    change: {
+      logicalId: 'Swapped',
+      changeType: 'UPDATE',
+      resourceType: NESTED,
+      propertyChanges: [pc('TemplateURL', undefined, 'b')],
+    },
+    record: record('AWS::SNS::Topic'),
+  },
   nestedCreate: {
     change: { logicalId: 'InnerNew', changeType: 'CREATE', resourceType: NESTED },
   },
@@ -175,6 +185,11 @@ describe('diff --recursive --fail-on any-change with --allow-change (#8589)', ()
     expect(diffFails(['nestedCreate'], NESTED_IDS)).toBe(true);
     expect(diffFails(['nestedDelete'], NESTED_IDS)).toBe(true);
     expect(diffFails(['nestedAttributeUpdate'], NESTED_IDS)).toBe(true);
+  });
+
+  it('keeps a row whose recorded type is not a nested stack', async () => {
+    expect(diffFails(['typeSwap'], NESTED_IDS)).toBe(true);
+    expect(await deployAsks(['typeSwap'])).toBe(true);
   });
 
   it('still fails when a parent Output reads the nested stack', () => {

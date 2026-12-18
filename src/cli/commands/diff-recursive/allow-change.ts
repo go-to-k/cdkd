@@ -15,9 +15,9 @@ import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { getLogger } from '../../../utils/logger.js';
 import type { DiffFailOn } from '../diff.js';
+import type { DiffTreeNode, StackDiffResult } from './types.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
-import type { DiffTreeNode, StackDiffResult } from './types.js';
 
 /** Keep the original changes inside the same closure for both security and allowance checks. */
 export function changeChecks(
@@ -66,7 +66,7 @@ export function changeChecks(
       // own node checks. Its Outputs may still read the child's.
       const counted =
         check === 'any-change' && checkedChildren?.size
-          ? remaining.filter((change) => !standsForCheckedChild(change, checkedChildren))
+          ? remaining.filter((change) => !standsForCheckedChild(change, checkedChildren, records))
           : remaining;
       return {
         allowed: allowed.map((row) => ({
@@ -96,10 +96,17 @@ export function changeChecks(
 }
 
 /** The deploy asks a nested child about the changes of a row like this one. */
-function standsForCheckedChild(change: ResourceChange, checked: ReadonlySet<string>): boolean {
+function standsForCheckedChild(
+  change: ResourceChange,
+  checked: ReadonlySet<string>,
+  records: StackState['resources']
+): boolean {
   return (
     change.changeType === 'UPDATE' &&
     change.resourceType === NESTED_STACK_TYPE &&
+    // A row whose recorded type differs replaces another resource.
+    Object.hasOwn(records, change.logicalId) &&
+    records[change.logicalId]?.resourceType === NESTED_STACK_TYPE &&
     !change.attributeChanges?.length &&
     checked.has(change.logicalId)
   );
