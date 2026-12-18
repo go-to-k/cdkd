@@ -48,6 +48,12 @@ import { sdkRevertFillPaths, sdkRevertWriteOnlyNames } from './write-only-gaps.j
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
 import {
+  blockedOutcomes,
+  noteUnappliedRefusal,
+  refuseUnappliedMarkChanges,
+  unappliedMarkRefusal,
+} from './revert-unapplied-mark.js';
+import {
   siblingRevertRefusal,
   customWriterRevertRefusal,
   stackResourceTypes,
@@ -136,6 +142,8 @@ export async function runRevert(
   // update also sends, looked up ONCE so the plan (printed before the
   // confirmation) and the update read the same names. One lookup per region
   // and type, in that stack's own region scope, as the update's own is.
+  // go-to-k/cdkd#8610: changes under a key AWS was never seen taking leave the plan.
+  const unappliedRefusals = await refuseUnappliedMarkChanges(reports, regionScope);
   const writeOnlyResend = new Map<DriftedOutcome, readonly string[]>();
   // go-to-k/cdkd#8427: the SDK-routed ones among them, filled on both sides.
   const writeOnlyFilled = new Set<DriftedOutcome>();
@@ -374,6 +382,15 @@ export async function runRevert(
     writeOnlyFilled,
     maskedRefusals
   );
+  const blocked = blockedOutcomes({
+    masked: maskedRefusals,
+    sibling: siblingRefusals,
+    writeOnlyUnknown,
+    createOnly: createOnlyDrift,
+    unsetRefused: unsetKeyRefused,
+  });
+  for (const [o, r] of unappliedRefusals)
+    out.write(`${unappliedMarkRefusal(r.stack, o, r.keys, blocked)}\n`);
 
   if (options.dryRun) {
     logger.info('--dry-run: AWS will NOT be modified. Re-run without --dry-run to apply.');
@@ -400,10 +417,8 @@ export async function runRevert(
     totalSiblingRefused: 0,
     totalUnsupported: 0,
     totalSucceeded: 0,
-    // Issue #1914 (minor): counted apart from `totalFailed`, whose summary line
-    // calls every entry an "AWS update failure". A resource cdkd could not
-    // re-resolve never reached `provider.update` at all, and telling the user to
-    // look at an update that did not happen sends them to the wrong place.
+    // Issue #1914: apart from `totalFailed` ("AWS update failure"): these never
+    // reached `provider.update`.
     totalUnresolvable: 0,
     reverted: [],
   };
@@ -417,6 +432,10 @@ export async function runRevert(
     const driftedOutcomes = report.outcomes.flatMap((o) =>
       matchOutcome<DriftedOutcome[]>(o, {
         drifted: (d) => {
+          const refusal8610 = unappliedRefusals.get(d);
+          const logError = (line: string): void => logger.error(line);
+          if (!noteUnappliedRefusal({ outcome: d, refusal: refusal8610, blocked, tally, logError }))
+            return [];
           // No write-ahead attestation change for a refused resource.
           const masked = maskedRefusals.get(d);
           if (masked) {
@@ -432,11 +451,8 @@ export async function runRevert(
           logger.warn(siblingRevertWarning(report, d, refusal));
           return [];
         },
-        // Only a drifted outcome has a state value worth pushing back. A
-        // `notCompared` one must never be swept in with `clean`: cdkd could not
-        // resolve what its state records, so it does not know what to write —
-        // and a revert that guesses installs a wrong value on a live resource,
-        // which is the #2108 defect this file already refuses per resource.
+        // Only a drifted outcome has a state value to push back; a `notCompared`
+        // one has no known value to write (the #2108 defect).
         clean: () => [],
         notCompared: () => [],
         unsupported: () => [],
@@ -452,11 +468,8 @@ export async function runRevert(
     }
     const scope = regionScope(report.region);
     await runWithStackAwsClients(scope.clients, async () => {
-      // Check the boolean (issue #2161): a bare `acquireLock` returns `false` for
-      // a live foreign lock without throwing, so the discarded return let `drift
-      // --revert` issue `provider.update` against live AWS under a concurrent
-      // deploy and then release that deploy's lock. Throwing on `!acquired`
-      // aborts before any provider call.
+      // Check the boolean (issue #2161): `acquireLock` returns `false` for a live
+      // foreign lock; throwing on `!acquired` aborts before any provider call.
       const acquired = await lockManager.acquireLock(
         report.stackName,
         report.region,
@@ -833,7 +846,9 @@ export async function runRevert(
 
   const { totalFailed, totalUnsupported, totalSucceeded, totalUnresolvable, totalSiblingRefused } =
     tally;
-  const resourceErrors = totalFailed + totalUnsupported + totalUnresolvable + totalSiblingRefused;
+  const unappliedRefused = tally.totalUnappliedRefused ?? 0;
+  const resourceErrors =
+    totalFailed + totalUnsupported + totalUnresolvable + totalSiblingRefused + unappliedRefused;
   const summaryParts = [`${totalSucceeded} reverted`];
   if (totalNotApplied > 0) summaryParts.push(`${totalNotApplied} not applied by AWS`);
   if (totalWithheld > 0) summaryParts.push(`${totalWithheld} withheld by cdkd`);
@@ -843,6 +858,7 @@ export async function runRevert(
   if (totalUnsupported > 0) summaryParts.push(`${totalUnsupported} update-not-supported`);
   if (totalSiblingRefused > 0) summaryParts.push(`${totalSiblingRefused} possible sibling writer`);
   if (totalUnresolvable > 0) summaryParts.push(`${totalUnresolvable} reference-unresolvable`);
+  if (unappliedRefused > 0) summaryParts.push(`${unappliedRefused} unapplied-write refused`);
   if (totalFailed > 0) summaryParts.push(`${totalFailed} failed`);
   if (writeAheadFailedStacks.length > 0) {
     summaryParts.push(`${writeAheadFailedStacks.length} stack(s) not reverted`);
@@ -891,7 +907,7 @@ export async function runRevert(
     throw new PartialFailureError(
       `Revert completed with ${resourceErrors} resource ` +
         `error(s) (${totalFailed} AWS update failure(s), ${totalUnsupported} ` +
-        `update-not-supported, ${totalUnresolvable + totalSiblingRefused} refused or unresolvable — those never ` +
+        `update-not-supported, ${totalUnresolvable + totalSiblingRefused + unappliedRefused} refused or unresolvable — those never ` +
         `reached provider.update; each per-resource message above names its cause and remedy, ` +
         `e.g. missing secretsmanager:GetSecretValue / ssm:GetParameter grants for an ` +
         `unresolvable reference). ` +
@@ -900,37 +916,16 @@ export async function runRevert(
         // reader supplies their own stack name, and `[stacks...]` is what
         // `cdkd drift --help` prints. The old `<stack>` disagreed with it.
         //
-        // **The fence does NOT report this site, and the first version of this
-        // comment said it did.** A hole inside a prose `'...'` span is inert
-        // under the model the fence's shape A rests on -- the operator selects
-        // the span WITH its quotes -- and it was reported only by an
-        // intermediate, wrong version of the command-tail walk that paired
-        // quotes naively. Review measured the over-report and the walk now
-        // blanks quoted runs before looking for holes. The reword is kept
-        // because it is right, not because a check demanded it.
+        // The fence does NOT report this site: a hole inside a prose `'...'`
+        // span is inert under its shape A (the operator selects the span WITH
+        // its quotes); the command-tail walk blanks quoted runs first.
         //
-        // The placeholder is QUOTED, and an earlier version of this comment
-        // argued the opposite -- that the brackets and the `...` are
-        // Commander's GRAMMAR rather than characters to type, so wrapping them
-        // would read as a literal argument name. That argument does not
-        // survive measurement, and M10 of the review is the third time on this
-        // lane it has been made and killed: `[stacks...]` is a bracket
-        // EXPRESSION matching ONE character from `s t a c k .`, so in a
-        // directory holding a file named `s` bash expands it and the line
-        // silently retargets. On the `--revert` half that WRITES TO AWS. zsh
-        // expands a MATCHING pattern the same way; what it does differently is
-        // abort on NO match, where bash passes the literal through -- so zsh
-        // is the safer shell only in the directory where nothing was at risk.
-        // (A first cut of this comment said zsh "aborts instead", which is
-        // false for the case that matters.)
-        //
-        // `commandHole('stacks...')` prints `'<stacks...>'` -- angle brackets,
-        // as `state.ts`'s three `Usage:` lines print theirs -- which is NOT the
-        // `[stacks...]` that `--help` shows for this optional variadic. That is
-        // a deliberate trade: the quoted hole is the one spelling this repo
-        // has measured inert under a shell, and a reader who types the line
-        // verbatim gets the quotes stripped rather than passed. The arity is
-        // unchanged; only the bracket kind differs from `--help`.
+        // The placeholder is QUOTED: `[stacks...]` is a bracket EXPRESSION
+        // (one character of `s t a c k .`), so bash and zsh expand it against
+        // a file named `s` and the line silently retargets a write to AWS.
+        // `commandHole('stacks...')` prints `'<stacks...>'` (angle brackets, as
+        // `state.ts`'s `Usage:` lines do), the one spelling measured inert
+        // under a shell; only the bracket kind differs from `--help`.
         `Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }]).command} to see the remaining drift, then ` +
         `${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }, { literal: '--revert' }]).command} to retry.` +
         (notDoneSentence ? ` ${notDoneSentence}` : '')
@@ -952,6 +947,8 @@ export interface RevertTally {
   totalUnsupported: number;
   totalSucceeded: number;
   totalUnresolvable: number;
+  /** go-to-k/cdkd#8610: resources with a key refused for an unapplied-write mark. */
+  totalUnappliedRefused?: number;
   /**
    * go-to-k/cdkd#7025 step 6: every resource counted in `totalSucceeded`, with
    * the drifted paths its revert sent, for the post-revert verification.

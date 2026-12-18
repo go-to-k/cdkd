@@ -553,12 +553,13 @@ export function writeHumanReport(reports: StackDriftReport[]): void {
       }
     }
 
-    // go-to-k/cdkd#5380: what a failed deploy left unsettled, whatever the
-    // comparison above found (AWS may since have finished either way).
+    // go-to-k/cdkd#5380: what a failed deploy, or an update AWS did not take
+    // (#8098, #8610), left unsettled, whatever the comparison above found
+    // (AWS may since have finished either way).
     const unsettledRows = unsettledRowsOf(report);
     if (unsettledRows.length > 0) {
       process.stdout.write(
-        `\n! ${reportHeading(report)}: a failed deploy left properties unsettled on ` +
+        `\n! ${reportHeading(report)}: a failed deploy, or an update AWS did not apply, left properties unsettled on ` +
           `${unsettledRows.length} resource${unsettledRows.length === 1 ? '' : 's'} ` +
           `(AWS may hold the recorded value or the attempted one). The next 'cdkd deploy' ` +
           `sends them again; a successful --accept or --revert of the resource clears them.\n`

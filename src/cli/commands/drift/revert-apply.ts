@@ -59,6 +59,7 @@ import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { sentDiffPaths } from './revert-verify.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { withWriteOnlyGapsFilled, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
+import { unappliedMarkKeys, withUnappliedMarksKept } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
   stackResourceTypes,
@@ -97,6 +98,12 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     revertBaseline,
     newProperties,
   } = args;
+  // go-to-k/cdkd#8610: keys AWS was never seen taking are neither re-read as
+  // the previous side nor settled here; the revert sent nothing for them.
+  const keptMarks = await unappliedMarkKeys(stateResource, provider);
+  const convergeNames = new Set(
+    [...unsettledPropertiesOf(stateResource)].filter((n) => !keptMarks.includes(n))
+  );
   try {
     // go-to-k/cdkd#5487: the deploy's convergence step. The
     // previous side is already AWS's; this refuses a name AWS is
@@ -108,7 +115,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       physicalId: stateResource.physicalId,
       resourceType: outcome.resourceType,
       recordedProperties: stateResource.properties ?? {},
-      names: unsettledPropertiesOf(stateResource),
+      names: convergeNames,
       attemptedItems: unsettledItemsOf(stateResource),
       previous: outcome.awsProperties,
       desired: newProperties,
@@ -344,9 +351,9 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // Settled only on proof (go-to-k/cdkd#5487): AWS no longer
     // changing the name and holding the reverted value under
     // drift's comparator, as on the deploy side.
-    const unsettledNames = unsettledPropertiesOf(stateResource);
+    const unsettledNames = convergeNames;
     if (unsettledNames.size > 0) {
-      const settled = await withUnprovenUnsettled(
+      const converged = await withUnprovenUnsettled(
         withoutUnsettledProperties(stateResource),
         {
           provider,
@@ -360,7 +367,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         },
         (message) => logger.warn(maskSecretsInText(message, secrets))
       );
-      if (unsettledPropertiesOf(settled).size < unsettledNames.size) {
+      const settled = withUnappliedMarksKept(converged, keptMarks);
+      if (unsettledPropertiesOf(converged).size < unsettledNames.size) {
         settledByRevert.set(outcome.logicalId, settled);
       }
     }

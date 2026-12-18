@@ -23,6 +23,8 @@
      src/deployment/deploy-engine/update-in-place/pending-removal-readds.ts
      src/deployment/deploy-engine/removal-shown-keys.ts
      src/deployment/unsettled-convergence.ts
+     src/deployment/deploy-engine/observed-capture.ts
+     src/deployment/deploy-engine/observed-capture-unapplied.ts
 
    ONE resource R routed through Cloud Control, ONE property P.  AWS holds
    `visible` (what a read returns) and `pending` (an accepted write not yet
@@ -48,7 +50,7 @@
          names P (`leftUnsettled`, update.ts:894), and the record marks it
          (update-in-place.ts:702, :905; replay-retry.ts:571).
        - an already-unsettled P stays unsettled unless a read after the
-         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:346;
+         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:457;
          update-in-place.ts:689; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
@@ -125,12 +127,13 @@
    whose read lags the write as the Cloud Control one does.  `Removed` is the
    value a template that omits P sends; `InitUnsettled` lets an earlier
    failed update leave P unsettled with the record behind AWS (the SDK path
-   marks names only on a failure, which this model does not run).  An SDK
+   marks names on a failure, which this model does not run, and in the drain
+   below).  An SDK
    route has no lag detector (`Detect`, #7099's, TRUE on the Cloud Control
    route), re-sender or confirmation (`MarkUnsettled`, `Resend`, `Confirm`
    FALSE).  `ProveRemoval` = TRUE (main): a removed
    unsettled P stays unsettled unless the read shows it gone (the provider's
-   removal verdict, unsettled-convergence.ts:466); FALSE: main before the fix,
+   removal verdict, unsettled-convergence.ts:556); FALSE: main before the fix,
    which skipped a name the template omits.
      SettledShown  right after a deploy's update of an unsettled P (`fresh`;
                    the proof runs only then), a record naming P settled
@@ -149,12 +152,42 @@
      violates RecordTruthful: a forward write of P is pending while the read
      already shows P gone (Removed), the template removes P, the patch is
      empty (the record and the read agree), the record says P removed and
-     settled, and the pending write lands. *)
+     settled, and the pending write lands.
+
+   UNAPPLIED UPDATE ON ANY ROUTE (#8610).  A provider `update()` may report
+   success without applying P at all (`Drops`: a member its API has no field
+   for, a provider bug); the record holds d and the drain's snapshot the old
+   value, so drift compared live against that snapshot and saw nothing.
+   DrainMark = TRUE (main): on the success path the drain names P unsettled
+   when the update changed P (both sides declared, no removal), the previous
+   snapshot held the previous record's value, and the read still shows that
+   snapshot and not d (observed-capture.ts:336; observed-capture-unapplied.ts:120,
+   :167).  A P the provider reports in transition is left unnamed
+   (`hide`, observed-capture-unapplied.ts:200).  A dropped write is modelled
+   on the success path only: a failure saves no snapshot, so drift compares
+   live against the record itself.  DR.cfg (an SDK route, no lag) holds
+   RecordTruthful; DR-prefix.cfg (DrainMark FALSE) violates it: the update
+   of A to B is dropped and the record says B, settled, while AWS holds A.
+   Drops = "changed" drops only a write of a P both records declare; "any"
+   also an ADDED P (the previous record omits it).  DrainAdd = TRUE (main):
+   the drain names an added P with no calibration step when the previous
+   snapshot holds it (AWS's value before the add), the read still shows that
+   snapshot and not d (observed-capture-unapplied.ts:70, `isAdded`).  Vals
+   here stand for numbers and booleans: the drain names an added P only when
+   its sent value is one (`unrespellable`, observed-capture-unapplied.ts:78,
+   :138), since AWS may hold an added string, object or list in a spelling the
+   comparator does not equate; added keys of those types are outside DrainAdd
+   (assumption).  DR-add.cfg
+   (Drops = "any") holds RecordTruthful; DR-add-prefix.cfg (DrainAdd FALSE,
+   main before the TLC witness) violates it: P absent, the template adds it,
+   the write is dropped, and the record says it settled.
+   `Lags` = FALSE keeps every read-back current (DR); TRUE elsewhere. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
           Detect, Removed, InitUnsettled, ProveRemoval, ConfirmRemoval,
-          DetectRemoval, ConfirmForwardRemoval, ConfirmReadd
+          DetectRemoval, ConfirmForwardRemoval, ConfirmReadd,
+          DrainMark, Drops, Lags, DrainAdd
 
 None == "none"
 Rec(v, u) == [val |-> v, uns |-> u, obs |-> v]
@@ -170,14 +203,16 @@ vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh>>
 \* not.  cdkd sends when its previous side differs from d or P is unsettled;
 \* the handler then applies the patch to ITS OWN read (vis, which lags a
 \* pending write too) and writes only when that changes something.
-Update(d, r, u, lagged, vis, pend) ==
+Update(d, r, u, lagged, drop, vis, pend) ==
   LET settled == IF u THEN vis ELSE r.val                \* the convergence read
       \* The re-sender adds only a name the desired side declares: a removal
       \* is sent only as the generator's `remove` (unapplied-update.ts:209).
       sends == (Resend /\ u /\ d # Removed) \/ settled # d
       writes == sends /\ vis # d                          \* the handler's no-op
-      vis1 == IF writes /\ ~lagged THEN d ELSE vis
-      pend1 == IF writes /\ lagged THEN d ELSE IF writes THEN None ELSE pend
+      \* #8610: a dropped write reports success and changes nothing.
+      vis1 == IF writes /\ ~drop /\ ~lagged THEN d ELSE vis
+      pend1 == IF writes /\ ~drop /\ lagged THEN d
+               ELSE IF writes /\ ~drop THEN None ELSE pend
       read == vis1                                       \* the read-back
       \* Main's detector leaves a removal out (unapplied-update.ts:24);
       \* DetectRemoval = TRUE is assumption A6.
@@ -198,8 +233,8 @@ Update(d, r, u, lagged, vis, pend) ==
 \* shows it gone; before, the confirmation skipped every name the desired side
 \* omits (late-apply-settle.ts, confirmableRemovals).
 \* <<visible', pending', record', succeeded>>.
-CUpdate(d, r, u, lagged, ok, revert, vis, pend) ==
-  LET up == Update(d, r, u, lagged, vis, pend) IN
+CUpdate(d, r, u, lagged, drop, ok, revert, vis, pend) ==
+  LET up == Update(d, r, u, lagged, drop, vis, pend) IN
   IF ~(Confirm /\ Resend /\ u /\ (d # Removed \/ ConfirmRemoval)) THEN <<up[1], up[2], up[3], TRUE>>
   ELSE IF ok THEN <<d, None, Rec(d, FALSE), TRUE>>
   ELSE IF revert THEN <<up[1], up[2], [r EXCEPT !.uns = TRUE], FALSE>>
@@ -213,7 +248,7 @@ Revert(prev, cur, lagged, ok, vis, pend) ==
   ELSE CUpdate(prev.val, cur,
                cur.uns \/ prev.uns
                  \/ (ConfirmForwardRemoval /\ cur.val = Removed /\ prev.val # Removed),
-               lagged, ok, TRUE, vis, pend)
+               lagged, FALSE, ok, TRUE, vis, pend)
 
 \* ------------------------------------------------- spec
 Init ==
@@ -236,14 +271,35 @@ Readd(t, r) == ConfirmReadd /\ t # Removed /\ r.val = Removed /\ r.obs # Removed
 \* Also after `--no-rollback`: a redeploy supersedes that journal segment.
 \* A failed
 \* automatic rollback keeps its journal: `cdkd rollback` may follow.
-Deploy(t, out, lag1, lag2, ok1, ok2) ==
+\* #8610 (DrainMark = TRUE, main): the success path's drain names P
+\* unsettled when the update changed a declared P, the previous snapshot held
+\* the previous record's value and the read still shows it, not the new one
+\* (unappliedSentKeys' four steps); `hide`: the provider reports P in transition.
+\* An added P (r.val = Removed: the previous record omits it) skips the
+\* calibration step r.obs = r.val; its previous snapshot holds AWS's value.
+Drain(r, f, hide) ==
+  IF DrainMark /\ ~hide
+     /\ f.val # Removed /\ f.val # r.val
+     /\ (IF r.val = Removed THEN DrainAdd ELSE r.obs = r.val)
+     /\ f.obs = r.obs /\ f.obs # f.val
+  THEN [f EXCEPT !.uns = TRUE] ELSE f
+
+\* A dropped write (Drops) only on a deploy that succeeds, never a removal (the
+\* drain leaves a removal out, as CloudFormation keeps several removed values);
+\* Drops = "changed" also never an addition (the drain needs the previous
+\* record to declare P), "any" lets one through (DR-add, the assumption off).
+Deploy(t, out, lag1, lag2, ok1, ok2, drop, hide) ==
   /\ n < MaxDeploys
   /\ n' = n + 1
   /\ (t # rec.val \/ rec.uns)
-  /\ LET fwd == CUpdate(t, rec, rec.uns \/ Readd(t, rec), lag1, ok1, FALSE, visible, pending)
+  /\ drop => (out = "ok" /\ t # Removed /\ (Drops = "any" \/ rec.val # Removed))
+  /\ LET fwd == CUpdate(t, rec, rec.uns \/ Readd(t, rec), lag1, drop, ok1 /\ ~drop, FALSE,
+                       visible, pending)
          rv == Revert(rec, fwd[3], lag2, ok2, fwd[1], fwd[2])
          rb == fwd[4] /\ out = "failRb"
-         after == IF rb THEN rv ELSE <<fwd[1], fwd[2], fwd[3], FALSE>>
+         \* `hide` only while AWS is still changing P.
+         drained == IF out = "ok" THEN Drain(rec, fwd[3], hide /\ fwd[2] # None) ELSE fwd[3]
+         after == IF rb THEN rv ELSE <<fwd[1], fwd[2], drained, FALSE>>
          restored == rb /\ rv[4]
      IN /\ visible' = after[1] /\ pending' = after[2] /\ rec' = after[3]
         /\ phase' = IF fwd[4] /\ (out = "failNoRb" \/ (rb /\ ~restored)) THEN "noRb" ELSE "idle"
@@ -267,10 +323,14 @@ Land ==
   /\ fresh' = FALSE
   /\ UNCHANGED <<rec, phase, seg, n, rbGoal>>
 
+LagSet == IF Lags THEN BOOLEAN ELSE {FALSE}
+
 Next ==
-  \/ \E t \in Vals, out \in {"ok", "failRb", "failNoRb"}, l1, l2, k1, k2 \in BOOLEAN :
-       Deploy(t, out, l1, l2, k1, k2)
-  \/ \E l, ok \in BOOLEAN : ManualRollback(l, ok)
+  \/ \E t \in Vals, out \in {"ok", "failRb", "failNoRb"}, l1, l2 \in LagSet,
+       k1, k2 \in BOOLEAN, drop \in IF Drops = "none" THEN {FALSE} ELSE BOOLEAN,
+       hide \in IF DrainMark /\ Lags THEN BOOLEAN ELSE {FALSE} :
+       Deploy(t, out, l1, l2, k1, k2, drop, hide)
+  \/ \E l \in LagSet, ok \in BOOLEAN : ManualRollback(l, ok)
   \/ Land
 
 Spec == Init /\ [][Next]_vars

@@ -5737,6 +5737,7 @@
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "drift-sibling-recapture-subnet-ipv6",
+        "drift-unapplied-update",
         "ec2-association-replace",
         "ec2-eip-instance-association",
         "ec2-instance",
@@ -5988,6 +5989,9 @@
         "drift-sibling-recapture-subnet-ipv6": [
           "l1",
           "literal"
+        ],
+        "drift-unapplied-update": [
+          "l1"
         ],
         "ec2-association-replace": [
           "l1",
@@ -14464,6 +14468,7 @@
         "cc-to-sdk-reroute-common-types-4",
         "cc-to-sdk-reroute-common-types-5",
         "drift-revert-vpc",
+        "drift-unapplied-update",
         "ecs-bluegreen",
         "local-ecs-service-connect",
         "servicediscovery"
@@ -14479,6 +14484,9 @@
         "drift-revert-vpc": [
           "l2",
           "literal"
+        ],
+        "drift-unapplied-update": [
+          "l1"
         ],
         "ecs-bluegreen": [
           "l2"
@@ -14512,6 +14520,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "cc-to-sdk-reroute-common-types-5",
+        "drift-unapplied-update",
         "local-ecs-service-connect",
         "servicediscovery",
         "servicediscovery-http-namespace-update"
@@ -14523,6 +14532,9 @@
         "cc-to-sdk-reroute-common-types-5": [
           "l1",
           "literal"
+        ],
+        "drift-unapplied-update": [
+          "l1"
         ],
         "local-ecs-service-connect": [
           "literal"

@@ -274,6 +274,7 @@ gates:
       - "src/deployment/deploy-engine/execute/provision-node.ts"
       - "src/deployment/deploy-engine/execute/rollback-after-failure.ts"
       - "src/deployment/deploy-engine/observed-capture.ts"
+      - "src/deployment/deploy-engine/observed-capture-unapplied.ts"
       - "src/deployment/observed-capture-missed.ts"
       - "src/provisioning/providers/s3-bucket/read-state.ts"
       - "src/deployment/deploy-engine/record-shape.ts"

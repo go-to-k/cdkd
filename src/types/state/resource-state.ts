@@ -34,8 +34,10 @@ export interface ResourceState {
    * call, so AWS may hold either the recorded value or the attempted one.
    * `properties` keeps the recorded value; the next deploy treats each name as
    * changed and the provider converges it against AWS. ABSENT = nothing
-   * unsettled. Cleared by a successful update, `cdkd rollback --revert-failed`
-   * and `cdkd drift --accept` / `--revert`. Read through
+   * unsettled. A successful update writes names too: a Cloud Control update
+   * not seen applied (go-to-k/cdkd#8098), and a key the post-write read shows
+   * AWS never took (go-to-k/cdkd#8610). Cleared by a successful update, `cdkd
+   * rollback --revert-failed` and `cdkd drift --accept` / `--revert`. Read through
    * `unsettledPropertiesOf` (`src/state/unsettled-properties.ts`).
    */
   unsettledProperties?: string[];

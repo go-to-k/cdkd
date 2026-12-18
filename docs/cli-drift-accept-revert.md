@@ -113,6 +113,7 @@ the resource:
 | `update-not-supported` | The type cannot be updated in place. |
 | `possible sibling writer` | Another resource, in this stack or in another stack of the same state bucket and region, may manage a property the update would change, or another stack's state could not be read. |
 | `reference-unresolvable` | cdkd could not work out a secret value to send. |
+| `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS; the revert sent nothing for it. cdkd still tries the resource's other drifted properties; a resource another row also refuses is counted there only. |
 
 What to do for each:
 
@@ -142,6 +143,12 @@ What to do for each:
   resolved again, or a masked value could not be matched to the live one. cdkd
   made no AWS call for that resource. Grant `secretsmanager:GetSecretValue` or
   `ssm:GetParameter`, or fix the reference, then run `--revert` again.
+- **`unapplied-write refused`** is printed as
+  `✗ <stack>/<id> (<type>): refused to revert <properties>: ...`. State holds
+  the value the last deploy sent, and AWS still holds the one before it.
+  Reverting would send AWS the value it already holds and hide the
+  difference. Run `cdkd deploy` to send the value again, or
+  `cdkd drift --accept` to keep what AWS holds.
 
 ### Types that cannot be reverted in place
 
