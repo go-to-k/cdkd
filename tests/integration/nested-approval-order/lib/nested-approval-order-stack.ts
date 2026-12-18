@@ -7,9 +7,12 @@ import type { Construct } from 'constructs';
 // policy gains an `s3:GetObject` statement, which broadens.
 // CDKD_TEST_UPDATE=extra (go-to-k/cdkd#8256): a second nested stack, new, whose
 // role policy broadens; it is declined, so it is never created.
+// CDKD_TEST_UPDATE=child (go-to-k/cdkd#8589): only the nested role's
+// description changes, so the parent's one change is the nested-stack row.
 const MODES = (process.env['CDKD_TEST_UPDATE'] ?? '').split(',');
 const V2 = MODES.includes('v2');
 const EXTRA = MODES.includes('extra');
+const CHILD = MODES.includes('child');
 const VERSION = V2 ? 'v2' : 'v1';
 
 /** The nested stack: a role whose policy broadens in v2, fed a parameter from its parent. */
@@ -19,7 +22,7 @@ class Child extends cdk.NestedStack {
     const role = new iam.Role(this, 'ChildRole', {
       roleName: 'cdkd-integ-7312-child',
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
-      description: props.input,
+      description: CHILD ? `${props.input} (child)` : props.input,
     });
     role.addToPolicy(new iam.PolicyStatement({ actions: ['sqs:GetQueueUrl'], resources: ['*'] }));
     if (V2) role.addToPolicy(new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: ['*'] }));

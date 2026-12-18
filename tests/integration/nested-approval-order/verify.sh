@@ -9,6 +9,9 @@
 # which broadens. Every command runs with stdin closed (no terminal):
 #   1. deploy v1; refuse an unapproved parent-side UpdateReplacePolicy
 #      change even when the sibling marker update is allowed;
+#      1c. a change only inside the nested stack, allowed by --allow-change:
+#      `diff --recursive --fail-on=any-change` passes and the deploy asks
+#      nothing; without --recursive the diff still fails (#8589);
 #   2. v2 under --require-approval=broadening --no-rollback: the nested stack
 #      refuses, `Marker` is untouched (before the fix it was updated while the
 #      nested stack asked, and kept), `Input` ran first (the nested stack's
@@ -186,6 +189,26 @@ expect_rc 1 "allowing Marker must not allow a nested UpdateReplacePolicy change"
 expect_log "requires approval (--require-approval=any-change), but stdin is not interactive"
 expect_log "${STACK}/Marker#Value (allowed by"
 expect_param "${MARKER}" marker-v1
+
+echo "==> Phase 1c: diff --recursive passes a nested row whose child changes are all allowed (#8589)"
+ALLOW_DESC='AWS::IAM::Role#Description'
+CDKD_TEST_UPDATE=child run_cdkd diff "${STACK}" --recursive --fail-on=any-change \
+  --allow-change "${ALLOW_DESC}"
+expect_log "${STACK}/Child/ChildRole#Description (allowed by"
+expect_rc 0 "every change inside the nested stack is allowed"
+# Without --recursive the diff cannot see inside the child: the row still counts.
+CDKD_TEST_UPDATE=child run_cdkd diff "${STACK}" --fail-on=any-change --allow-change "${ALLOW_DESC}"
+expect_rc 1 "a non-recursive diff keeps the nested-stack row"
+# The deploy agrees with the recursive diff: it asks nothing.
+CDKD_TEST_UPDATE=child run_cdkd deploy "${STACK}" --require-approval=any-change \
+  --allow-change "${ALLOW_DESC}"
+expect_rc 0 "the deploy approves the same allowed changes without asking"
+expect_log "${STACK}/Child/ChildRole#Description (allowed by"
+DESC="$(aws iam get-role --role-name "${ROLE}" --query 'Role.Description' --output text)"
+if [ "${DESC}" != "input-v1 (child)" ]; then
+  echo "FAIL: ${ROLE}'s description is '${DESC}', expected 'input-v1 (child)'" >&2
+  exit 1
+fi
 
 echo "==> Phase 2: the nested stack refuses under --no-rollback; Marker is untouched"
 CDKD_TEST_UPDATE=v2 run_cdkd deploy "${STACK}" --require-approval=broadening --no-rollback

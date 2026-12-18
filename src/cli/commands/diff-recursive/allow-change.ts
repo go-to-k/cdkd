@@ -15,6 +15,8 @@ import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { getLogger } from '../../../utils/logger.js';
 import type { DiffFailOn } from '../diff.js';
+
+const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 import type { DiffTreeNode, StackDiffResult } from './types.js';
 
 /** Keep the original changes inside the same closure for both security and allowance checks. */
@@ -56,9 +58,16 @@ export function changeChecks(
             fullPlan: [...changes.values()],
           })
         : diffSecurity({ ...securityInputs, changes: changes.values() }),
-    checkChanges: (allowance, check) => {
+    checkChanges: (allowance, check, checkedChildren) => {
       allowance.recordResources(records, template);
       const { changes: remaining, allowed } = project(allowance, check);
+      // go-to-k/cdkd#8589: as the deploy's approval does, an update of a
+      // nested-stack row stands for its child's changes, which the child's
+      // own node checks. Its Outputs may still read the child's.
+      const counted =
+        check === 'any-change' && checkedChildren?.size
+          ? remaining.filter((change) => !standsForCheckedChild(change, checkedChildren))
+          : remaining;
       return {
         allowed: allowed.map((row) => ({
           logicalId: shownName(row.logicalId),
@@ -68,12 +77,12 @@ export function changeChecks(
           ...(row.constructPath !== undefined && { constructPath: shownName(row.constructPath) }),
           ...(row.property !== undefined && { property: shownName(row.property) }),
         })),
-        hasResourceChanges: remaining.length > 0,
+        hasResourceChanges: counted.length > 0,
         // A failed Outputs preview can omit a whole section when the raw
         // plan already contains a change. Keep that signal after filtering.
         outputsUncertain:
           check === 'any-change' &&
-          allowed.length > 0 &&
+          (allowed.length > 0 || counted.length < remaining.length) &&
           (resolved.resolutionFailed ||
             exportNamesChanged(state, resolved.exportNames) ||
             outputsDependOnPendingChanges(template, changes, state, conditions, replaceResources)),
@@ -84,6 +93,26 @@ export function changeChecks(
       };
     },
   };
+}
+
+/** The deploy asks a nested child about the changes of a row like this one. */
+function standsForCheckedChild(change: ResourceChange, checked: ReadonlySet<string>): boolean {
+  return (
+    change.changeType === 'UPDATE' &&
+    change.resourceType === NESTED_STACK_TYPE &&
+    !change.attributeChanges?.length &&
+    checked.has(change.logicalId)
+  );
+}
+
+/** The nested-stack rows whose child is a node of this diff tree. */
+function checkedChildrenOf(node: DiffTreeNode): Set<string> {
+  const prefix = `${node.stackName}~`;
+  return new Set(
+    node.children
+      .filter((child) => child.stackName.startsWith(prefix))
+      .map((child) => child.stackName.slice(prefix.length))
+  );
 }
 
 /** Visit every selected node before warning about unmatched CLI rules. */
@@ -102,7 +131,7 @@ export function checkAllowedChanges(
         'ALLOW_CHANGE_FAILED'
       );
     }
-    const result = node.checkChanges(allowance, failOn);
+    const result = node.checkChanges(allowance, failOn, checkedChildrenOf(node));
     checked.set(node, result);
     if (result.outputsUncertain && node.outputChanges.length === 0) {
       logger.error(

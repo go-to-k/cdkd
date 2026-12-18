@@ -165,7 +165,9 @@ export interface StackDiffResult {
   /** Like securityDiff, use the original values, even when two values print identically. */
   checkChanges: (
     allowance: ChangeAllowance,
-    check: 'any-change' | 'destructive' | 'broadening'
+    check: 'any-change' | 'destructive' | 'broadening',
+    /** Nested-stack rows whose child this diff checks as a node of its own. */
+    checkedChildren?: ReadonlySet<string>
   ) => {
     allowed: AllowedChange[];
     hasResourceChanges: boolean;
