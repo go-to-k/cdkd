@@ -123,4 +123,10 @@ describe('withUndeclaredEmptyMembersRemoved never empties an object (go-to-k/cdk
       { op: 'remove', path: '/LoggingProperties/LogExports' },
     ]);
   });
+
+  it('keeps an object\'s only empty member back on a drift --revert bag too (the read model\'s request; a refusal naming it is the empty-value retry\'s)', () => {
+    const live = { Other: 0, Match: { HttpMatch: { HeaderMatches: [] } } };
+    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 1 }];
+    expect(withUndeclaredEmptyMembersRemoved(patch, { Other: 1 }, live, ALL, true)).toEqual(patch);
+  });
 });

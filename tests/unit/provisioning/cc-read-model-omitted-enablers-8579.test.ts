@@ -109,4 +109,23 @@ describe('withMeasuredOmittedEnablersDeclared (go-to-k/cdkd#8579)', () => {
     expect(restated).toBeGreaterThan(0);
     expect(left).toBeGreaterThan(0);
   });
+
+  it('logs the re-stated keys on their own debug line, never as a respelling', async () => {
+    const enabled: string[][] = [];
+    const respelled: string[][] = [];
+    await sendWithEmptyKeyRetry({
+      patch: [{ op: 'add', path: '/Tags', value: [] }],
+      desired,
+      resourceType: RS,
+      removable: () => Promise.resolve(() => false),
+      retryNamedUndeclaredMembers: true,
+      send: () => Promise.resolve('ok'),
+      readLiveModel: () => Promise.resolve(live),
+      onRetry: () => undefined,
+      onOmittedEnablerSent: (paths) => enabled.push([...paths]),
+      onDeclaredSpellingSent: (paths) => respelled.push([...paths]),
+    });
+    expect(enabled).toEqual([['/DestinationRegion', '/SnapshotCopyRetentionPeriod']]);
+    expect(respelled).toEqual([]);
+  });
 });
