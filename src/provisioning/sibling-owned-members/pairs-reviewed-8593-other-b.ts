@@ -51,7 +51,7 @@ export const REVIEWED_NONE_PAIRS_8593_OTHER_B: readonly (readonly [
     'AWS::LakeFormation::Tag',
     'AWS::LakeFormation::TagAssociation',
     'LFTags',
-    "CreateLFTag/UpdateLFTag only define an LF-tag's key and allowed values and never assign it (AddLFTagsToResource is the association's call); no SDK provider; Cloud Control: TagAssociation read (GetResourceLFTags) reports tags assigned to its resource.",
+    "CreateLFTag/UpdateLFTag only define an LF-tag's key and allowed values and never assign it (AddLFTagsToResource is the association's call), and UpdateLFTag refuses to delete a value still assigned to a resource; no SDK provider; Cloud Control: TagAssociation read (GetResourceLFTags) reports tags assigned to its resource.",
   ],
   [
     'AWS::Scheduler::Schedule',
@@ -261,13 +261,13 @@ export const REVIEWED_NONE_PAIRS_8593_OTHER_B: readonly (readonly [
     'AWS::QuickSight::Analysis',
     'AWS::QuickSight::DataSet',
     'FolderArns / Permissions',
-    "CreateAnalysis FolderArns adds the analysis (not the dataset) to folders and its Permissions grant on the analysis only; no SDK provider; Cloud Control: DataSet FolderArns/Permissions are the dataset's own (dataset folder membership, DescribeDataSetPermissions)",
+    "CreateAnalysis FolderArns adds the analysis (not the dataset) to folders and its Permissions grant on the analysis only; no SDK provider; Cloud Control: DataSet FolderArns is write-only (never read back) and Permissions are the dataset's own (DescribeDataSetPermissions)",
   ],
   [
     'AWS::QuickSight::Dashboard',
     'AWS::QuickSight::DataSet',
     'FolderArns / Permissions',
-    "CreateDashboard FolderArns adds the dashboard (not the dataset) to folders and its Permissions grant on the dashboard only; no SDK provider; Cloud Control: DataSet FolderArns/Permissions are the dataset's own (dataset folder membership, DescribeDataSetPermissions)",
+    "CreateDashboard FolderArns adds the dashboard (not the dataset) to folders and its Permissions grant on the dashboard only; no SDK provider; Cloud Control: DataSet FolderArns is write-only (never read back) and Permissions are the dataset's own (DescribeDataSetPermissions)",
   ],
   [
     'AWS::QuickSight::Template',
@@ -279,7 +279,7 @@ export const REVIEWED_NONE_PAIRS_8593_OTHER_B: readonly (readonly [
     'AWS::QuickSight::TopicV2',
     'AWS::QuickSight::DataSet',
     'FolderArns / Permissions',
-    "CreateTopic/UpdateTopicPermissions write the topic's own permissions and folder membership; DataSets only reference dataset ARNs; no SDK provider; Cloud Control: DataSet FolderArns/Permissions are the dataset's own (DescribeDataSetPermissions, folder membership of the dataset)",
+    "CreateTopic/UpdateTopicPermissions write the topic's own permissions and folder membership; DataSets only reference dataset ARNs; no SDK provider; Cloud Control: DataSet FolderArns is write-only (never read back) and Permissions are the dataset's own (DescribeDataSetPermissions)",
   ],
   [
     'AWS::QuickSight::Analysis',
