@@ -616,12 +616,15 @@ With `--security-only`, applicable CLI rules are an error. Applicable project
 rules produce a warning and the check runs without them.
 
 Resource rules cannot waive a deploy refusal, a change to Outputs, or cleanup
-of old copies from a previous deployment. The `any-change` and `destructive`
-checks keep nested stack resource changes. A child being removed has no
-deployment step to ask about its contents. cdkd checks each child's own
-plan during deployment and in recursive diffs. An unchanged nested stack
-alone does not trigger approval. If cdkd cannot establish that Outputs will
-stay the same after an allowed update, the check still applies.
+of old copies from a previous deployment. A rule never allows a nested stack
+resource itself in the `any-change` and `destructive` checks: a child being
+created or removed has no deployment step to ask about its contents. cdkd
+checks each child's own plan during deployment and in recursive diffs, so a
+nested stack update whose child changes are all allowed passes
+`cdkd diff --recursive --fail-on=any-change` and does not trigger approval.
+Without `--recursive` the diff cannot see inside the child, and the nested
+stack update still counts. If cdkd cannot establish that Outputs will stay the
+same after an allowed update, the check still applies.
 
 ## `--security-only`
 

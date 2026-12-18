@@ -458,7 +458,7 @@ multi-stack-deps	2026-12-16T20:21:26Z	PASS	100	standard	PR8472 6ae157522 us-east
 neptune-cluster-port	2026-12-03T13:10:28Z	PASS	301	verify.sh	rc ok, orph clean (#7640 b3)
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
 neptune-restore	2026-11-29T09:01:26Z	PASS	1991	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-approval-order	2026-12-15T00:41:45Z	PASS	121	verify.sh	Issue 8319: nested approval and rollback regression verified; destroy clean and dedicated bucket removed
+nested-approval-order	2026-12-18T06:12:49Z	PASS	171	verify.sh	rc ok, orph clean
 nested-child-first-deploy-failure	2026-11-29T12:26:56Z	PASS	133	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-cleanup-at-root	2026-12-15T16:13:07Z	PASS	205	verify.sh	rc ok, orph clean, us-east-1
 nested-old-copy-retry	2026-11-29T11:36:57Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
