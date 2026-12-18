@@ -113,7 +113,7 @@ the resource:
 | `update-not-supported` | The type cannot be updated in place. |
 | `possible sibling writer` | Another resource, in this stack or in another stack of the same state bucket and region, may manage a property the update would change, or another stack's state could not be read. |
 | `reference-unresolvable` | cdkd could not work out a secret value to send. |
-| `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS; the revert sent nothing for it. The resource's other drifted properties are reverted. |
+| `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS; the revert sent nothing for it. cdkd still tries the resource's other drifted properties; a resource another row also refuses is counted there only. |
 
 What to do for each:
 

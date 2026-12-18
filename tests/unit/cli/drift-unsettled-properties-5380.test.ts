@@ -268,7 +268,7 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     );
     expect(updates).toBe(1);
     expect(logLines.join('\n')).toContain('refused to revert DeliveryStreamName');
-    expect(logLines.join('\n')).toContain('Its other drifted properties are reverted.');
+    expect(logLines.join('\n')).toContain('cdkd still tries to revert its other drifted properties.');
     expect(saved).toBeDefined();
     expect(saved?.resources['Drifted']?.unsettledProperties).toEqual([
       'DeliveryStreamName',

@@ -47,7 +47,12 @@ import { maskedMemberRevertRefusal, revertWriteOnlyResendNames } from './revert-
 import { sdkRevertFillPaths, sdkRevertWriteOnlyNames } from './write-only-gaps.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
-import { refuseUnappliedMarkChanges, unappliedMarkRefusal } from './revert-unapplied-mark.js';
+import {
+  blockedOutcomes,
+  noteUnappliedRefusal,
+  refuseUnappliedMarkChanges,
+  unappliedMarkRefusal,
+} from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
   customWriterRevertRefusal,
@@ -377,8 +382,15 @@ export async function runRevert(
     writeOnlyFilled,
     maskedRefusals
   );
+  const blocked = blockedOutcomes({
+    masked: maskedRefusals,
+    sibling: siblingRefusals,
+    writeOnlyUnknown,
+    createOnly: createOnlyDrift,
+    unsetRefused: unsetKeyRefused,
+  });
   for (const [o, r] of unappliedRefusals)
-    out.write(`${unappliedMarkRefusal(r.stack, o, r.keys)}\n`);
+    out.write(`${unappliedMarkRefusal(r.stack, o, r.keys, blocked)}\n`);
 
   if (options.dryRun) {
     logger.info('--dry-run: AWS will NOT be modified. Re-run without --dry-run to apply.');
@@ -405,10 +417,8 @@ export async function runRevert(
     totalSiblingRefused: 0,
     totalUnsupported: 0,
     totalSucceeded: 0,
-    // Issue #1914 (minor): counted apart from `totalFailed`, whose summary line
-    // calls every entry an "AWS update failure". A resource cdkd could not
-    // re-resolve never reached `provider.update` at all, and telling the user to
-    // look at an update that did not happen sends them to the wrong place.
+    // Issue #1914: apart from `totalFailed` ("AWS update failure"): these never
+    // reached `provider.update`.
     totalUnresolvable: 0,
     reverted: [],
   };
@@ -422,12 +432,10 @@ export async function runRevert(
     const driftedOutcomes = report.outcomes.flatMap((o) =>
       matchOutcome<DriftedOutcome[]>(o, {
         drifted: (d) => {
-          const unapplied = unappliedRefusals.get(d);
-          if (unapplied) {
-            tally.totalUnappliedRefused = (tally.totalUnappliedRefused ?? 0) + 1;
-            logger.error(unappliedMarkRefusal(unapplied.stack, d, unapplied.keys));
-            if (d.changes.length === 0) return [];
-          }
+          const refusal8610 = unappliedRefusals.get(d);
+          const logError = (line: string): void => logger.error(line);
+          if (!noteUnappliedRefusal({ outcome: d, refusal: refusal8610, blocked, tally, logError }))
+            return [];
           // No write-ahead attestation change for a refused resource.
           const masked = maskedRefusals.get(d);
           if (masked) {
@@ -443,11 +451,8 @@ export async function runRevert(
           logger.warn(siblingRevertWarning(report, d, refusal));
           return [];
         },
-        // Only a drifted outcome has a state value worth pushing back. A
-        // `notCompared` one must never be swept in with `clean`: cdkd could not
-        // resolve what its state records, so it does not know what to write —
-        // and a revert that guesses installs a wrong value on a live resource,
-        // which is the #2108 defect this file already refuses per resource.
+        // Only a drifted outcome has a state value to push back; a `notCompared`
+        // one has no known value to write (the #2108 defect).
         clean: () => [],
         notCompared: () => [],
         unsupported: () => [],
@@ -463,11 +468,8 @@ export async function runRevert(
     }
     const scope = regionScope(report.region);
     await runWithStackAwsClients(scope.clients, async () => {
-      // Check the boolean (issue #2161): a bare `acquireLock` returns `false` for
-      // a live foreign lock without throwing, so the discarded return let `drift
-      // --revert` issue `provider.update` against live AWS under a concurrent
-      // deploy and then release that deploy's lock. Throwing on `!acquired`
-      // aborts before any provider call.
+      // Check the boolean (issue #2161): `acquireLock` returns `false` for a live
+      // foreign lock; throwing on `!acquired` aborts before any provider call.
       const acquired = await lockManager.acquireLock(
         report.stackName,
         report.region,

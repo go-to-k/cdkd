@@ -79,11 +79,16 @@ export function stripUnappliedMarkChanges(
   return refused;
 }
 
-/** The refusal line for `keys` of `outcome` in `stack`, naming both ways out. */
+/**
+ * The refusal line for `keys` of `outcome` in `stack`, naming both ways out.
+ * It says the other changes go ahead only when some remain and no other
+ * plan-time refusal (`blocked`) stops the resource.
+ */
 export function unappliedMarkRefusal(
   stack: string,
   outcome: DriftedOutcome,
-  keys: readonly string[]
+  keys: readonly string[],
+  blocked: ReadonlySet<DriftedOutcome>
 ): string {
   return (
     safeMsg`  ✗ ${stack}/${outcome.logicalId} (${outcome.resourceType}): refused to revert ${keys.join(', ')}: ` +
@@ -91,7 +96,9 @@ export function unappliedMarkRefusal(
     `baseline is AWS's own value, so a revert would send AWS what it holds and drop the mark. ` +
     `${proseQuoted(cdkdRemedy('cdkd deploy'))} sends the recorded value again; ` +
     `${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} records what AWS holds (go-to-k/cdkd#8610).` +
-    (outcome.changes.length > 0 ? ' Its other drifted properties are reverted.' : '')
+    (outcome.changes.length > 0 && !blocked.has(outcome)
+      ? ' cdkd still tries to revert its other drifted properties.'
+      : '')
   );
 }
 
@@ -128,4 +135,59 @@ export async function refuseUnappliedMarkChanges(
     }
   }
   return refusals;
+}
+
+/**
+ * The outcomes a plan-time refusal stops whole (#8506 masked member, sibling
+ * or cross-stack writer, unknown write-only names, Cloud Control create-only
+ * drift, an irreversible unset key): each is counted by its own arm, so an
+ * unapplied-mark refusal on it is not counted again.
+ */
+export function blockedOutcomes(refusals: {
+  masked: ReadonlyMap<DriftedOutcome, unknown>;
+  sibling: ReadonlyMap<DriftedOutcome, unknown>;
+  writeOnlyUnknown: ReadonlySet<DriftedOutcome>;
+  createOnly: ReadonlyMap<DriftedOutcome, readonly string[]>;
+  unsetRefused: ReadonlySet<DriftedOutcome>;
+}): Set<DriftedOutcome> {
+  return new Set([
+    ...refusals.masked.keys(),
+    ...refusals.sibling.keys(),
+    ...refusals.writeOnlyUnknown,
+    ...[...refusals.createOnly].filter(([, paths]) => paths.length > 0).map(([o]) => o),
+    ...refusals.unsetRefused,
+  ]);
+}
+
+/**
+ * Whether an unapplied-mark refusal counts its resource: when nothing is
+ * left to revert, or no other arm refuses (and so counts) the resource.
+ */
+export function countsUnappliedRefusal(
+  outcome: DriftedOutcome,
+  blocked: ReadonlySet<DriftedOutcome>
+): boolean {
+  return outcome.changes.length === 0 || !blocked.has(outcome);
+}
+
+/**
+ * The revert run's step for one drifted outcome: print its unapplied-mark
+ * refusal (if any), count the resource once (see
+ * {@link countsUnappliedRefusal}), and answer whether the outcome still goes
+ * on to the other arms (false when no change is left).
+ */
+export function noteUnappliedRefusal(args: {
+  outcome: DriftedOutcome;
+  refusal: { stack: string; keys: string[] } | undefined;
+  blocked: ReadonlySet<DriftedOutcome>;
+  tally: { totalUnappliedRefused?: number };
+  logError: (line: string) => void;
+}): boolean {
+  const { outcome, refusal, blocked, tally } = args;
+  if (refusal === undefined) return true;
+  args.logError(unappliedMarkRefusal(refusal.stack, outcome, refusal.keys, blocked));
+  if (countsUnappliedRefusal(outcome, blocked)) {
+    tally.totalUnappliedRefused = (tally.totalUnappliedRefused ?? 0) + 1;
+  }
+  return outcome.changes.length > 0;
 }
