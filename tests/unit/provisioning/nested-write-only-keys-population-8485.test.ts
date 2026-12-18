@@ -40,8 +40,8 @@ for (const [type, paths] of WRITE_ONLY_PATHS_SNAPSHOT) {
 
 describe('keysCarryingNoWriteOnlyValue over the write-only snapshot (go-to-k/cdkd#8485)', () => {
   it('sees the population the issue counted', () => {
-    expect(nestedOnly.length).toBe(125);
-    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(96);
+    expect(nestedOnly.length).toBe(126);
+    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(97);
     expect(topLevel.length).toBeGreaterThan(500);
   });
 
@@ -277,7 +277,7 @@ describe('every residual nested write-only pair has one verdict (go-to-k/cdkd#84
     }
     expect(tally).toEqual({
       row: 36,
-      'create-only': 23,
+      'create-only': 24,
       'cc-update-refused-member': 3,
       'resend-required': 10,
       'resend-idempotent': 20,

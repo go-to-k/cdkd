@@ -56,7 +56,9 @@ type Verdict =
   /** Omitted-name behavior cannot be measured without a separate subscription. */
   | { requiresSubscription: 'Oracle Database@AWS' }
   /** Undecided, tracked by a filed issue. */
-  | { open: string };
+  | { open: string }
+  /** Measured: the handler names it, and the schema's pattern takes any first character. */
+  | { handlerNamedAnyFirst: string };
 
 const REVIEWED: Record<string, Verdict> = {
   'AWS::ODB::AutonomousDatabaseBackup.DisplayName': { requiresSubscription: 'Oracle Database@AWS' },
@@ -180,6 +182,14 @@ const REVIEWED: Record<string, Verdict> = {
   'AWS::Timestream::ScheduledQuery.KmsKeyId': { notGenerated: 'references a KMS key' },
   'AWS::VpcLattice::ResourceConfiguration.ResourceConfigurationGroupId': {
     notGenerated: 'references a resource configuration group',
+  },
+  // #8601: an un-named Cloud Control create (us-east-1) got a random
+  // `[A-Za-z0-9_-]` name; the pattern `^[A-Za-z0-9_.-]+$` refuses no first character.
+  'AWS::IAM::WorkloadIdentityProvider.ProviderName': {
+    handlerNamedAnyFirst: 'fLMdJBTNJbARMrCpB1gmT3LrA-GEWavPqBg624',
+  },
+  'AWS::IAM::WorkloadIdentityTemplate.Name': {
+    notGenerated: 'required on a caller-authored template; IAM renders it from a TemplateDefinition',
   },
 };
 

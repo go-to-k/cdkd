@@ -2924,6 +2924,10 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
     'AWS::CloudWatch::Alert',
     '{"NotificationRules":{"$":["Target","Trigger"],"Target":{"$":["Arn","Type"]}},"Rule":{"SloRule":{"$":["Condition","Evaluation","SloId"],"Condition":{"BurnRate":{"$":["WindowMinutes"]}},"Evaluation":{"$":["IntervalSeconds"]},"NoData":{"$":["TreatAs"]}},"TelemetryRule":{"$":["Condition","Evaluation","Query"],"Evaluation":{"$":["IntervalSeconds"]},"NoData":{"$":["TreatAs"]},"Query":{"$":["Expression","Language"]}}},"Tags":{"$":["Key","Value"]}}',
   ],
+  [
+    'AWS::CloudWatch::AnomalyDetector',
+    '{"Configuration":{"ExcludedTimeRanges":{"$":["EndTime","StartTime"]}},"Dimensions":{"$":["Name","Value"]},"MetricMathAnomalyDetector":{"MetricDataQueries":{"$":["Id"],"MetricStat":{"$":["Metric","Period","Stat"],"Metric":{"$":["MetricName","Namespace"],"Dimensions":{"$":["Name","Value"]}}}}},"SingleMetricAnomalyDetector":{"Dimensions":{"$":["Name","Value"]}}}',
+  ],
   ['AWS::CloudWatch::Dashboard', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::CloudWatch::Domain', '{"Tags":{"$":["Key","Value"]}}'],
   [
@@ -4370,6 +4374,10 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
     '{"ClientAuthentication":{"$":["Sasl"],"Sasl":{"$":["Iam"],"Iam":{"$":["Enabled"]}}},"VpcConfigs":{"$":["SubnetIds"]}}',
   ],
   [
+    'AWS::MWAA::Environment',
+    '{"IdentityCenterConfiguration":{"$":["IdentityStoreId","StartUrl"]},"LoggingConfiguration":{"DagProcessingLogs":{"$":["Enabled","LogLevel"]},"SchedulerLogs":{"$":["Enabled","LogLevel"]},"TaskLogs":{"$":["Enabled","LogLevel"]},"WebserverLogs":{"$":["Enabled","LogLevel"]},"WorkerLogs":{"$":["Enabled","LogLevel"]}}}',
+  ],
+  [
     'AWS::MWAAServerless::Workflow',
     '{"Code":{"S3Location":{"$":["Bucket","ObjectKey"]}},"DefinitionS3Location":{"$":["Bucket","ObjectKey"]},"EncryptionConfiguration":{"$":["Type"]},"Environment":{"$":["Variables"]},"LoggingConfiguration":{"$":["LogGroupName"]}}',
   ],
@@ -4390,7 +4398,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ['AWS::NeptuneGraph::GraphSnapshot', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::NetworkFirewall::ContainerAssociation',
-    '{"ContainerMonitoringConfigurations":{"$":["ClusterArn"],"AttributeFilters":{"$":["Key","Value"]}},"Tags":{"$":["Key","Value"]}}',
+    '{"ContainerMonitoringConfigurations":{"$":["ClusterArn"],"AttributeFilterGroups":{"AttributeFilters":{"$":["Key","Value"]}},"AttributeFilters":{"$":["Key","Value"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::NetworkFirewall::Firewall',
@@ -4914,7 +4922,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::S3Tables::TableBucket',
-    '{"LoggingConfiguration":{"$":["TargetBucket","TargetObjectKeyFormat","TargetPrefix"],"TargetObjectKeyFormat":{"$":["PartitionedPrefix"],"PartitionedPrefix":{"$":["PartitionDateSource"]}}},"ReplicationConfiguration":{"$":["Role","Rules"],"Rules":{"$":["Destinations"],"Destinations":{"$":["DestinationTableBucketARN"]}}},"Tags":{"$":["Key","Value"]}}',
+    '{"LoggingConfiguration":{"$":["TargetBucket","TargetObjectKeyFormat","TargetPrefix"],"TargetObjectKeyFormat":{"$":["PartitionedPrefix"],"PartitionedPrefix":{"$":["PartitionDateSource"]}}},"ReplicationConfiguration":{"$":["Role","Rules"],"Rules":{"$":["Destinations"],"Destinations":{"$":["DestinationTableBucketARN"],"Metrics":{"$":["Status"]}}}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::S3Vectors::Index',

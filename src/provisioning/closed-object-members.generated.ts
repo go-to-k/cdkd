@@ -1363,6 +1363,10 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
     'AWS::CloudWatch::Alert',
     '{"NotificationRules":{"$":["Target","Trigger"],"Target":{"$":["Arn","Metadata","Type"]},"Trigger":{"$":["StateValues"]}},"Rule":{"$":["SloRule","TelemetryRule"],"SloRule":{"$":["Condition","Evaluation","NoData","SloId"],"Condition":{"$":["BurnRate","ErrorBudget"],"BurnRate":{"$":["CriticalThreshold","ShortWindowMinutes","WarningThreshold","WindowMinutes"]},"ErrorBudget":{"$":["CriticalThreshold","WarningThreshold"]}},"Evaluation":{"$":["IntervalSeconds","PendingDurationSeconds","RecoveryDurationSeconds"]},"NoData":{"$":["TreatAs"]}},"TelemetryRule":{"$":["Condition","Evaluation","NoData","Query"],"Condition":{"$":["Comparator","CriticalThreshold","ThresholdField","ThresholdMode","WarningThreshold"]},"Evaluation":{"$":["IntervalSeconds","PendingDurationSeconds","RecoveryDurationSeconds"]},"NoData":{"$":["TreatAs"]},"Query":{"$":["Expression","Language"]}}},"Tags":{"$":["Key","Value"]}}',
   ],
+  [
+    'AWS::CloudWatch::AnomalyDetector',
+    '{"Configuration":{"$":["AdaptationSpeed","ExcludedTimeRanges","MetricTimeZone","OutlierFilteringStrength"],"ExcludedTimeRanges":{"$":["EndTime","StartTime"]}},"Dimensions":{"$":["Name","Value"]},"MetricCharacteristics":{"$":["PeriodicSpikes"]},"MetricMathAnomalyDetector":{"$":["MetricDataQueries"],"MetricDataQueries":{"$":["AccountId","Expression","Id","Label","MetricStat","Period","ReturnData"],"MetricStat":{"$":["Metric","Period","Stat","Unit"],"Metric":{"$":["Dimensions","MetricName","Namespace"],"Dimensions":{"$":["Name","Value"]}}}}},"SingleMetricAnomalyDetector":{"$":["AccountId","Dimensions","MetricName","Namespace","Stat"],"Dimensions":{"$":["Name","Value"]}}}',
+  ],
   ['AWS::CloudWatch::Dashboard', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::CloudWatch::Domain',
@@ -2973,6 +2977,10 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
     '{"Admins":{"$":["DataLakePrincipalIdentifier"]},"CreateDatabaseDefaultPermissions":{"$":["Permissions","Principal"],"Principal":{"$":["DataLakePrincipalIdentifier"]}},"CreateTableDefaultPermissions":{"$":["Permissions","Principal"],"Principal":{"$":["DataLakePrincipalIdentifier"]}},"ExternalDataFilteringAllowList":{"$":["DataLakePrincipalIdentifier"]},"ReadOnlyAdmins":{"$":["DataLakePrincipalIdentifier"]}}',
   ],
   [
+    'AWS::LakeFormation::Permissions',
+    '{"DataLakePrincipal":{"$":["DataLakePrincipalIdentifier"]},"Resource":{"$":["DataLocationResource","DatabaseResource","TableResource","TableWithColumnsResource"],"DataLocationResource":{"$":["CatalogId","S3Resource"]},"DatabaseResource":{"$":["CatalogId","Name"]},"TableResource":{"$":["CatalogId","DatabaseName","Name","TableWildcard"]},"TableWithColumnsResource":{"$":["CatalogId","ColumnNames","ColumnWildcard","DatabaseName","Name"],"ColumnWildcard":{"$":["ExcludedColumnNames"]}}}}',
+  ],
+  [
     'AWS::LakeFormation::PrincipalPermissions',
     '{"Principal":{"$":["DataLakePrincipalIdentifier"]},"Resource":{"$":["Catalog","DataCellsFilter","DataLocation","Database","LFTag","LFTagPolicy","Table","TableWithColumns"],"Catalog":{"$":["Id"]},"DataCellsFilter":{"$":["DatabaseName","Name","TableCatalogId","TableName"]},"DataLocation":{"$":["CatalogId","ResourceArn"]},"Database":{"$":["CatalogId","Name"]},"LFTag":{"$":["CatalogId","TagKey","TagValues"]},"LFTagPolicy":{"$":["CatalogId","Expression","ResourceType"],"Expression":{"$":["TagKey","TagValues"]}},"Table":{"$":["CatalogId","DatabaseName","Name","TableWildcard"]},"TableWithColumns":{"$":["CatalogId","ColumnNames","ColumnWildcard","DatabaseName","Name"],"ColumnWildcard":{"$":["ExcludedColumnNames"]}}}}',
   ],
@@ -3366,7 +3374,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ],
   [
     'AWS::MWAA::Environment',
-    '{"LoggingConfiguration":{"$":["DagProcessingLogs","SchedulerLogs","TaskLogs","WebserverLogs","WorkerLogs"],"DagProcessingLogs":{"$":["CloudWatchLogGroupArn","Enabled","LogLevel"]},"SchedulerLogs":{"$":["CloudWatchLogGroupArn","Enabled","LogLevel"]},"TaskLogs":{"$":["CloudWatchLogGroupArn","Enabled","LogLevel"]},"WebserverLogs":{"$":["CloudWatchLogGroupArn","Enabled","LogLevel"]},"WorkerLogs":{"$":["CloudWatchLogGroupArn","Enabled","LogLevel"]}},"NetworkConfiguration":{"$":["SecurityGroupIds","SubnetIds"]}}',
+    '{"IdentityCenterConfiguration":{"$":["IdentityStoreId","StartUrl"]},"LoggingConfiguration":{"$":["DagProcessingLogs","SchedulerLogs","TaskLogs","WebserverLogs","WorkerLogs"],"DagProcessingLogs":{"$":["CloudWatchLogGroupArn","Enabled","LogLevel"]},"SchedulerLogs":{"$":["CloudWatchLogGroupArn","Enabled","LogLevel"]},"TaskLogs":{"$":["CloudWatchLogGroupArn","Enabled","LogLevel"]},"WebserverLogs":{"$":["CloudWatchLogGroupArn","Enabled","LogLevel"]},"WorkerLogs":{"$":["CloudWatchLogGroupArn","Enabled","LogLevel"]}},"NetworkConfiguration":{"$":["SecurityGroupIds","SubnetIds"]}}',
   ],
   [
     'AWS::MWAAServerless::Workflow',
@@ -3389,7 +3397,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ['AWS::NeptuneGraph::GraphSnapshot', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::NetworkFirewall::ContainerAssociation',
-    '{"ContainerMonitoringConfigurations":{"$":["AttributeFilterGroups","AttributeFilters","ClusterArn"],"AttributeFilters":{"$":["Key","Value"]}},"Tags":{"$":["Key","Value"]}}',
+    '{"ContainerMonitoringConfigurations":{"$":["AttributeFilterGroups","AttributeFilters","ClusterArn"],"AttributeFilterGroups":{"$":["AttributeFilters"],"AttributeFilters":{"$":["Key","Negated","Value"]}},"AttributeFilters":{"$":["Key","Value"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::NetworkFirewall::Firewall',
@@ -4072,7 +4080,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ],
   [
     'AWS::S3Tables::TableBucket',
-    '{"EncryptionConfiguration":{"$":["KMSKeyArn","SSEAlgorithm"]},"LoggingConfiguration":{"$":["TargetBucket","TargetObjectKeyFormat","TargetPrefix"],"TargetObjectKeyFormat":{"$":["PartitionedPrefix"],"PartitionedPrefix":{"$":["PartitionDateSource"]}}},"MetricsConfiguration":{"$":["Status"]},"ReplicationConfiguration":{"$":["Role","Rules"],"Rules":{"$":["Destinations"],"Destinations":{"$":["DestinationTableBucketARN","Metrics"]}}},"StorageClassConfiguration":{"$":["StorageClass"]},"Tags":{"$":["Key","Value"]},"UnreferencedFileRemoval":{"$":["NoncurrentDays","Status","UnreferencedDays"]}}',
+    '{"EncryptionConfiguration":{"$":["KMSKeyArn","SSEAlgorithm"]},"LoggingConfiguration":{"$":["TargetBucket","TargetObjectKeyFormat","TargetPrefix"],"TargetObjectKeyFormat":{"$":["PartitionedPrefix"],"PartitionedPrefix":{"$":["PartitionDateSource"]}}},"MetricsConfiguration":{"$":["Status"]},"ReplicationConfiguration":{"$":["Role","Rules"],"Rules":{"$":["Destinations"],"Destinations":{"$":["DestinationTableBucketARN","Metrics"],"Metrics":{"$":["Status"]}}}},"StorageClassConfiguration":{"$":["StorageClass"]},"Tags":{"$":["Key","Value"]},"UnreferencedFileRemoval":{"$":["NoncurrentDays","Status","UnreferencedDays"]}}',
   ],
   [
     'AWS::S3Vectors::Index',

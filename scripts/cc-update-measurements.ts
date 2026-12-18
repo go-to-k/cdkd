@@ -2111,6 +2111,14 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::ResilienceHubV2::TestTemplate',
+    probe: 'none: prerequisite unavailable',
+    result: 'excluded',
+    issue: 8601,
+    measured: '',
+    note: 'The type is unavailable in us-east-1. In eu-central-1, Cloud Control creates with an aws:fis:wait action (duration PT1M, PT10M) failed: "The actions run for 0 minutes", so no template existed to update.',
+  },
+  {
     type: 'AWS::ResourceGroups::Group',
     probe: 'Description (UpdateGroup); ResourceQuery tag value (UpdateGroupQuery)',
     result: 'clean',

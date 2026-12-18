@@ -10,7 +10,7 @@
 # for the array / object paths a type's one-path property-shape verdict covers unprobed.
 # Measuring one deletes its line and lowers the ceiling (here and CEILING in the test). A line is
 # added only for an entry no measurement reaches today, raising both in the same reviewed PR.
-# Ceiling: 5082
+# Ceiling: 5072
 nested-required AWS::CustomerProfiles::IntentDefinition 61d84f0cbdd2
 nested-required AWS::DeviceFarm::DevicePool d7a6a0490a2e
 nested-required AWS::DeviceFarm::InstanceProfile d7a6a0490a2e
@@ -31,6 +31,7 @@ nested-required AWS::IoTManagedIntegrations::ManagedThing 5a88618898f5
 nested-required AWS::IoTManagedIntegrations::OtaTask d7a6a0490a2e
 nested-required AWS::NimbleStudio::Studio 8dd322761b39
 nested-required AWS::RTBFabric::LinkRoutingRule ad572303a6c7
+nested-required AWS::ResilienceHubV2::TestTemplate 4e32a023a634
 nested-required AWS::SSO::TrustedTokenIssuer 30be701aff97
 nested-required AWS::SageMaker::ExperimentTrialComponent d7a6a0490a2e
 nested-required-combinator AWS::ARCRegionSwitch::Plan Workflows.Steps.ExecutionBlockConfiguration.ArcRoutingControlConfig RegionAndRoutingControls
@@ -1074,12 +1075,6 @@ not-validated-unsent AWS::Budgets::Budget NotificationsWithSubscribers.Subscribe
 not-validated-unsent AWS::CloudFront::StreamingDistribution StreamingDistributionConfig.Logging Bucket,Enabled,Prefix closed
 not-validated-unsent AWS::CloudFront::StreamingDistribution StreamingDistributionConfig.S3Origin DomainName,OriginAccessIdentity closed
 not-validated-unsent AWS::CloudFront::StreamingDistribution StreamingDistributionConfig.TrustedSigners Enabled closed
-not-validated-unsent AWS::CloudWatch::AnomalyDetector Configuration.ExcludedTimeRanges EndTime,StartTime closed
-not-validated-unsent AWS::CloudWatch::AnomalyDetector MetricMathAnomalyDetector.MetricDataQueries Id closed
-not-validated-unsent AWS::CloudWatch::AnomalyDetector MetricMathAnomalyDetector.MetricDataQueries.MetricStat Metric,Period,Stat closed
-not-validated-unsent AWS::CloudWatch::AnomalyDetector MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric MetricName,Namespace closed
-not-validated-unsent AWS::CloudWatch::AnomalyDetector MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric.Dimensions Name,Value closed
-not-validated-unsent AWS::CloudWatch::AnomalyDetector SingleMetricAnomalyDetector.Dimensions Name,Value closed
 not-validated-unsent AWS::CloudWatch::MetricStream StatisticsConfigurations.IncludeMetrics MetricName,Namespace closed
 not-validated-unsent AWS::CodeStar::GitHubRepository Code.S3 Bucket,Key closed
 not-validated-unsent AWS::Connect::EvaluationForm Items.Section RefId,Title closed
@@ -1524,11 +1519,6 @@ not-validated-unsent AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource Ref
 not-validated-unsent AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource ReferenceDataSource.ReferenceSchema.RecordFormat.MappingParameters.CSVMappingParameters RecordColumnDelimiter,RecordRowDelimiter closed
 not-validated-unsent AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource ReferenceDataSource.ReferenceSchema.RecordFormat.MappingParameters.JSONMappingParameters RecordRowPath closed
 not-validated-unsent AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource ReferenceDataSource.S3ReferenceDataSource BucketARN,FileKey closed
-not-validated-unsent AWS::LakeFormation::Permissions Resource.DataLocationResource - closed
-not-validated-unsent AWS::LakeFormation::Permissions Resource.DatabaseResource - closed
-not-validated-unsent AWS::LakeFormation::Permissions Resource.TableResource - closed
-not-validated-unsent AWS::LakeFormation::Permissions Resource.TableWithColumnsResource - closed
-not-validated-unsent AWS::LakeFormation::Permissions Resource.TableWithColumnsResource.ColumnWildcard - closed
 not-validated-unsent AWS::Lex::Bot BotLocales.AudioFillerSettings Enabled closed
 not-validated-unsent AWS::Lex::Bot BotLocales.CustomVocabulary CustomVocabularyItems closed
 not-validated-unsent AWS::Lex::Bot BotLocales.CustomVocabulary.CustomVocabularyItems Phrase closed
@@ -3779,6 +3769,7 @@ property-shape AWS::IoTManagedIntegrations::OtaTask abe3f9a5b113
 property-shape AWS::IoTManagedIntegrations::ProvisioningProfile 5ae0101f70cf
 property-shape AWS::NimbleStudio::Studio 8a0a522d8de1
 property-shape AWS::QuickSight::Account 36eedd235963
+property-shape AWS::ResilienceHubV2::TestTemplate f2c41316e6c8
 property-shape AWS::SSO::TrustedTokenIssuer 340609f19fbd
 property-shape-unprobed AWS::ACMPCA::Certificate 23 831d3a7b410e
 property-shape-unprobed AWS::ACMPCA::CertificateAuthority 20 2b6a70488666
@@ -4542,7 +4533,6 @@ property-shape-unprobed AWS::MSK::Configuration 1 e1758ac27f59
 property-shape-unprobed AWS::MSK::Replicator 31 7041faf4554a
 property-shape-unprobed AWS::MSK::ServerlessCluster 7 1bd5d1eb4018
 property-shape-unprobed AWS::MSK::VpcConnection 2 40e43b91944b
-property-shape-unprobed AWS::MWAA::Environment 10 af92aa3b2be2
 property-shape-unprobed AWS::MWAAServerless::Workflow 11 ee2c3a580002
 property-shape-unprobed AWS::Macie::AllowList 3 18b017e44d7b
 property-shape-unprobed AWS::Macie::CustomDataIdentifier 3 584a0b36f682
@@ -4610,7 +4600,6 @@ property-shape-unprobed AWS::Neptune::GlobalCluster 1 b4b29323506a
 property-shape-unprobed AWS::NeptuneGraph::Graph 5 0fb9e31ddafb
 property-shape-unprobed AWS::NeptuneGraph::GraphSnapshot 1 b4b29323506a
 property-shape-unprobed AWS::NeptuneGraph::PrivateGraphEndpoint 1 6d4525577376
-property-shape-unprobed AWS::NetworkFirewall::ContainerAssociation 5 3146e2a48492
 property-shape-unprobed AWS::NetworkFirewall::Firewall 19 82a190b199bc
 property-shape-unprobed AWS::NetworkFirewall::FirewallPolicy 25 3bbaca1fe958
 property-shape-unprobed AWS::NetworkFirewall::LoggingConfiguration 3 c86498cbb736
@@ -4841,7 +4830,6 @@ property-shape-unprobed AWS::S3Outposts::Bucket 10 9f0285f97782
 property-shape-unprobed AWS::S3Outposts::Endpoint 2 dc7bacaf89ee
 property-shape-unprobed AWS::S3Tables::StorageLens 15 a5db3ff1a670
 property-shape-unprobed AWS::S3Tables::Table 19 f52fa84bf143
-property-shape-unprobed AWS::S3Tables::TableBucket 13 c363e08d3809
 property-shape-unprobed AWS::S3Vectors::Index 6 99fa2616abf4
 property-shape-unprobed AWS::SCN::DataIntegrationFlow 20 a908581f9e9e
 property-shape-unprobed AWS::SCN::Dataset 10 cc8f50a6e643
@@ -5069,6 +5057,7 @@ top-level-required AWS::IoTManagedIntegrations::OtaTask aa9be6ef3bc0
 top-level-required AWS::IoTManagedIntegrations::ProvisioningProfile c6b03b036f80
 top-level-required AWS::NimbleStudio::Studio f3c12e4f310e
 top-level-required AWS::QuickSight::Account 0d673498106d
+top-level-required AWS::ResilienceHubV2::TestTemplate be6b061e5e25
 top-level-required AWS::SSO::TrustedTokenIssuer e346b498f34e
 top-level-required AWS::SageMaker::ExperimentTrialComponent 0ff67c6a31a0
 undeclared AWS::CustomerProfiles::IntentDefinition 2fa80bb2b58a
@@ -5091,5 +5080,6 @@ undeclared AWS::IoTManagedIntegrations::OtaTask ff05252f11eb
 undeclared AWS::IoTManagedIntegrations::ProvisioningProfile e0dbaee531a0
 undeclared AWS::NimbleStudio::Studio 08799d48fd46
 undeclared AWS::QuickSight::Account 6ecee73342db
+undeclared AWS::ResilienceHubV2::TestTemplate 6e0100e78484
 undeclared AWS::SSO::TrustedTokenIssuer 14dde31627dd
 undeclared AWS::SageMaker::ExperimentTrialComponent 041ea22b4337

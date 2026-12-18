@@ -3041,6 +3041,10 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
     '{"Admins":{"$":"array","[]":{"$":"object"}},"AuthorizedSessionTagValueList":{"$":"array"},"CreateDatabaseDefaultPermissions":{"$":"array","[]":{"$":"object","Permissions":{"$":"array"},"Principal":{"$":"object"}}},"CreateTableDefaultPermissions":{"$":"array","[]":{"$":"object","Permissions":{"$":"array"},"Principal":{"$":"object"}}},"ExternalDataFilteringAllowList":{"$":"array","[]":{"$":"object"}},"Parameters":{"$":"object"},"ReadOnlyAdmins":{"$":"array","[]":{"$":"object"}},"TrustedResourceOwners":{"$":"array"}}',
   ],
   [
+    'AWS::LakeFormation::Permissions',
+    '{"DataLakePrincipal":{"$":"object"},"Permissions":{"$":"array"},"PermissionsWithGrantOption":{"$":"array"},"Resource":{"$":"object","DataLocationResource":{"$":"object"},"DatabaseResource":{"$":"object"},"TableResource":{"$":"object","TableWildcard":{"$":"object"}},"TableWithColumnsResource":{"$":"object","ColumnNames":{"$":"array"},"ColumnWildcard":{"$":"object","ExcludedColumnNames":{"$":"array"}}}}}',
+  ],
+  [
     'AWS::LakeFormation::PrincipalPermissions',
     '{"Permissions":{"$":"array"},"PermissionsWithGrantOption":{"$":"array"},"Principal":{"$":"object"},"Resource":{"$":"object","Catalog":{"$":"object"},"DataCellsFilter":{"$":"object"},"DataLocation":{"$":"object"},"Database":{"$":"object"},"LFTag":{"$":"object","TagValues":{"$":"array"}},"LFTagPolicy":{"$":"object","Expression":{"$":"array","[]":{"$":"object","TagValues":{"$":"array"}}}},"Table":{"$":"object","TableWildcard":{"$":"object"}},"TableWithColumns":{"$":"object","ColumnNames":{"$":"array"},"ColumnWildcard":{"$":"object","ExcludedColumnNames":{"$":"array"}}}}}',
   ],
