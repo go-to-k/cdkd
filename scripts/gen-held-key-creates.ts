@@ -104,6 +104,15 @@ export const HOLDER_HELPERS = [
   'settleSharedPolicyTarget',
 ] as const;
 
+export const COVERAGE_FILE = 'docs/_generated/provider-coverage.json';
+
+/** The Tier 3 types of the provider-coverage report: the types Cloud Control never serves. */
+export function coverageTier3(coverageJson: string): string[] {
+  const tier3 = (JSON.parse(coverageJson) as { tier3?: unknown }).tier3;
+  if (!Array.isArray(tier3) || tier3.length === 0) throw new Error(`${COVERAGE_FILE} lists no tier3`);
+  return tier3.filter((t): t is string => typeof t === 'string');
+}
+
 /** Reads a repo file; injectable so the unit test runs on fixtures. */
 export type SourceHost = (repoPath: string) => string;
 const diskHost: SourceHost = (p) => readFileSync(resolve(repoRoot, p), 'utf8');
@@ -150,13 +159,17 @@ export function isOwnNamespace(type: string, namespace: string): boolean {
  * go-to-k/cdkd#8076, #8105: the Cloud Control types `CLOUD_CONTROL_SLOTS` must classify — every
  * type with no SDK provider whose primary identifier is composite, or whose create handler sends
  * no create-family verb of its OWN service (`iam:CreateServiceLinkedRole` beside `wafv2:Put*`
- * makes nothing of WAF's). A type cdkd never provisions (`NEVER_PROVISIONED`) is left out. A type the capture lacks, or whose actions name no namespace of its
+ * makes nothing of WAF's). A type cdkd never provisions (`NEVER_PROVISIONED`) is left out, and so
+ * is a Tier 3 type (`tier3`, {@link coverageTier3}): Cloud Control never creates it, though the
+ * capture may hold its handlers (`AWS::LakeFormation::Permissions` refuses every Cloud Control
+ * request). A type the capture lacks, or whose actions name no namespace of its
  * service, is taken: fail closed.
  */
 export function parentSlotPopulation(
   primaryIdentifiersJson: string,
   createVerbsJson: string,
-  registered: readonly string[]
+  registered: readonly string[],
+  tier3: readonly string[] = []
 ): string[] {
   const parsed = JSON.parse(primaryIdentifiersJson) as { primaryIdentifiers?: Record<string, unknown> };
   const ids = parsed.primaryIdentifiers;
@@ -167,7 +180,7 @@ export function parentSlotPopulation(
   if (verbs === undefined || Object.keys(verbs).length === 0) {
     throw new Error(`${CREATE_VERBS_FILE} lists no createVerbs`);
   }
-  const sdk = new Set(registered);
+  const sdk = new Set([...registered, ...tier3]);
   const writesExisting = (type: string): boolean => {
     const v = verbs[type];
     if (!Array.isArray(v)) return true;
@@ -457,7 +470,12 @@ export function analyze(
 ): Findings {
   const registered = registeredTypes(host(REGISTER_FILE));
   const adopting = nameAdoptingTypes(host(NAME_ADOPTING_FILE));
-  const slotPopulation = parentSlotPopulation(host(PRIMARY_IDENTIFIERS_FILE), host(CREATE_VERBS_FILE), registered);
+  const slotPopulation = parentSlotPopulation(
+    host(PRIMARY_IDENTIFIERS_FILE),
+    host(CREATE_VERBS_FILE),
+    registered,
+    coverageTier3(host(COVERAGE_FILE))
+  );
   const writeRows = inputs.writeRows ?? CREATE_WRITE_SLOTS;
   const findings: Findings = {
     gaps: [],

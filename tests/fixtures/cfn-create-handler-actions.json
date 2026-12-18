@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-17",
+  "generatedAt": "2026-12-18",
   "createActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate","acm-pca:IssueCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:CreateCertificateAuthority","acm-pca:DescribeCertificateAuthority","acm-pca:GetCertificateAuthorityCsr","acm-pca:TagCertificateAuthority"],
@@ -349,6 +349,7 @@
     "AWS::CloudWatch::Alarm": ["cloudwatch:DescribeAlarms","cloudwatch:ListTagsForResource","cloudwatch:PutMetricAlarm","cloudwatch:TagResource"],
     "AWS::CloudWatch::AlarmMuteRule": ["cloudwatch:GetAlarmMuteRule","cloudwatch:PutAlarmMuteRule","cloudwatch:TagResource"],
     "AWS::CloudWatch::Alert": ["cloudwatch:AssumeAccessProfile","cloudwatch:CreateAlert","cloudwatch:InvokeIntegration","cloudwatch:TagResource"],
+    "AWS::CloudWatch::AnomalyDetector": ["cloudwatch:DescribeAnomalyDetectors","cloudwatch:PutAnomalyDetector"],
     "AWS::CloudWatch::CompositeAlarm": ["cloudwatch:DescribeAlarms","cloudwatch:ListTagsForResource","cloudwatch:PutCompositeAlarm","cloudwatch:TagResource"],
     "AWS::CloudWatch::Dashboard": ["cloudwatch:GetDashboard","cloudwatch:PutDashboard","cloudwatch:TagResource"],
     "AWS::CloudWatch::Domain": ["cloudwatch:CreateDomain","cloudwatch:TagResource","sso:CreateApplication","sso:CreateApplicationAssignment","sso:DescribeInstance","sso:ListRegions","sso:PutApplicationAccessScope","sso:PutApplicationAssignmentConfiguration","sso:PutApplicationAuthenticationMethod","sso:PutApplicationGrant"],
@@ -924,6 +925,8 @@
     "AWS::IAM::User": ["iam:AddUserToGroup","iam:AttachUserPolicy","iam:CreateLoginProfile","iam:CreateUser","iam:GetUser","iam:PutUserPolicy","iam:TagUser"],
     "AWS::IAM::UserPolicy": ["iam:GetUserPolicy","iam:PutUserPolicy"],
     "AWS::IAM::VirtualMFADevice": ["iam:CreateVirtualMFADevice","iam:EnableMFADevice","iam:ListVirtualMFADevices"],
+    "AWS::IAM::WorkloadIdentityProvider": ["acm-pca:CreateCertificateAuthorityAssociation","acm-pca:DeleteCertificateAuthorityAssociation","acm-pca:DescribeCertificateAuthority","acm-pca:GetCertificateAuthorityCertificate","iam:CreateWorkloadIdentityProvider","iam:CreateWorkloadIdentityProviderOutboundSigner","iam:GetWorkloadIdentityProvider","iam:ListWorkloadIdentityProviderOutboundSigners","iam:PutWorkloadIdentityProviderResourcePolicy","iam:TagWorkloadIdentityProvider"],
+    "AWS::IAM::WorkloadIdentityTemplate": ["iam:AssociateWorkloadIdentityTemplate","iam:CreateWorkloadIdentityTemplate","iam:GetWorkloadIdentityTemplate","iam:PutWorkloadIdentityTemplateAttestationPolicy","iam:TagWorkloadIdentityTemplate"],
     "AWS::IVS::AdConfiguration": ["ivs:CreateAdConfiguration","ivs:TagResource","mediatailor:GetPlaybackConfiguration"],
     "AWS::IVS::Channel": ["ivs:CreateChannel","ivs:TagResource"],
     "AWS::IVS::EncoderConfiguration": ["ivs:CreateEncoderConfiguration","ivs:TagResource"],
@@ -1061,6 +1064,7 @@
     "AWS::KinesisVideo::Stream": ["kinesisvideo:CreateStream","kinesisvideo:DescribeStream","kinesisvideo:TagStream"],
     "AWS::LakeFormation::DataCellsFilter": ["glue:GetTable","lakeformation:CreateDataCellsFilter","lakeformation:ListDataCellsFilter"],
     "AWS::LakeFormation::DataLakeSettings": ["lakeformation:GetDataLakeSettings","lakeformation:PutDataLakeSettings"],
+    "AWS::LakeFormation::Permissions": ["glue:GetDatabase","glue:GetTable","lakeformation:GetDataLakeSettings","lakeformation:GrantPermissions","lakeformation:ListPermissions"],
     "AWS::LakeFormation::PrincipalPermissions": ["glue:GetDatabase","glue:GetTable","lakeformation:GrantPermissions","lakeformation:ListPermissions"],
     "AWS::LakeFormation::Resource": ["iam:CreateServiceLinkedRole","iam:GetRole","iam:GetRolePolicy","iam:PassRole","iam:PutRolePolicy","lakeformation:DescribeResource","lakeformation:ListResources","lakeformation:RegisterResource"],
     "AWS::LakeFormation::Tag": ["lakeformation:CreateLFTag","lakeformation:GetLFTag"],

@@ -75,9 +75,9 @@ const ANOMALY_DETECTOR_READBACK_KEYS: readonly string[] = [
  * AWS CloudWatch AnomalyDetector Provider (issue #1304)
  *
  * Implements resource provisioning for AWS::CloudWatch::AnomalyDetector using
- * the CloudWatch SDK. The type is NON_PROVISIONABLE in the CloudFormation
- * registry (no Cloud Control handlers), so without this provider cdkd's
- * pre-flight rejects any template that declares it.
+ * the CloudWatch SDK. The registry now gives the type Cloud Control handlers,
+ * but they address `AnomalyDetectorId`, which cdkd's state does not carry, so
+ * the type stays on this provider (see `disableCcApiFallback`).
  *
  * API mapping: `PutAnomalyDetector` is an UPSERT keyed by the metric
  * descriptor (the single-metric tuple or the metric-math query set), and
@@ -127,10 +127,10 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   }
 
   /**
-   * NON_PROVISIONABLE type: Cloud Control has no handlers for it, so the
-   * #614 unhandled-property auto-route must never send an
-   * AnomalyDetector template to the CC path (it would fail at deploy time
-   * with no handler). All properties are handled here instead.
+   * The #614 unhandled-property auto-route must never send an AnomalyDetector
+   * to the CC path: its CC handlers address `AnomalyDetectorId`, while cdkd's
+   * physical id is the metric descriptor and state carries no AWS id (#4668;
+   * `KEPT_DESPITE_CC_HANDLERS`). All properties are handled here instead.
    */
   readonly disableCcApiFallback = true;
 

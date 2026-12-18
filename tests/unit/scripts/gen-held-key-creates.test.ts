@@ -12,6 +12,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
+  COVERAGE_FILE,
+  coverageTier3,
   NAME_ADOPTING_FILE,
   OUT_JSON,
   PARENT_SLOT_FILE,
@@ -109,6 +111,7 @@ function host(over: Record<string, string> = {}): SourceHost {
     [PARENT_SLOT_FILE]: disk(PARENT_SLOT_FILE),
     [CREATE_ACTIONS_FILE]: REAL_CC_ACTIONS,
     [DELETE_ACTIONS_FILE]: disk(DELETE_ACTIONS_FILE),
+    [COVERAGE_FILE]: disk(COVERAGE_FILE),
     // No create-write population unless a test names one (`ccRouted`), so no baseline either.
     [UNREVIEWED_BASELINE_FILE]: '',
     ...over,
@@ -291,6 +294,8 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
     // Foreign: no action of its own service, so whether it creates is unknown: taken.
     // Started: Start / Import write something that exists (`StartConfigurationPolicyAssociation`).
     // Sibling: `x` is a sibling service of `Xy`, not its own, so `x:Create` makes nothing of it.
+    // A Tier 3 type is never created through Cloud Control, though the capture holds its handlers (#8602).
+    expect(parentSlotPopulation(IDS, VERBS, ['AWS::B::Upsert'], ['AWS::X::Logged'])).not.toContain('AWS::X::Logged');
     expect(parentSlotPopulation(IDS, VERBS, ['AWS::B::Upsert'])).toEqual([
       'AWS::X::Foreign',
       'AWS::X::Logged',
@@ -364,6 +369,8 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
   it('refuses an unreadable population or slot table rather than reading either as empty', () => {
     expect(() => parentSlotPopulation('{}', VERBS, [])).toThrow(/lists no primaryIdentifiers/);
     expect(() => parentSlotPopulation(IDS, '{}', [])).toThrow(/lists no createVerbs/);
+    expect(() => coverageTier3('{"tier3":[]}')).toThrow(/lists no tier3/);
+    expect(coverageTier3(disk(COVERAGE_FILE))).toContain('AWS::LakeFormation::Permissions');
     expect(() => parentSlotTypes('const OTHER = {};')).toThrow(/PARENT_SLOT_TYPES not found/);
   });
 
@@ -371,7 +378,8 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
     const population = parentSlotPopulation(
       disk(PRIMARY_IDENTIFIERS_FILE),
       disk(CREATE_VERBS_FILE),
-      registeredTypes(disk(REGISTER_FILE))
+      registeredTypes(disk(REGISTER_FILE)),
+      coverageTier3(disk(COVERAGE_FILE))
     );
     expect(Object.keys(CLOUD_CONTROL_SLOTS).sort()).toEqual(population);
     // Literals, so a population that parsed to nothing, or lost either rule, cannot pass.
@@ -595,7 +603,12 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
 
   it('classifies the real population, with an exact baseline and floors', () => {
     const registered = registeredTypes(disk(REGISTER_FILE));
-    const slotPopulation = parentSlotPopulation(disk(PRIMARY_IDENTIFIERS_FILE), disk(CREATE_VERBS_FILE), registered);
+    const slotPopulation = parentSlotPopulation(
+      disk(PRIMARY_IDENTIFIERS_FILE),
+      disk(CREATE_VERBS_FILE),
+      registered,
+      coverageTier3(disk(COVERAGE_FILE))
+    );
     const ccRouted = readCcRoutedTypes(repoRoot, PROPERTY_COVERAGE_BY_TYPE);
     const population = createWritePopulation(disk(CREATE_ACTIONS_FILE), disk(DELETE_ACTIONS_FILE), slotPopulation, ccRouted);
     const baseline = baselineTypes(disk(UNREVIEWED_BASELINE_FILE));

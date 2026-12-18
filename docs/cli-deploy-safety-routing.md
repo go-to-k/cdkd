@@ -269,7 +269,11 @@ again on the next deploy, or stop passing it and let the move happen.
 cdkd refuses an unsupported resource type before it touches any resource. A
 type is unsupported when AWS reports it as `NON_PROVISIONABLE`, which means
 Cloud Control cannot create, update or delete it, and cdkd has no SDK provider
-for it. The error names each type and the command to re-run:
+for it. A type whose Cloud Control handler refuses every request is unsupported
+too, although AWS reports it as provisionable: `AWS::LakeFormation::Permissions`
+is refused this way, and its error names `AWS::LakeFormation::PrincipalPermissions`
+as the type to use and offers no re-run. The error names each type and the
+command to re-run:
 
 ```text
 The following resource types are not supported by cdkd:

@@ -28,7 +28,7 @@ import {
   unclassifiedVerbs,
 } from '../../../scripts/cc-model-dependent-delete-population.ts';
 import { MODEL_DEPENDENT_DELETES } from '../../../src/provisioning/cloud-control/model-dependent-deletes.js';
-import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
+import { hasNoCloudControlHandlers } from '../../../src/provisioning/unsupported-types.js';
 import { MODEL_DEPENDENT_SDK_DELETES } from '../../../src/provisioning/cloud-control/global-table-mrsc-delete.js';
 
 const root = resolve(__dirname, '../../..');
@@ -60,14 +60,28 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
     'identifier sent DeleteDBCluster(identifier, SkipFinalSnapshot true) and nothing else; a ' +
     'CloudFormation stack delete (DeletionPolicy Delete) sent the same call. Both clusters had ' +
     'no member instance',
+  // #8602: CloudTrail recorded no WorkloadIdentity call (other IAM calls of the same minutes were
+  // there), so these rest on the outcome.
+  'AWS::IAM::WorkloadIdentityTemplate':
+    'measured 2026-12-18 (us-east-1, #8602): a template associated with its provider at create took a ' +
+    'bare DeleteResource by its ARN to SUCCESS and read back NotFound after; a CloudFormation stack ' +
+    'delete of the same pair left nothing either',
+  'AWS::IAM::WorkloadIdentityProvider':
+    'CONDITIONAL. Measured 2026-12-18 (us-east-1, #8602) only for a provider WITHOUT outbound ' +
+    'signers: an ACCOUNT-scope NONE-scheme provider took a bare DeleteResource by its ARN to ' +
+    'SUCCESS and read back NotFound after, as from a stack delete. A provider WITH outbound signers ' +
+    'is unmeasured (it needs an ACM Private CA): that it deletes from the identifier alone is ' +
+    'inferred only from its delete handler listing the signers itself ' +
+    '(ListWorkloadIdentityProviderOutboundSigners), not observed',
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');
-// A type with no Cloud Control handlers (SDK_PROVIDER_NON_PROVISIONABLE_TYPES): routing never
+// A type with no Cloud Control handlers, or whose handlers refuse every request
+// (hasNoCloudControlHandlers): routing never
 // picks Cloud Control for it, and Cloud Control refuses its operations, so it has no handler
 // behavior to measure.
 const population = new Map(
-  [...modelDependentDeletePopulation(capture)].filter(([t]) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(t))
+  [...modelDependentDeletePopulation(capture)].filter(([t]) => !hasNoCloudControlHandlers(t))
 );
 const baseline = parseBaseline(read('scripts/cc-model-dependent-delete-unreviewed-baseline.txt'));
 // go-to-k/cdkd#8541: a model-dependent delete the SDK provider takes over.

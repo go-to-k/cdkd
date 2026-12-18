@@ -19,13 +19,25 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
 import { FAILED_CREATE_RECOVERY_TYPES } from '../../../src/provisioning/cloud-control/failed-create-recovery.js';
-import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
+import { hasNoCloudControlHandlers } from '../../../src/provisioning/unsupported-types.js';
 
 const root = resolve(__dirname, '../../..');
 const BASELINE = resolve(__dirname, 'cc-failed-create-unlocatable-baseline.txt');
 
-/** Types reviewed and found not to need a recovery, with why. None yet. */
-const REVIEWED_NO_RECOVERY: Readonly<Record<string, string>> = {};
+/** Types reviewed and found not to need a recovery, with why. */
+const REVIEWED_NO_RECOVERY: Readonly<Record<string, string>> = {
+  // #8602, us-east-1, Cloud Control CreateResource made to fail after its validation.
+  'AWS::IAM::WorkloadIdentityTemplate':
+    'measured 2026-12-18: a template naming a nonexistent provider (NotFound) and one whose ' +
+    'attestation policy IAM refused (InvalidRequest) each failed with the template ARN in the ' +
+    'FAILED event, and neither template existed afterwards',
+  'AWS::IAM::WorkloadIdentityProvider':
+    'measured 2026-12-18: an outbound signer naming a nonexistent Private CA failed (NotFound) with ' +
+    'the provider ARN in the FAILED event, and no provider existed afterwards. Invalid tags and an ' +
+    'ACCOUNT-scope PolicyDocument were refused by request validation before the handler ran; an ' +
+    'ORGANIZATION-scope PolicyDocument failing after the create needs AWS Organizations and was not ' +
+    'measured',
+};
 
 /** Every type whose primary identifier members are all top-level read-only properties. */
 function unlocatablePopulation(): string[] {
@@ -40,10 +52,11 @@ function unlocatablePopulation(): string[] {
     }
   ).types;
   return Object.entries(ids)
-    // A type with no Cloud Control handlers (SDK_PROVIDER_NON_PROVISIONABLE_TYPES): routing never
+    // A type with no Cloud Control handlers, or whose handlers refuse every request
+    // (hasNoCloudControlHandlers): routing never
     // picks Cloud Control for it, and Cloud Control refuses its operations, so it has no handler
     // behavior to measure.
-    .filter(([type]) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(type))
+    .filter(([type]) => !hasNoCloudControlHandlers(type))
     .filter(([type, members]) => {
       const top = new Set((readOnly[type] ?? []).filter((p) => p.length === 1).map((p) => p[0]));
       return members.length > 0 && members.every((m) => top.has(m));

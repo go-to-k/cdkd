@@ -51,6 +51,7 @@ import {
 import { validateTopLevelRequiredProperties } from '../../../src/provisioning/provider-registry/validate.js';
 import { topLevelRequiredBlockingReasons } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import { ccWriteOnlyRemovalLedgerOwns } from '../../../src/provisioning/cc-write-only-removals.js';
+import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const ROOT = resolve(__dirname, '../../..');
@@ -109,7 +110,10 @@ const coverage = readJson('docs/_generated/provider-coverage.json');
 const typeNames = (key: string): string[] =>
   (coverage[key] as unknown[]).map((t) => typeof t === 'string' ? t : (t as { type: string }).type);
 const tiers = { tier1: typeNames('tier1'), tier2: typeNames('tier2'), tier3: typeNames('tier3') };
-const noHandlers = new Set(typeNames('tier1NonProvisionable'));
+// A type kept on its SDK provider although AWS gave it handlers
+// (SDK_PROVIDER_NON_PROVISIONABLE_TYPES, e.g. AWS::CloudWatch::AnomalyDetector) never routes
+// through Cloud Control either, so no cc-api record of it exists.
+const noHandlers = new Set([...typeNames('tier1NonProvisionable'), ...SDK_PROVIDER_NON_PROVISIONABLE_TYPES]);
 // Keep the full handler-backed SDK audit, including existing cc-api records.
 // ccRouteUnavailable for unrecognized keys does not decide all routing paths.
 const tier1WithHandlers = tiers.tier1.filter((type) => !noHandlers.has(type));

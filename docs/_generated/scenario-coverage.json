@@ -1879,6 +1879,11 @@
       "scenarios": []
     },
     {
+      "name": "firehose-kinesis-source-replace",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "firehose-msk-source",
       "annotated": false,
       "scenarios": []
@@ -5142,6 +5147,7 @@
     "fifo-sqs-event-source",
     "final-snapshot-delete-parameters",
     "firehose-iceberg-destination",
+    "firehose-kinesis-source-replace",
     "firehose-msk-source",
     "force-delete-options",
     "foreign-holder-creates",

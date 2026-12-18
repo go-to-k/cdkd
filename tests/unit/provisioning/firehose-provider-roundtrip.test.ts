@@ -199,7 +199,9 @@ describe('FirehoseProvider read-update round-trip', () => {
     mockSend.mockClear();
     // A previous side holding another hint, so the bags differ in the block.
     const previous = { ...observed, DirectPutSourceConfiguration: { ThroughputHintInMBs: 8 } };
-    const result = await provider.update('L', PHYSICAL_ID, RESOURCE_TYPE, observed, previous);
+    const result = await provider.update('L', PHYSICAL_ID, RESOURCE_TYPE, observed, previous, {
+      desiredFromAwsReadback: true, // what drift --revert passes
+    });
     expect(result.wasReplaced).toBe(false);
     expect(mockSend.mock.calls.length).toBeGreaterThan(0);
     for (const [command] of mockSend.mock.calls) {
@@ -252,7 +254,9 @@ describe('FirehoseProvider read-update round-trip', () => {
         TopicName: 'other',
       },
     };
-    const result = await provider.update('L', PHYSICAL_ID, RESOURCE_TYPE, observed, previous);
+    const result = await provider.update('L', PHYSICAL_ID, RESOURCE_TYPE, observed, previous, {
+      desiredFromAwsReadback: true, // what drift --revert passes
+    });
     expect(result.wasReplaced).toBe(false);
     expect(mockSend.mock.calls.length).toBeGreaterThan(0);
     for (const [command] of mockSend.mock.calls) {
