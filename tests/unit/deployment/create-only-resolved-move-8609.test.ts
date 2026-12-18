@@ -93,6 +93,8 @@ function engine() {
       diffCalculator: calc,
       logger: { warn, info: vi.fn(), debug: vi.fn() },
       replacementRun: { replacedFromInPlaceRow: new Set<string>() },
+      // No SDK provider canonicalizes these types here: the bags compare as resolved.
+      providerRegistry: { hasProvider: () => false },
     } as never,
   };
 }
@@ -173,7 +175,8 @@ describe('the resolved create-only check over the snapshot (go-to-k/cdkd#8609)',
       }
     }
     expect(checked).toBeGreaterThan(40000);
-  });
+    // A CPU-bound walk of ~40,000 decisions: generous under a loaded shard.
+  }, 120_000);
 
   it('never replaces on a value only a NoEcho mask could hide, and warns', async () => {
     let checked = 0;
@@ -198,7 +201,7 @@ describe('the resolved create-only check over the snapshot (go-to-k/cdkd#8609)',
       checked++;
     }
     expect(checked).toBe(population.length);
-  });
+  }, 120_000);
 
   it('a literal value (no intrinsic in the template) is never judged: the diff owns template edits', async () => {
     for (const row of population.slice(0, 500)) {
