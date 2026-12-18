@@ -163,12 +163,13 @@ Each is the shape a fixture must take; the named test blocks a wrong change.
 - **No Lambda version literals** — counters are monotonic per function/layer NAME
   and never reset; read N from the live alias and assert `$((N + 1))`.
   (`integ-verify-version-literals.test.ts`.)
-- **No `aws` verb the CLI lacks** — it REMOVES operations the API still has, per
-  (service, verb) pair (symptom: `[Errno 22]` / a hang); call one through the SDK,
-  with `|| return 1` and the provider's own pagination. Before a new arm's first
+- **No `aws` verb or member the CLI lacks** — it REMOVES operations the API has,
+  per (service, verb) pair (`[Errno 22]` / a hang), and SILENTLY DROPS a member
+  its model predates (#8588); call the verb or read the new member through
+  the repo's SDK, `|| return 1`, provider's own pagination. Before a new arm's first
   real-AWS run, run each NEW `aws` call once against a nonexistent id: only a
   NotFound proves it parses (`--cli-input-json file:///dev/stdin` reads empty,
-  #6829). (`integ-aws-commands.test.ts`.)
+  #6829). (`integ-aws-commands.test.ts` fences removed verbs only.)
 - **An upstream-`cdk` caller pins AND resolves a fixture-local CLI** — a pin
   without resolution takes the global `cdk` and synth dies on a schema-version
   mismatch. (`integ-cdk-cli-pins.test.ts`.)
