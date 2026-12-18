@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
+
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 /**
  * Issue [#2029](https://github.com/go-to-k/cdkd/issues/2029): cdkd resolved the
@@ -154,14 +158,14 @@ describe('resolveEffectiveRegion forwards the profile to its probe', () => {
     const { STSClient } = await import('@aws-sdk/client-sts');
     stsRegionProvider.value = 'eu-west-1';
     await resolveEffectiveRegion({ profile: 'prod' });
-    expect(vi.mocked(STSClient)).toHaveBeenCalledWith({ profile: 'prod' });
+    expect(vi.mocked(STSClient)).toHaveBeenCalledWith({ ...PLAIN_HANDLER, profile: 'prod' });
   });
 
   it('constructs it with NO profile when none was given', async () => {
     const { STSClient } = await import('@aws-sdk/client-sts');
     stsRegionProvider.value = 'eu-west-1';
     await resolveEffectiveRegion({});
-    expect(vi.mocked(STSClient)).toHaveBeenCalledWith({});
+    expect(vi.mocked(STSClient)).toHaveBeenCalledWith(PLAIN_HANDLER);
   });
 });
 
