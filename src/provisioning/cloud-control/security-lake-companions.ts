@@ -61,10 +61,16 @@ async function securityLakeCompanions(
   if (bucket !== undefined) {
     sink.survivors.push({
       what:
-        `S3 bucket ${bucket} (the data lake's data, versioned, with its replication rules): ` +
-        `empty every object version first, and keep what you still need`,
+        `S3 bucket ${bucket} (the data lake's data, versioned, with its replication rules; in a ` +
+        `rollup region it also holds the data other regions replicated into it): empty every ` +
+        `object version first, and keep what you still need`,
       commands: [cmd`aws s3api delete-bucket --bucket ${bucket} --region ${region}`],
     });
+  } else {
+    sink.unidentified.push(
+      `the data lake bucket, whose ARN Cloud Control did not answer; find it as ` +
+        `aws-security-data-lake-${region}-* with ${cmd`aws s3api list-buckets`.render()}`
+    );
   }
   const glueDatabase = `amazon_security_lake_glue_db_${region.replace(/-/g, '_')}`;
   sink.survivors.push({

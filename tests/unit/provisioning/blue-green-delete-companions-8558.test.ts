@@ -9,6 +9,17 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 const calls = vi.hoisted(() => [] as string[]);
 const mockCloudControlSend = vi.hoisted(() => vi.fn());
 const warnSpy = vi.hoisted(() => vi.fn());
+const mockRdsSend = vi.hoisted(() => vi.fn());
+
+vi.mock('@aws-sdk/client-rds', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  RDSClient: class {
+    send(cmd: { constructor: { name: string } }) {
+      calls.push(cmd.constructor.name);
+      return mockRdsSend(cmd);
+    }
+  },
+}));
 
 vi.mock('../../../src/utils/ambient-client-defaults.js', () => ({
   ambientClientDefaults: () => ({ credentials: async () => ({ accessKeyId: 'B', secretAccessKey: 'b' }) }),
@@ -77,6 +88,7 @@ describe('RDS blue/green deployment delete names the old blue members (#8558)', 
   beforeEach(() => {
     vi.clearAllMocks();
     calls.length = 0;
+    mockRdsSend.mockResolvedValue({ DBInstances: [{ DBInstanceIdentifier: 'x' }] });
   });
 
   it('after a switchover: reads before the delete and names the renamed old instance, keeping a final snapshot', async () => {
@@ -97,6 +109,49 @@ describe('RDS blue/green deployment delete names the old blue members (#8558)', 
     // The new production instance is never named.
     expect(text).not.toContain('--db-instance-identifier app ');
     expect(text).not.toContain(ACCT);
+  });
+
+  it('an old blue read replica is named without a final snapshot, which RDS refuses for one', async () => {
+    mockRdsSend.mockResolvedValue({ DBInstances: [{ ReadReplicaSourceDBInstanceIdentifier: 'other-db' }] });
+    cc({
+      Arn: ARN,
+      Status: 'SWITCHOVER_COMPLETED',
+      SwitchoverDetails: [{ SourceMember: db('rep-old1'), TargetMember: db('rep') }],
+    });
+    await provider().delete('Bg', ARN, TYPE, {});
+    const text = warnings().find((w) => w.includes('may have created'))!;
+    expect(text).toContain('aws rds delete-db-instance --db-instance-identifier rep-old1 --region us-east-1');
+    expect(text).not.toContain('--final-db-snapshot-identifier');
+    expect(calls.indexOf('DescribeDBInstancesCommand')).toBeLessThan(calls.indexOf('DeleteResourceCommand'));
+  });
+
+  it('when the replica read fails, keeps the final snapshot and says to drop it for a replica', async () => {
+    mockRdsSend.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+    cc({
+      Arn: ARN,
+      Status: 'SWITCHOVER_COMPLETED',
+      SwitchoverDetails: [{ SourceMember: db('app-old1'), TargetMember: db('app') }],
+    });
+    await provider().delete('Bg', ARN, TYPE, {});
+    const text = warnings().find((w) => w.includes('may have created'))!;
+    expect(text).toContain('--final-db-snapshot-identifier app-old1-final');
+    expect(text).toContain('if it is a read replica, drop --final-db-snapshot-identifier');
+  });
+
+  it('never names a production member: one equal to the Target or a TargetMember is dropped', () => {
+    const members = oldBlueMembers({
+      Status: 'SWITCHOVER_COMPLETED',
+      // As measured after a switchover: Source is the renamed old instance.
+      Source: db('app-old1'),
+      Target: db('app'),
+      SwitchoverDetails: [
+        { SourceMember: db('app-old1'), TargetMember: db('app') },
+        // A malformed pair naming production as a source.
+        { SourceMember: db('app'), TargetMember: db('x') },
+        { SourceMember: db('x'), TargetMember: db('y') },
+      ],
+    });
+    expect(members.map((m) => m.id)).toEqual(['app-old1']);
   });
 
   it('before a switchover (the delete removes the green copy) names nothing', async () => {

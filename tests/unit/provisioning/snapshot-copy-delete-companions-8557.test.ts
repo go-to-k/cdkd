@@ -395,6 +395,19 @@ describe('a listing whose service repeats its pagination token ends (#8557)', ()
     expect(calls.filter((c) => c === 'DescribeClusterSnapshotsCommand@us-west-2')).toHaveLength(2);
   });
 
+  it('cluster snapshots: a Marker cycle (A, B, A) stops at the token it saw before', async () => {
+    redshift.set('us-east-1', () => ({
+      Clusters: [{ ClusterCreateTime: CREATED, ClusterSnapshotCopyStatus: { DestinationRegion: 'us-west-2' } }],
+    }));
+    const next: Record<string, string> = { '': 'A', A: 'B', B: 'A' };
+    redshift.set('us-west-2', (cmd) => ({
+      Snapshots: [],
+      Marker: next[String(cmd.input['Marker'] ?? '')],
+    }));
+    await provider().delete('Cluster', 'rs1', CLUSTER, { DestinationRegion: 'us-west-2' });
+    expect(calls.filter((c) => c === 'DescribeClusterSnapshotsCommand@us-west-2')).toHaveLength(3);
+  });
+
   it('copy configurations and namespace snapshots: a repeated nextToken reads each twice', async () => {
     serverless.set('us-east-1', (cmd) =>
       cmd.constructor.name === 'GetNamespaceCommand'

@@ -128,6 +128,7 @@ export async function readClusterSnapshotCopy(
     after: async (signal) => {
       const survivors: SnapshotCopySurvivor[] = [];
       let marker: string | undefined;
+      const seenMarkers = new Set<string>();
       do {
         const page = (await deps.redshiftIn(destination).send(
           new DescribeClusterSnapshotsCommand({
@@ -169,9 +170,7 @@ export async function readClusterSnapshotCopy(
                 }
           );
         }
-        // A repeated marker would loop forever: stop on it.
-        const next = str(page.Marker);
-        marker = next !== marker ? next : undefined;
+        marker = nextToken(seenMarkers, str(page.Marker));
       } while (marker !== undefined);
       return survivors;
     },
@@ -204,12 +203,13 @@ export async function readNamespaceSnapshotCopy(
   const namespaceId = str(namespace.namespace?.namespaceId);
   if (namespaceId === undefined) return undefined;
   const regions = new Set<string>();
-  let nextToken: string | undefined;
+  let configToken: string | undefined;
+  const seenConfigTokens = new Set<string>();
   do {
     const page = (await client.send(
       new ListSnapshotCopyConfigurationsCommand({
         namespaceName,
-        ...(nextToken !== undefined && { nextToken }),
+        ...(configToken !== undefined && { nextToken: configToken }),
       }),
       opts(deps.signal)
     )) as {
@@ -220,9 +220,8 @@ export async function readNamespaceSnapshotCopy(
       const region = str(c.destinationRegion);
       if (region !== undefined) regions.add(region);
     }
-    const next = str(page.nextToken);
-    nextToken = next !== nextToken ? next : undefined;
-  } while (nextToken !== undefined);
+    configToken = nextToken(seenConfigTokens, str(page.nextToken));
+  } while (configToken !== undefined);
   if (regions.size === 0) return undefined;
   const cmd = pasteableAwsCommand(deps.mask);
   const sorted = [...regions].sort();
@@ -232,6 +231,7 @@ export async function readNamespaceSnapshotCopy(
       const survivors: SnapshotCopySurvivor[] = [];
       for (const region of sorted) {
         let token: string | undefined;
+        const seenTokens = new Set<string>();
         do {
           const page = (await deps.redshiftServerlessIn(region).send(
             new ListSnapshotsCommand({
@@ -256,13 +256,22 @@ export async function readNamespaceSnapshotCopy(
               ],
             });
           }
-          const next = str(page.nextToken);
-          token = next !== token ? next : undefined;
+          token = nextToken(seenTokens, str(page.nextToken));
         } while (token !== undefined);
       }
       return survivors;
     },
   };
+}
+
+/**
+ * The next page's token, or `undefined` to stop: a token seen before (back to
+ * back or in a longer cycle) would page forever.
+ */
+function nextToken(seen: Set<string>, next: string | undefined): string | undefined {
+  if (next === undefined || seen.has(next)) return undefined;
+  seen.add(next);
+  return next;
 }
 
 function timeOf(value: Date | string | undefined): number | undefined {

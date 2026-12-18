@@ -1,4 +1,5 @@
 import { GetResourceCommand } from '@aws-sdk/client-cloudcontrol';
+import { DescribeDBInstancesCommand } from '@aws-sdk/client-rds';
 import { pasteableAwsCommand } from '../replacement-protection-advice.js';
 import type {
   CompanionSink,
@@ -42,13 +43,25 @@ function memberOf(arn: unknown): Member | undefined {
   return { kind, id, region: parts[3] };
 }
 
-/** The old blue members a switched-over deployment's model names, instances first. */
+/**
+ * The old blue members a switched-over deployment's model names, instances
+ * first. Backstop: a member that is the deployment's `Target` or any pair's
+ * `TargetMember` (now production) is never named. `Source` is NOT excluded:
+ * after a switchover the model's `Source` is the renamed old instance itself
+ * (measured), the very survivor.
+ */
 export function oldBlueMembers(model: Record<string, unknown> | undefined): Member[] {
   if (model?.['Status'] !== SWITCHED_OVER) return [];
   const details = model['SwitchoverDetails'];
   if (!Array.isArray(details)) return [];
+  const production = new Set<unknown>([
+    model['Target'],
+    ...details.map((d) => (d as { TargetMember?: unknown } | null)?.TargetMember),
+  ]);
   const members = details
-    .map((d) => memberOf((d as { SourceMember?: unknown } | null)?.SourceMember))
+    .map((d) => (d as { SourceMember?: unknown } | null)?.SourceMember)
+    .filter((arn) => !production.has(arn))
+    .map(memberOf)
     .filter((m): m is Member => m !== undefined);
   // Instances first: a cluster refuses its delete while it has instances.
   return members.sort((a, b) => Number(a.kind === 'cluster') - Number(b.kind === 'cluster'));
@@ -84,14 +97,21 @@ async function blueGreenCompanions(
   }
   for (const m of members) {
     const final = `${m.id}-final`;
+    // A read replica takes no final snapshot either (RDS refuses one): read
+    // whether the member is one; unread, the advice says to drop the flag.
+    const replica = m.kind === 'db' && !clustered ? await isReadReplica(m.id, deps) : undefined;
+    const plain = clustered || replica === true;
     sink.survivors.push(
       m.kind === 'db'
         ? {
             what:
               `RDS DB instance ${m.id} in ${m.region}, the old blue instance the switchover ` +
-              `renamed, which holds the data from before it: check it before deleting it`,
+              `renamed, which holds the data from before it: check it before deleting it` +
+              (replica === undefined && !clustered
+                ? ` (if it is a read replica, drop --final-db-snapshot-identifier: RDS refuses it for one)`
+                : ''),
             commands: [
-              clustered
+              plain
                 ? cmd`aws rds delete-db-instance --db-instance-identifier ${m.id} --region ${m.region}`
                 : cmd`aws rds delete-db-instance --db-instance-identifier ${m.id} --final-db-snapshot-identifier ${final} --region ${m.region}`,
             ],
@@ -105,6 +125,22 @@ async function blueGreenCompanions(
             ],
           }
     );
+  }
+}
+
+/** Whether the instance is a read replica; `undefined` when the read failed. */
+async function isReadReplica(id: string, deps: DeleteCompanionDeps): Promise<boolean | undefined> {
+  try {
+    const response = (await deps.clients
+      .rds()
+      .send(
+        new DescribeDBInstancesCommand({ DBInstanceIdentifier: id }),
+        deps.signal !== undefined ? { abortSignal: deps.signal } : undefined
+      )) as { DBInstances?: Array<{ ReadReplicaSourceDBInstanceIdentifier?: string }> };
+    const source = response.DBInstances?.[0]?.ReadReplicaSourceDBInstanceIdentifier;
+    return typeof source === 'string' && source !== '';
+  } catch {
+    return undefined;
   }
 }
 

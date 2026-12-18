@@ -95,6 +95,7 @@ describe('Security Lake data lake delete names what Security Lake made for the r
     }
     expect(text).toContain('Security Lake refuses to create a data lake in this region again while these remain.');
     expect(text).toContain('empty every object version first');
+    expect(text).toContain('in a rollup region it also holds the data other regions replicated into it');
     expect(text).toContain('Lake Formation settings in us-east-1: Security Lake made its metastore manager role');
     expect(text).not.toContain('--force');
     // The queue URL carries the account id: never printed.
@@ -137,7 +138,10 @@ describe('Security Lake data lake delete names what Security Lake made for the r
   it('a bucket ARN that is not a plain bucket names no bucket', async () => {
     cc({ Arn: ARN, S3BucketArn: `arn:aws:s3:::${BUCKET}/prefix` });
     await provider().delete('Lake', ARN, TYPE, {});
-    expect(warnings().join('\n')).not.toContain('delete-bucket');
+    const text = warnings().join('\n');
+    expect(text).not.toContain('delete-bucket');
+    expect(text).toContain('not identified: the data lake bucket, whose ARN Cloud Control did not answer');
+    expect(text).toContain('aws-security-data-lake-us-east-1-* with aws s3api list-buckets');
   });
 
   it('a data lake already gone names nothing', async () => {
