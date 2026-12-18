@@ -600,6 +600,8 @@ AWS::IAM::OIDCProvider
 AWS::IAM::SAMLProvider
 AWS::IAM::ServiceLinkedRole
 AWS::IAM::VirtualMFADevice
+AWS::IAM::WorkloadIdentityProvider
+AWS::IAM::WorkloadIdentityTemplate
 AWS::IVS::AdConfiguration
 AWS::IVS::Channel
 AWS::IVS::EncoderConfiguration

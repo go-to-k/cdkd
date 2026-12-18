@@ -12,7 +12,8 @@ export { NON_PROVISIONABLE_TYPES };
 
 /**
  * True if AWS reports the type as `ProvisioningType: NON_PROVISIONABLE`
- * (Cloud Control API cannot create/update/delete it) and cdkd has no SDK
+ * (Cloud Control API cannot create/update/delete it), or Cloud Control refuses
+ * every request for it (`CC_REFUSES_EVERY_REQUEST`), and cdkd has no SDK
  * provider for it.
  */
 export function isNonProvisionable(resourceType: string): boolean {
@@ -72,8 +73,9 @@ export const NO_CC_HANDLERS_REASON =
   'ProvisioningType: NON_PROVISIONABLE — Cloud Control has no handlers for it';
 
 /**
- * True when Cloud Control has no handlers for the type, whether or not cdkd
- * registers an SDK provider for it: the Tier 3 set plus
+ * True when Cloud Control has no handlers for the type (or refuses every
+ * request for it), whether or not cdkd registers an SDK provider for it: the
+ * Tier 3 set plus
  * {@link SDK_PROVIDER_NON_PROVISIONABLE_TYPES}. The predicate the Cloud Control
  * auto-route reads; {@link isNonProvisionable} stays the unsupported-type one.
  */

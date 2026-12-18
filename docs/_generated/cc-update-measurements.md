@@ -23,7 +23,7 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1864**
+- Population: **1863**
 - Measured: **337**
 - Excluded from measurement (see each row for the missing prerequisite): **9**
 - No mutable property, read from the schema (no row): **341**
@@ -602,8 +602,8 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::IAM::Role | clean | Description (UpdateRole) |  | #8310 | 2026-12-15 |  |
 | AWS::IAM::SAMLProvider | clean | SamlMetadataDocument (UpdateSAMLProvider) |  | #7213 | 2026-11-29 |  |
 | AWS::IAM::User | clean | Path (UpdateUser) |  | #8310 | 2026-12-15 |  |
-| AWS::IAM::WorkloadIdentityProvider | excluded | PolicyDocument (PutWorkloadIdentityProviderPolicy) |  | #8540 |  | The type is unavailable in the test region, us-east-1. Its only non-tag mutable properties need prerequisites the test account lacks: PolicyDocument needs an organization-scoped provider (AWS Organizations), and OutboundSigners needs an ACM Private CA. |
-| AWS::IAM::WorkloadIdentityTemplate | clean | AttestationPolicy (Cloud Control UpdateResource, eu-central-1) |  | #8540 | 2026-12-17 | Measured in eu-central-1: the type is unavailable in us-east-1. The update and the revert both succeeded. |
+| AWS::IAM::WorkloadIdentityProvider | excluded | PolicyDocument (PutWorkloadIdentityProviderPolicy) |  | #8540 |  | Its only non-tag mutable properties need prerequisites the test account lacks: PolicyDocument needs an organization-scoped provider (AWS Organizations), and OutboundSigners needs an ACM Private CA. |
+| AWS::IAM::WorkloadIdentityTemplate | clean | AttestationPolicy (Cloud Control UpdateResource, eu-central-1) |  | #8540 | 2026-12-17 | Measured in eu-central-1, before the type reached us-east-1. The update and the revert both succeeded. |
 | AWS::ImageBuilder::DistributionConfiguration | refuses | Description or Tags removed, Distributions restored (UpdateDistributionConfiguration) | `cc-read-back-default-paths` | #8219 | 2026-12-13 | Image Builder rejects the empty AmiTags map on update. Restoring the list also fails on empty TargetAccountIds, FastLaunchConfigurations and LaunchTemplateConfigurations. |
 | AWS::ImageBuilder::InfrastructureConfiguration | refuses | Description (UpdateInfrastructureConfiguration) | `cc-read-back-empty-keys` | #6569 | 2026-11-18 | Read-back empty ResourceTags |
 | AWS::IoT::TopicRule | clean | TopicRulePayload.Description (ReplaceTopicRule) |  | #6676 | 2026-11-20 |  |

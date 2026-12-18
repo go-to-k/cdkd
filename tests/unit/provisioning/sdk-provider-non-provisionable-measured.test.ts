@@ -22,10 +22,13 @@ import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/
 
 await loadProviderClasses();
 
-// Empty today. If AWS gives `AWS::CloudWatch::AnomalyDetector` handlers, keep
-// it here rather than opening its route: its physical id is a cdkd-derived
-// metric descriptor, which Cloud Control's handlers cannot address (#4668).
-const KEPT_DESPITE_CC_HANDLERS: ReadonlyMap<string, string> = new Map([]);
+const KEPT_DESPITE_CC_HANDLERS: ReadonlyMap<string, string> = new Map([
+  [
+    'AWS::CloudWatch::AnomalyDetector',
+    "its physical id is a metric descriptor cdkd derives; Cloud Control's handlers address an " +
+      'opaque AnomalyDetectorId the CloudWatch API never returns (#4668)',
+  ],
+]);
 
 /**
  * Providers whose `disableCcApiFallback` is NOT about missing handlers, by the
@@ -34,6 +37,7 @@ const KEPT_DESPITE_CC_HANDLERS: ReadonlyMap<string, string> = new Map([]);
  */
 const OPT_OUT_FOR_ANOTHER_REASON: ReadonlyMap<string, string> = new Map([
   ['AWS::CloudFormation::Stack', "Cloud Control's handler would call CloudFormation CreateStack"],
+  ...KEPT_DESPITE_CC_HANDLERS,
 ]);
 
 const report = JSON.parse(

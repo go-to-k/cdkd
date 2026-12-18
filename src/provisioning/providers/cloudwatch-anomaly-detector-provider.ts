@@ -128,10 +128,12 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   }
 
   /**
-   * NON_PROVISIONABLE type: Cloud Control has no handlers for it, so the
-   * #614 unhandled-property auto-route must never send an
-   * AnomalyDetector template to the CC path (it would fail at deploy time
-   * with no handler). All properties are handled here instead.
+   * The #614 unhandled-property auto-route must never send an AnomalyDetector
+   * to the CC path. AWS gave the type Cloud Control handlers, but they address
+   * an opaque `AnomalyDetectorId` the CloudWatch API never returns, while
+   * cdkd's physical id is the metric descriptor it derives (#4668), so the
+   * type stays in `SDK_PROVIDER_NON_PROVISIONABLE_TYPES`. All properties are
+   * handled here instead.
    */
   readonly disableCcApiFallback = true;
 

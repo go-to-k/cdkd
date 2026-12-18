@@ -3,8 +3,8 @@
   "generatedAt": "2026-12-18T10:44:37.927Z",
   "summary": {
     "tier1Count": 153,
-    "tier2Count": 1715,
-    "tier3Count": 323,
+    "tier2Count": 1714,
+    "tier3Count": 324,
     "totalCount": 2191
   },
   "tier1": [
@@ -1130,7 +1130,6 @@
     "AWS::KinesisVideo::Stream",
     "AWS::LakeFormation::DataCellsFilter",
     "AWS::LakeFormation::DataLakeSettings",
-    "AWS::LakeFormation::Permissions",
     "AWS::LakeFormation::PrincipalPermissions",
     "AWS::LakeFormation::Resource",
     "AWS::LakeFormation::Tag",
@@ -2052,6 +2051,7 @@
     "AWS::KinesisAnalyticsV2::ApplicationCloudWatchLoggingOption",
     "AWS::KinesisAnalyticsV2::ApplicationOutput",
     "AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource",
+    "AWS::LakeFormation::Permissions",
     "AWS::Lambda::DurableExecution",
     "AWS::Lightsail::ExportSnapshotRecord",
     "AWS::Location::Job",

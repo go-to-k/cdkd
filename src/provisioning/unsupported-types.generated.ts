@@ -184,6 +184,7 @@ export const NON_PROVISIONABLE_TYPES: ReadonlySet<string> = new Set([
   'AWS::KinesisAnalyticsV2::ApplicationCloudWatchLoggingOption',
   'AWS::KinesisAnalyticsV2::ApplicationOutput',
   'AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource',
+  'AWS::LakeFormation::Permissions',
   'AWS::Lambda::DurableExecution',
   'AWS::Lightsail::ExportSnapshotRecord',
   'AWS::Location::Job',

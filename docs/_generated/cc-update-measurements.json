@@ -1624,7 +1624,7 @@
       "result": "excluded",
       "issue": 8540,
       "measured": "",
-      "note": "The type is unavailable in the test region, us-east-1. Its only non-tag mutable properties need prerequisites the test account lacks: PolicyDocument needs an organization-scoped provider (AWS Organizations), and OutboundSigners needs an ACM Private CA."
+      "note": "Its only non-tag mutable properties need prerequisites the test account lacks: PolicyDocument needs an organization-scoped provider (AWS Organizations), and OutboundSigners needs an ACM Private CA."
     },
     {
       "type": "AWS::IAM::WorkloadIdentityTemplate",
@@ -1632,7 +1632,7 @@
       "result": "clean",
       "issue": 8540,
       "measured": "2026-12-17",
-      "note": "Measured in eu-central-1: the type is unavailable in us-east-1. The update and the revert both succeeded."
+      "note": "Measured in eu-central-1, before the type reached us-east-1. The update and the revert both succeeded."
     },
     {
       "type": "AWS::ImageBuilder::DistributionConfiguration",
@@ -2537,7 +2537,7 @@
     }
   ],
   "population": {
-    "types": 1864,
+    "types": 1863,
     "measured": 337,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",

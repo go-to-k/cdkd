@@ -9,9 +9,11 @@
  *   Tier 2 — No SDK Provider, but `ProvisioningType` is `FULLY_MUTABLE` or
  *            `IMMUTABLE`. cdkd would route this through Cloud Control API
  *            today — deployable, but slower and shape-divergent on reads.
- *   Tier 3 — `ProvisioningType` is `NON_PROVISIONABLE`. CC API cannot
- *            create / update / delete this type at all; a dedicated SDK
- *            Provider would be required for cdkd to support it.
+ *   Tier 3 — `ProvisioningType` is `NON_PROVISIONABLE`, or Cloud Control
+ *            refuses every request for the type (`CC_REFUSES_EVERY_REQUEST`,
+ *            measured). CC API cannot create / update / delete this type at
+ *            all; a dedicated SDK Provider would be required for cdkd to
+ *            support it.
  *
  * Outputs (atomic write via `.tmp` + rename):
  *   docs/_generated/provider-coverage.json — machine-readable cache.
@@ -48,6 +50,7 @@ import pLimit from 'p-limit';
 // here keeps both the runtime and `tsconfig.test.json`'s type-check happy.
 import { getAwsClients } from '../src/utils/aws-clients.ts';
 import { NEVER_PROVISIONED } from './cc-update-population.ts';
+import { CC_REFUSES_EVERY_REQUEST } from '../src/provisioning/cc-refused-types.ts';
 
 const SCHEMA_VERSION = 1;
 
@@ -452,6 +455,14 @@ export async function partitionCoverage(
     nonTier1.map((typeName) =>
       limit(async () => {
         let tier: CoverageTier;
+        // Cloud Control refuses every request for it whatever `ProvisioningType`
+        // says (measured, `cc-refused-types.ts`): Tier 3, so pre-flight refuses it.
+        if (CC_REFUSES_EVERY_REQUEST.has(typeName)) {
+          tier3.push(typeName);
+          done++;
+          options.onProgress?.(done, nonTier1.length, typeName, 'tier3-unsupported');
+          return;
+        }
         try {
           const provisioningType =
             options.knownProvisioningTypes?.get(typeName) ??
@@ -569,7 +580,9 @@ export function renderMarkdown(report: CoverageReport): string {
   lines.push('## Tier 3 — Not provisionable by cdkd today');
   lines.push('');
   lines.push(
-    '`ProvisioningType` is `NON_PROVISIONABLE`. (A type whose `DescribeType` ' +
+    '`ProvisioningType` is `NON_PROVISIONABLE`, or Cloud Control refuses every ' +
+      'request for the type although it has handlers (measured; ' +
+      '`src/provisioning/cc-refused-types.ts`). (A type whose `DescribeType` ' +
       'could not be resolved is NOT here — it is recorded under `undetermined` ' +
       'and the regeneration refuses to write the report at all, because a guess ' +
       'in this tier becomes a committed pre-flight refusal.) ' +
@@ -780,6 +793,18 @@ export function checkCachedAgainstSource(
   return { ok: missingFromCache.length === 0 && extraInCache.length === 0, missingFromCache, extraInCache };
 }
 
+/**
+ * The {@link CC_REFUSES_EVERY_REQUEST} types the report lists in Tier 2.
+ * Exported for unit testing.
+ */
+export function misTieredCcRefusedTypes(
+  report: Pick<CoverageReport, 'tier2'>,
+  refused: Iterable<string> = CC_REFUSES_EVERY_REQUEST.keys()
+): string[] {
+  const tier2 = new Set(report.tier2);
+  return [...refused].filter((t) => tier2.has(t)).sort();
+}
+
 export function runCheck(
   io: CliIO = consoleIO,
   jsonPath: string = OUTPUT_JSON,
@@ -839,10 +864,25 @@ export function runCheck(
     io.error('[audit] re-run `vp run audit:coverage:regenerate`, or re-render offline');
     io.setExitCode(1);
   }
+  // A type Cloud Control refuses outright (`cc-refused-types.ts`) is never Tier 2:
+  // an older or hand-edited report that tiers it 2 would ship it to Cloud
+  // Control and fail the deploy mid-way.
+  const misTiered = misTieredCcRefusedTypes(report);
+  if (misTiered.length > 0) {
+    io.error('[audit] Cloud Control refuses every request for these types, yet the report tiers them 2:');
+    for (const t of misTiered) io.error(`  - ${t}`);
+    io.error('[audit] re-run `vp run audit:coverage:regenerate`');
+    io.setExitCode(1);
+  }
   const source = readFileSync(sourcePath, 'utf8');
   const registered = parseRegisteredTypes(source);
   const result = checkCachedAgainstSource(report.tier1, registered);
-  if (result.ok && unresolved.length === 0 && markdown === renderMarkdown(report)) {
+  if (
+    result.ok &&
+    unresolved.length === 0 &&
+    misTiered.length === 0 &&
+    markdown === renderMarkdown(report)
+  ) {
     io.log(
       `Cached Tier 1 (${report.tier1.length} types) matches register-providers.ts (${registered.size} types).`
     );
