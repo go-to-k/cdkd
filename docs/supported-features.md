@@ -484,7 +484,7 @@ and [Detect and Fix Drift](drift.md).
 | DELETE idempotency | ✅ | A resource that is already gone counts as deleted |
 | Asset publishing (S3) | ✅ | Lambda code packages |
 | Asset publishing (ECR) | ✅ | Self-implemented Docker image publishing |
-| Implicit delete dependencies | ✅ | VPC / IGW / EventBus / Subnet / RouteTable ordering |
+| Implicit delete dependencies | ✅ | VPC / IGW / EventBus / Subnet / RouteTable ordering; an anomaly-band alarm before its anomaly detector |
 | Stack dependency resolution | ✅ | Stacks a stack depends on are deployed first; `-e` skips them |
 | Multi-stack parallel deploy | ✅ | Independent stacks deployed in parallel |
 | Attribute enrichment | ✅ | CloudFront OAI, DynamoDB StreamArn, API Gateway RootResourceId, Lambda FunctionUrl, Route53 HealthCheckId, ECR Repository Arn |

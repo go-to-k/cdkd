@@ -25,7 +25,7 @@ the descriptor.
    deploy runs under `TZ=Asia/Tokyo` with an offset-less range
    (`2026-01-01T00:00:00`, CFn's documented format) and asserts the exact UTC
    instants read back, so a host-local parse fails it (go-to-k/cdkd#5311).
-3. **Destroy**: detector gone, queue gone, state file gone.
+3. **Destroy**: detector gone (and not back within three minutes, #8608), queue gone, state file gone.
 
 ## Run
 

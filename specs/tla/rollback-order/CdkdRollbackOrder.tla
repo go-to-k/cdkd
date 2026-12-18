@@ -36,7 +36,7 @@
                   the new copy for a reader whose revert failed never fires)
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
-                  one -- a "renamed" reversal (plan.ts:144), which the replay
+                  one -- a "renamed" reversal (plan.ts:145), which the replay
                   may split into two steps (replay-completed.ts:711)
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
@@ -51,7 +51,7 @@
                   called by update-in-place.ts) and the op is journaled and
                   reversed as "df" (replay-order.ts:137); without it, as
                   "cfGone" (re-create the old copy, then delete the new one)
-       "create"   CREATE; the rollback deletes it (plan.ts:222)
+       "create"   CREATE; the rollback deletes it (plan.ts:223)
      edge[<<r, d>>] (d < r), the edge KINDS:
        "ref"     Ref / Fn::GetAtt in the old and the new template: recorded
                  in the record's `dependencies`, carries d's physical id (r at
@@ -246,7 +246,7 @@ FwdDeps(r) == Nearest(r, FwdDepsF, Changed)
 CurDeps(r) == IF r \in SetOf(done) THEN NewDeps(r)
               ELSE IF kind[r] = "create" THEN {} ELSE OldDeps(r)
 PrevDeps(r) == OldDeps(r)                         \* op.previousState.dependencies
-RevRefs(r) == PrevDeps(r) \cup CurDeps(r)        \* revertReferences, plan.ts:189
+RevRefs(r) == PrevDeps(r) \cup CurDeps(r)        \* revertReferences, plan.ts:190
 \* opReach (op-reach@f51e8739d:25): an op's deps are its old and current records', a
 \* non-op's its current record's.
 OpReach(S, r) ==
@@ -255,7 +255,7 @@ OpReach(S, r) ==
 WallReach(S, r) == IF Fix7377 THEN OpReach(S, r) ELSE RevRefs(r)
 \* Journaled with `oldDeletedBeforeCreate` (a "pdf" op only with Fix8001).
 JournaledDF(r) == kind[r] = "df" \/ (kind[r] = "pdf" /\ Fix8001)
-\* renamedReverseReplacement (plan.ts:144): no oldDeletedBeforeCreate, no
+\* renamedReverseReplacement (plan.ts:145): no oldDeletedBeforeCreate, no
 \* oldResourceMaySurvive, a different old id.
 Renamed == {r \in Res : kind[r] = "cfGone" \/ (kind[r] = "pdf" /\ ~Fix8001)}
 
@@ -414,8 +414,11 @@ Exec(k, st, as, so) ==
           THEN Exec(k + 1, pre[1], Append(pre[2], Act("delNew", op)), so)
           ELSE Exec(k + 1, pre[1] \cup {op}, pre[2] \o RunActs(op), so)
 
-\* sortRollbackCreates (plan.ts:256-318): levels of ops no remaining created
-\* op depends on (through other records), each level in completion order.
+\* sortRollbackCreates (plan.ts:256-318 at f51e8739d; :223-298 at head):
+\* levels of ops no remaining created op depends on (through other records),
+\* each level in completion order.
+\* The per-resource implicit delete edges it also reads (#8608) order types
+\* this model's resources never have; band-recreate models that kind.
 CDeps(r) == Nearest(r, [x \in Res |-> CurDeps(x)], SetOf(CreateOps))
 RECURSIVE Levels(_)
 Levels(rem) ==
@@ -429,7 +432,7 @@ PlanBefore7556 ==
   Exec(1, {}, <<>>, StepOne) \o [i \in 1..Len(cs) |-> Act("delete", cs[i])]
 
 \* ------------------------------------------- the one replay order (#7556)
-\* replay-order.ts:85 orderReplaySteps over plan.ts:97 replaySteps's base order;
+\* replay-order.ts:85 orderReplaySteps over plan.ts:98 replaySteps's base order;
 \* edges replay-order.ts:242 (1), :270 (3), :292 (4); RKahn replay-order.ts:352;
 \* executed by replay-completed.ts:672.
 UParts(r) ==

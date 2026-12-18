@@ -45,7 +45,7 @@
               needs once it returned: the DAG runs them right after it.  A
               role with no recorded edge to the mapping (an old copy a
               replacement superseded) is still ordered after it by the type
-              pair in src/analyzer/implicit-delete-deps.ts:81 (Role after
+              pair in src/analyzer/implicit-delete-deps.ts:82 (Role after
               EventSourceMapping), so DelRole follows DelEsm in every pass.  The
               security group too; the order between the two is either.
               With RoleWaitsEni, iam-role/delete.ts:187 waitForRoleMappingEnis

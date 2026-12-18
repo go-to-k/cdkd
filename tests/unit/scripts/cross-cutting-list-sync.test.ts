@@ -104,6 +104,7 @@ const PIN_RATIONALE =
   'right.';
 
 const DESTROY_SCOPE_PIN = [
+  'src/analyzer/anomaly-band-delete-edges.ts',
   'src/analyzer/connect-campaign-delete-edges.ts',
   'src/analyzer/dag-builder.ts',
   'src/analyzer/implicit-delete-deps.ts',
@@ -152,6 +153,7 @@ const DESTROY_SCOPE_PIN = [
  * the merged scope cannot express it, so it gets its own pin.
  */
 const DESTROY_STRICT_PIN = [
+  'src/analyzer/anomaly-band-delete-edges.ts',
   'src/analyzer/connect-campaign-delete-edges.ts',
   'src/analyzer/dag-builder.ts',
   'src/analyzer/implicit-delete-deps.ts',

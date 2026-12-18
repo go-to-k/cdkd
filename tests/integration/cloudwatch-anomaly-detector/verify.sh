@@ -20,7 +20,8 @@
 #     composite alarm over it and a static alarm are changed out of band;
 #     `drift --revert` restores both (no "possible sibling writer" refusal).
 #   Phase 3 (destroy): tear down; assert the detector, queue, and state file
-#     are gone.
+#     are gone, and that no detector comes back within three minutes
+#     (go-to-k/cdkd#8608).
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -392,6 +393,20 @@ if [ -n "${ALARMS_LEFT}" ]; then
   exit 1
 fi
 echo "    OK: the three alarms are gone"
+
+# go-to-k/cdkd#8608: CloudWatch creates the model a band alarm needs when the
+# detector is gone while the alarm exists. With the detector deleted first it
+# was listed again ~16 s after the alarm's delete, so the check above passed.
+# Re-poll for three minutes: a detector that comes back is a leak.
+for _ in $(seq 1 12); do
+  sleep 15
+  REMAINING=$(detector_count)
+  if [ "${REMAINING}" != "0" ]; then
+    echo "FAIL: an anomaly detector for ${QUEUE_NAME} came back after destroy (${REMAINING} listed) -- the band alarm was not deleted before the detector (go-to-k/cdkd#8608)" >&2
+    exit 1
+  fi
+done
+echo "    OK: no anomaly detector came back within three minutes of the destroy"
 
 assert_gone "queue ${QUEUE_NAME} still exists after destroy" aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"
 echo "    OK: queue is gone"
