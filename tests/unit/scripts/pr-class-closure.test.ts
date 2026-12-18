@@ -86,6 +86,19 @@ describe('parseSnapshot', () => {
       parseSnapshot(JSON.stringify({ data: { repository: { pullRequest: { body: '' } } } })),
     ).toThrow(/closingIssuesReferences/);
   });
+
+  it('fails closed on a null or title-less node (an issue the token cannot read)', () => {
+    const snapshot = (nodes: unknown[]) =>
+      JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: { body: '', closingIssuesReferences: { totalCount: nodes.length, nodes } },
+          },
+        },
+      });
+    expect(() => parseSnapshot(snapshot([null]))).toThrow();
+    expect(() => parseSnapshot(snapshot([{ number: 3, body: '' }]))).toThrow();
+  });
 });
 
 describe('isTestPath', () => {

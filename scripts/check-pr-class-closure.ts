@@ -19,7 +19,9 @@
  * file is in the diff; it never counts phrases or pins other wording.
  *
  * Fails closed: an unreadable PR, file list or closed issue is an error, never a
- * pass.
+ * pass. An issue linked by hand in the Development sidebar is in the closed set
+ * too, but linking raises no `pull_request` event: the verdict refreshes on the
+ * next push or body edit.
  */
 import { foldAnnotationText } from './annotation-text.ts';
 import { execFileSync } from 'node:child_process';
