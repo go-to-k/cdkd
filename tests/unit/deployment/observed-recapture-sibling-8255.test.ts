@@ -35,6 +35,8 @@ interface Pair {
   v2Read: Record<string, unknown>;
   /** What AWS holds once the writer is removed (v3). */
   v3Read: Record<string, unknown>;
+  /** go-to-k/cdkd#8605: the key is a member list whose lost undeclared member drift never reports. */
+  oneWay?: true;
 }
 
 const HOOK = {
@@ -54,6 +56,7 @@ const PAIRS: Pair[] = [
     v1: { MinSize: '1', MaxSize: '2', LifecycleHookSpecificationList: [] },
     v2Read: { MinSize: '1', MaxSize: '3', LifecycleHookSpecificationList: [HOOK] },
     v3Read: { MinSize: '1', MaxSize: '3', LifecycleHookSpecificationList: [] },
+    oneWay: true,
   },
   {
     name: 'a capacity provider created on an ECS cluster',
@@ -176,8 +179,12 @@ describe('a parent update never makes another writer\'s value on an undeclared k
 
     it(`${pair.name}: without the earlier record the update adopts the value (the #8255 shape)`, async () => {
       const record = await updateParent(pair, false);
+      // The baseline adopted the writer's value: the shape #8255 prevents.
+      expect(record.observedProperties?.[pair.key]).toEqual(pair.v2Read[pair.key]);
+      // go-to-k/cdkd#8605: a list member nothing declares that AWS lost is no
+      // longer reported (a second layer); any other adopted value still is.
       const changes = await drift(record, pair.v3Read);
-      expect(changes.map((c) => c.path)).toEqual([pair.key]);
+      expect(changes.map((c) => c.path)).toEqual(pair.oneWay ? [] : [pair.key]);
     });
   }
 });

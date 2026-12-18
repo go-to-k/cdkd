@@ -58,7 +58,11 @@ import {
   type TemplatePolicies,
   type WriterRecord,
 } from './iam-sibling-managed-policies.js';
-import { stripSiblingOwnedSgRules } from './sg-sibling-rules.js';
+import { stripSiblingOwnedSgRules, withoutLostUndeclaredSgRules } from './sg-sibling-rules.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../deployment/secret-redaction/recorded-secrecy.js';
 import {
   isPlainRecord,
   SIBLING_OWNED_ROWS,
@@ -625,4 +629,63 @@ export function withoutStoppedTableMembers(
     );
   }
   return out;
+}
+
+/**
+ * go-to-k/cdkd#8605: `baseline` without each list member the parent's template
+ * does not declare and AWS no longer holds, for every member-identity row of
+ * {@link SIBLING_OWNED_ROWS} and a security group's rule lists
+ * (`withoutLostUndeclaredSgRules`). Such a member was written by something
+ * other than the parent's template when cdkd recorded the baseline: most often
+ * a writer in another stack, whose own deploy removed it and which no deploy of
+ * this stack can prune (`tableMembersSiblingsStoppedWriting` sees this stack
+ * only). Its owner removed it, so drift does not report the loss and
+ * `--revert` never adds back what nothing declares.
+ *
+ * The same holds for a member `drift --accept` recorded, as for IAM principals,
+ * which are left to the grant keys' own one-way rule (#6627). A declared or
+ * live member cdkd cannot identify, or a declared one holding a `***` mask or a
+ * `{{resolve:...}}` reference (the readback holds plaintext there), keeps the
+ * whole list (fails closed).
+ * Non-mutating; returned by identity when nothing is dropped.
+ */
+export function withoutLostUndeclaredMembers(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  let out = withoutLostUndeclaredSgRules(resourceType, baseline, aws, properties);
+  if (resourceType.startsWith('AWS::IAM::')) return out;
+  for (const row of SIBLING_OWNED_ROWS) {
+    const identity = row.identity;
+    if (row.parent !== resourceType || identity === undefined) continue;
+    const path = pathOf(row);
+    const list = getAt(out, path);
+    if (!Array.isArray(list)) continue;
+    const keep = new Set<string>();
+    let unidentified = false;
+    const declared = getAt(properties, path);
+    for (const source of [declared, getAt(aws, path)]) {
+      if (!Array.isArray(source)) continue;
+      for (const entry of source) {
+        const id = identity(entry);
+        if (id === undefined) unidentified = true;
+        else keep.add(id);
+      }
+    }
+    if (Array.isArray(declared) && declared.some(holdsUnreadableValue)) unidentified = true;
+    if (unidentified) continue;
+    const kept = list.filter((entry) => {
+      const id = identity(entry);
+      return id === undefined || keep.has(id);
+    });
+    if (kept.length !== list.length) out = setAt(out, path, kept);
+  }
+  return out;
+}
+
+/** A declared member holding a mask or a reference: its identity is not the live one's. */
+function holdsUnreadableValue(entry: unknown): boolean {
+  return holdsMaskLeaf(entry) || valueMentionsDynamicReference(entry);
 }

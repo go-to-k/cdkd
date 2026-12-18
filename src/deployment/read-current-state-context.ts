@@ -20,7 +20,11 @@ export function buildReadCurrentStateContext(
   // go-to-k/cdkd#8605: writers recorded by the bucket's OTHER stacks, keyed
   // `injectiveKey(stackName, logicalId)` so none can collide with a logical id here.
   // `cdkd drift` passes them; a member such a writer names this resource by is
-  // that writer's, exactly as a same-stack sibling's.
+  // that writer's, exactly as a same-stack sibling's. The other callers
+  // (`state refresh-observed`, `import`, a rollback's refresh) only capture a
+  // baseline and write nothing to AWS: one that absorbs such a member compares
+  // the same, since drift strips it from both sides (pinned by
+  // `drift-sibling-placement-parity-8605.test.ts`).
   otherStackWriters?: NonNullable<ReadCurrentStateContext['siblings']>
 ): ReadCurrentStateContext {
   const siblings: NonNullable<ReadCurrentStateContext['siblings']> = {

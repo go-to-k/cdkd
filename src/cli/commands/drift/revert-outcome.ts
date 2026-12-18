@@ -59,8 +59,8 @@ import {
   siblingOwnedRevertDesired,
   undeclaredGrantSiblingMembers,
   stripSiblingOwnedParentMembers,
+  withoutLostUndeclaredMembers,
 } from '../../../provisioning/sibling-owned-members.js';
-import { withoutLostUndeclaredSgRules } from '../../../provisioning/sg-sibling-rules.js';
 import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
 import {
   undeclaredGrantDriftKeys,
@@ -552,7 +552,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     );
     // go-to-k/cdkd#8605: never re-authorize a group rule nothing declares that
     // AWS no longer holds; detection did not report its loss either.
-    desiredProperties = withoutLostUndeclaredSgRules(
+    desiredProperties = withoutLostUndeclaredMembers(
       outcome.resourceType,
       desiredProperties,
       outcome.awsProperties,

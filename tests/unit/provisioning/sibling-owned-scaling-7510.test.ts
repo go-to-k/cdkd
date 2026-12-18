@@ -9,6 +9,7 @@ import {
   stripSiblingOwnedParentMembers,
 } from '../../../src/provisioning/sibling-owned-members.js';
 import { SCALABLE_DIMENSION_VERDICTS } from '../../../src/provisioning/sibling-owned-members/scaling-owned.js';
+import { SCALING_TARGET_SAMPLES } from './_scaling-target-samples.js';
 
 /**
  * go-to-k/cdkd#7510: a property a scaler record of the stack (an Application
@@ -290,26 +291,7 @@ it("the scalable target's own Min/Max stay compared", () => {
  * Every mapped target, matched and not matched: a sample id per (dimension,
  * parent). A new mapped target fails here until it gets one.
  */
-const SAMPLES: Record<string, { physicalId: string; properties?: Record<string, unknown>; resourceId: string; other: string }> = {
-  'appstream:fleet:DesiredCapacity|AWS::AppStream::Fleet': { physicalId: 'fl', resourceId: 'fleet/fl', other: 'fleet/fl2' },
-  'cassandra:table:ReadCapacityUnits|AWS::Cassandra::Table': { physicalId: 'ks|tb', resourceId: 'keyspace/ks/table/tb', other: 'keyspace/ks/table/tb2' },
-  'cassandra:table:WriteCapacityUnits|AWS::Cassandra::Table': { physicalId: 'ks|tb', resourceId: 'keyspace/ks/table/tb', other: 'keyspace/ks2/table/tb' },
-  'dynamodb:index:ReadCapacityUnits|AWS::DynamoDB::Table': { physicalId: 't', resourceId: 'table/t/index/i', other: 'table/t2/index/i' },
-  'dynamodb:index:WriteCapacityUnits|AWS::DynamoDB::Table': { physicalId: 't', resourceId: 'table/t/index/i', other: 'table/t/index/' },
-  'dynamodb:table:ReadCapacityUnits|AWS::DynamoDB::Table': { physicalId: 't', resourceId: 'table/t', other: 'table/t2' },
-  'dynamodb:table:WriteCapacityUnits|AWS::DynamoDB::Table': { physicalId: 't', resourceId: 'table/t', other: 'table/t/index/i' },
-  'ec2:spot-fleet-request:TargetCapacity|AWS::EC2::SpotFleet': { physicalId: 'sfr-1', resourceId: 'spot-fleet-request/sfr-1', other: 'spot-fleet-request/sfr-12' },
-  'ecs:service:DesiredCount|AWS::ECS::Service': { physicalId: 'arn:aws:ecs:r:1:service/c/s', resourceId: 'service/c/s', other: 'service/c/s2' },
-  'elasticmapreduce:instancegroup:InstanceCount|AWS::EMR::InstanceGroupConfig': { physicalId: 'ig-1', properties: { JobFlowId: 'j-1' }, resourceId: 'instancegroup/j-1/ig-1', other: 'instancegroup/j-2/ig-1' },
-  'elasticache:cache-cluster:Nodes|AWS::ElastiCache::CacheCluster': { physicalId: 'cc', resourceId: 'cache-cluster/cc', other: 'cache-cluster/cc2' },
-  'elasticache:replication-group:NodeGroups|AWS::ElastiCache::ReplicationGroup': { physicalId: 'rg', resourceId: 'replication-group/rg', other: 'replication-group/rg2' },
-  'elasticache:replication-group:Replicas|AWS::ElastiCache::ReplicationGroup': { physicalId: 'rg', resourceId: 'replication-group/rg', other: 'replication-group/r' },
-  'kafka:broker-storage:VolumeSize|AWS::MSK::Cluster': { physicalId: 'arn:aws:kafka:r:1:cluster/k/u', resourceId: 'arn:aws:kafka:r:1:cluster/k/u', other: 'arn:aws:kafka:r:1:cluster/k/v' },
-  'lambda:function:ProvisionedConcurrency|AWS::Lambda::Alias': { physicalId: 'arn:aws:lambda:r:1:function:f:a', resourceId: 'function:f:a', other: 'function:f:b' },
-  'lambda:function:ProvisionedConcurrency|AWS::Lambda::Version': { physicalId: 'arn:aws:lambda:r:1:function:f:3', resourceId: 'function:f:3', other: 'function:f:31' },
-  'sagemaker:inference-component:DesiredCopyCount|AWS::SageMaker::InferenceComponent': { physicalId: 'arn:aws:sagemaker:r:1:inference-component/ic', resourceId: 'inference-component/ic', other: 'inference-component/ic2' },
-  'workspaces:workspacespool:DesiredUserSessions|AWS::WorkSpaces::WorkspacesPool': { physicalId: 'wspool-1', resourceId: 'workspacespool/wspool-1', other: 'workspacespool/wspool-12' },
-};
+const SAMPLES = SCALING_TARGET_SAMPLES;
 
 describe('every mapped target matches its own id only', () => {
   const rows = SCALABLE_DIMENSION_VERDICTS.flatMap((v) => v.targets.map((t) => [`${v.dimension}|${t.parent}`, t] as const));
