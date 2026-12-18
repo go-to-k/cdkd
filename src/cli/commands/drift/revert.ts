@@ -918,28 +918,12 @@ export async function runRevert(
         // span is inert under its shape A (the operator selects the span WITH
         // its quotes); the command-tail walk blanks quoted runs first.
         //
-        // The placeholder is QUOTED, and an earlier version of this comment
-        // argued the opposite -- that the brackets and the `...` are
-        // Commander's GRAMMAR rather than characters to type, so wrapping them
-        // would read as a literal argument name. That argument does not
-        // survive measurement, and M10 of the review is the third time on this
-        // lane it has been made and killed: `[stacks...]` is a bracket
-        // EXPRESSION matching ONE character from `s t a c k .`, so in a
-        // directory holding a file named `s` bash expands it and the line
-        // silently retargets. On the `--revert` half that WRITES TO AWS. zsh
-        // expands a MATCHING pattern the same way; what it does differently is
-        // abort on NO match, where bash passes the literal through -- so zsh
-        // is the safer shell only in the directory where nothing was at risk.
-        // (A first cut of this comment said zsh "aborts instead", which is
-        // false for the case that matters.)
-        //
-        // `commandHole('stacks...')` prints `'<stacks...>'` -- angle brackets,
-        // as `state.ts`'s three `Usage:` lines print theirs -- which is NOT the
-        // `[stacks...]` that `--help` shows for this optional variadic. That is
-        // a deliberate trade: the quoted hole is the one spelling this repo
-        // has measured inert under a shell, and a reader who types the line
-        // verbatim gets the quotes stripped rather than passed. The arity is
-        // unchanged; only the bracket kind differs from `--help`.
+        // The placeholder is QUOTED: `[stacks...]` is a bracket EXPRESSION
+        // (one character of `s t a c k .`), so bash and zsh expand it against
+        // a file named `s` and the line silently retargets a write to AWS.
+        // `commandHole('stacks...')` prints `'<stacks...>'` (angle brackets, as
+        // `state.ts`'s `Usage:` lines do), the one spelling measured inert
+        // under a shell; only the bracket kind differs from `--help`.
         `Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }]).command} to see the remaining drift, then ` +
         `${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }, { literal: '--revert' }]).command} to retry.` +
         (notDoneSentence ? ` ${notDoneSentence}` : '')
