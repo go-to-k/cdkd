@@ -31,6 +31,10 @@ vi.mock('../../../../src/utils/logger.js', () => ({
 }));
 
 import { AZContextProvider } from '../../../../src/synthesis/context-providers/az-provider.js';
+import { SDK_CONNECTION_TIMEOUT_MS } from '../../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 
 describe('AZContextProvider', () => {
   beforeEach(() => {
@@ -82,7 +86,7 @@ describe('AZContextProvider', () => {
     await provider.resolve({ region: 'ap-northeast-1' });
 
     // Props region should be used (passed to EC2Client constructor)
-    expect(EC2Client).toHaveBeenCalledWith({ region: 'ap-northeast-1' });
+    expect(EC2Client).toHaveBeenCalledWith({ ...PLAIN_HANDLER, region: 'ap-northeast-1' });
   });
 
   it('should handle empty AvailabilityZones response', async () => {

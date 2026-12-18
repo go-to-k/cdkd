@@ -50,7 +50,11 @@ import {
   resetAwsClientDefaults,
   setAssumedRoleCredentials,
   setPreAssumeEnvCredentials,
+  SDK_CONNECTION_TIMEOUT_MS,
 } from '../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 
 /** The single mocked child logger every case in this file shares. */
 const roleArnLogger = getLogger().child('role-arn');
@@ -117,7 +121,7 @@ describe('applyRoleArnIfSet', () => {
     });
 
     expect(STSClient).toHaveBeenCalledTimes(1);
-    expect(STSClient).toHaveBeenCalledWith({ region: 'us-east-1' });
+    expect(STSClient).toHaveBeenCalledWith({ ...PLAIN_HANDLER, region: 'us-east-1' });
     const cmd = mockStsSend.mock.calls[0][0];
     expect(cmd).toBeInstanceOf(AssumeRoleCommand);
     expect(cmd.input.RoleArn).toBe('arn:aws:iam::123456789012:role/cdkd-deploy');

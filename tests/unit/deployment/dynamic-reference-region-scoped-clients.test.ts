@@ -193,6 +193,10 @@ import {
 } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { resolveDynamicReferences } from '../../../src/deployment/intrinsic-resolver/dynamic-refs.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { SDK_CONNECTION_TIMEOUT_MS } from '../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 
 const AMBIENT_REGION = 'us-east-1';
 const STACK_REGION = 'ap-northeast-1';
@@ -276,7 +280,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
       expect(ssmSends).toHaveLength(1);
       expect(ssmSends[0]?.region).toBe(STACK_REGION);
       expect(ssmInstances).toHaveLength(1);
-      expect(ssmInstances[0]?.ctorConfig).toEqual({ region: STACK_REGION, profile: PROFILE });
+      expect(ssmInstances[0]?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: STACK_REGION, profile: PROFILE });
     });
 
     // Issue #2501 item 1's sibling half. The cache-scope suite pins that two
@@ -309,7 +313,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
       expect(ssmSends).toHaveLength(1);
       expect(ssmSends[0]?.region).toBe(STACK_REGION);
       expect(ssmInstances).toHaveLength(1);
-      expect(ssmInstances[0]?.ctorConfig).toEqual({ region: STACK_REGION, profile: PROFILE });
+      expect(ssmInstances[0]?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: STACK_REGION, profile: PROFILE });
       // The title says DECRYPTING, so pin it: without this line, flipping
       // `resolveSSMReference(parts, true, 'ssm-secure')` to `false` leaves this
       // case green while the resolver hands the provider ciphertext.
@@ -366,7 +370,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
       const parameters = await resolver.resolveParameters(template);
 
       expect(parameters['ImageId']).toBe('ami-tokyo');
-      expect(ssmInstances[0]?.ctorConfig).toEqual({ region: STACK_REGION, profile: PROFILE });
+      expect(ssmInstances[0]?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: STACK_REGION, profile: PROFILE });
     });
   });
 
@@ -385,7 +389,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
       expect(result).toBe('tokyo-password');
       expect(secretSends.map((s) => s.region)).toEqual([STACK_REGION]);
       expect(secretsInstances).toHaveLength(1);
-      expect(secretsInstances[0]?.ctorConfig).toEqual({ region: STACK_REGION, profile: PROFILE });
+      expect(secretsInstances[0]?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: STACK_REGION, profile: PROFILE });
     });
   });
 
@@ -418,7 +422,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
 
       expect(result).toBe('10.1.2.3');
       expect(ec2Sends.map((s) => s.region)).toEqual([STACK_REGION]);
-      expect(ec2Instances[0]?.ctorConfig).toEqual({ region: STACK_REGION, profile: PROFILE });
+      expect(ec2Instances[0]?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: STACK_REGION, profile: PROFILE });
     });
 
     it('describes a LAUNCH TEMPLATE through a client in the resolver region', async () => {
@@ -445,7 +449,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
 
       expect(result).toBe('7');
       expect(ec2Sends.map((s) => s.region)).toEqual([STACK_REGION]);
-      expect(ec2Instances[0]?.ctorConfig).toEqual({ region: STACK_REGION, profile: PROFILE });
+      expect(ec2Instances[0]?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: STACK_REGION, profile: PROFILE });
     });
   });
 
@@ -500,7 +504,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
           'DescribeVpcsCommand',
         ]);
         expect(ec2Instances).toHaveLength(1);
-        expect(ec2Instances[0]?.ctorConfig).toEqual({ region: STACK_REGION, profile: PROFILE });
+        expect(ec2Instances[0]?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: STACK_REGION, profile: PROFILE });
       });
 
       it('follows the AMBIENT region when the resolver was given none, not the us-east-1 guess', async () => {
@@ -555,6 +559,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
         ]);
         expect(serviceDiscoveryInstances).toHaveLength(1);
         expect(serviceDiscoveryInstances[0]?.ctorConfig).toEqual({
+          ...PLAIN_HANDLER,
           region: STACK_REGION,
           profile: PROFILE,
         });
@@ -647,7 +652,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
 
       expect(result).toEqual(['us-west-2a', 'us-west-2b']);
       expect(ec2Instances).toHaveLength(1);
-      expect(ec2Instances[0]?.ctorConfig).toEqual({ region: 'us-west-2', profile: PROFILE });
+      expect(ec2Instances[0]?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: 'us-west-2', profile: PROFILE });
     });
 
     it('falls back to the RESOLVER region when the template names no region', async () => {
@@ -664,7 +669,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
       const result = await resolver.resolve({ 'Fn::GetAZs': '' }, emptyContext);
 
       expect(result).toEqual(['ap-northeast-1a']);
-      expect(ec2Instances[0]?.ctorConfig).toEqual({ region: STACK_REGION, profile: PROFILE });
+      expect(ec2Instances[0]?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: STACK_REGION, profile: PROFILE });
     });
 
     it('REFUSES a region-shaped-looking value that could escape the hostname', async () => {
@@ -899,7 +904,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
 
       expect(result).toBe('tokyo-value');
       expect(ssmInstances).toHaveLength(1);
-      expect(ssmInstances[0]?.ctorConfig).toEqual({ region: STACK_REGION, profile: PROFILE });
+      expect(ssmInstances[0]?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: STACK_REGION, profile: PROFILE });
       expect(ssmSends.map((x) => x.region)).toEqual([STACK_REGION]);
     });
 
@@ -1031,7 +1036,7 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
       expect(result).toBe('tokyo-secret');
       expect(recordedSecretValues.get('tokyo-secret')).toBe(expression);
       expect(ssmSends.map((s) => s.region)).toEqual([STACK_REGION]);
-      expect(ssmInstances.at(-1)?.ctorConfig).toEqual({ region: STACK_REGION, profile: PROFILE });
+      expect(ssmInstances.at(-1)?.ctorConfig).toEqual({ ...PLAIN_HANDLER, region: STACK_REGION, profile: PROFILE });
     });
 
     it('is not fooled by an unconfigured ambient whose MEMBERS pinned DIFFERENT regions', async () => {

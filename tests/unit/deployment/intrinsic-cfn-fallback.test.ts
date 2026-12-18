@@ -34,6 +34,10 @@ import {
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StateImportEntry, StateOutputReadEntry } from '../../../src/types/state.js';
+import { SDK_CONNECTION_TIMEOUT_MS } from '../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 
 const warnSpy = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/utils/logger.js', () => {
@@ -506,7 +510,7 @@ describe('Fn::GetStackOutput - CloudFormation DescribeStacks fallback (#1697)', 
     );
 
     expect(result).toBe('https://eu');
-    expect(cfnClientConfigs).toEqual([{ region: 'eu-west-1' }]);
+    expect(cfnClientConfigs).toEqual([{ ...PLAIN_HANDLER, region: 'eu-west-1' }]);
   });
 
   it('caches the CloudFormation client per region within one resolver', async () => {
@@ -528,7 +532,7 @@ describe('Fn::GetStackOutput - CloudFormation DescribeStacks fallback (#1697)', 
     );
 
     expect(cfnMockSend).toHaveBeenCalledTimes(2);
-    expect(cfnClientConfigs).toEqual([{ region: 'us-east-1' }]);
+    expect(cfnClientConfigs).toEqual([{ ...PLAIN_HANDLER, region: 'us-east-1' }]);
   });
 
   // Issue #2209: a `Region`-less read passes the RAW resolver region, a named
@@ -559,7 +563,7 @@ describe('Fn::GetStackOutput - CloudFormation DescribeStacks fallback (#1697)', 
     );
 
     expect(cfnMockSend).toHaveBeenCalledTimes(2);
-    expect(cfnClientConfigs).toEqual([{ region: 'us-east-1' }]);
+    expect(cfnClientConfigs).toEqual([{ ...PLAIN_HANDLER, region: 'us-east-1' }]);
   });
 
   it('one stack read in two region spellings is asked once (#2209)', async () => {
@@ -594,7 +598,7 @@ describe('Fn::GetStackOutput - CloudFormation DescribeStacks fallback (#1697)', 
       buildContext({ stateBackend: makeBackend([]) })
     );
 
-    expect(cfnClientConfigs).toEqual([{ region: 'us-east-1' }]);
+    expect(cfnClientConfigs).toEqual([{ ...PLAIN_HANDLER, region: 'us-east-1' }]);
   });
 });
 

@@ -93,6 +93,10 @@ import { ECR_REGISTRY_HOST_FORMS, parseEcrRegistryHost } from '../../../src/util
 import { extractEcrRepoComponent } from '../../../src/local/ecs-task-resolver/image.js';
 import { resolveEcsTaskTarget } from '../../../src/local/ecs-task-resolver.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+import { SDK_CONNECTION_TIMEOUT_MS } from '../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 
 describe('parseEcrUri', () => {
   it('parses a same-region ECR URI', () => {
@@ -1287,7 +1291,7 @@ describe('pullEcrImage', () => {
       region: 'US-EAST-1',
     });
 
-    expect(stsConstructorMock).toHaveBeenCalledWith({ region: 'us-east-1' });
+    expect(stsConstructorMock).toHaveBeenCalledWith({ ...PLAIN_HANDLER, region: 'us-east-1' });
   });
 
   // ---------- login host == pull host (issue #1801) ----------

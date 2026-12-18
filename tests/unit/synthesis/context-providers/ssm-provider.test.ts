@@ -31,6 +31,10 @@ vi.mock('../../../../src/utils/logger.js', () => ({
 }));
 
 import { SSMContextProvider } from '../../../../src/synthesis/context-providers/ssm-provider.js';
+import { SDK_CONNECTION_TIMEOUT_MS } from '../../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 
 describe('SSMContextProvider', () => {
   beforeEach(() => {
@@ -174,6 +178,6 @@ describe('SSMContextProvider', () => {
       region: 'eu-west-1',
     });
 
-    expect(SSMClient).toHaveBeenCalledWith({ region: 'eu-west-1' });
+    expect(SSMClient).toHaveBeenCalledWith({ ...PLAIN_HANDLER, region: 'eu-west-1' });
   });
 });

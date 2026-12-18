@@ -42,6 +42,10 @@ import {
   clearCrossAccountCredentialsCache,
   parseIamRoleArn,
 } from '../../../src/utils/role-arn.js';
+import { SDK_CONNECTION_TIMEOUT_MS } from '../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 
 describe('parseIamRoleArn', () => {
   it('parses a standard arn:aws:iam:: role ARN', () => {
@@ -122,7 +126,7 @@ describe('assumeRoleForCrossAccountStateRead', () => {
     );
 
     expect(STSClient).toHaveBeenCalledTimes(1);
-    expect(STSClient).toHaveBeenCalledWith({});
+    expect(STSClient).toHaveBeenCalledWith(PLAIN_HANDLER);
     const cmd = mockStsSend.mock.calls[0][0];
     expect(cmd).toBeInstanceOf(AssumeRoleCommand);
     expect(cmd.input.RoleArn).toBe('arn:aws:iam::123456789012:role/producer-role');

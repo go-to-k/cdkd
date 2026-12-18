@@ -10,7 +10,11 @@ import {
   resetAwsClientDefaults,
   setAssumedRoleCredentials,
   setPreAssumeEnvCredentials,
+  SDK_CONNECTION_TIMEOUT_MS,
 } from '../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 
 // Issue #658: `cdkd local run-task --profile <p>` (without
 // `--assume-task-role`) used to resolve the profile for cdkd's OWN AWS
@@ -85,7 +89,7 @@ describe('resolveSidecarCredentials (issue #658)', () => {
       sessionToken: 'SESSION-PROFILE',
     });
     // STSClient instantiated with the profile so SSO / fromIni resolve.
-    expect(stsCtorMock).toHaveBeenCalledWith({ profile: 'my-sso' });
+    expect(stsCtorMock).toHaveBeenCalledWith({ ...PLAIN_HANDLER, profile: 'my-sso' });
     expect(stsDestroyMock).toHaveBeenCalledOnce();
   });
 

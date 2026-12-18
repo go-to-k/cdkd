@@ -3,7 +3,11 @@ import { resolveProfileCredentials } from '../../../src/cli/commands/local-start
 import {
   resetAwsClientDefaults,
   setAssumedRoleCredentials,
+  SDK_CONNECTION_TIMEOUT_MS,
 } from '../../../src/utils/aws-client-defaults.js';
+
+// awsClientDefaults()'s connect-timeout handler options (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: { connectionTimeout: SDK_CONNECTION_TIMEOUT_MS } };
 
 // Issue #654: `--profile <p>` should resolve to a concrete credential set
 // for forwarding to Lambda containers. The helper drives the SDK's default
@@ -53,7 +57,7 @@ describe('resolveProfileCredentials (issue #654)', () => {
     // STSClient constructed with the profile threaded through, and with NO
     // `credentials` key -- see the assumed-role case below for why that
     // absence is the load-bearing half.
-    expect(stsCtorMock).toHaveBeenCalledWith({ profile: 'dev-sso' });
+    expect(stsCtorMock).toHaveBeenCalledWith({ ...PLAIN_HANDLER, profile: 'dev-sso' });
     // Destroy called for cleanup.
     expect(stsDestroyMock).toHaveBeenCalledOnce();
   });
