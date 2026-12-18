@@ -136,7 +136,12 @@ export function servableRecordedAttribute(
   if (bag === undefined || !isReadableBag(bag)) return { served: false };
   const attributes = bag as Record<string, unknown>;
   const stored = Object.hasOwn(attributes, attribute) ? attributes[attribute] : undefined;
-  let value = isImpossibleEmptyStoredAttribute(orphan.resourceType, attribute, stored)
+  let value = isImpossibleEmptyStoredAttribute(
+    orphan.resourceType,
+    attribute,
+    stored,
+    orphan.physicalId
+  )
     ? undefined
     : stored;
   if (value !== undefined) {
@@ -207,7 +212,11 @@ function recordedAttributeValue(
 ): unknown {
   if (Object.hasOwn(attributes, attribute)) {
     const stored = attributes[attribute];
-    if (isImpossibleEmptyStoredAttribute(orphan.resourceType, attribute, stored)) return undefined;
+    if (
+      isImpossibleEmptyStoredAttribute(orphan.resourceType, attribute, stored, orphan.physicalId)
+    ) {
+      return undefined;
+    }
     if (
       stored !== undefined &&
       isStalePlaceholderArnAttribute(orphan.resourceType, attribute, stored)

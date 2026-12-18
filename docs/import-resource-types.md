@@ -142,7 +142,9 @@ with `--auto` and a CloudFormation stack of the same name.
   reads `Fn::GetAtt [<key>, SecretAccessKey]` cannot resolve it for an
   imported key. Replace the key if the secret is needed.
 - **`AWS::CloudWatch::AnomalyDetector`**: cdkd records the id you give and
-  derives its own id the next time the detector is replaced.
+  derives its own id the next time the detector is replaced. It finds the
+  detector by the template's metric and records its AWS id, which `Ref` and
+  `Fn::GetAtt AnomalyDetectorId` return; none found is not imported.
 - **`AWS::Scheduler::Schedule`**: the template's `Name` and `GroupName` also
   find the schedule without a flag.
 - **`AWS::CloudFormation::WaitConditionHandle`**: cdkd records the id as

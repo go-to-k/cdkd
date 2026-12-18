@@ -28,6 +28,7 @@ import {
 } from './getatt.js';
 import { resolvePseudoParameter } from './functions.js';
 import { COMPOSITE_ID_SEPARATOR } from '../../provisioning/composite-id.js';
+import { ANOMALY_DETECTOR_TYPE } from '../../provisioning/anomaly-detector-id.js';
 import { recordPhysicalNameCopy } from '../secret-redaction.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 
@@ -223,6 +224,13 @@ export async function resolveRef(
             `with ${proseQuoted(cdkdRemedy('cdkd import'))}.`
         )
       );
+    }
+    // go-to-k/cdkd#8604: an AnomalyDetector's `Ref` is its AWS id, the same
+    // value as `Fn::GetAtt AnomalyDetectorId`, and is served as that: a record
+    // written before #8604 holds the descriptor there, which the GetAtt path
+    // reads as absent and heals (one read, only for a referenced record).
+    if (resource.resourceType === ANOMALY_DETECTOR_TYPE) {
+      return await resolveGetAtt(resolver, [logicalId, 'AnomalyDetectorId'], context);
     }
     const refValue = resolveRefValue(resolver, logicalId, resource, context);
     // Before the line (go-to-k/cdkd#3869): a resource named from a secret

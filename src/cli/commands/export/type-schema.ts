@@ -284,14 +284,14 @@ export function cfnRefusesImportDespiteRegistry(resourceType: string): string | 
  * the physicalId as the identifier and CreateChangeSet fails after the lock.
  * `AWS::CloudWatch::AnomalyDetector`'s SDK provider derives a metric
  * descriptor; Cloud Control's `AnomalyDetectorId` (published for a while as
- * `Id`) is an opaque `<hash>-<Stat>-<period>-<...>` value cdkd's state does not
- * record (issue #4668).
+ * `Id`) is an opaque `<hash>-<Stat>-<period>-<...>` value (issue #4668), which
+ * a record holds only as an attribute, and only when written since #8604.
  */
 const PHYSICAL_ID_NOT_IMPORT_IDENTIFIER: ReadonlyMap<string, string> = new Map([
   [
     'AWS::CloudWatch::AnomalyDetector',
     "its physicalId is a metric descriptor cdkd derives, not the registry's primaryIdentifier, " +
-      'and its state records no AWS detector id',
+      'and a record written before cdkd recorded the AWS detector id holds none',
   ],
 ]);
 

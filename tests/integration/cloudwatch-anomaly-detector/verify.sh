@@ -164,23 +164,26 @@ if [ "${COUNT}" -lt 1 ]; then
 fi
 echo "    OK: anomaly detector exists on AWS after create"
 
-# The provider mints a deterministic descriptor-derived physical id and the
-# GetAtt Id output must resolve to it.
+# go-to-k/cdkd#8604: the physical id stays cdkd's descriptor, while Ref,
+# GetAtt AnomalyDetectorId and GetAtt Id all resolve to the AWS-assigned id
+# (`<hash>-<Stat>-<period>-<...>`), as CloudFormation returns.
 PHYS_ID_1=$(printf '%s' "${STATE}" | python3 -c "import json,sys; s=json.load(sys.stdin); print(s['resources']['Detector']['physicalId'])")
-OUTPUT_ID=$(printf '%s' "${STATE}" | python3 -c "import json,sys; s=json.load(sys.stdin); print(s['outputs'].get('DetectorId',''))")
-if [ -z "${PHYS_ID_1}" ] || [ "${OUTPUT_ID}" != "${PHYS_ID_1}" ]; then
-  echo "FAIL: GetAtt Id output (${OUTPUT_ID}) does not match the detector physical id (${PHYS_ID_1})" >&2
+AWS_ADID=$(aws cloudwatch describe-anomaly-detectors \
+  --namespace "${NAMESPACE}" --metric-name "${METRIC}" --region "${REGION}" \
+  --query "AnomalyDetectors[?SingleMetricAnomalyDetector.Dimensions[?Name=='QueueName' && Value=='${QUEUE_NAME}']].AnomalyDetectorId | [0]" \
+  --output text)
+if [ -z "${AWS_ADID}" ] || [ "${AWS_ADID}" = "None" ] || [ "${AWS_ADID}" = "${PHYS_ID_1}" ]; then
+  echo "FAIL: DescribeAnomalyDetectors gave no AWS id distinct from the physical id (${AWS_ADID})" >&2
   exit 1
 fi
-echo "    OK: GetAtt Id output resolves to the physical id (${PHYS_ID_1})"
-# AWS has also published the attribute as AnomalyDetectorId (#4668): it must
-# resolve from the cached attributes too, to the same value.
-OUTPUT_ADID=$(printf '%s' "${STATE}" | python3 -c "import json,sys; s=json.load(sys.stdin); print(s['outputs'].get('AnomalyDetectorId',''))")
-if [ "${OUTPUT_ADID}" != "${PHYS_ID_1}" ]; then
-  echo "FAIL: GetAtt AnomalyDetectorId output (${OUTPUT_ADID}) does not match the detector physical id (${PHYS_ID_1})" >&2
-  exit 1
-fi
-echo "    OK: GetAtt AnomalyDetectorId output resolves to the physical id (${PHYS_ID_1})"
+for OUTPUT_KEY in DetectorId AnomalyDetectorId DetectorRef; do
+  OUTPUT_VALUE=$(printf '%s' "${STATE}" | python3 -c "import json,sys; s=json.load(sys.stdin); print(s['outputs'].get('${OUTPUT_KEY}',''))")
+  if [ "${OUTPUT_VALUE}" != "${AWS_ADID}" ]; then
+    echo "FAIL: output ${OUTPUT_KEY} (${OUTPUT_VALUE}) is not the detector's AWS id (${AWS_ADID})" >&2
+    exit 1
+  fi
+done
+echo "    OK: Ref / GetAtt AnomalyDetectorId / GetAtt Id resolve to the AWS id (${AWS_ADID})"
 
 # --- Phase 2: update (add Configuration — the only mutable property) -------
 # NOTE: the Describe output field is `MetricTimezone` (lowercase z, the SDK /
@@ -239,6 +242,13 @@ if [ "${PHYS_ID_2}" != "${PHYS_ID_1}" ]; then
   exit 1
 fi
 echo "    OK: physical id stable across the in-place update"
+# go-to-k/cdkd#8604: the upsert keeps the AWS id, and the update records it.
+REF_2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | python3 -c "import json,sys; s=json.load(sys.stdin); print(s['outputs'].get('DetectorRef',''))")
+if [ "${REF_2}" != "${AWS_ADID}" ]; then
+  echo "FAIL: Ref output after the in-place update (${REF_2}) is not the AWS id (${AWS_ADID})" >&2
+  exit 1
+fi
+echo "    OK: Ref output still the AWS id after the in-place update"
 
 # --- Phase 2b: drift reads the detector back ------------------------------
 # go-to-k/cdkd#6769: the SDK provider reads the detector back through

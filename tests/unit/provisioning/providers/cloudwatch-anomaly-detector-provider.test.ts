@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   PutAnomalyDetectorCommand,
   DeleteAnomalyDetectorCommand,
+  DescribeAnomalyDetectorsCommand,
   ResourceNotFoundException,
 } from '@aws-sdk/client-cloudwatch';
 
@@ -35,6 +36,8 @@ vi.mock('../../../../src/utils/logger.js', () => {
 import { CloudWatchAnomalyDetectorProvider } from '../../../../src/provisioning/providers/cloudwatch-anomaly-detector-provider.js';
 
 const TYPE = 'AWS::CloudWatch::AnomalyDetector';
+/** The AWS-assigned id shape `PutAnomalyDetector` answers (measured, #8604). */
+const AWS_ID = '9C90AC0926DCC4E8BB682BDDBDC45DDC-Sum-60-None';
 
 function putInput() {
   const call = mockSend.mock.calls.find((c) => c[0] instanceof PutAnomalyDetectorCommand);
@@ -52,7 +55,7 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
 
   describe('create', () => {
     it('maps the top-level single-metric tuple and derives a readable physical id', async () => {
-      mockSend.mockResolvedValueOnce({});
+      mockSend.mockResolvedValueOnce({ AnomalyDetectorId: AWS_ID });
 
       const result = await provider.create('Detector', TYPE, {
         Namespace: 'AWS/SQS',
@@ -68,10 +71,21 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
       expect(input['Dimensions']).toEqual([{ Name: 'QueueName', Value: 'my-queue' }]);
 
       expect(result.physicalId).toBe('AWS/SQS:NumberOfMessagesSent:Sum:QueueName=my-queue');
-      expect(result.attributes).toEqual({
-        AnomalyDetectorId: 'AWS/SQS:NumberOfMessagesSent:Sum:QueueName=my-queue',
-        Id: 'AWS/SQS:NumberOfMessagesSent:Sum:QueueName=my-queue',
+      // go-to-k/cdkd#8604: the AWS id the Put answered, as CloudFormation's Ref / GetAtt.
+      expect(result.attributes).toEqual({ AnomalyDetectorId: AWS_ID, Id: AWS_ID });
+      expect(mockSend).toHaveBeenCalledTimes(1);
+    });
+
+    // go-to-k/cdkd#8604: no descriptor copy stands in for an id AWS did not answer;
+    // a reference heals the record instead.
+    it('records no id attribute when the Put answers none', async () => {
+      mockSend.mockResolvedValueOnce({});
+      const result = await provider.create('Detector', TYPE, {
+        Namespace: 'NS',
+        MetricName: 'M',
+        Stat: 'Sum',
       });
+      expect(result.attributes).toEqual({});
     });
 
     it('sorts dimensions in the physical id so template order does not matter', async () => {
@@ -271,7 +285,7 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
 
   describe('update (Configuration is the only in-place mutable property)', () => {
     it('re-puts the detector with the new Configuration and keeps the physical id', async () => {
-      mockSend.mockResolvedValueOnce({});
+      mockSend.mockResolvedValueOnce({ AnomalyDetectorId: AWS_ID });
 
       const result = await provider.update(
         'Detector',
@@ -289,10 +303,7 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
       expect(putInput()['Configuration']).toEqual({ MetricTimezone: 'UTC' });
       expect(result.wasReplaced).toBe(false);
       expect(result.physicalId).toBe('AWS/SQS:NumberOfMessagesSent:Sum');
-      expect(result.attributes).toEqual({
-        AnomalyDetectorId: 'AWS/SQS:NumberOfMessagesSent:Sum',
-        Id: 'AWS/SQS:NumberOfMessagesSent:Sum',
-      });
+      expect(result.attributes).toEqual({ AnomalyDetectorId: AWS_ID, Id: AWS_ID });
     });
 
     // #8601: the Put replaces the whole Configuration (measured), so a removed
@@ -437,16 +448,61 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
   });
 
   describe('getAttribute', () => {
-    it('resolves Id to the physical id without an AWS call', async () => {
-      await expect(provider.getAttribute('the-id', TYPE, 'Id', 'Detector')).resolves.toBe('the-id');
-      expect(mockSend).not.toHaveBeenCalled();
+    // go-to-k/cdkd#8604: both names answer the AWS id, read live by matching
+    // the listed detectors' descriptors against the physical id.
+    it.each(['Id', 'AnomalyDetectorId'])('resolves %s to the AWS id of the matching detector', async (name) => {
+      mockSend
+        .mockResolvedValueOnce({
+          AnomalyDetectors: [
+            { AnomalyDetectorId: 'other', SingleMetricAnomalyDetector: { Namespace: 'NS', MetricName: 'M', Stat: 'Average' } },
+          ],
+          NextToken: 't',
+        })
+        .mockResolvedValueOnce({
+          AnomalyDetectors: [
+            {
+              AnomalyDetectorId: AWS_ID,
+              SingleMetricAnomalyDetector: {
+                Namespace: 'NS',
+                MetricName: 'M',
+                Stat: 'Sum',
+                Dimensions: [
+                  { Name: 'b', Value: '2' },
+                  { Name: 'a', Value: '1' },
+                ],
+              },
+            },
+          ],
+        });
+      await expect(provider.getAttribute('NS:M:Sum:a=1,b=2', TYPE, name, 'Detector')).resolves.toBe(
+        AWS_ID
+      );
+      expect(mockSend).toHaveBeenCalledTimes(2);
+      expect(mockSend.mock.calls[1]![0]).toBeInstanceOf(DescribeAnomalyDetectorsCommand);
+      expect(mockSend.mock.calls[1]![0].input).toEqual({
+        AnomalyDetectorTypes: ['SINGLE_METRIC'],
+        NextToken: 't',
+      });
     });
 
-    // AWS has also published the same primaryIdentifier as AnomalyDetectorId (#4668).
-    it('resolves AnomalyDetectorId to the physical id without an AWS call', async () => {
+    it('matches an own-account record that reads back with no AccountId', async () => {
+      mockSend.mockResolvedValueOnce({
+        AnomalyDetectors: [
+          { AnomalyDetectorId: AWS_ID, Namespace: 'NS', MetricName: 'M', Stat: 'TM(10%:90%)' },
+        ],
+      });
       await expect(
-        provider.getAttribute('the-id', TYPE, 'AnomalyDetectorId', 'Detector')
-      ).resolves.toBe('the-id');
+        provider.getAttribute('123456789012:NS:M:TM(10%:90%)', TYPE, 'AnomalyDetectorId', 'D')
+      ).resolves.toBe(AWS_ID);
+    });
+
+    it('answers undefined for a detector not listed, and for a metric-math id without a call', async () => {
+      mockSend.mockResolvedValueOnce({ AnomalyDetectors: [] });
+      await expect(provider.getAttribute('NS:M:Sum', TYPE, 'Id', 'D')).resolves.toBeUndefined();
+      mockSend.mockClear();
+      await expect(
+        provider.getAttribute('math:0123456789abcdef', TYPE, 'Id', 'D')
+      ).resolves.toBeUndefined();
       expect(mockSend).not.toHaveBeenCalled();
     });
 
@@ -463,7 +519,42 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
   });
 
   describe('import (explicit-override only)', () => {
-    it('returns physicalId when knownPhysicalId is supplied (no AWS calls)', async () => {
+    // go-to-k/cdkd#8604: also the stale-attribute heal of a pre-#8604 record.
+    it('records the AWS id read by the declared descriptor', async () => {
+      mockSend.mockResolvedValueOnce({
+        AnomalyDetectors: [
+          { AnomalyDetectorId: AWS_ID, SingleMetricAnomalyDetector: { Namespace: 'NS', MetricName: 'M', Stat: 'Sum' } },
+        ],
+      });
+      const result = await provider.import({
+        logicalId: 'Detector',
+        resourceType: TYPE,
+        properties: { Namespace: 'NS', MetricName: 'M', Stat: 'Sum' },
+        stackName: 'Stack',
+        region: 'us-east-1',
+        knownPhysicalId: 'NS:M:Sum',
+      });
+      expect(result).toEqual({
+        physicalId: 'NS:M:Sum',
+        attributes: { AnomalyDetectorId: AWS_ID, Id: AWS_ID },
+      });
+      expect(mockSend).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not found when no detector has the descriptor', async () => {
+      mockSend.mockResolvedValueOnce({ AnomalyDetectors: [] });
+      const result = await provider.import({
+        logicalId: 'Detector',
+        resourceType: TYPE,
+        properties: { Namespace: 'NS', MetricName: 'M', Stat: 'Sum' },
+        stackName: 'Stack',
+        region: 'us-east-1',
+        knownPhysicalId: 'NS:M:Sum',
+      });
+      expect(result).toBeNull();
+    });
+
+    it('records no id, with no AWS call, when no descriptor can address the read', async () => {
       const result = await provider.import({
         logicalId: 'Detector',
         resourceType: TYPE,
@@ -472,10 +563,7 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
         region: 'us-east-1',
         knownPhysicalId: 'NS:M:Sum',
       });
-      expect(result).toEqual({
-        physicalId: 'NS:M:Sum',
-        attributes: { AnomalyDetectorId: 'NS:M:Sum', Id: 'NS:M:Sum' },
-      });
+      expect(result).toEqual({ physicalId: 'NS:M:Sum', attributes: {} });
       expect(mockSend).not.toHaveBeenCalled();
     });
 

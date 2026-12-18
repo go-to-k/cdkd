@@ -97,5 +97,7 @@ export class CloudWatchAnomalyDetectorStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'AnomalyDetectorId', {
       value: detector.getAtt('AnomalyDetectorId').toString(),
     });
+    // go-to-k/cdkd#8604: Ref is the AWS id too, as CloudFormation returns.
+    new cdk.CfnOutput(this, 'DetectorRef', { value: detector.ref });
   }
 }

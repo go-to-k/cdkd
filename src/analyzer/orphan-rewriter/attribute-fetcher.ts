@@ -354,7 +354,12 @@ export class AttributeFetcher {
     // stored attribute; both read a value the resource can never hold (a
     // security group's `VpcId: ''`, written by a pre-#3097 binary) as ABSENT,
     // or `--force` would splice `''` into the referring resource as its VPC.
-    const cached = isImpossibleEmptyStoredAttribute(orphan.resourceType, attribute, stored)
+    const cached = isImpossibleEmptyStoredAttribute(
+      orphan.resourceType,
+      attribute,
+      stored,
+      orphan.physicalId
+    )
       ? undefined
       : stored;
     if (cached === undefined) {

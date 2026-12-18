@@ -1,3 +1,4 @@
+import { isLegacyAnomalyDetectorIdAttribute } from '../../provisioning/anomaly-detector-id.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { getLogger } from '../../utils/logger.js';
@@ -791,14 +792,23 @@ export async function resolveAccountIdentity(identityKey: string): Promise<Cache
  * state rather than sent back to `DescribeInstances` on every resolution.
  * A new entry here needs the same argument — that `''` is IMPOSSIBLE for the
  * attribute, not merely unlikely.
+ *
+ * The one non-empty entry: an `AWS::CloudWatch::AnomalyDetector` id attribute
+ * holding the record's own descriptor physical id, which a cdkd before
+ * go-to-k/cdkd#8604 recorded where the AWS id belongs
+ * (`isLegacyAnomalyDetectorIdAttribute`). The AWS id never equals it.
  */
 export function isImpossibleEmptyStoredAttribute(
   resourceType: string,
   attributeName: string,
-  storedValue: unknown
+  storedValue: unknown,
+  physicalId?: unknown
 ): boolean {
   return (
-    storedValue === '' && resourceType === 'AWS::EC2::SecurityGroup' && attributeName === 'VpcId'
+    (storedValue === '' &&
+      resourceType === 'AWS::EC2::SecurityGroup' &&
+      attributeName === 'VpcId') ||
+    isLegacyAnomalyDetectorIdAttribute(resourceType, attributeName, storedValue, physicalId)
   );
 }
 

@@ -14,9 +14,13 @@ import {
   type MetricCharacteristics,
   type Dimension,
 } from '@aws-sdk/client-cloudwatch';
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { comparableBag } from '../comparable-scalars.js';
+import {
+  derivePhysicalId,
+  liveDetectorHasPhysicalId,
+  liveSingle,
+} from './cloudwatch-anomaly-detector/descriptor-id.js';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { getLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -61,7 +65,9 @@ import {
  * The registry schema's read-only primaryIdentifier, under both of the names
  * AWS has published it as: `Id` (what an aws-cdk-lib `attrId` emits) and
  * `AnomalyDetectorId`. AWS has renamed it in both directions (#4668, #4902),
- * so both stay. Both are cdkd's deterministic physical id.
+ * so both stay. Both answer the AWS-assigned id, as CloudFormation's
+ * `AnomalyDetectorId` and `Ref` do (#8604); cdkd's physical id stays the
+ * descriptor.
  */
 const ID_ATTRIBUTES = ['AnomalyDetectorId', 'Id'] as const;
 
@@ -76,8 +82,9 @@ const ANOMALY_DETECTOR_READBACK_KEYS: readonly string[] = [
  *
  * Implements resource provisioning for AWS::CloudWatch::AnomalyDetector using
  * the CloudWatch SDK. The registry now gives the type Cloud Control handlers,
- * but they address `AnomalyDetectorId`, which cdkd's state does not carry, so
- * the type stays on this provider (see `disableCcApiFallback`).
+ * but they address `AnomalyDetectorId`, which cdkd's physical id is not (a
+ * record written before #8604 holds no AWS id at all), so the type stays on
+ * this provider (see `disableCcApiFallback`).
  *
  * API mapping: `PutAnomalyDetector` is an UPSERT keyed by the metric
  * descriptor (the single-metric tuple or the metric-math query set), and
@@ -85,7 +92,8 @@ const ANOMALY_DETECTOR_READBACK_KEYS: readonly string[] = [
  * registry schema's read-only primaryIdentifier (`AnomalyDetectorId`,
  * published for a while as `Id`) is an opaque AWS value cdkd does not
  * address the detector by (`cdkd drift` reads it back by descriptor
- * instead, #4668 / #6769). cdkd therefore
+ * instead, #4668 / #6769); it is recorded as an attribute for `Ref` /
+ * `Fn::GetAtt` (#8604, `src/provisioning/anomaly-detector-id.ts`). cdkd therefore
  * derives a DETERMINISTIC physical id from the descriptor (see
  * {@link derivePhysicalId}) — every descriptor field is createOnly in the
  * registry schema, so the id is stable across in-place updates
@@ -129,7 +137,7 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   /**
    * The #614 unhandled-property auto-route must never send an AnomalyDetector
    * to the CC path: its CC handlers address `AnomalyDetectorId`, while cdkd's
-   * physical id is the metric descriptor and state carries no AWS id (#4668;
+   * physical id is the metric descriptor (#4668;
    * `KEPT_DESPITE_CC_HANDLERS`). All properties are handled here instead.
    */
   readonly disableCcApiFallback = true;
@@ -203,19 +211,15 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     const params = this.createPreflight(logicalId, resourceType, properties, context);
 
     try {
-      await this.cloudWatchClient.send(new PutAnomalyDetectorCommand(params));
+      const response = await this.cloudWatchClient.send(new PutAnomalyDetectorCommand(params));
 
       const physicalId = derivePhysicalId(properties);
       this.logger.debug(
         `Successfully created CloudWatch anomaly detector ${logicalId}: ${physicalId}`
       );
 
-      return {
-        physicalId,
-        // Expose the read-only primaryIdentifier so `Fn::GetAtt` resolves
-        // from cached attributes under either name.
-        attributes: { AnomalyDetectorId: physicalId, Id: physicalId },
-      };
+      // go-to-k/cdkd#8604: `Ref` / `Fn::GetAtt` read the AWS id the Put answered.
+      return { physicalId, attributes: idAttributes(response?.AnomalyDetectorId) };
     } catch (error) {
       const cause = error instanceof Error ? error : undefined;
       throw this.wrapCaughtError(
@@ -261,7 +265,7 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     this.logger.debug(`Updating CloudWatch anomaly detector ${logicalId}: ${physicalId}`);
 
     try {
-      await this.cloudWatchClient.send(
+      const response = await this.cloudWatchClient.send(
         new PutAnomalyDetectorCommand(
           // Issue #2178: same refusal, same bag, so the same masker (see `create`).
           buildPutParams(properties, maskerOrIdentity(context?.maskSecrets))
@@ -270,10 +274,11 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
 
       this.logger.debug(`Successfully updated CloudWatch anomaly detector ${logicalId}`);
 
+      // The upsert keeps the detector's AWS id (measured, #8604).
       return {
         physicalId,
         wasReplaced: false,
-        attributes: { AnomalyDetectorId: physicalId, Id: physicalId },
+        attributes: idAttributes(response?.AnomalyDetectorId),
       };
     } catch (error) {
       const cause = error instanceof Error ? error : undefined;
@@ -439,18 +444,38 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   }
 
   /**
-   * Resolve a `Fn::GetAtt` attribute. The registry schema exposes a single
-   * read-only attribute, `AnomalyDetectorId` (formerly `Id`); both answer cdkd's
-   * descriptor physical id, not the AWS id CloudFormation returns (#8601).
+   * Resolve a `Fn::GetAtt` attribute live (`cdkd orphan`'s rewrite; a deploy
+   * serves the recorded one). The registry schema exposes a single read-only
+   * attribute, `AnomalyDetectorId` (formerly `Id`); both answer the AWS id, as
+   * CloudFormation's does (#8604), read by matching each listed single-metric
+   * detector's descriptor against the physical id. A metric-math detector's id
+   * is a hash of the template's queries, which no listing reproduces, and a
+   * detector not listed is gone: both `undefined`.
    */
-  // eslint-disable-next-line @typescript-eslint/require-await -- the id is derived locally; no AWS call needed
   async getAttribute(
     physicalId: string,
     resourceType: string,
     attributeName: string,
     logicalId: string
   ): Promise<unknown> {
-    if ((ID_ATTRIBUTES as readonly string[]).includes(attributeName)) return physicalId;
+    if ((ID_ATTRIBUTES as readonly string[]).includes(attributeName)) {
+      if (physicalId.startsWith('math:')) return undefined;
+      let nextToken: string | undefined;
+      do {
+        const resp = await this.cloudWatchClient.send(
+          new DescribeAnomalyDetectorsCommand({
+            AnomalyDetectorTypes: ['SINGLE_METRIC'],
+            ...(nextToken && { NextToken: nextToken }),
+          })
+        );
+        const match = (resp.AnomalyDetectors ?? []).find((d) =>
+          liveDetectorHasPhysicalId(d, physicalId)
+        );
+        if (match !== undefined) return match.AnomalyDetectorId;
+        nextToken = resp.NextToken;
+      } while (nextToken);
+      return undefined;
+    }
     throw new ProvisioningError(
       `Unknown attribute ${attributeName} for ${resourceType} (only 'AnomalyDetectorId' and 'Id' are defined)`,
       resourceType,
@@ -503,16 +528,7 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     if (resourceType !== 'AWS::CloudWatch::AnomalyDetector' || !properties) return undefined;
-    const descriptor = {
-      Namespace: properties['Namespace'],
-      MetricName: properties['MetricName'],
-      Stat: properties['Stat'],
-      Dimensions: properties['Dimensions'],
-      SingleMetricAnomalyDetector: properties['SingleMetricAnomalyDetector'],
-      MetricMathAnomalyDetector: properties['MetricMathAnomalyDetector'],
-    };
-    if (holdsSecretDerivedEntry(descriptor)) return undefined;
-    if (!hasDescriptor(buildDeleteParams(properties))) return undefined;
+    if (!descriptorAddressable(properties)) return undefined;
 
     const readOnce = async (): Promise<Record<string, unknown> | ResourceNotFound> => {
       const detector = await this.findDetector(properties);
@@ -611,16 +627,25 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
    * nothing to auto-look them up by. Users adopting one should pass
    * `--resource <logicalId>=<id>` where `<id>` is any stable identifier
    * (cdkd re-derives the canonical one on the next replacement).
+   *
+   * The detector's AWS id (`Ref` / `Fn::GetAtt AnomalyDetectorId`, #8604) is
+   * read by the declared descriptor ({@link findDetector}): this is also the
+   * resolver's stale-attribute heal of a record written before #8604. A
+   * descriptor that cannot address a read (none, or secret-derived) records no
+   * id; none listed is not found.
    */
-  // eslint-disable-next-line @typescript-eslint/require-await -- explicit-override-only intentionally has no AWS calls
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
-    if (input.knownPhysicalId) {
-      return {
-        physicalId: input.knownPhysicalId,
-        attributes: { AnomalyDetectorId: input.knownPhysicalId, Id: input.knownPhysicalId },
-      };
+    if (!input.knownPhysicalId) return null;
+    const properties = input.properties;
+    if (properties === undefined || !descriptorAddressable(properties)) {
+      return { physicalId: input.knownPhysicalId, attributes: {} };
     }
-    return null;
+    const detector = await this.findDetector(properties);
+    if (detector === undefined) return null;
+    return {
+      physicalId: input.knownPhysicalId,
+      attributes: idAttributes(detector.AnomalyDetectorId),
+    };
   }
 }
 
@@ -712,21 +737,6 @@ function buildDeleteParams(properties: Record<string, unknown>): DeleteAnomalyDe
   }
 
   return params;
-}
-
-/**
- * A single-metric detector's descriptor: `SingleMetricAnomalyDetector`, or the
- * deprecated top-level fields when AWS answers only those.
- */
-function liveSingle(d: AnomalyDetector): SingleMetricAnomalyDetector {
-  return (
-    d.SingleMetricAnomalyDetector ?? {
-      Namespace: d.Namespace,
-      MetricName: d.MetricName,
-      Stat: d.Stat,
-      Dimensions: d.Dimensions,
-    }
-  );
 }
 
 /** A `[{Name, Value}]` list, sorted by name so it compares as a set. */
@@ -946,44 +956,22 @@ function toDate(value: unknown, mask: MaskerFn): Date | undefined {
   return parsed;
 }
 
-/**
- * Derive the deterministic physical id from the metric descriptor.
- *
- * Single-metric detectors get a readable composite
- * (`<Namespace>:<MetricName>:<Stat>[:<Name=Value,...>]`, dimensions sorted by
- * name so template ordering does not change the id); metric-math detectors
- * get a content hash of their query set (`math:<sha256-16>`). Descriptor
- * fields are all createOnly, so the id never changes across in-place updates.
- */
-function derivePhysicalId(properties: Record<string, unknown>): string {
-  const single = properties['SingleMetricAnomalyDetector'] as
-    | SingleMetricAnomalyDetector
-    | undefined;
-  const namespace = (single?.Namespace ?? properties['Namespace']) as string | undefined;
-  const metricName = (single?.MetricName ?? properties['MetricName']) as string | undefined;
-  const stat = (single?.Stat ?? properties['Stat']) as string | undefined;
-  const dimensions = (single?.Dimensions ?? properties['Dimensions']) as Dimension[] | undefined;
+/** The id attributes for AWS's `AnomalyDetectorId`, under both names; none when AWS answered none. */
+function idAttributes(awsId: string | undefined): Record<string, unknown> {
+  return awsId ? { AnomalyDetectorId: awsId, Id: awsId } : {};
+}
 
-  if (namespace !== undefined || metricName !== undefined) {
-    const dims = (dimensions ?? [])
-      .map((d) => `${d.Name}=${d.Value}`)
-      .sort()
-      .join(',');
-    // AccountId (cross-account single-metric detectors) is part of the AWS
-    // identity — without it two detectors differing only in source account
-    // would collide on physical id, and an AccountId-only replacement would
-    // trip the deploy engine's same-id create-first guard.
-    const account = single?.AccountId !== undefined ? `${single.AccountId}:` : '';
-    const base = `${account}${namespace ?? ''}:${metricName ?? ''}:${stat ?? ''}`;
-    return dims.length > 0 ? `${base}:${dims}` : base;
-  }
-
-  const math = properties['MetricMathAnomalyDetector'];
-  const digest = createHash('sha256')
-    .update(JSON.stringify(math ?? {}))
-    .digest('hex')
-    .slice(0, 16);
-  return `math:${digest}`;
+/** Can `properties`' descriptor address a read: one is declared and none of it is secret-derived? */
+function descriptorAddressable(properties: Record<string, unknown>): boolean {
+  const descriptor = {
+    Namespace: properties['Namespace'],
+    MetricName: properties['MetricName'],
+    Stat: properties['Stat'],
+    Dimensions: properties['Dimensions'],
+    SingleMetricAnomalyDetector: properties['SingleMetricAnomalyDetector'],
+    MetricMathAnomalyDetector: properties['MetricMathAnomalyDetector'],
+  };
+  return !holdsSecretDerivedEntry(descriptor) && hasDescriptor(buildDeleteParams(properties));
 }
 
 function hasDescriptor(params: PutAnomalyDetectorCommandInput): boolean {
