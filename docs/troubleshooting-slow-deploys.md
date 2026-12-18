@@ -34,6 +34,36 @@ There are four usual causes:
 | Asset publishing | Slow asset steps before provisioning starts; see the asset flags under [Cloud Control API Rate Limit](#cloud-control-api-rate-limit) |
 
 To see which step takes the time, [measure where the time goes](#measure-where-the-time-goes).
+To see which resources take it, [find the slowest resources](#find-the-slowest-resources).
+
+### Find the slowest resources
+
+Every deploy, destroy and rollback records how long each resource took, so
+you can rank the resources of a finished run without deploying again. The
+newest run comes first in `cdkd events`; its id goes to `--run`:
+
+```bash
+run=$(cdkd events MyStack --json | jq -r '.runs[0].runId')
+cdkd events MyStack --run "$run" --json | jq -r '
+  map(select(.logicalId and .durationMs)) | sort_by(-.durationMs) | .[]
+  | "\(.durationMs)ms  \(.logicalId) (\(.resourceType)) \(.operation) [\(.provisionedBy)]"'
+```
+
+```text
+371619ms  AuroraWriter (AWS::RDS::DBInstance) CREATE [sdk]
+79210ms  VpcEndpoint (AWS::EC2::VPCEndpoint) CREATE [cc-api]
+1840ms  Uploads5E5E9B2F (AWS::S3::Bucket) CREATE [sdk]
+```
+
+| Part | What it means |
+| --- | --- |
+| `durationMs` | How long the resource's create, update or delete took, failures included |
+| `[sdk]` / `[cc-api]` | The route cdkd used; see [Resources on the Cloud Control route](#resources-on-the-cloud-control-route) |
+| A nested stack's resources | Listed in the parent's run, with the nested stack's name in `stackName` |
+
+Without `jq`, `cdkd events MyStack --run "$run"` prints the same events in
+the order they ran, each `RESOURCE_SUCCEEDED` row ending in its duration.
+[Deployment Event Format](deployment-events-format.md) lists every field.
 
 ### Measure where the time goes
 
