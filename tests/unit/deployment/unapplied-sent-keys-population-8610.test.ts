@@ -43,6 +43,8 @@ interface Case {
   path: string;
   provider: ResourceProvider;
   values: readonly [unknown, unknown, unknown];
+  /** The schema kind: `s` / `i` / `n` / `b`, or `object` for an object property's member. */
+  kind: string;
   /** The ADDED arm's sent value: v0 spelled as text CloudFormation would send (a number or boolean as its string). */
   respelled: unknown;
 }
@@ -66,6 +68,7 @@ for (const type of realAws.getRegisteredTypes().sort()) {
           path: key,
           provider,
           values: VALUES[node]!,
+          kind: node,
           respelled: respell(VALUES[node]![0]),
         });
       continue;
@@ -83,6 +86,7 @@ for (const type of realAws.getRegisteredTypes().sort()) {
       path: `${key}.${sub}`,
       provider,
       values: [{ [sub]: a }, { [sub]: b }, { [sub]: c }],
+      kind: 'object',
       respelled: { [sub]: respell(a) },
     });
   }
@@ -123,21 +127,47 @@ const unreadableOrSettled = (c: Case): boolean => {
 };
 
 describe('every SDK read-back key: an ADDED key AWS never took is named (#8610, TLA DR-add)', () => {
-  it('ADDED DROPPED is named exactly unless drift cannot read the key; APPLIED and the respelled default never', async () => {
+  it('ADDED DROPPED: a number or boolean is named exactly unless drift cannot read it; a string or object never', async () => {
     const unnamed: string[] = [];
     const expectedUnnamed: string[] = [];
+    const respellable: string[] = [];
+    for (const c of cases) {
+      const [v0, v1] = c.values;
+      const id = `${c.type}.${c.key}`;
+      const named = (await decideAdded(c, v0, v1, v0)).length > 0;
+      if (c.kind === 's' || c.kind === 'object') {
+        if (named) respellable.push(id);
+        continue;
+      }
+      if (unreadableOrSettled(c)) expectedUnnamed.push(id);
+      if (!named) unnamed.push(id);
+      // The same number or boolean sent as CloudFormation's text form.
+      if ((await decideAdded(c, v0, respell(v1), v0)).length === 0 && !unreadableOrSettled(c))
+        unnamed.push(`TEXT ${id}`);
+    }
+    expect(respellable).toEqual([]);
+    expect(unnamed.sort()).toEqual(expectedUnnamed.sort());
+    // The number/boolean class is not vacuous.
+    // 248 number/boolean pairs when written.
+    expect(cases.filter((c) => c.kind !== 's' && c.kind !== 'object').length).toBeGreaterThanOrEqual(240);
+  });
+
+  it('ADDED: an RDS EngineVersion-style prefix respelling (a string) is never named', async () => {
+    for (const c of cases.filter((x) => x.kind === 's')) {
+      // The template newly declares '8.0'; AWS held and still reads '8.0.35'.
+      expect(await decideAdded(c, '8.0.35', '8.0', '8.0.35'), `${c.type}.${c.key}`).toEqual([]);
+    }
+  });
+
+  it('ADDED APPLIED and a re-spelled default are never named, of any type', async () => {
     const phantom: string[] = [];
     for (const c of cases) {
       const [v0, v1] = c.values;
       const id = `${c.type}.${c.key}`;
-      if (unreadableOrSettled(c)) expectedUnnamed.push(id);
-      if ((await decideAdded(c, v0, v1, v0)).length === 0) unnamed.push(id);
       if ((await decideAdded(c, v0, v1, v1)).length > 0) phantom.push(`APPLIED ${id}`);
-      // The template now spells the default AWS already held, in CloudFormation's text form.
       if ((await decideAdded(c, v0, c.respelled, v0)).length > 0) phantom.push(`DEFAULT ${id}`);
     }
     expect(phantom).toEqual([]);
-    expect(unnamed.sort()).toEqual(expectedUnnamed.sort());
   });
 });
 

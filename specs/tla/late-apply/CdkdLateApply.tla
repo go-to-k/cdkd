@@ -161,9 +161,9 @@
    DrainMark = TRUE (main): on the success path the drain names P unsettled
    when the update changed P (both sides declared, no removal), the previous
    snapshot held the previous record's value, and the read still shows that
-   snapshot and not d (observed-capture.ts:336; observed-capture-unapplied.ts:105,
-   :149).  A P the provider reports in transition is left unnamed
-   (`hide`, observed-capture-unapplied.ts:182).  A dropped write is modelled
+   snapshot and not d (observed-capture.ts:336; observed-capture-unapplied.ts:120,
+   :167).  A P the provider reports in transition is left unnamed
+   (`hide`, observed-capture-unapplied.ts:200).  A dropped write is modelled
    on the success path only: a failure saves no snapshot, so drift compares
    live against the record itself.  DR.cfg (an SDK route, no lag) holds
    RecordTruthful; DR-prefix.cfg (DrainMark FALSE) violates it: the update
@@ -172,7 +172,12 @@
    also an ADDED P (the previous record omits it).  DrainAdd = TRUE (main):
    the drain names an added P with no calibration step when the previous
    snapshot holds it (AWS's value before the add), the read still shows that
-   snapshot and not d (observed-capture-unapplied.ts:64, `isAdded`).  DR-add.cfg
+   snapshot and not d (observed-capture-unapplied.ts:70, `isAdded`).  Vals
+   here stand for numbers and booleans: the drain names an added P only when
+   its sent value is one (`unrespellable`, observed-capture-unapplied.ts:78,
+   :138), since AWS may hold an added string, object or list in a spelling the
+   comparator does not equate; added keys of those types are outside DrainAdd
+   (assumption).  DR-add.cfg
    (Drops = "any") holds RecordTruthful; DR-add-prefix.cfg (DrainAdd FALSE,
    main before the TLC witness) violates it: P absent, the template adds it,
    the write is dropped, and the record says it settled.

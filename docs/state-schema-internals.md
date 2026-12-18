@@ -1667,7 +1667,7 @@ A third source is any provider's in-place update (issue
 compares the read it takes right after the write against the previous
 record and baseline (`deploy-engine/observed-capture-unapplied.ts`). A
 top-level key the update changed (whose previous value the previous baseline
-held) or added (whose AWS value the previous baseline held), whose read still
+held) or added as a number or boolean (whose AWS value the previous baseline held), whose read still
 equals that baseline, and whose new value the read does
 not hold is added to the record's names; `properties` keeps the new value.
 `cdkd drift` compares such a key against `properties`

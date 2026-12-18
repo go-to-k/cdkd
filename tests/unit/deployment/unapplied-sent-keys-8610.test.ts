@@ -174,20 +174,41 @@ describe('an update AWS never applied is unsettled, and drift reports it (#8610)
     expect(record.unsettledProperties).toBeUndefined();
   });
 
-  it('an ADDED key (the previous record omitted it) is named when the read still shows the previous baseline (TLA DR-add)', async () => {
-    const { KinesisStreamSourceConfiguration: _absent, ...before } = firehose(STREAM_A);
-    // The previous baseline holds AWS's value for the key; the read still shows it.
-    const dropped = await deploy({ ...DROPPED_SOURCE, before });
-    expect(dropped.record.unsettledProperties).toEqual(['KinesisStreamSourceConfiguration']);
-    // Applied: the read shows the sent value.
-    const applied = await deploy({ ...DROPPED_SOURCE, before, afterRead: firehose(STREAM_B) });
+  it('an ADDED number is named when the read still shows the previous baseline (TLA DR-add); applied or no baseline value is not', async () => {
+    const SQS = 'AWS::SQS::Queue';
+    const queue = { QueueName: 'q' };
+    const add: Update = {
+      type: SQS,
+      before: queue,
+      beforeRead: { ...queue, VisibilityTimeout: 30 },
+      after: { ...queue, VisibilityTimeout: 60 },
+      afterRead: { ...queue, VisibilityTimeout: 30 },
+    };
+    expect((await deploy(add)).record.unsettledProperties).toEqual(['VisibilityTimeout']);
+    // CloudFormation's text form of the same number.
+    expect(
+      (await deploy({ ...add, after: { ...queue, VisibilityTimeout: '60' } })).record.unsettledProperties
+    ).toEqual(['VisibilityTimeout']);
+    const applied = await deploy({ ...add, afterRead: { ...queue, VisibilityTimeout: 60 } });
     expect(applied.record.unsettledProperties).toBeUndefined();
-    // AWS already held the added value (a default the template now spells): nothing to name.
-    const same = await deploy({ ...DROPPED_SOURCE, before, after: firehose(STREAM_A) });
-    expect(same.record.unsettledProperties).toBeUndefined();
-    // No previous baseline value for the key: nothing proves what AWS held.
-    const unknown = await deploy({ ...DROPPED_SOURCE, before, beforeRead: before });
+    const unknown = await deploy({ ...add, beforeRead: queue });
     expect(unknown.record.unsettledProperties).toBeUndefined();
+  });
+
+  it('an ADDED string or object is never named: RDS EngineVersion 8.0 over a held 8.0.35, a Firehose source', async () => {
+    const RDS = 'AWS::RDS::DBInstance';
+    const db = { DBInstanceIdentifier: 'db', Engine: 'mysql' };
+    const engine = await deploy({
+      type: RDS,
+      before: db,
+      beforeRead: { ...db, EngineVersion: '8.0.35' },
+      after: { ...db, EngineVersion: '8.0' },
+      afterRead: { ...db, EngineVersion: '8.0.35' },
+    });
+    expect(engine.record.unsettledProperties).toBeUndefined();
+    expect(engine.warns).toEqual([]);
+    const { KinesisStreamSourceConfiguration: _absent, ...before } = firehose(STREAM_A);
+    expect((await deploy({ ...DROPPED_SOURCE, before })).record.unsettledProperties).toBeUndefined();
   });
 
   it('a create or replacement capture (no in-place mark) names nothing', async () => {

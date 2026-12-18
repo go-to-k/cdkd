@@ -25,7 +25,13 @@
  *    for this resource (an ARN for a name, a default AWS fills, a reordered
  *    list), so a key it cannot compare is never named. An added key has no
  *    previous value to prove it with; the previous baseline must hold the key
- *    (AWS's value before the add is known), and steps 3-4 decide;
+ *    (AWS's value before the add is known), its sent value must be a number
+ *    or a boolean (in its own JSON type, or as text for a schema number /
+ *    boolean), which AWS cannot respell, and steps 3-4 decide. A string,
+ *    object or list added key is NOT named: the template may newly declare a
+ *    value AWS already holds in a spelling the comparator does not equate
+ *    (an RDS `EngineVersion` '8.0' read back as '8.0.35', a prefix, case, a
+ *    name for an ARN), which would re-send and warn on every deploy;
  * 3. the read right after the update still equals the previous baseline under
  *    drift's comparator: AWS did not move;
  * 4. the new value is not held by that read.
@@ -63,6 +69,15 @@ export function comparableRecordedValue(value: unknown): boolean {
 /** Whether the previous record did not declare `key` (#8610: an added key). */
 function isAdded(previous: Record<string, unknown>, key: string): boolean {
   return !Object.hasOwn(previous, key) || previous[key] === undefined;
+}
+
+/**
+ * A number or a boolean, in its JSON type or as the text CloudFormation
+ * converts for a schema `integer` / `number` / `boolean` (`kind`).
+ */
+function unrespellable(value: unknown, kind: unknown): boolean {
+  if (typeof value === 'number' || typeof value === 'boolean') return true;
+  return typeof value === 'string' && (kind === 'i' || kind === 'n' || kind === 'b');
 }
 
 /**
@@ -119,6 +134,9 @@ export async function unappliedSentKeys(args: {
     const sentPrevious = sentDesiredOf(cmp, previous);
     const sentCurrent = sentDesiredOf(cmp, current);
     return candidates.filter((key) => {
+      // An added key: only a value AWS cannot respell (step 2's note).
+      if (isAdded(previous, key) && !unrespellable(current[key], cmp.sentScalarTypes?.[key]))
+        return false;
       // Step 2; an added key passes it (the comparator holds an undeclared value).
       if (sentValueUnheld(cmp, key, previous, sentPrevious, before)) return false;
       const moved = calculateResourceDrift(
