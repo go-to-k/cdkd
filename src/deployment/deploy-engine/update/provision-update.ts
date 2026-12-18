@@ -547,10 +547,7 @@ export async function provisionUpdate(
         verdict === 'differs' &&
         provenChangedAt(pc.path, read) &&
         // #8609: naming the readers the cascade then replaces.
-        (await approveReplacementOf(
-          pc,
-          late.replacedAnyway ? [] : await readersReplacedWith(createOnlyInputs, change, [pc])
-        ))
+        (await approveReplacementOf(pc, () => readersReplacedWith(createOnlyInputs, change, [pc])))
       ) {
         // go-to-k/cdkd#4656: the provider echoes this leaf exactly, so the
         // difference is the value's. The id, the path and the cause only.

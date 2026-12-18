@@ -14,6 +14,7 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import { previewReadersReplacedBy } from '../../../src/deployment/deploy-engine/execute/fallback-replaced-readers.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -75,6 +76,16 @@ vi.mock('../../../src/utils/aws-clients.js', async () => {
 });
 
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+
+// A passthrough spy: the late question's reader preview may read schemas, so
+// it must run only when the question is asked.
+vi.mock('../../../src/deployment/deploy-engine/execute/fallback-replaced-readers.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('../../../src/deployment/deploy-engine/execute/fallback-replaced-readers.js')
+    >();
+  return { ...actual, previewReadersReplacedBy: vi.fn(actual.previewReadersReplacedBy) };
+});
 
 const STACK = 'create-only-backstop-stack';
 const REGION = 'us-east-1';
@@ -547,6 +558,14 @@ describe('DeployEngine - a create-only value that moves once resolved (go-to-k/c
 
       expect(approve).toHaveBeenCalledTimes(1);
       expect(named(approve).sort()).toEqual(['NameReader', 'Reader']);
+      expect(callsFor(provider.create, 'Reader')).toHaveLength(1);
+      expect(callsFor(provider.create, 'NameReader')).toHaveLength(1);
+    });
+
+    it('with nothing to ask (--require-approval never), the readers are not previewed', async () => {
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, withNameReader());
+
+      expect(previewReadersReplacedBy).not.toHaveBeenCalled();
       expect(callsFor(provider.create, 'Reader')).toHaveLength(1);
       expect(callsFor(provider.create, 'NameReader')).toHaveLength(1);
     });

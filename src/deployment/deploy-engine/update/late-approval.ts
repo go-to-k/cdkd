@@ -11,11 +11,13 @@ import { STACK_UNDER_OTHER_PREFIX } from '../../../state/cross-prefix-stack-scan
 export interface LateReplacementApproval {
   /**
    * Ask (once per resource) whether to replace it for `rows` (one or all of
-   * its moved paths), naming `alsoReplaced`, the readers it then replaces.
+   * its moved paths), naming `alsoReplaced`, the readers it then replaces:
+   * a thunk run only when the question is asked (never under `never`, nor for
+   * a resource replaced anyway or already answered).
    */
   approve(
     rows: PropertyChange | readonly PropertyChange[],
-    alsoReplaced?: readonly ResourceChange[]
+    alsoReplaced?: () => Promise<readonly ResourceChange[]>
   ): Promise<boolean>;
   /** A resource another path replaces anyway: nothing is asked. */
   replacedAnyway: boolean;
@@ -73,7 +75,7 @@ export function lateReplacementApproval(
       !state.declined.has(key)
         ? 'differs; the provider is not known to report this property exactly, so the difference may be its normalization'
         : `differs; ${declinedWhy()}`,
-    approve: (rows, alsoReplaced = []) => {
+    approve: (rows, alsoReplaced) => {
       if (state.replacedAnyway) return Promise.resolve(true);
       const asChange: ResourceChange = {
         ...change,
@@ -91,12 +93,7 @@ export function lateReplacementApproval(
           try {
             await crossPrefixGate(
               stackName,
-              findDestructiveChanges(
-                stackName,
-                [asChange, ...alsoReplaced],
-                stateResources,
-                template
-              ),
+              findDestructiveChanges(stackName, [asChange], stateResources, template),
               'late'
             );
           } catch (error) {
@@ -113,7 +110,7 @@ export function lateReplacementApproval(
           options: engine.options,
           stackName,
           change: asChange,
-          alsoReplaced,
+          ...(alsoReplaced !== undefined && { alsoReplaced }),
           records: stateResources,
           template,
           // go-to-k/cdkd#4705: the prompt may have waited, as the up-front one.
