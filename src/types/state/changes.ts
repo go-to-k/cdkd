@@ -176,6 +176,14 @@ export interface PropertyChange {
   noEchoPromoted?: true;
 
   /**
+   * Set on a propagated CEILING raised only by a NESTED create-only path of
+   * the property (go-to-k/cdkd#8609): the engine lowers it unless the
+   * resolved value moved AT one of the type's nested create-only paths,
+   * never on a move of the whole property (a mutable sibling).
+   */
+  nestedCreateOnlyCeiling?: true;
+
+  /**
    * Set on a change only the record's `maskedPropertyFingerprints` detects
    * (go-to-k/cdkd#4451): both sides read `***`, but the property's template
    * expression changed (the text around a secret reference, or its target),

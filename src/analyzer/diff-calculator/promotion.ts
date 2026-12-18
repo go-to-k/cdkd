@@ -3,9 +3,11 @@ import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { StackState, ResourceChange, PropertyChange } from '../../types/state.js';
 import type { ReplacementSiblings } from '../replacement-rules.js';
 import { getCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
-import { tryGetTopLevelWriteOnlyProperties } from '../../provisioning/write-only-properties.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { holdsOnlyPlainReferencesTo } from '../../deployment/recreate-target-readers.js';
+import {
+  createOnlyCeilingOf,
+  syntheticCreateOnlyOf,
+} from '../../deployment/recreate-target-readers.js';
 import { isKnownTokenFreeState } from '../../state/token-free-state.js';
 import {
   readProvenancePromotions,
@@ -14,6 +16,7 @@ import {
 import type { DiffCalculator } from '../diff-calculator.js';
 import {
   type SyntheticCreateOnly,
+  type SyntheticReads,
   containsIntrinsic,
   markNewValueKnownAfterDeploy,
   siblingsOf,
@@ -171,43 +174,26 @@ export async function loadSyntheticCreateOnlyPaths(
       keys.add(key);
     }
   }
-  const types = candidateKeys.keys();
+  // Only a type with a candidate key holding a create-only path asks for its
+  // write-only list (`syntheticCreateOnlyOf`), i.e. when a ceiling could be
+  // raised; any other loads its paths alone.
   await Promise.all(
-    [...types].map(async (type) => {
-      const whole = new Set(
-        (await getCreateOnlyPropertyPaths(type))
-          .filter((path) => path.length === 1)
-          .map((path) => path[0]!)
-      );
-      const keys = candidateKeys.get(type)!;
-      // A WRITE-ONLY create-only property raises no ceiling from a value
-      // that may be a fresh `NoEcho` one: AWS never returns it, so the
-      // engine could not confirm such a value there and would replace a
-      // resource CloudFormation leaves alone
-      // (`AWS::DirectoryService::SimpleAD.Password`). It stays an in-place
-      // update, as before, unless it holds a replaced resource through plain
-      // references only (go-to-k/cdkd#4701, #8603, `holdsOnlyPlainReferencesTo`). Asked only when a
-      // candidate property has a whole-property path, i.e. when a ceiling
-      // could be raised.
-      if (![...keys].some((key) => whole.has(key))) {
-        loaded.set(type, { whole, unconfirmable: new Set() });
-        return;
-      }
-      const writeOnly = await tryGetTopLevelWriteOnlyProperties(type);
-      if (writeOnly === undefined) {
-        // Unknown (DescribeType failed and the committed snapshot lacks the
-        // type, go-to-k/cdkd#8015): any whole-property path might be write-only, so none raises a
-        // ceiling for this type from such a value. That is `main`'s
-        // in-place behaviour, never a replacement nobody can confirm.
-        this.logger.debug(
-          safeMsg`Write-only properties of ${type} unknown: no create-only replacement ceiling for its promoted readers but a plain reference to a replaced resource`
-        );
-        loaded.set(type, { whole, unconfirmable: 'all' });
+    [...candidateKeys].map(async ([type, keys]) => {
+      const paths = await getCreateOnlyPropertyPaths(type);
+      const holdsPath = [...keys].some((key) => paths.some((path) => path[0] === key));
+      if (holdsPath) {
+        const shape = await syntheticCreateOnlyOf(type);
+        if (shape.unconfirmable === 'all') {
+          this.logger.debug(
+            safeMsg`Write-only properties of ${type} unknown: no create-only replacement ceiling for its promoted readers but public references to a replaced resource`
+          );
+        }
+        loaded.set(type, shape);
         return;
       }
       loaded.set(type, {
-        whole,
-        unconfirmable: new Set([...whole].filter((key) => writeOnly.has(key))),
+        whole: new Set(paths.filter((path) => path.length === 1).map((path) => path[0]!)),
+        unconfirmable: new Set(),
       });
     })
   );
@@ -215,42 +201,27 @@ export async function loadSyntheticCreateOnlyPaths(
 }
 
 /**
- * The `requiresReplacement` of a SYNTHETIC change (a promoted reader's
- * referencing property), which is a ceiling the engine may lower once it has
- * resolved the value (go-to-k/cdkd#3662).
- *
- * The registry answers first, with `undefined` old / new values (see the
- * replacement pass for why). Where the registry has no opinion on the
- * property, the CFn schema decides, as in the ordinary diff
- * (go-to-k/cdkd#3803) — but only for a WHOLE-property createOnly path. A
- * NESTED path (`ConnectionInput.Name`) does not raise the ceiling: the engine
- * lowers a ceiling by comparing the whole top-level value with the record, so
- * a nested ceiling would stand whenever a MUTABLE sibling moved and replace a
- * resource CloudFormation updates in place. A moved value under a nested
- * create-only path stays an in-place update, as before. So does a
- * WRITE-ONLY create-only property (or any, when the write-only list is
- * unknown), unless `plainReference`: the property holds the replaced resource
- * it was promoted for through plain `Ref` / `Fn::GetAtt` references only
- * (go-to-k/cdkd#4701, go-to-k/cdkd#8603, `holdsOnlyPlainReferencesTo`).
+ * The replacement ceiling of a SYNTHETIC change (a promoted reader's
+ * referencing property): {@link createOnlyCeilingOf}, over the shapes
+ * {@link loadSyntheticCreateOnlyPaths} loaded.
  */
-export function syntheticRequiresReplacement(
+export function syntheticCeiling(
   this: DiffCalculator,
   resourceType: string,
   propKey: string,
   syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
-  plainReference: boolean,
+  reads: SyntheticReads,
   siblings?: ReplacementSiblings
-): boolean {
-  if (
-    this.replacementRules.requiresReplacement(resourceType, propKey, undefined, undefined, siblings)
-  ) {
-    return true;
-  }
-  if (this.replacementRules.isClassified(resourceType, propKey)) return false;
-  const createOnly = syntheticCreateOnlyPaths.get(resourceType);
-  if (createOnly === undefined || !createOnly.whole.has(propKey)) return false;
-  if (plainReference) return true;
-  return createOnly.unconfirmable !== 'all' && !createOnly.unconfirmable.has(propKey);
+): Pick<PropertyChange, 'requiresReplacement' | 'nestedCreateOnlyCeiling'> {
+  return createOnlyCeilingOf(
+    this.replacementRules,
+    (value) => this.parser.extractReferences(value),
+    resourceType,
+    propKey,
+    syntheticCreateOnlyPaths.get(resourceType),
+    reads,
+    siblings
+  );
 }
 
 /**
@@ -384,31 +355,32 @@ export function promoteReplacementDependents(
           // immutable-property case this propagation cares about), while
           // conditional rules see no phantom delta and don't over-promote.
           // A type the registry does not classify falls back to the CFn
-          // schema's createOnly paths (go-to-k/cdkd#3803), write-only ones
-          // included when the property is a plain reference to the replaced
-          // resource (go-to-k/cdkd#4701).
+          // schema's createOnly paths (go-to-k/cdkd#3803), nested ones and
+          // write-only ones as `syntheticCeiling` says (go-to-k/cdkd#4701,
+          // #8609).
           //
           // A resource AWS stores inside the replaced one (a permission on
           // a function, go-to-k/cdkd#4411) goes with it, so it is replaced
           // too whatever the schema answers, and its own readers (a
           // permission on an alias of the function) are promoted in turn.
-          requiresReplacement:
-            this.syntheticRequiresReplacement(
-              change.resourceType,
-              propKey,
-              syntheticCreateOnlyPaths,
-              holdsOnlyPlainReferencesTo(
-                desiredTemplate.Resources[dependentId]?.Properties?.[propKey],
-                replacedId,
-                (logicalId) => desiredTemplate.Resources[logicalId]?.Type
-              ),
-              siblingsOf(change)
-            ) ||
-            namesRecreatedParent(
-              change.resourceType,
-              propKey,
-              changes.get(replacedId)?.resourceType
-            ),
+          ...(namesRecreatedParent(
+            change.resourceType,
+            propKey,
+            changes.get(replacedId)?.resourceType
+          )
+            ? { requiresReplacement: true }
+            : this.syntheticCeiling(
+                change.resourceType,
+                propKey,
+                syntheticCreateOnlyPaths,
+                {
+                  value: desiredTemplate.Resources[dependentId]?.Properties?.[propKey],
+                  upstreams: [replacedId],
+                  typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
+                  writeOnlyThroughReferences: true,
+                },
+                siblingsOf(change)
+              )),
         });
       }
       if (syntheticChanges.length === 0) continue;

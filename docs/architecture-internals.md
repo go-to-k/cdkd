@@ -148,23 +148,30 @@ Where the registry does not classify the property, the same CFn-schema
 `createOnlyProperties` fallback as the ordinary diff decides (issue #3803), for
 this pass and for the in-place pass below.
 
-Only a whole-property create-only path counts, and a write-only one only when
-the property holds the replaced resource through plain references alone: it is
-exactly a `Ref` or `Fn::GetAtt` of it (issue #4701), or a literal object or
-list whose every intrinsic is a `Ref` or `Fn::GetAtt` of a template resource,
-one of them the replaced one, with no string holding a `{{resolve:` reference
-(issue #8603, a Firehose `KinesisStreamSourceConfiguration`). A `Fn::GetAtt` of
-a custom resource or nested stack never counts, and inside an object or list
-neither does a credential attribute (`SecretAccessKey`, `ClientSecret`). AWS never returns a write-only
-property, so a fresh `NoEcho` value there could not be confirmed and would
-replace the resource, while a plain reference resolves to a resource's id or
-attribute, which the engine compares with the record.
+A whole-property create-only path raises a ceiling. A nested one
+(`AutoScalingGroupProvider.AutoScalingGroupArn`) raises one only when the
+template value AT that path references the upstream it was promoted for
+(issue #8609), marked `nestedCreateOnlyCeiling`: the engine then compares the
+resolved value at the type's nested create-only paths, never the whole
+property, so a mutable sibling moving keeps the in-place update. A nested path
+the template value cannot be walked to (an intrinsic above it, a `*` list)
+raises none; the engine's resolved check below decides it.
 
-A nested one (`ConnectionInput.Name`) raises no ceiling, because the engine
-lowers a ceiling by comparing the whole top-level value, and a mutable sibling
-moving would then replace the resource. The schema is read only for resource
-types a changed resource, a recreate target or a fresh parameter can reach
-through references, so an unchanged stack makes no `DescribeType` call for it.
+A write-only path raises one only when the value holds the replaced resource
+through public references alone: it is exactly a `Ref` or `Fn::GetAtt` of it
+(issue #4701), or a literal object or list, a `Fn::Join` or a `Fn::Sub` (a
+`Stack.formatArn` ARN, issue #8609) whose every part is a literal with no
+`{{resolve:` reference, a pseudo parameter, or a `Ref` / `Fn::GetAtt` /
+`${Id}` / `${Id.Attr}` of a template resource, one of them the replaced one
+(issue #8603, a Firehose `KinesisStreamSourceConfiguration`). A `Fn::GetAtt`
+of a custom resource or nested stack never counts, nor does a credential
+attribute (`SecretAccessKey`, `ClientSecret`) or a parameter. AWS never returns
+a write-only property, so a fresh `NoEcho` value there could not be confirmed
+and would replace the resource, while a public reference resolves to a value
+the engine compares with the record. The in-place passes raise no write-only
+ceiling. The schema is read only for resource types a changed resource, a
+recreate target or a fresh parameter can reach through references, so an
+unchanged stack makes no `DescribeType` call for it.
 
 When `DescribeType` fails (denied, or throttled past its retries), the
 write-only list comes from the committed write-only snapshot the Cloud Control
@@ -185,6 +192,26 @@ once the deploy engine has resolved the dependent, it drops the replacement for
 a property whose resolved value equals the record, so a dependent whose
 referenced value did not in fact move is updated in place rather than destroyed
 and re-created.
+
+The engine also judges what the diff could not (issue #8609): after
+resolution, an in-place `UPDATE` that nothing else replaces is checked key by
+key. A key whose template value holds an intrinsic, that no ceiling or
+`NoEcho` block already judged, and whose resolved value moved against the
+record is decided as the diff decides a template edit, over the resolved
+values (`resolved-create-only-move.ts`): the registry's rule with those
+values, else every schema create-only path under the key compared at that
+path, the `UpdatePolicy` keeps included. A move found there is a replacement,
+asked about late under `--require-approval` (one question naming every moved
+key) and then guarded as any other (stateful, `Retain`, name holders). The plan
+promoted none of its readers, so they are promoted when its node completes, as
+for an in-place row that ended under a new id: an updatable reader is
+re-pointed, a create-only one replaced in turn. A `NoEcho` value a readback
+proves changed (issue #4656) is handled the same way. Both bags pass through
+the provider's `canonicalizeDesiredProperties` first, as in the diff. A difference only a `***` mask or a
+`{{resolve:` reference could explain is warned and kept in place. This covers
+what the diff cannot preview: a conditional rule's member (a Batch Spot
+compute environment's `ComputeResources.SpotIamFleetRole`), a write-only value
+built from a custom resource, a nested path under an intrinsic.
 
 The one exception is a dependent AWS stores INSIDE the replaced resource (a
 Lambda function's `Permission` / `Version` / `Alias`, an SNS topic's

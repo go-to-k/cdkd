@@ -34,7 +34,6 @@ import {
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { LockRecoveryContext } from '../../state/lock-contention-message.js';
-import { holdsOnlyPlainReferencesTo } from '../../deployment/recreate-target-readers.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
@@ -818,19 +817,20 @@ export async function calculateDiff(
   // `holdsOnlyPlainReferencesTo` for the write-only exclusion), as a replacement
   // pass sets it: the engine keeps it only when the value it is served moved.
   for (const { change, pc, upstreams } of provenanceChanges) {
-    const templateValue = desiredTemplate.Resources[change.logicalId]?.Properties?.[pc.path];
-    pc.requiresReplacement = this.syntheticRequiresReplacement(
-      change.resourceType,
-      pc.path,
-      syntheticCreateOnlyPaths,
-      upstreams.some((id) =>
-        holdsOnlyPlainReferencesTo(
-          templateValue,
-          id,
-          (logicalId) => desiredTemplate.Resources[logicalId]?.Type
-        )
-      ),
-      siblingsOf(change)
+    Object.assign(
+      pc,
+      this.syntheticCeiling(
+        change.resourceType,
+        pc.path,
+        syntheticCreateOnlyPaths,
+        {
+          value: desiredTemplate.Resources[change.logicalId]?.Properties?.[pc.path],
+          upstreams,
+          typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
+          writeOnlyThroughReferences: true,
+        },
+        siblingsOf(change)
+      )
     );
   }
   // go-to-k/cdkd#7100: before the replacement passes, so no reader is

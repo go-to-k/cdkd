@@ -131,6 +131,8 @@ export function promoteInPlaceAttributeDependents(
       const ownChange = existingPaths.has(propKey);
       // Which upstreams + attributes does this property read via GetAtt / Sub?
       let matched = false;
+      // The upstream whose attribute moves, for a nested ceiling (go-to-k/cdkd#8609).
+      const matchedUpstreams: string[] = [];
       // Set when ONLY arm 5 (a `NoEcho` parameter) promoted the reader.
       let matchedNoEcho = false;
       for (const [upstreamId, attrs] of getAttRefs) {
@@ -146,6 +148,7 @@ export function promoteInPlaceAttributeDependents(
           )
         ) {
           matched = true;
+          matchedUpstreams.push(upstreamId);
           break;
         }
         // Arm 5 (go-to-k/cdkd#3717): a `Ref` to a PARAMETER carrying a
@@ -184,11 +187,16 @@ export function promoteInPlaceAttributeDependents(
         // move) and which a same-deploy edit elsewhere on the reader must not
         // turn into a destroy + recreate. A type the registry does not
         // classify falls back to the CFn schema (go-to-k/cdkd#3803).
-        requiresReplacement: this.syntheticRequiresReplacement(
+        ...this.syntheticCeiling(
           change.resourceType,
           propKey,
           syntheticCreateOnlyPaths,
-          false,
+          {
+            value: resource.Properties?.[propKey],
+            upstreams: matchedUpstreams,
+            typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
+            writeOnlyThroughReferences: false,
+          },
           siblingsOf(change)
         ),
         inPlacePropagated: true,

@@ -1062,6 +1062,11 @@
       "scenarios": []
     },
     {
+      "name": "create-only-resolved-move",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "created-before-failure-revert",
       "annotated": false,
       "scenarios": []
@@ -5057,6 +5062,7 @@
     "cognito-userpool-user-ref",
     "connect-campaigns",
     "connect-instance",
+    "create-only-resolved-move",
     "created-before-failure-revert",
     "creation-policy-cfn-init",
     "cross-backend-same-stack",

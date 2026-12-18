@@ -366,6 +366,12 @@ export async function approveLateReplacement(args: {
   options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
   stackName: string;
   change: ResourceChange;
+  /**
+   * go-to-k/cdkd#8609: the readers this replacement then replaces in turn,
+   * named in the same question (one answer covers them all). A thunk, run
+   * only when the question is actually asked: its preview may read schemas.
+   */
+  alsoReplaced?: () => Promise<readonly ResourceChange[]>;
   records: Readonly<Record<string, ResourceState>>;
   template?: CloudFormationTemplate | undefined;
   onAsked?: () => void;
@@ -375,14 +381,15 @@ export async function approveLateReplacement(args: {
   if (level === 'never' || level === 'broadening' || approve === undefined) return true;
   if (enclosingDeadlineExpired()) return false;
   try {
+    const alsoReplaced = (await args.alsoReplaced?.()) ?? [];
     const approved = await whileEnclosingDeadlinesPaused(() =>
       approve({
         stackName: args.stackName,
         level,
-        counts: { create: 0, update: 1, delete: 0 },
+        counts: { create: 0, update: 1 + alsoReplaced.length, delete: 0 },
         destructiveChanges: findDestructiveChanges(
           args.stackName,
-          [args.change],
+          [args.change, ...alsoReplaced],
           args.records,
           args.template
         ),

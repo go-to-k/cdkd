@@ -2,6 +2,7 @@ import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import { dropSupersededProviderReplacements } from '../../../analyzer/diff-calculator/provider-replacement.js';
 import { TemplateParser } from '../../../analyzer/template-parser.js';
 import type { ResourceChange } from '../../../types/state.js';
+import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DagExecutor } from '../../dag-executor.js';
 import { addPromotedNodes } from './lost-children.js';
@@ -35,10 +36,88 @@ export async function enqueueReadersOfInPlaceReplacement(
   replacedId: string
 ): Promise<void> {
   const { engine, changes, template, progress } = run;
+  const passes = await promoteReadersOf(engine.diffCalculator, changes, template, replacedId);
+  if (passes === undefined) return;
+  const { readers, before, replacingBefore } = passes;
+
+  const promoted: string[] = [];
+  for (const [id, change] of readers) {
+    if (change.changeType !== 'UPDATE') continue;
+    const replacing = (change.propertyChanges ?? []).some((pc) => pc.requiresReplacement);
+    if (before.get(id) !== 'NO_CHANGE') {
+      if (replacing && !replacingBefore.has(id)) {
+        engine.logger.info(
+          safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: replacing it instead of updating it in place (a create-only property holds the reference)`
+        );
+      }
+      continue;
+    }
+    promoted.push(id);
+    engine.logger.info(
+      replacing
+        ? safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: replacing it too (a create-only property holds the reference)`
+        : safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: updating it`
+    );
+  }
+  if (promoted.length === 0) return;
+  if (progress) progress.total += promoted.length;
+  addPromotedNodes(run, executor, promoted);
+}
+
+/**
+ * go-to-k/cdkd#8609: the readers {@link enqueueReadersOfInPlaceReplacement}
+ * would REPLACE if `replacedId` were replaced now, for the late question that
+ * decides it: the same passes over COPIES of the plan's rows, so nothing in
+ * the plan moves. Each is returned as the replacement row it would become (a
+ * ceiling counts: it is a possible replacement).
+ */
+export async function previewReadersReplacedBy(
+  diff: DiffCalculator,
+  plan: ReadonlyMap<string, ResourceChange>,
+  template: CloudFormationTemplate,
+  replacedId: string
+): Promise<ResourceChange[]> {
+  const copies = new Map<string, ResourceChange>();
+  for (const [id, change] of plan) {
+    copies.set(id, {
+      ...change,
+      ...(change.propertyChanges !== undefined && {
+        propertyChanges: change.propertyChanges.map((pc) => ({ ...pc })),
+      }),
+    });
+  }
+  const passes = await promoteReadersOf(diff, copies, template, replacedId);
+  if (passes === undefined) return [];
+  return [...passes.readers]
+    .filter(
+      ([id, change]) =>
+        !passes.replacingBefore.has(id) &&
+        (change.propertyChanges ?? []).some((pc) => pc.requiresReplacement)
+    )
+    .map(([, change]) => change);
+}
+
+/**
+ * The diff's replacement passes, seeded with `replacedId` as a forced
+ * replacement and scoped to the rows of `changes` that transitively read it.
+ * The rows are promoted IN `changes`; `undefined` when nothing can be.
+ */
+async function promoteReadersOf(
+  diff: DiffCalculator,
+  changes: Map<string, ResourceChange>,
+  template: CloudFormationTemplate,
+  replacedId: string
+): Promise<
+  | {
+      readers: Map<string, ResourceChange>;
+      before: Map<string, ResourceChange['changeType']>;
+      replacingBefore: Set<string>;
+    }
+  | undefined
+> {
   const replaced = changes.get(replacedId);
-  if (replaced === undefined) return;
+  if (replaced === undefined) return undefined;
   const resources = template.Resources ?? {};
-  const diff = engine.diffCalculator;
   const parser = new TemplateParser();
 
   // The reference edges the diff walks: `Ref` / `Fn::GetAtt` / `Fn::Sub` and
@@ -77,7 +156,7 @@ export async function enqueueReadersOfInPlaceReplacement(
       queue.push(readerId);
     }
   }
-  if (reached.size === 0) return;
+  if (reached.size === 0) return undefined;
 
   // Only the readers (and the seed): the passes seed from every replacing
   // row they are given, and the rest of the plan was promoted already.
@@ -91,7 +170,7 @@ export async function enqueueReadersOfInPlaceReplacement(
   // only such rows loads nothing.
   const promotable = (change: ResourceChange): boolean =>
     change.changeType === 'NO_CHANGE' || change.changeType === 'UPDATE';
-  if (![...readers.values()].some(promotable)) return;
+  if (![...readers.values()].some(promotable)) return undefined;
   const scope = new Map<string, ResourceChange>([[replacedId, replaced], ...readers]);
   const forced: ReadonlySet<string> = new Set([replacedId]);
 
@@ -129,27 +208,5 @@ export async function enqueueReadersOfInPlaceReplacement(
   // As the diff does after its passes: a resource replaced anyway carries no
   // provider-replacement mark.
   dropSupersededProviderReplacements(readers);
-
-  const promoted: string[] = [];
-  for (const [id, change] of readers) {
-    if (change.changeType !== 'UPDATE') continue;
-    const replacing = (change.propertyChanges ?? []).some((pc) => pc.requiresReplacement);
-    if (before.get(id) !== 'NO_CHANGE') {
-      if (replacing && !replacingBefore.has(id)) {
-        engine.logger.info(
-          safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: replacing it instead of updating it in place (a create-only property holds the reference)`
-        );
-      }
-      continue;
-    }
-    promoted.push(id);
-    engine.logger.info(
-      replacing
-        ? safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: replacing it too (a create-only property holds the reference)`
-        : safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: updating it`
-    );
-  }
-  if (promoted.length === 0) return;
-  if (progress) progress.total += promoted.length;
-  addPromotedNodes(run, executor, promoted);
+  return { readers, before, replacingBefore };
 }

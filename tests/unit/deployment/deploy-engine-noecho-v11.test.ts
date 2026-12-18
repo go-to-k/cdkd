@@ -1871,6 +1871,86 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       expect(allSaved()).not.toContain(`"${ROTATED}"`);
     });
 
+    it('re-points the readers the plan never promoted (go-to-k/cdkd#8609): an updatable one in place, a create-only one replaced', async () => {
+      const state = exactState();
+      state.resources['PlainReader'] = {
+        physicalId: '/app/reader',
+        resourceType: 'AWS::SSM::Parameter',
+        properties: { Name: '/app/reader', Type: 'String', Value: TOPIC_ARN },
+        attributes: {},
+        dependencies: ['Topic'],
+      };
+      state.resources['NameReader'] = {
+        physicalId: `/t/${TOPIC_ARN}`,
+        resourceType: 'AWS::SSM::Parameter',
+        properties: { Name: `/t/${TOPIC_ARN}`, Type: 'String', Value: 'v' },
+        attributes: {},
+        dependencies: ['Topic'],
+      };
+      stateBackend.getState.mockResolvedValue({ state, etag: 'etag-old' });
+      const tpl = rotatedTemplate();
+      tpl.Resources['PlainReader'] = {
+        Type: 'AWS::SSM::Parameter',
+        Properties: { Name: '/app/reader', Type: 'String', Value: { Ref: 'Topic' } },
+      };
+      tpl.Resources['NameReader'] = {
+        Type: 'AWS::SSM::Parameter',
+        Properties: {
+          Name: { 'Fn::Join': ['', ['/t/', { Ref: 'Topic' }]] },
+          Type: 'String',
+          Value: 'v',
+        },
+      };
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, tpl);
+
+      const newArn = `arn:aws:sns:us-east-1:123456789012:${ROTATED}`;
+      expect(callsFor(provider.create, 'Topic')).toHaveLength(1);
+      const plain = callsFor(provider.update, 'PlainReader');
+      expect(plain).toHaveLength(1);
+      expect((plain[0]![3] as Record<string, unknown>)['Value']).toBe(newArn);
+      const named = callsFor(provider.create, 'NameReader');
+      expect(named).toHaveLength(1);
+      expect((named[0]![2] as Record<string, unknown>)['Name']).toBe(`/t/${newArn}`);
+      expect(callsFor(provider.delete, 'NameReader')).toHaveLength(1);
+    });
+
+    it('the late question names the create-only reader the cascade then replaces; a no keeps both (go-to-k/cdkd#8609)', async () => {
+      const state = exactState();
+      state.resources['NameReader'] = {
+        physicalId: `/t/${TOPIC_ARN}`,
+        resourceType: 'AWS::SSM::Parameter',
+        properties: { Name: `/t/${TOPIC_ARN}`, Type: 'String', Value: 'v' },
+        attributes: {},
+        dependencies: ['Topic'],
+      };
+      stateBackend.getState.mockResolvedValue({ state, etag: 'etag-old' });
+      const tpl = rotatedTemplate();
+      tpl.Resources['NameReader'] = {
+        Type: 'AWS::SSM::Parameter',
+        Properties: {
+          Name: { 'Fn::Join': ['', ['/t/', { Ref: 'Topic' }]] },
+          Type: 'String',
+          Value: 'v',
+        },
+      };
+      const approveDeployment = vi.fn(async () => false);
+      await makeEngine({
+        forceStatefulRecreation: true,
+        requireApproval: 'destructive',
+        approveDeployment,
+      }).deploy(STACK, tpl);
+
+      const named = approveDeployment.mock.calls.flatMap((c) =>
+        (
+          (c as unknown[])[0] as { destructiveChanges: Array<{ logicalId: string }> }
+        ).destructiveChanges.map((d) => d.logicalId)
+      );
+      expect(named.sort()).toEqual(['NameReader', 'Topic']);
+      expect(callsFor(provider.create, 'Topic')).toHaveLength(0);
+      expect(callsFor(provider.create, 'NameReader')).toHaveLength(0);
+      expect(callsFor(provider.delete, 'NameReader')).toHaveLength(0);
+    });
+
     it('a replacement reads its echo fidelity afresh: the old flag is not carried onto it', async () => {
       stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
       provider.readCurrentState.mockImplementation((physicalId: string) =>

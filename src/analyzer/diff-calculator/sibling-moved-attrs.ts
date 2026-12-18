@@ -451,11 +451,13 @@ export function promoteSiblingMovedAttributeDependents(
     const existingPaths = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
     const syntheticChanges: PropertyChange[] = [];
     for (const [propKey, getAttRefs] of perProp) {
-      const matched = [...getAttRefs].some(
-        ([upstreamId, attrs]) =>
-          upstreamId !== dependentId && [...attrs].some((attr) => ownerMoved(upstreamId, attr))
-      );
-      if (!matched) continue;
+      const matchedUpstreams = [...getAttRefs]
+        .filter(
+          ([upstreamId, attrs]) =>
+            upstreamId !== dependentId && [...attrs].some((attr) => ownerMoved(upstreamId, attr))
+        )
+        .map(([upstreamId]) => upstreamId);
+      if (matchedUpstreams.length === 0) continue;
       if (existingPaths.has(propKey)) {
         markNewValueKnownAfterDeploy(change, propKey);
         continue;
@@ -464,11 +466,16 @@ export function promoteSiblingMovedAttributeDependents(
         path: propKey,
         oldValue: change.currentProperties?.[propKey],
         newValue: change.desiredProperties?.[propKey],
-        requiresReplacement: this.syntheticRequiresReplacement(
+        ...this.syntheticCeiling(
           change.resourceType,
           propKey,
           syntheticCreateOnlyPaths,
-          false,
+          {
+            value: desiredTemplate.Resources[dependentId]?.Properties?.[propKey],
+            upstreams: matchedUpstreams,
+            typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
+            writeOnlyThroughReferences: false,
+          },
           siblingsOf(change)
         ),
         inPlacePropagated: true,

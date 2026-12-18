@@ -287,7 +287,11 @@ describe('DeployEngine — an equal Glue table id that names a different table (
     });
 
     it('accepts the new table under the shared id', async () => {
-      const state = await invokeProvision(makeEngine({ replace: true }), OLD, NEW, {
+      // A LITERAL database name: a referenced one that moves is a create-only
+      // move the deploy replaces up front (go-to-k/cdkd#8609), never reaching
+      // the in-place update this arm falls back from.
+      const literalNew = { ...NEW, DatabaseName: NEW_RESOLVED.DatabaseName };
+      const state = await invokeProvision(makeEngine({ replace: true }), OLD, literalNew, {
         retain: true,
         inPlace: true,
       });
