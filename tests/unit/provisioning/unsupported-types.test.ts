@@ -8,7 +8,7 @@ import {
   KEPT_DESPITE_CC_HANDLERS,
   NO_CC_HANDLERS_REASON,
   CC_REFUSES_REASON,
-  noCloudControlRouteReason,
+  closedCloudControlRouteReason,
   unsupportedTypeIssueUrl,
 } from '../../../src/provisioning/unsupported-types.js';
 
@@ -65,17 +65,17 @@ describe('CloudControlProvider.isSupportedResourceType (tier3-grounded)', () => 
   });
 });
 
-describe('noCloudControlRouteReason (#8602)', () => {
+describe('closedCloudControlRouteReason (#8602)', () => {
   it('names a reason true for each kind of closed Cloud Control route', () => {
     // A type AWS gave handlers but cdkd keeps on its SDK provider: never NON_PROVISIONABLE.
-    expect(noCloudControlRouteReason('AWS::CloudWatch::AnomalyDetector')).toBe(
+    expect(closedCloudControlRouteReason('AWS::CloudWatch::AnomalyDetector')).toBe(
       KEPT_DESPITE_CC_HANDLERS.get('AWS::CloudWatch::AnomalyDetector')
     );
-    expect(noCloudControlRouteReason('AWS::CloudWatch::AnomalyDetector')).not.toContain('NON_PROVISIONABLE');
-    expect(noCloudControlRouteReason('AWS::LakeFormation::Permissions')).toBe(CC_REFUSES_REASON);
-    expect(noCloudControlRouteReason('AWS::AppMesh::Mesh')).toBe(NO_CC_HANDLERS_REASON);
-    expect(noCloudControlRouteReason('AWS::FSx::FileSystem')).toBe(NO_CC_HANDLERS_REASON);
-    expect(noCloudControlRouteReason('AWS::S3::Bucket')).toBeUndefined();
+    expect(closedCloudControlRouteReason('AWS::CloudWatch::AnomalyDetector')).not.toContain('NON_PROVISIONABLE');
+    expect(closedCloudControlRouteReason('AWS::LakeFormation::Permissions')).toBe(CC_REFUSES_REASON);
+    expect(closedCloudControlRouteReason('AWS::AppMesh::Mesh')).toBe(NO_CC_HANDLERS_REASON);
+    expect(closedCloudControlRouteReason('AWS::FSx::FileSystem')).toBe(NO_CC_HANDLERS_REASON);
+    expect(hasNoCloudControlHandlers('AWS::S3::Bucket')).toBe(false);
   });
 
   it('keeps every kept-despite-handlers type in the closed-route set', () => {

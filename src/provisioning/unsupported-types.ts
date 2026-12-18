@@ -83,7 +83,7 @@ export const KEPT_DESPITE_CC_HANDLERS: ReadonlyMap<string, string> = new Map([
 /**
  * The reason text for a NON_PROVISIONABLE type {@link hasNoCloudControlHandlers}
  * answers true for — ONE spelling for the routing refusal and the recreate
- * refusal (#3887). {@link noCloudControlRouteReason} picks it.
+ * refusal (#3887). {@link closedCloudControlRouteReason} picks it.
  */
 export const NO_CC_HANDLERS_REASON =
   'ProvisioningType: NON_PROVISIONABLE — Cloud Control has no handlers for it';
@@ -92,13 +92,12 @@ export const NO_CC_HANDLERS_REASON =
 export const CC_REFUSES_REASON = 'Cloud Control refuses every request for this type';
 
 /**
- * Why the Cloud Control route cannot serve `resourceType`, true for its kind:
- * a kept-despite-handlers type, a type Cloud Control refuses outright, or a
- * NON_PROVISIONABLE one; `undefined` when {@link hasNoCloudControlHandlers}
- * answers false.
+ * Why the Cloud Control route cannot serve a type
+ * {@link hasNoCloudControlHandlers} answers true for, true for its kind: a
+ * kept-despite-handlers type, a type Cloud Control refuses outright, or a
+ * NON_PROVISIONABLE one. Callers gate on `hasNoCloudControlHandlers` first.
  */
-export function noCloudControlRouteReason(resourceType: string): string | undefined {
-  if (!hasNoCloudControlHandlers(resourceType)) return undefined;
+export function closedCloudControlRouteReason(resourceType: string): string {
   return (
     KEPT_DESPITE_CC_HANDLERS.get(resourceType) ??
     (CC_REFUSES_EVERY_REQUEST.has(resourceType) ? CC_REFUSES_REASON : NO_CC_HANDLERS_REASON)
