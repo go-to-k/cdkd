@@ -59,7 +59,61 @@ describe('ordinary-delete companion population (#8232)', () => {
     // Literal floors, not read from the pool they guard.
     expect(Object.keys(JSON.parse(read('tests/fixtures/cfn-create-handler-verbs.json')).createVerbs).length)
       .toBeGreaterThanOrEqual(1800);
-    expect(capture.size).toBeGreaterThanOrEqual(90);
+    expect(capture.size).toBeGreaterThanOrEqual(103);
+  });
+
+  it('a create wildcard in another service is a creation (#8583)', () => {
+    // Measured on #8558: the delete leaves a bucket, a Glue database, a Lambda function, SQS
+    // queues and an EventBridge rule, all granted to the create only as `service:*`.
+    expect(capture.get('AWS::SecurityLake::DataLake')).toEqual([
+      'events',
+      'glue',
+      'lakeformation',
+      'lambda',
+      'organizations',
+      's3',
+      'sqs',
+    ]);
+    const verbs = JSON.stringify({ createVerbs: { 'AWS::A::B': ['a:Create', 'x:*', 'y:*', 'z:Create'] } });
+    // A delete wildcard is no removal; a named removal is.
+    const deletes = JSON.stringify({ deleteActions: { 'AWS::A::B': ['a:DeleteB', 'x:*', 'z:DeleteThing'] } });
+    expect(deleteCompanionPopulation(verbs, deletes).get('AWS::A::B')).toEqual(['x', 'y']);
+  });
+
+  it('every create action in another service that may create, wildcards included, reaches the capture (#8583)', () => {
+    // Read off the FULL create actions, a capture the verb capture is reduced from: a reduction
+    // that drops a creating form (a wildcard, #8583) leaves its type out of the population.
+    const createActions = (JSON.parse(read('tests/fixtures/cfn-create-handler-actions.json')) as {
+      createActions: Record<string, string[]>;
+    }).createActions;
+    const deleteActions = (JSON.parse(read('tests/fixtures/cfn-delete-handler-actions.json')) as {
+      deleteActions: Record<string, string[]>;
+    }).deleteActions;
+    const excluded = new Set(['iam', 'kms', 'sts', 'tag']);
+    const removal = /^(?:Batch|Admin)?(?:Delete|Remove|Terminate|Deregister|Release|Purge|Destroy)/i;
+    const missing: string[] = [];
+    let wildcardPairs = 0;
+    for (const [type, actions] of Object.entries(createActions)) {
+      const own = (type.split('::')[1] ?? '').toLowerCase();
+      for (const action of actions) {
+        const [service = '', name = ''] = action.split(':');
+        const ns = service.toLowerCase();
+        const wildcard = name.startsWith('*');
+        if (!wildcard && !/^(?:Create|Publish)(?:[A-Z*]|$)/.test(name)) continue;
+        // A tagging call makes nothing (`ec2:CreateTags`), as the capture reads it.
+        if (/(?:Tags|Tagging)$|Tags(?:To|From|For|On)[A-Z]/.test(name)) continue;
+        if (ns === own || excluded.has(ns)) continue;
+        const removes = (deleteActions[type] ?? []).some(
+          (d) => d.split(':')[0]!.toLowerCase() === ns && removal.test(d.split(':')[1] ?? '')
+        );
+        if (removes) continue;
+        if (wildcard) wildcardPairs++;
+        if (!(capture.get(type) ?? []).includes(ns)) missing.push(`${type} ${action}`);
+      }
+    }
+    expect(missing).toEqual([]);
+    // A literal floor: the wildcard arm is not vacuous (SCN::Instance and SecurityLake::DataLake).
+    expect(wildcardPairs).toBeGreaterThanOrEqual(9);
   });
 
   it('flags the measured Logs integration by the services its delete cannot clean', () => {

@@ -197,7 +197,8 @@ describe('stack status classification (#8173)', () => {
       readFileSync(join(__dirname, '..', '..', 'fixtures', 'cfn-create-handler-verbs.json'), 'utf8')
     ) as { createVerbs: Record<string, string[]> };
     const stackCreating = Object.entries(fixture.createVerbs)
-      .filter(([, verbs]) => verbs.includes('cloudformation:Create') || verbs.includes('cloudformation:Execute'))
+      // `cloudformation:*` may send either (#8583).
+      .filter(([, verbs]) => ['cloudformation:Create', 'cloudformation:Execute', 'cloudformation:*'].some((v) => verbs.includes(v)))
       .map(([type]) => type)
       .sort();
     // The scan of 2026-12-12 found nine; a fixture that lost the namespace

@@ -724,8 +724,10 @@ export function buildSnapshot(
  * go-to-k/cdkd#8105: the verbs of a schema's create-handler actions with their IAM namespace,
  * read-only and tagging ones dropped (`cognito-identity:SetIdentityPoolRoles` -> `cognito-identity:Set`,
  * `apigateway:POST` -> `apigateway:POST`), sorted. The namespace stays so a reader can tell the
- * type's own service from a helper call (`iam:CreateServiceLinkedRole`). `undefined` when the
- * schema has no create handler.
+ * type's own service from a helper call (`iam:CreateServiceLinkedRole`). An action whose name
+ * starts with a wildcard (`glue:*`, `s3:*Object`) may send any verb and stays as `namespace:*`
+ * (go-to-k/cdkd#8583): dropping it read `AWS::SecurityLake::DataLake`'s create as making nothing
+ * outside Security Lake. `undefined` when the schema has no create handler.
  */
 export function createHandlerVerbs(schemaJson: string): string[] | undefined {
   const schema = JSON.parse(schemaJson) as { handlers?: { create?: { permissions?: unknown } } };
@@ -739,6 +741,10 @@ export function createHandlerVerbs(schemaJson: string): string[] | undefined {
     const action = p.slice(colon + 1);
     // A tagging call (`ec2:CreateTags`, `s3:PutBucketTagging`) makes nothing of the type's own.
     if (/(?:Tags|Tagging)$|Tags(?:To|From|For|On)[A-Z]/.test(action)) continue;
+    if (action.startsWith('*')) {
+      verbs.add(`${p.slice(0, colon)}:*`);
+      continue;
+    }
     const verb = /^(?:[A-Z]+(?![a-z])|[A-Za-z][a-z]+)/.exec(action)?.[0];
     if (verb === undefined) continue;
     const spelled = verb === verb.toUpperCase() ? verb : verb[0]!.toUpperCase() + verb.slice(1);

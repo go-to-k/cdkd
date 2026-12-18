@@ -342,11 +342,15 @@ describe('gen-ref-segment-coverage: snapshot capture', () => {
         ])
       )
     ).toEqual(['cognito-identity:Set', 'iam:Pass', 'servicecatalog:Create']);
-    // HTTP-verb actions keep their case; a lowercase action is capitalised; a wildcard is no verb.
-    expect(createHandlerVerbs(schema(['apigateway:POST', 'apigateway:GET', 'codestar-notifications:createNotificationRule', 's3:*', 'Bare']))).toEqual([
+    // HTTP-verb actions keep their case; a lowercase action is capitalised.
+    expect(createHandlerVerbs(schema(['apigateway:POST', 'apigateway:GET', 'codestar-notifications:createNotificationRule', 'Bare']))).toEqual([
       'apigateway:POST',
       'codestar-notifications:Create',
     ]);
+    // #8583: a leading wildcard may send any verb, so it stays as `namespace:*`; a trailing one keeps its verb.
+    expect(
+      createHandlerVerbs(schema(['glue:*', 's3:*Object', 'sqs:Create*', 'ec2:Describe*', 'lambda:Get*', 'events:*']))
+    ).toEqual(['events:*', 'glue:*', 's3:*', 'sqs:Create']);
     expect(createHandlerVerbs(JSON.stringify({ handlers: {} }))).toBeUndefined();
     const snap = buildCreateVerbSnapshot(
       { tier1: ['AWS::X::Y'], tier2: ['AWS::X::Z', 'AWS::X::Gone'] },
@@ -368,6 +372,7 @@ describe('gen-ref-segment-coverage: snapshot capture', () => {
     // A literal floor, and the capture names nearly every type the identifier snapshot does.
     expect(Object.keys(snap.createVerbs).length).toBeGreaterThanOrEqual(1800);
     expect(snap.createVerbs['AWS::EC2::VPCDHCPOptionsAssociation']).toEqual(['ec2:Associate']);
+    expect(snap.createVerbs['AWS::SecurityLake::DataLake']).toContain('glue:*');
   });
 
   it('captures each delete handler action whole, sorted and de-duplicated (#8172)', () => {
