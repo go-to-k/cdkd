@@ -120,6 +120,10 @@ import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { stillReportedAfterAccept } from '../../../src/cli/commands/drift/accept.js';
 import { CognitoUserPoolProvider } from '../../../src/provisioning/providers/cognito-provider.js';
 import { withoutOffFactorEchoes } from '../../../src/provisioning/providers/cognito/mfa-request.js';
+import {
+  stampUndeclaredWrittenKeys,
+  undeclaredWrittenKeysOf,
+} from '../../../src/provisioning/undeclared-unset-recapture.js';
 
 const POOL_ID = 'us-east-1_abc123';
 const POOL_ARN = `arn:aws:cognito-idp:us-east-1:123456789012:userpool/${POOL_ID}`;
@@ -319,6 +323,58 @@ describe('cdkd drift on a pool a pre-#7128 release left holding SMS + the softwa
     mockGetState.mockResolvedValue(makeState(afterRevert));
     const next = await runDrift(['TestStack']);
     expect(next.output).not.toContain('EnabledMfas');
+    expect(next.output).toContain('no drift detected');
+    expect(exitSpy).not.toHaveBeenCalled();
+  });
+
+  it('reports the leftover on a record whose in-place re-capture named EnabledMfas another writer set (#8619)', async () => {
+    // The pool as a cdkd deploy left it: first captured with no factor
+    // (`EnabledMfas: []`, the template had no SmsConfiguration yet), then
+    // re-deployed in place with one, so the re-capture read `[SMS_MFA]` and
+    // stamped `EnabledMfas` as set by another writer (#8272).
+    liveMfa = { MfaConfiguration: 'OFF', SmsMfaConfiguration: SMS_MFA_CONFIGURATION };
+    const reread = await capturedBaseline();
+    expect(reread['EnabledMfas']).toEqual([SMS]);
+    const resource = record(OFF_PROPERTIES, reread);
+    stampUndeclaredWrittenKeys(
+      resource,
+      undeclaredWrittenKeysOf(reread, resource, {
+        ...resource,
+        observedProperties: { ...reread, EnabledMfas: [] },
+      })
+    );
+    expect(resource.undeclaredWrittenKeys).toContain('EnabledMfas');
+    // Then the pre-#7128 leftover beside SMS and its baseline, as the
+    // fixture's phase 2f seeds them.
+    liveMfa = {
+      MfaConfiguration: 'OFF',
+      SmsMfaConfiguration: SMS_MFA_CONFIGURATION,
+      SoftwareTokenMfaConfiguration: { Enabled: true },
+    };
+    resource.observedProperties = { ...reread, EnabledMfas: [SMS, TOTP] };
+
+    mockGetState.mockResolvedValue(makeState(resource));
+    const drift = await runDrift(['TestStack']);
+    expect(drift.output).toContain('EnabledMfas');
+    expect(drift.output).toContain(TOTP);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    vi.clearAllMocks();
+    mockRegistryGetProvider.mockReturnValue(new CognitoUserPoolProvider());
+    mockGetState.mockResolvedValue(makeState(resource));
+    const revert = await runDrift(['TestStack', '--revert', '--yes']);
+    expect(revert.error).toBeUndefined();
+    expect(sent('SetUserPoolMfaConfigCommand')).toEqual([
+      { UserPoolId: POOL_ID, MfaConfiguration: 'OFF' },
+    ]);
+    expect(liveMfa).toEqual({ MfaConfiguration: 'OFF', SmsMfaConfiguration: SMS_MFA_CONFIGURATION });
+
+    const afterRevert = savedPool() ?? resource;
+    vi.clearAllMocks();
+    exitSpy.mockClear();
+    mockRegistryGetProvider.mockReturnValue(new CognitoUserPoolProvider());
+    mockGetState.mockResolvedValue(makeState(afterRevert));
+    const next = await runDrift(['TestStack']);
     expect(next.output).toContain('no drift detected');
     expect(exitSpy).not.toHaveBeenCalled();
   });

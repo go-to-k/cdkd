@@ -35,7 +35,7 @@
                  the read (`read` is what it read); with Name, a key the
                  earlier capture held unset, or already named, that now reads
                  set is named (undeclared-unset-recapture.ts:79, :81) and drift
-                 skips it (compare-changes.ts:152).  The update may also make
+                 skips it (compare-changes.ts:153, :390).  The update may also make
                  AWS fill K with a default of its own when K is unset.
                  Rewrite = TRUE is this PR's first design: the baseline was
                  rewritten to the earlier unset form instead of naming K, so it
@@ -50,6 +50,9 @@
    key no row names is adopted as read and compared, which this model leaves
    out), and so is an empty K: an empty key no row names is compared once AWS
    holds a value there (go-to-k/cdkd#8568, `unsetAtCaptureDriftKeys`), also
+   left out; a provider pair rule that rewrites a named K's recorded value to
+   what it derives from the template has K compared (go-to-k/cdkd#8619,
+   compare-changes.ts:390; no such rule names a sibling-written key), also
    left out; the writer's value is one value. *)
 EXTENDS Naturals
 
