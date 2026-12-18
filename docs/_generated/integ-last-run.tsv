@@ -184,6 +184,7 @@ docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 f
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
 drift-cc-unset-keys	2026-12-15T07:30:52Z	PASS	190	verify.sh	rc ok, orph clean
+drift-cross-stack-writers	2026-12-18T13:04:53Z	PASS	183	verify.sh	rc ok, orph clean
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
