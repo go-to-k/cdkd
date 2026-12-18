@@ -1,4 +1,5 @@
-# Sibling-write candidates no one has classified (go-to-k/cdkd#8241), one per line: `<child type> <parent type>`,
+# Sibling-write candidates drift --revert keeps refusing (go-to-k/cdkd#8241), one per line: `<child type> <parent type>`,
+# each with its verdict (writer, or unsettled) in src/provisioning/sibling-owned-members/kept-refusals-8593.ts (#8593),
 # or `<child type> <parent type> <parent path>` for a path a recorded pair's keys do not cover.
 # Checked by tests/unit/provisioning/sibling-owned-population-8241.test.ts, which derives the population from
 # @aws-cdk/aws-service-spec: a child naming a parent (or sharing its service) and setting a member the parent
