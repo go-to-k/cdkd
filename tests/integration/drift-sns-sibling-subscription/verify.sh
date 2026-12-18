@@ -13,9 +13,9 @@
 #      is unchanged, so its baseline lacks B. `cdkd drift` exits 0.
 #   3. Subscribe queue C OUT OF BAND: `cdkd drift` exits 1 and names C, never B;
 #      `cdkd drift --revert -y` unsubscribes C ONLY (A and B stay).
-#   3b. Point queue B's dead-letter policy at C. With a subscription in
-#       the stack, revert must leave C in place and still correct A's
-#       visibility timeout (#8310). Restore the dead-letter target.
+#   3b. Point queue B's dead-letter policy at C and change A's visibility
+#       timeout. A subscription never writes a queue's RedrivePolicy (#8573),
+#       so revert restores both and exits 0.
 #   4. CDKD_TEST_UPDATE=sub,display UPDATES the topic (DisplayName) while B
 #      exists, so its re-captured baseline records B. `cdkd drift` exits 0.
 #   5. CDKD_TEST_UPDATE=sub,display,nosub removes the standalone subscription;
@@ -310,7 +310,7 @@ expect_drift_rc 0 "Phase 3 (--revert)"
 expect_endpoints "Phase 3 (after --revert)" "A B"
 STRANGER_SUB=""
 
-echo "==> Phase 3b: a possible sibling writer protects the queue policy (#8310)"
+echo "==> Phase 3b: a queue policy beside a subscription is reverted (#8573: a subscription never writes it)"
 QUEUE_B_URL="$(aws sqs get-queue-url --queue-name "${QUEUE_B##*:}" --query QueueUrl --output text)"
 QUEUE_A_URL="$(aws sqs get-queue-url --queue-name "${QUEUE_A##*:}" --query QueueUrl --output text)"
 expect_visibility_timeout() {
@@ -351,16 +351,16 @@ expect_drift_rc 1 "Phase 3b (out-of-band)"
 grep -qF 'RedrivePolicy' "${DRIFT_LOG}" || { echo "FAIL: QueueB policy drift missing" >&2; exit 1; }
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-2-before" "${STACK}" QueueA QueueB SubscriptionB || exit 1
 run_drift --revert -y
-# No re-create remedy here. The warning below names the possible writer.
 revert_identity_verify "${REVERT_DIR}/revert-ids-2-before" "${REVERT_DIR}/revert-ids-2-after" 3 "${DRIFT_LOG}" || exit 1
-expect_drift_rc 2 "Phase 3b (possible sibling writer)"
-if ! grep -F 'QueueB (AWS::SQS::Queue)' "${DRIFT_LOG}" | grep -F 'could not revert' | grep -F 'possible sibling writer AWS::SNS::Subscription' | grep -F 'RedrivePolicy'; then
-  echo "FAIL: QueueB refusal did not identify the possible sibling writer and protected key" >&2
+# go-to-k/cdkd#8573 recorded that an SNS subscription never writes a queue's
+# RedrivePolicy, so the revert restores it instead of refusing (it refused
+# under #8310 while the pair was unreviewed).
+expect_drift_rc 0 "Phase 3b (--revert)"
+if grep -F 'possible sibling writer AWS::SNS::Subscription' "${DRIFT_LOG}"; then
+  echo "FAIL: QueueB's revert was refused for a subscription, which never writes RedrivePolicy (#8573)" >&2
   exit 1
 fi
 expect_visibility_timeout 30
-expect_dead_letter_target "${QUEUE_C}"
-set_dead_letter_target "${QUEUE_A}"
 expect_dead_letter_target "${QUEUE_A}"
 
 echo "==> Phase 4: UPDATE the topic while the sibling subscription exists"
