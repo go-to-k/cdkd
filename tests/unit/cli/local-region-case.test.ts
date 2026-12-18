@@ -1,10 +1,14 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 import { substituteAgainstState } from '../../../src/local/state-resolver.js';
 import { getLogger } from '../../../src/utils/logger.js';
+
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 /**
  * Issue [#1795](https://github.com/go-to-k/cdkd/issues/1795): the three
@@ -331,7 +335,7 @@ describe('cdkd local invoke: --assume-role STS region case (issue #1836)', () =>
 
     await applyLambdaCredentialEnv(env, { assumeRoleArn: ROLE });
 
-    expect(stsClientConfigs).toEqual([{ region: 'cn-north-1' }]);
+    expect(stsClientConfigs).toEqual([{ ...PLAIN_HANDLER, region: 'cn-north-1' }]);
     // The FEARED shape, stated as its own assertion: an STSClient built with the
     // raw spelling silently talks to the commercial partition.
     expect(stsClientConfigs).not.toContainEqual({ region: 'CN-NORTH-1' });
@@ -346,7 +350,7 @@ describe('cdkd local invoke: --assume-role STS region case (issue #1836)', () =>
 
     await applyLambdaCredentialEnv(env, { assumeRoleArn: ROLE });
 
-    expect(stsClientConfigs).toEqual([{ region: 'cn-north-1' }]);
+    expect(stsClientConfigs).toEqual([{ ...PLAIN_HANDLER, region: 'cn-north-1' }]);
     expect(env['AWS_REGION']).toBe('cn-north-1');
   });
 
@@ -358,7 +362,7 @@ describe('cdkd local invoke: --assume-role STS region case (issue #1836)', () =>
 
     await applyLambdaCredentialEnv(env, { assumeRoleArn: ROLE, region: 'CN-NORTH-1' });
 
-    expect(stsClientConfigs).toEqual([{ region: 'cn-north-1' }]);
+    expect(stsClientConfigs).toEqual([{ ...PLAIN_HANDLER, region: 'cn-north-1' }]);
     expect(env['AWS_REGION']).toBe('cn-north-1');
   });
 
@@ -374,7 +378,7 @@ describe('cdkd local invoke: --assume-role STS region case (issue #1836)', () =>
     const lower: Record<string, string> = {};
     await applyLambdaCredentialEnv(lower, { assumeRoleArn: ROLE });
 
-    expect(upperConfigs).toEqual([{ region: 'us-east-1' }]);
+    expect(upperConfigs).toEqual([{ ...PLAIN_HANDLER, region: 'us-east-1' }]);
     expect(upperConfigs).toEqual(stsClientConfigs);
     expect(upper).toEqual(lower);
   });
@@ -390,7 +394,7 @@ describe('cdkd local invoke: --assume-role STS region case (issue #1836)', () =>
 
     await applyLambdaCredentialEnv(env, { assumeRoleArn: ROLE });
 
-    expect(stsClientConfigs).toEqual([{}, {}]);
+    expect(stsClientConfigs).toEqual([PLAIN_HANDLER, PLAIN_HANDLER]);
     expect(env['AWS_REGION']).toBeUndefined();
   });
 });

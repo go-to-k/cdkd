@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 // Mock AWS SDK
 const mockSend = vi.fn();
@@ -31,6 +32,9 @@ vi.mock('../../../../src/utils/logger.js', () => ({
 }));
 
 import { SSMContextProvider } from '../../../../src/synthesis/context-providers/ssm-provider.js';
+
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 describe('SSMContextProvider', () => {
   beforeEach(() => {
@@ -174,6 +178,6 @@ describe('SSMContextProvider', () => {
       region: 'eu-west-1',
     });
 
-    expect(SSMClient).toHaveBeenCalledWith({ region: 'eu-west-1' });
+    expect(SSMClient).toHaveBeenCalledWith({ ...PLAIN_HANDLER, region: 'eu-west-1' });
   });
 });

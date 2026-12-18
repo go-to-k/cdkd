@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 // STS + ECR client mocks. The hoisted captures let each test set the
 // canned response per-call.
@@ -93,6 +94,9 @@ import { ECR_REGISTRY_HOST_FORMS, parseEcrRegistryHost } from '../../../src/util
 import { extractEcrRepoComponent } from '../../../src/local/ecs-task-resolver/image.js';
 import { resolveEcsTaskTarget } from '../../../src/local/ecs-task-resolver.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 describe('parseEcrUri', () => {
   it('parses a same-region ECR URI', () => {
@@ -1287,7 +1291,7 @@ describe('pullEcrImage', () => {
       region: 'US-EAST-1',
     });
 
-    expect(stsConstructorMock).toHaveBeenCalledWith({ region: 'us-east-1' });
+    expect(stsConstructorMock).toHaveBeenCalledWith({ ...PLAIN_HANDLER, region: 'us-east-1' });
   });
 
   // ---------- login host == pull host (issue #1801) ----------

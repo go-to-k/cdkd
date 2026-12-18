@@ -245,6 +245,14 @@ runs under. Such a read is retried only when it is throttled, up to
 four times, backing off 1s to 8s (15s in all). Any other failure decides the
 check at once.
 
+Below all of these, every AWS call waits at most 10 seconds for its network
+connection to open. A connection the network silently drops fails that
+attempt, and the AWS SDK retries it on a new connection, so a dropped
+connect costs seconds instead of the operating system's connect timeout
+(about two minutes on Linux). Only the connect is bounded: a call that is
+connected and waiting for AWS's answer, such as a custom resource handler
+that runs for minutes, is not cut short.
+
 Two kinds of resource are outside this retry: custom resources (`Custom::*`
 and `AWS::CloudFormation::CustomResource`) and nested stacks
 (`AWS::CloudFormation::Stack`).

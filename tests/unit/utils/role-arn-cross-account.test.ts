@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { AssumeRoleCommand, STSClient } from '@aws-sdk/client-sts';
 
 const mockStsSend = vi.fn();
@@ -42,6 +43,9 @@ import {
   clearCrossAccountCredentialsCache,
   parseIamRoleArn,
 } from '../../../src/utils/role-arn.js';
+
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 describe('parseIamRoleArn', () => {
   it('parses a standard arn:aws:iam:: role ARN', () => {
@@ -122,7 +126,7 @@ describe('assumeRoleForCrossAccountStateRead', () => {
     );
 
     expect(STSClient).toHaveBeenCalledTimes(1);
-    expect(STSClient).toHaveBeenCalledWith({});
+    expect(STSClient).toHaveBeenCalledWith(PLAIN_HANDLER);
     const cmd = mockStsSend.mock.calls[0][0];
     expect(cmd).toBeInstanceOf(AssumeRoleCommand);
     expect(cmd.input.RoleArn).toBe('arn:aws:iam::123456789012:role/producer-role');

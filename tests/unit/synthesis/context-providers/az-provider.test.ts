@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 // Mock AWS SDK
 const mockSend = vi.fn();
@@ -31,6 +32,9 @@ vi.mock('../../../../src/utils/logger.js', () => ({
 }));
 
 import { AZContextProvider } from '../../../../src/synthesis/context-providers/az-provider.js';
+
+// awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
 
 describe('AZContextProvider', () => {
   beforeEach(() => {
@@ -82,7 +86,7 @@ describe('AZContextProvider', () => {
     await provider.resolve({ region: 'ap-northeast-1' });
 
     // Props region should be used (passed to EC2Client constructor)
-    expect(EC2Client).toHaveBeenCalledWith({ region: 'ap-northeast-1' });
+    expect(EC2Client).toHaveBeenCalledWith({ ...PLAIN_HANDLER, region: 'ap-northeast-1' });
   });
 
   it('should handle empty AvailabilityZones response', async () => {
