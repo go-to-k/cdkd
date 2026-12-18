@@ -58,22 +58,34 @@ export function liveSingle(d: AnomalyDetector): SingleMetricAnomalyDetector {
 }
 
 /**
- * Is `d` the single-metric detector whose cdkd physical id is `physicalId`
- * (go-to-k/cdkd#8604)? The id is re-derived from the live descriptor. A
- * record declaring its own account may read back with no `AccountId`, so a
- * live detector with none also matches an id that differs only by a leading
- * 12-digit account segment. A metric-math id (a hash of the TEMPLATE's query
- * set, which the live read does not reproduce) never matches.
+ * How a live detector matches a cdkd physical id (go-to-k/cdkd#8604):
+ * `exact` when the id re-derived from the live descriptor is the id;
+ * `own-account` when they differ only by a leading 12-digit account segment
+ * one side lacks (AWS may list an own-account detector with or without
+ * `AccountId`, and a record may declare its own account or not). That is the
+ * record's detector only when the account is the caller's, which the caller
+ * checks: a monitoring account's cross-account detector on the same metric is
+ * another detector. A metric-math id (a hash of the TEMPLATE's query set,
+ * which the live read does not reproduce) never matches.
  */
-export function liveDetectorHasPhysicalId(d: AnomalyDetector, physicalId: string): boolean {
-  if (d.MetricMathAnomalyDetector !== undefined) return false;
+export type LiveIdMatch = { kind: 'exact' } | { kind: 'own-account'; account: string };
+
+export function liveDetectorIdMatch(
+  d: AnomalyDetector,
+  physicalId: string
+): LiveIdMatch | undefined {
+  if (d.MetricMathAnomalyDetector !== undefined) return undefined;
   const single = liveSingle(d);
-  if (single.Namespace === undefined && single.MetricName === undefined) return false;
-  const derived = derivePhysicalId({ SingleMetricAnomalyDetector: single });
-  if (derived === physicalId) return true;
-  return (
-    single.AccountId === undefined &&
-    /^\d{12}:/.test(physicalId) &&
-    physicalId.slice(13) === derived
-  );
+  if (single.Namespace === undefined && single.MetricName === undefined) return undefined;
+  if (derivePhysicalId({ SingleMetricAnomalyDetector: single }) === physicalId) {
+    return { kind: 'exact' };
+  }
+  const { AccountId: liveAccount, ...withoutAccount } = single;
+  const bare = derivePhysicalId({ SingleMetricAnomalyDetector: withoutAccount });
+  if (liveAccount === undefined) {
+    return /^\d{12}:/.test(physicalId) && physicalId.slice(13) === bare
+      ? { kind: 'own-account', account: physicalId.slice(0, 12) }
+      : undefined;
+  }
+  return bare === physicalId ? { kind: 'own-account', account: liveAccount } : undefined;
 }

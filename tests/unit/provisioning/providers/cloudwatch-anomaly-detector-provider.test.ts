@@ -7,10 +7,12 @@ import {
 } from '@aws-sdk/client-cloudwatch';
 
 const mockSend = vi.fn();
+const mockSts = vi.fn();
 
 vi.mock('../../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     cloudWatch: { send: mockSend, config: { region: () => Promise.resolve('us-east-1') } },
+    sts: { send: mockSts },
   }),
 }));
 
@@ -485,15 +487,66 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
       });
     });
 
-    it('matches an own-account record that reads back with no AccountId', async () => {
-      mockSend.mockResolvedValueOnce({
+    it('matches an own-account record that reads back with no AccountId, only for the caller', async () => {
+      const listing = {
         AnomalyDetectors: [
           { AnomalyDetectorId: AWS_ID, Namespace: 'NS', MetricName: 'M', Stat: 'TM(10%:90%)' },
         ],
-      });
+      };
+      mockSend.mockResolvedValueOnce(listing);
+      mockSts.mockResolvedValueOnce({ Account: '123456789012' });
       await expect(
         provider.getAttribute('123456789012:NS:M:TM(10%:90%)', TYPE, 'AnomalyDetectorId', 'D')
       ).resolves.toBe(AWS_ID);
+      // Another account's id: the unaccounted detector is the caller's, not that one.
+      mockSend.mockResolvedValueOnce(listing);
+      mockSts.mockResolvedValueOnce({ Account: '123456789012' });
+      await expect(
+        provider.getAttribute('999999999999:NS:M:TM(10%:90%)', TYPE, 'Id', 'D')
+      ).resolves.toBeUndefined();
+    });
+
+    // S1: a monitoring account lists a cross-account detector on the same
+    // metric; it must never answer for the record's own.
+    it('prefers an exact match on a later page over an own-account fallback on an earlier one', async () => {
+      mockSend
+        .mockResolvedValueOnce({
+          AnomalyDetectors: [
+            {
+              AnomalyDetectorId: 'CROSS',
+              SingleMetricAnomalyDetector: { AccountId: '222222222222', Namespace: 'NS', MetricName: 'M', Stat: 'Sum' },
+            },
+          ],
+          NextToken: 't',
+        })
+        .mockResolvedValueOnce({
+          AnomalyDetectors: [
+            { AnomalyDetectorId: AWS_ID, SingleMetricAnomalyDetector: { Namespace: 'NS', MetricName: 'M', Stat: 'Sum' } },
+          ],
+        });
+      await expect(provider.getAttribute('NS:M:Sum', TYPE, 'Id', 'D')).resolves.toBe(AWS_ID);
+      expect(mockSts).not.toHaveBeenCalled();
+    });
+
+    it('a record without AccountId matches a detector listed with the caller account, never another', async () => {
+      const listing = {
+        AnomalyDetectors: [
+          {
+            AnomalyDetectorId: 'CROSS',
+            SingleMetricAnomalyDetector: { AccountId: '222222222222', Namespace: 'NS', MetricName: 'M', Stat: 'Sum' },
+          },
+          {
+            AnomalyDetectorId: AWS_ID,
+            SingleMetricAnomalyDetector: { AccountId: '123456789012', Namespace: 'NS', MetricName: 'M', Stat: 'Sum' },
+          },
+        ],
+      };
+      mockSend.mockResolvedValueOnce(listing);
+      mockSts.mockResolvedValueOnce({ Account: '123456789012' });
+      await expect(provider.getAttribute('NS:M:Sum', TYPE, 'Id', 'D')).resolves.toBe(AWS_ID);
+      mockSend.mockResolvedValueOnce({ AnomalyDetectors: [listing.AnomalyDetectors[0]] });
+      mockSts.mockResolvedValueOnce({ Account: '123456789012' });
+      await expect(provider.getAttribute('NS:M:Sum', TYPE, 'Id', 'D')).resolves.toBeUndefined();
     });
 
     it('answers undefined for a detector not listed, and for a metric-math id without a call', async () => {
@@ -552,6 +605,81 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
         knownPhysicalId: 'NS:M:Sum',
       });
       expect(result).toBeNull();
+    });
+
+    // M1: `cdkd import` resolves only the Refs its overrides name.
+    it('adopts with no id, and no call, when the descriptor still holds an intrinsic', async () => {
+      const result = await provider.import({
+        logicalId: 'Detector',
+        resourceType: TYPE,
+        properties: {
+          Namespace: 'AWS/ApplicationELB',
+          MetricName: 'RequestCount',
+          Stat: 'Sum',
+          Dimensions: [{ Name: 'LoadBalancer', Value: { 'Fn::GetAtt': ['Alb', 'LoadBalancerFullName'] } }],
+        },
+        stackName: 'Stack',
+        region: 'us-east-1',
+        knownPhysicalId: 'AWS/ApplicationELB:RequestCount:Sum',
+      });
+      expect(result).toEqual({ physicalId: 'AWS/ApplicationELB:RequestCount:Sum', attributes: {} });
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it("records CloudFormation's physical id as the AWS id under --migrate-from-cloudformation, with no call", async () => {
+      const result = await provider.import({
+        logicalId: 'Detector',
+        resourceType: TYPE,
+        properties: { Namespace: 'NS', MetricName: 'M', Stat: 'Sum' },
+        stackName: 'Stack',
+        region: 'us-east-1',
+        knownPhysicalId: AWS_ID,
+        knownPhysicalIdFromCloudFormation: true,
+      });
+      expect(result).toEqual({ physicalId: AWS_ID, attributes: { AnomalyDetectorId: AWS_ID, Id: AWS_ID } });
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    // S2: the heal's id is recorded and served; a monitoring account's
+    // cross-account detector on the same metric is another detector.
+    it('a record declaring no account never takes a cross-account detector', async () => {
+      const cross = {
+        AnomalyDetectorId: 'CROSS',
+        SingleMetricAnomalyDetector: { AccountId: '222222222222', Namespace: 'NS', MetricName: 'M', Stat: 'Sum' },
+      };
+      mockSend.mockResolvedValueOnce({ AnomalyDetectors: [cross] });
+      mockSts.mockResolvedValueOnce({ Account: '123456789012' });
+      const input = {
+        logicalId: 'Detector',
+        resourceType: TYPE,
+        properties: { Namespace: 'NS', MetricName: 'M', Stat: 'Sum' },
+        stackName: 'Stack',
+        region: 'us-east-1',
+        knownPhysicalId: 'NS:M:Sum',
+      };
+      await expect(provider.import(input)).resolves.toBeNull();
+      // Listed with the caller's own account: it is the record's.
+      mockSend.mockResolvedValueOnce({
+        AnomalyDetectors: [
+          cross,
+          { ...cross, AnomalyDetectorId: AWS_ID, SingleMetricAnomalyDetector: { ...cross.SingleMetricAnomalyDetector, AccountId: '123456789012' } },
+        ],
+      });
+      mockSts.mockResolvedValueOnce({ Account: '123456789012' });
+      await expect(provider.import(input)).resolves.toEqual({
+        physicalId: 'NS:M:Sum',
+        attributes: { AnomalyDetectorId: AWS_ID, Id: AWS_ID },
+      });
+      // Listed with no account: taken without asking STS.
+      mockSts.mockClear();
+      mockSend.mockResolvedValueOnce({
+        AnomalyDetectors: [
+          cross,
+          { AnomalyDetectorId: AWS_ID, SingleMetricAnomalyDetector: { Namespace: 'NS', MetricName: 'M', Stat: 'Sum' } },
+        ],
+      });
+      await expect(provider.import(input)).resolves.toMatchObject({ attributes: { Id: AWS_ID } });
+      expect(mockSts).not.toHaveBeenCalled();
     });
 
     it('records no id, with no AWS call, when no descriptor can address the read', async () => {

@@ -18,7 +18,11 @@ import {
   refStateLookupFromResource,
 } from '../../../src/deployment/intrinsic-resolver/ref-values.js';
 import { findAffectedExports } from '../../../src/deployment/export-change-guard.js';
-import { servableRecordedAttribute } from '../../../src/analyzer/orphan-rewriter/recorded-attributes.js';
+import {
+  secretDerivedLiveAttribute,
+  servableRecordedAttribute,
+} from '../../../src/analyzer/orphan-rewriter/recorded-attributes.js';
+import { AttributeFetcher } from '../../../src/analyzer/orphan-rewriter/attribute-fetcher.js';
 import {
   ANOMALY_DETECTOR_ID_ATTRIBUTES,
   isLegacyAnomalyDetectorIdAttribute,
@@ -26,8 +30,15 @@ import {
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
+const log = vi.hoisted(() => ({ warn: [] as string[] }));
 vi.mock('../../../src/utils/logger.js', () => {
-  const fns = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => fns };
+  const fns = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn((m: string) => log.warn.push(m)),
+    error: vi.fn(),
+    child: () => fns,
+  };
   return { getLogger: () => fns };
 });
 
@@ -253,5 +264,156 @@ describe('an export of the id published by a cdkd before #8604', () => {
       replaces: () => false,
     });
     expect(affected).toEqual([{ exportName: EXPORT, reason: 'changed' }]);
+  });
+});
+
+describe('O1: a pre-#8604 record whose heal reads no id keeps the descriptor, warned once', () => {
+  beforeEach(() => {
+    resetAccountInfoCache();
+    log.warn.length = 0;
+  });
+
+  const outcomes: Array<[string, StaleAttributeHealOutcome, RegExp]> = [
+    [
+      'a denied read',
+      { kind: 'failed', error: Object.assign(new Error('denied'), { name: 'AccessDenied' }) },
+      /DescribeAnomalyDetectors read/,
+    ],
+    ['no detector listed', { kind: 'not-found' }, /lists no detector with its metric/],
+    ['a read with no id', { kind: 'read', attributes: {} }, /reported no AnomalyDetectorId/],
+    ['no read attempted', { kind: 'not-attempted' }, /no read was attempted/],
+  ];
+
+  it.each(outcomes)('%s: Ref and both GetAtt names serve the descriptor, one warning', async (_n, outcome, cause) => {
+    const healer = vi.fn(async (): Promise<StaleAttributeHealOutcome> => outcome);
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const ctx = {
+      template: { Resources: { D: { Type: TYPE, Properties: PROPS } } },
+      resources: { D: LEGACY },
+      attributeHealer: healer,
+    };
+    for (const value of [
+      { Ref: 'D' },
+      { 'Fn::GetAtt': ['D', 'AnomalyDetectorId'] },
+      { 'Fn::GetAtt': ['D', 'Id'] },
+    ]) {
+      await expect(resolver.resolve(value, ctx)).resolves.toBe(DESCRIPTOR);
+    }
+    const mine = log.warn.filter((m) => m.includes('AnomalyDetector D'));
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatch(cause);
+    expect(mine[0]).toMatch(/cloudwatch:DescribeAnomalyDetectors/);
+  });
+
+  it('a reader with no heal warns too', async () => {
+    await expect(resolve({ Ref: 'D' }, LEGACY)).resolves.toBe(DESCRIPTOR);
+    expect(log.warn.some((m) => /AnomalyDetector D: .*does not re-read/.test(m))).toBe(true);
+  });
+
+  it('a record holding the AWS id never warns', async () => {
+    await resolve({ Ref: 'D' }, NEW, vi.fn(async () => ({ kind: 'not-found' }) as const));
+    expect(log.warn.filter((m) => m.includes('AnomalyDetector'))).toEqual([]);
+  });
+
+  it('the export guard judges a heal that cannot resolve the id as unchanged when the value stayed', async () => {
+    const EXPORT = 'Producer:DetectorId';
+    const affected = await findAffectedExports({
+      template: {
+        Resources: { D: { Type: TYPE, Properties: PROPS } },
+        Outputs: { DetectorId: { Value: { Ref: 'D' }, Export: { Name: EXPORT } } },
+      },
+      conditions: {},
+      changes: new Map(),
+      currentState: {
+        version: STATE_SCHEMA_VERSION_CURRENT,
+        stackName: 'Producer',
+        region: 'us-east-1',
+        resources: { D: LEGACY },
+        outputs: { DetectorId: DESCRIPTOR, [EXPORT]: DESCRIPTOR },
+        exportNames: [EXPORT],
+        lastModified: 0,
+      } as StackState,
+      resolve: (v) => resolve(v, LEGACY, vi.fn(async () => ({ kind: 'not-found' }) as const)),
+      replaces: () => false,
+    });
+    expect(affected).toEqual([]);
+  });
+
+  it("the export guard's respelling probe failing leaves a moved value judged changed", async () => {
+    const EXPORT = 'Producer:DetectorId';
+    const probe = JSON.stringify({ 'Fn::GetAtt': ['D', 'AnomalyDetectorId'] });
+    const affected = await findAffectedExports({
+      template: {
+        Resources: { D: { Type: TYPE, Properties: PROPS } },
+        Outputs: { DetectorId: { Value: { Ref: 'D' }, Export: { Name: EXPORT } } },
+      },
+      conditions: {},
+      changes: new Map(),
+      currentState: {
+        version: STATE_SCHEMA_VERSION_CURRENT,
+        stackName: 'Producer',
+        region: 'us-east-1',
+        resources: { D: NEW },
+        outputs: { DetectorId: DESCRIPTOR, [EXPORT]: DESCRIPTOR },
+        exportNames: [EXPORT],
+        lastModified: 0,
+      } as StackState,
+      resolve: async (v) => {
+        if (JSON.stringify(v) === probe) throw new Error('read failed');
+        return resolve(v, NEW);
+      },
+      replaces: () => false,
+    });
+    expect(affected).toEqual([{ exportName: EXPORT, reason: 'changed' }]);
+  });
+});
+
+describe('cdkd orphan: Ref and GetAtt of one detector agree (O2, O3)', () => {
+  function fetcher(orphan: ResourceState, getAttribute: (...a: unknown[]) => Promise<unknown>) {
+    const provider = { getAttribute: vi.fn(getAttribute) };
+    const registry = {
+      getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      getProvider: () => provider,
+    };
+    return { f: new AttributeFetcher({ D: orphan }, registry as never, {}), provider };
+  }
+
+  it('a pre-#8604 record: Ref and GetAtt both take the live AWS id', async () => {
+    const { f, provider } = fetcher(LEGACY, async () => AWS_ID);
+    await expect(f.refValue('D')).resolves.toEqual({ ok: true, value: AWS_ID });
+    await expect(f.getAtt('D', 'Id')).resolves.toMatchObject({ ok: true, value: AWS_ID });
+    expect(provider.getAttribute).toHaveBeenCalled();
+  });
+
+  it('a pre-#8604 record the live read cannot answer: both refused alike', async () => {
+    const { f } = fetcher(LEGACY, async () => undefined);
+    const ref = await f.refValue('D');
+    const getAtt = await f.getAtt('D', 'AnomalyDetectorId');
+    expect(ref.ok).toBe(false);
+    expect(getAtt.ok).toBe(false);
+  });
+
+  it('a metric-math detector holding its AWS id serves it with no live read', async () => {
+    const math = {
+      ...NEW,
+      physicalId: 'math:0123456789abcdef',
+      properties: { MetricMathAnomalyDetector: { MetricDataQueries: [] } },
+    } as ResourceState;
+    const { f, provider } = fetcher(math, async () => undefined);
+    await expect(f.refValue('D')).resolves.toEqual({ ok: true, value: AWS_ID });
+    await expect(f.getAtt('D', 'Id')).resolves.toMatchObject({ ok: true, value: AWS_ID });
+    expect(provider.getAttribute).not.toHaveBeenCalled();
+  });
+});
+
+describe('O4: the orphan secret check reads a pre-#8604 descriptor copy as absent', () => {
+  it('a record carrying a secret elsewhere refuses the live id only when the copy is absent', () => {
+    const masked = { ...PROPS, Dimensions: [{ Name: 'q', Value: '***' }] };
+    expect(
+      secretDerivedLiveAttribute({ ...LEGACY, properties: masked } as ResourceState, 'Id')
+    ).toBeDefined();
+    expect(
+      secretDerivedLiveAttribute({ ...NEW, properties: masked } as ResourceState, 'Id')
+    ).toBeUndefined();
   });
 });

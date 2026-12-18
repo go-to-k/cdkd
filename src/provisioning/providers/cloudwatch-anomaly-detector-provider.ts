@@ -16,12 +16,13 @@ import {
 } from '@aws-sdk/client-cloudwatch';
 import { isDeepStrictEqual } from 'node:util';
 import { comparableBag } from '../comparable-scalars.js';
+import { derivePhysicalId, liveSingle } from './cloudwatch-anomaly-detector/descriptor-id.js';
 import {
-  derivePhysicalId,
-  liveDetectorHasPhysicalId,
-  liveSingle,
-} from './cloudwatch-anomaly-detector/descriptor-id.js';
-import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
+  awsIdByPhysicalId,
+  callerAccount,
+  idAttributes,
+} from './cloudwatch-anomaly-detector/live-id.js';
+import { containsIntrinsic } from '../property-coverage.js';
 import { getLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -448,9 +449,9 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
    * serves the recorded one). The registry schema exposes a single read-only
    * attribute, `AnomalyDetectorId` (formerly `Id`); both answer the AWS id, as
    * CloudFormation's does (#8604), read by matching each listed single-metric
-   * detector's descriptor against the physical id. A metric-math detector's id
-   * is a hash of the template's queries, which no listing reproduces, and a
-   * detector not listed is gone: both `undefined`.
+   * detector's descriptor against the physical id ({@link awsIdByPhysicalId}).
+   * A metric-math detector's id is a hash of the template's queries, which no
+   * listing reproduces, and a detector not listed is gone: both `undefined`.
    */
   async getAttribute(
     physicalId: string,
@@ -459,22 +460,7 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     logicalId: string
   ): Promise<unknown> {
     if ((ID_ATTRIBUTES as readonly string[]).includes(attributeName)) {
-      if (physicalId.startsWith('math:')) return undefined;
-      let nextToken: string | undefined;
-      do {
-        const resp = await this.cloudWatchClient.send(
-          new DescribeAnomalyDetectorsCommand({
-            AnomalyDetectorTypes: ['SINGLE_METRIC'],
-            ...(nextToken && { NextToken: nextToken }),
-          })
-        );
-        const match = (resp.AnomalyDetectors ?? []).find((d) =>
-          liveDetectorHasPhysicalId(d, physicalId)
-        );
-        if (match !== undefined) return match.AnomalyDetectorId;
-        nextToken = resp.NextToken;
-      } while (nextToken);
-      return undefined;
+      return awsIdByPhysicalId(this.cloudWatchClient, physicalId, callerAccount);
     }
     throw new ProvisioningError(
       `Unknown attribute ${attributeName} for ${resourceType} (only 'AnomalyDetectorId' and 'Id' are defined)`,
@@ -606,17 +592,24 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
       );
     });
     const noAccount = matches.find((d) => liveSingle(d).AccountId === undefined);
-    if (account === undefined) return noAccount ?? matches[0];
+    if (account === undefined) {
+      // A record declaring no account is the caller's own detector (#8604):
+      // one listed without AccountId, or listed with the caller's. A
+      // monitoring account's cross-account detector on the same metric is
+      // another detector: its AWS id must never be recorded or served as this
+      // one's. One STS call, made only when no unaccounted match exists.
+      if (noAccount !== undefined || matches.length === 0) return noAccount;
+      const caller = await callerAccount();
+      return matches.find((d) => scalarText(liveSingle(d).AccountId) === caller);
+    }
     const exact = matches.find((d) => scalarText(liveSingle(d).AccountId) === scalarText(account));
     if (exact !== undefined || noAccount === undefined) return exact;
     // An own-account detector may read back with no AccountId: it is the
     // record's only when the record names the caller's own account, else a
     // deleted cross-account detector would read as this one. One STS call,
     // made only here.
-    const identity = await getAwsClients().sts.send(new GetCallerIdentityCommand({}));
-    return identity.Account !== undefined && identity.Account === scalarText(account)
-      ? noAccount
-      : undefined;
+    const caller = await callerAccount();
+    return caller !== undefined && caller === scalarText(account) ? noAccount : undefined;
   }
 
   /**
@@ -636,8 +629,24 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
    */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (!input.knownPhysicalId) return null;
+    // `--migrate-from-cloudformation`: CloudFormation's physical id IS the AWS
+    // id, recorded as is with no call.
+    if (input.knownPhysicalIdFromCloudFormation === true) {
+      return {
+        physicalId: input.knownPhysicalId,
+        attributes: idAttributes(input.knownPhysicalId),
+      };
+    }
     const properties = input.properties;
-    if (properties === undefined || !descriptorAddressable(properties)) {
+    // A descriptor still holding an intrinsic (`cdkd import` resolves only the
+    // `Ref`s its overrides name; an ALB `LoadBalancerFullName` dimension stays
+    // a `Fn::GetAtt`) cannot be matched: adopt with no id, which the deploy's
+    // heal records once the descriptor resolves.
+    if (
+      properties === undefined ||
+      !descriptorAddressable(properties) ||
+      containsIntrinsic(properties)
+    ) {
       return { physicalId: input.knownPhysicalId, attributes: {} };
     }
     const detector = await this.findDetector(properties);
@@ -954,11 +963,6 @@ function toDate(value: unknown, mask: MaskerFn): Date | undefined {
     );
   }
   return parsed;
-}
-
-/** The id attributes for AWS's `AnomalyDetectorId`, under both names; none when AWS answered none. */
-function idAttributes(awsId: string | undefined): Record<string, unknown> {
-  return awsId ? { AnomalyDetectorId: awsId, Id: awsId } : {};
 }
 
 /** Can `properties`' descriptor address a read: one is declared and none of it is secret-derived? */
