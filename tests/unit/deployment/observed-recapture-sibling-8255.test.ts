@@ -9,6 +9,7 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { withoutLostUndeclaredMembers } from '../../../src/provisioning/sibling-owned-members.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const make = (): ObservedCapture =>
@@ -176,8 +177,15 @@ describe('a parent update never makes another writer\'s value on an undeclared k
 
     it(`${pair.name}: without the earlier record the update adopts the value (the #8255 shape)`, async () => {
       const record = await updateParent(pair, false);
+      // The baseline adopted the writer's value: the shape #8255 prevents.
+      expect(record.observedProperties?.[pair.key]).toEqual(pair.v2Read[pair.key]);
+      // go-to-k/cdkd#8605: a list member nothing declares that AWS lost is no
+      // longer reported (a second layer); any other adopted value still is.
+      const oneWay =
+        withoutLostUndeclaredMembers(pair.type, record.observedProperties ?? {}, pair.v3Read, templateOf(pair)) !==
+        record.observedProperties;
       const changes = await drift(record, pair.v3Read);
-      expect(changes.map((c) => c.path)).toEqual([pair.key]);
+      expect(changes.map((c) => c.path)).toEqual(oneWay ? [] : [pair.key]);
     });
   }
 });
