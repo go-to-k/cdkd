@@ -233,6 +233,7 @@ describe('the rule reaches every checker that emits an annotation', () => {
       .sort();
 
     expect(emitters, 'the emitter population changed -- decide, do not re-floor').toEqual([
+      'check-pr-class-closure.ts',
       'check-pr-non-english-text.ts',
       'check-pr-title-prefix-scope.ts',
     ]);

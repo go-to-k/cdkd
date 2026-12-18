@@ -11,6 +11,7 @@ paths:
   - '.github/workflows/issue-conventions.yml'
   - 'tests/unit/scripts/pr-title-prefix-scope.test.ts'
   - 'tests/unit/scripts/pr-non-english-text.test.ts'
+  - 'tests/unit/scripts/pr-class-closure.test.ts'
   - 'tests/unit/scripts/gh-body-english.test.ts'
   - 'tests/unit/scripts/issue-classification-labels.test.ts'
   - 'tests/unit/scripts/workflow-registration.test.ts'
@@ -20,12 +21,9 @@ paths:
 # The CI checks on GitHub artifacts
 
 These take a GITHUB ARTIFACT — a PR title, a changed-file list, an issue body —
-and report by failing a workflow job. That is a different subject and a different
-failure mode from the `src/`-analysing generators in
-[layout-scripts.md](layout-scripts.md). The stopping rule that decides which side
-a new check belongs on is in [hooks.md](hooks.md), and **both of its clauses have
-to be stated when applying it**: harm completing at the moment of the action, AND
-landing on a THIRD PARTY's artifact.
+and report by failing a workflow job, unlike the `src/` generators in
+[layout-scripts.md](layout-scripts.md). Whether a check belongs here or in a
+hook is [hooks.md](hooks.md)'s stopping rule; state both clauses.
 
 ## scripts/check-pr-title-prefix-scope.ts
 
@@ -61,7 +59,7 @@ Run from `pr-title-check.yml` on `opened` / `edited` / `synchronize` /
   GitHub returns the merge settings only to an ADMIN token, and it is
   all-or-nothing over the four fields read: if any is missing the step emits
   `::warning:: NOT VERIFIED`, exits 0, and says nothing was checked — never a
-  success line. The real audit runs in `/verify-pr` with a maintainer's token.
+  success line; `/verify-pr` runs it with a maintainer's token.
 - **Fail-open surfaces, each closed deliberately**: the changed-file list comes
   from `gh api repos/{o}/{r}/pulls/{n}/files --paginate`, not a local `git diff`
   (`actions/checkout` fetches depth 1, so a 3-dot diff would be silently wrong,
@@ -93,13 +91,11 @@ shared `gh-subject.ts`, run from `issue-conventions.yml` on `issues` /
   wrong. `unlabeled` is deliberately NOT a trigger: a removal is
   indistinguishable from a label never applied, so it would be re-applied.
   `Session-fit` and `Estimate` stay out.
-- **A workflow speaks after the artifact is public**, so for an issue or
-  comment the check reports on text every reader can already see.
 - **Coverage losses, not recoverable here**: a workflow sees only its own
   repository's events, so cross-repo filing needs a copy in each sibling repo;
   and subscribing to `issues` / `issue_comment` / `pull_request` leaves PR REVIEW
   comments, commit comments, discussions, gists and `gh release create|edit
-  --notes` uncovered — think in terms of the EVENT SET, not the verb set.
+  --notes` uncovered (EVENT SET, not verb set).
 - **The Bot-sender filter lives in BOTH halves, and the script is the
   authority.** Two of these jobs POST comments, and a comment is itself an
   `issue_comment: created` event, so without the filter the check scans its own
@@ -111,12 +107,15 @@ shared `gh-subject.ts`, run from `issue-conventions.yml` on `issues` /
   asserted. An ABSENT `SENDER_TYPE` means SCAN — defaulting to skip would disable
   the check for any caller that forgot the variable.
 - **A sibling script is imported with a `.ts` extension, not `.js`.** Node's type
-  stripping resolves specifiers literally, so a `.js` specifier for
-  `scripts/gh-subject.ts` fails under `node scripts/check-gh-body-english.ts`.
-  AGENTS.md's `.js` rule governs bundled `src/**`, which these are not.
+  stripping resolves specifiers literally; AGENTS.md's `.js` rule is for the
+  bundled `src/**`.
 
-## The PR-CONTENT check
+## The PR-CONTENT checks (`pr-content-checks.yml`)
 
-`check-pr-non-english-text.ts` (+ `scripts/non-english-allowlist.txt`), run
-from `pr-content-checks.yml` over the PR DIFF. Detail:
-[layout-ci-pr-content.md](layout-ci-pr-content.md).
+- `check-pr-non-english-text.ts` (+ `scripts/non-english-allowlist.txt`) over
+  the PR DIFF. Detail: [layout-ci-pr-content.md](layout-ci-pr-content.md).
+- `check-pr-class-closure.ts` (job `class-closure`): a body closing an issue
+  titled `recurrence of #N` needs `Class-closure-test: <path>` lines, each a
+  `tests/**/*.test.ts` the PR adds or modifies, or `Class-closure-test: none —
+  <reason>` (implement.md §5-b). One declared key, never other wording (Tooling
+  Policy rule 2); an unreadable body, file list or title fails closed.

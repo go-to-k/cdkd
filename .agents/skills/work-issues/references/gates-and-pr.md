@@ -2,7 +2,7 @@
 
 ## 6. Checks + PR (per lane)
 
-**Nothing blocks a commit on these checks**, but they are required; CI and
+Nothing blocks a commit on these checks, but they are required; CI and
 `.claude/hooks/*-gate.sh` gate the merge (`/tla-sync` in the lane when
 `markgate status tla-sync --explain` lists a scope, #7716; an un-`mise trust`ed
 tree lists none, #8149).
@@ -40,13 +40,12 @@ same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
 
 All green, then commit. The PR TITLE is release-please's subject: a
 `fix:` / `feat:` one with no `src/**` change is refused in CI (#2717). Push, open the PR from
-`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (#7417), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A) and NO `--label` (the workflow copies the issue's; #6108,
+`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (#7417), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A), a `Class-closure-test:` line for a recurrence (§5-b) and NO `--label` (the workflow copies the issue's; #6108,
 #6255), then STOP: the CI wait (`ship.md`'s "Read the merge state" poll) is
 the parent's or a probe lane's.
 A `gh pr merge` refused over a PEER's (unattributed or stale) sentinel is never
-routed around: wait out a LIVE hunt with a BACKGROUND poll until the owner
-files the refusal NAMES are gone (`find`, never a zsh glob; #6928): peers'
-live hunts may keep the dir non-empty. Then retry
+routed around: wait out a LIVE hunt with a BACKGROUND poll until the files the
+refusal NAMES are gone (`find`, never a zsh glob; #6928). Then retry
 the verb ONCE; a stale one: ask, then destroy under
 `CDKD_BUGHUNT_OWNER=<that owner>` (#6227).
 

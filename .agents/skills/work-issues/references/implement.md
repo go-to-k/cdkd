@@ -64,10 +64,10 @@ done                                                               # RIGHT
 
 - A fix round owes the same sweep, over the CODE not the diff's files:
   `grep -rn "<field / helper / message changed>" src/ tests/integration/` —
-  `verify.sh` greps pin wording the unit suite cannot see (#3706).
-  A change that REFUSES what it used to accept (warn → refuse) also greps the
-  property through `tests/integration/*/{lib,verify.sh}` before claiming "no
-  fixture impact": fixtures deploy malformed values ON PURPOSE (#3780).
+  `verify.sh` greps pin wording the unit suite cannot see (#3706). A change
+  REFUSING what it accepted greps the property through
+  `tests/integration/*/{lib,verify.sh}` too: fixtures deploy malformed values
+  ON PURPOSE (#3780).
 - **Count the population BEFORE the fix, assert it afterwards** — a checker's
   UNGATED class (`unresolved`) included, asserted by the END STATE, not its
   verdict (#6928). A fix REMOVING
@@ -80,8 +80,10 @@ done                                                               # RIGHT
   one, `filing.md`) or a sibling the fix or review turns up proves one. A fix
   keyed on this instance's shape leaves the third open; a name or doc wording
   that decides coverage is a hand list, so its check fails on every NEW
-  input until reviewed. The PR owes three things, named in its body; only
-  item 3 may move, to a same-run PR, never `next` reason (b) (#8215):
+  input until reviewed. The PR owes three things, named in its body, item 3
+  as a `Class-closure-test: <path>` line (CI-checked on a
+  `recurrence of #N`); only item 3 may move, to a same-run PR
+  (`Class-closure-test: none — <that PR>`), never `next` reason (b) (#8215):
   1. **The mechanism changed**, so the class cannot occur: decide on the
      property that separates the cases (provenance, not value), not on a
      list of known bad inputs.
@@ -89,8 +91,7 @@ done                                                               # RIGHT
      mechanism could still surface, through ONE shared helper.
   3. **A generated invariant test over the class's input space** (write
      sites: a fence over all), in its own file, never the known instances
-     alone (secret values × literal positions → `NO_CHANGE`, no plaintext);
-     a broken mechanism must fail cases neither instance covered. Several
+     alone; a broken mechanism must fail cases neither instance covered. Several
      entry points: drive EACH one's input selection, not the core (#7339).
 - A defect this lane is NOT fixing gets FILED (§5-f): a PR-body
   note is never read again once merged (#6871).
