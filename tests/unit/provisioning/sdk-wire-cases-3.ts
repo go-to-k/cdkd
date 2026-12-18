@@ -593,6 +593,23 @@ export const CASES_3: TypeCase[] = [
           'update-remove:DefaultPolicy': DEFAULT_POLICY_REFUSED,
         },
       },
+      {
+        // go-to-k/cdkd#8474: a MultiAvailabilityZone policy, its class
+        // (create-only) and its cross-Region copy setting.
+        name: 'a MultiAvailabilityZone policy',
+        bag: {
+          Description: 'd',
+          ExecutionRoleArn: ROLE,
+          State: 'ENABLED',
+          PolicyClass: 'MULTI_AVAILABILITY_ZONE_POLICY',
+          CopyTags: true,
+          CrossRegionCopyConfiguration: {
+            CopyInterval: { Interval: 6, IntervalUnit: 'HOURS' },
+            Destinations: [{ TargetRegion: 'us-west-2' }],
+          },
+          Exclusions: { ExcludeVolumeTypes: ['gp2'] },
+        },
+      },
     ],
   },
   {

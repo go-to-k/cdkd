@@ -22,6 +22,7 @@ import {
   replicationSourceOf,
 } from './shared.js';
 import { expressConfigurationFlag } from './express-writer.js';
+import { clusterNetworkingCombinationRefusal, networkingFlag } from './cluster-networking.js';
 import { readClusterRestore } from './cluster-restore.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { refuseRestoreFromItself } from '../../restore-source-guard.js';
@@ -90,6 +91,11 @@ export function clusterCreatePreflight(
     localWriteForwardingFlag(properties['EnableLocalWriteForwarding']) === 'malformed';
   const globalForwardingSkipped =
     globalWriteForwardingFlag(properties['EnableGlobalWriteForwarding']) === 'malformed';
+  // go-to-k/cdkd#8475: likewise the network mode flags; a rollback re-create
+  // skips a malformed one, and with it the other (the pair is never split).
+  const vpcNetworkingSkipped = networkingFlag(properties['EnableVPCNetworking']) === 'malformed';
+  const gatewaySkipped = networkingFlag(properties['EnableInternetAccessGateway']) === 'malformed';
+  const networkingSkipped = vpcNetworkingSkipped || gatewaySkipped;
   // go-to-k/cdkd#5639: likewise the Availability Zones, which must be a list
   // of names; a rollback re-create sends none (RDS picks the zones).
   const rawAvailabilityZones = properties['AvailabilityZones'];
@@ -119,6 +125,13 @@ export function clusterCreatePreflight(
   // go-to-k/cdkd#5639: a point-in-time or snapshot restore (`readClusterRestore`),
   // refused before any call where CloudFormation refuses its keys. It creates
   // no express writer: neither restore call has such a member.
+  // go-to-k/cdkd#8475: a combination RDS refuses, on a template create only.
+  const networkingRefusal = replaying
+    ? undefined
+    : clusterNetworkingCombinationRefusal(properties, logicalId);
+  if (networkingRefusal !== undefined) {
+    throw markNonRetryable(new ProvisioningError(networkingRefusal, resourceType, logicalId));
+  }
   const restore = readClusterRestore(properties, resourceType, logicalId);
   const express = expressFlag === true && restore === undefined;
   // go-to-k/cdkd#5639: likewise a replication source that is not a string,
@@ -157,6 +170,8 @@ export function clusterCreatePreflight(
     ],
     [globalClusterSkipped, 'GlobalClusterIdentifier', 'a string', 'no global cluster'],
     [expressSkipped, 'WithExpressConfiguration', 'true or false', 'no express configuration'],
+    [vpcNetworkingSkipped, 'EnableVPCNetworking', 'true or false', "RDS's default networking"],
+    [gatewaySkipped, 'EnableInternetAccessGateway', 'true or false', "RDS's default gateway"],
     // go-to-k/cdkd#5639: a Multi-AZ DB cluster's instance class, storage
     // size and IOPS.
     [classSkipped, 'DBClusterInstanceClass', 'a string', 'no instance class sent'],
@@ -212,6 +227,7 @@ export function clusterCreatePreflight(
     ...(availabilityZonesSkipped ? ['AvailabilityZones'] : []),
     ...(globalClusterSkipped ? ['GlobalClusterIdentifier'] : []),
     ...(expressSkipped ? ['WithExpressConfiguration'] : []),
+    ...(networkingSkipped ? ['EnableVPCNetworking', 'EnableInternetAccessGateway'] : []),
     ...(classSkipped ? ['DBClusterInstanceClass'] : []),
     ...(allocatedSkipped ? ['AllocatedStorage'] : []),
     ...(iopsSkipped ? ['Iops'] : []),

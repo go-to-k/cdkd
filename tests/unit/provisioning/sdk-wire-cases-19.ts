@@ -236,6 +236,9 @@ function armCluster(_physicalId: string, bag: Bag): void {
   let instanceClass = bag['DBClusterInstanceClass'] as string | undefined;
   let allocatedStorage = bag['AllocatedStorage'] as number | undefined;
   let iops = bag['Iops'] as number | undefined;
+  // go-to-k/cdkd#8475: the network mode the last create or modify sent.
+  let vpcNetworking = bag['EnableVPCNetworking'] as boolean | undefined;
+  let gateway = bag['EnableInternetAccessGateway'] as boolean | undefined;
   const roles = { current: liveRoles(bag) };
   let detached = false;
   setOutputOverrides({
@@ -272,6 +275,8 @@ function armCluster(_physicalId: string, bag: Bag): void {
       instanceClass = (input['DBClusterInstanceClass'] as string | undefined) ?? instanceClass;
       allocatedStorage = (input['AllocatedStorage'] as number | undefined) ?? allocatedStorage;
       iops = (input['Iops'] as number | undefined) ?? iops;
+      vpcNetworking = (input['EnableVPCNetworking'] as boolean | undefined) ?? vpcNetworking;
+      gateway = (input['EnableInternetAccessGateway'] as boolean | undefined) ?? gateway;
       return {};
     },
     DescribeDBClustersCommand: () => ({
@@ -291,6 +296,8 @@ function armCluster(_physicalId: string, bag: Bag): void {
           ...(instanceClass !== undefined && { DBClusterInstanceClass: instanceClass }),
           ...(allocatedStorage !== undefined && { AllocatedStorage: allocatedStorage }),
           ...(iops !== undefined && { Iops: iops }),
+          ...(vpcNetworking !== undefined && { VPCNetworkingEnabled: vpcNetworking }),
+          ...(gateway !== undefined && { InternetAccessGatewayEnabled: gateway }),
         },
       ],
     }),
@@ -614,6 +621,39 @@ const CLUSTER_CASE: TypeCase = {
           ])
         ),
         'update-remove:EnableGlobalWriteForwarding': `left in place on removal: ModifyDBCluster treats an absent member as "no change", and CloudFormation's handler sends null for a removed EnableGlobalWriteForwarding, read from the handler source, not measured (${SRC} clusterModifyScalarMembers)`,
+      },
+    },
+    {
+      name: 'Aurora PostgreSQL without VPC networking, through an internet access gateway (go-to-k/cdkd#8475)',
+      bag: {
+        Engine: 'aurora-postgresql',
+        MasterUsername: 'admin',
+        EnableIAMDatabaseAuthentication: true,
+        EnableVPCNetworking: false,
+        EnableInternetAccessGateway: true,
+      },
+      expectedSilent: {
+        ...CLUSTER_ENGINE_SILENT,
+        ...CLUSTER_MASTER_USERNAME_SILENT,
+        'update-remove:EnableIAMDatabaseAuthentication': KEPT('EnableIAMDatabaseAuthentication'),
+        ...Object.fromEntries(
+          ['create-vary', 'update-vary'].map((d) => [
+            `${d}:EnableVPCNetworking`,
+            `the varied value (true) beside this bag's EnableInternetAccessGateway: true is the pair RDS refuses, which cdkd refuses before any call (${SRC} cluster-networking.ts clusterNetworkingCombinationRefusal); the other flag's vary delivers the member`,
+          ])
+        ),
+        ...Object.fromEntries(
+          ['EnableVPCNetworking', 'EnableInternetAccessGateway'].map((key) => [
+            `update-remove:${key}`,
+            `left in place on removal: a removal sends neither flag and the cluster keeps its mode, as CloudFormation keeps it (measured on go-to-k/cdkd#8475; ${SRC} cluster-networking.ts)`,
+          ])
+        ),
+      },
+      expectedRemovalThrows: {
+        'create:EnableVPCNetworking': {
+          why: "the gateway alone on a non-express cluster takes RDS's default VPC networking (on), the pair RDS refuses: refused before any call (go-to-k/cdkd#8475)",
+          says: /both VPC networking and an internet access gateway/,
+        },
       },
     },
     {

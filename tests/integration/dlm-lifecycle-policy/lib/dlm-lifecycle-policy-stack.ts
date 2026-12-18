@@ -33,6 +33,11 @@ import type { Construct } from 'constructs';
  *
  * An EVENT_BASED_POLICY naming the same fresh role (issue #7808) proves the
  * create is retried while IAM propagates the role to DLM.
+ *
+ * go-to-k/cdkd#8474: a DISABLED MultiAvailabilityZone policy (`PolicyClass`,
+ * one per region) carries a top-level `CrossRegionCopyConfiguration`; the
+ * UPDATE phase raises its copy interval 6 -> 12 hours in place. Neither
+ * property has an L1 prop in the pinned aws-cdk-lib, so both are overrides.
  */
 export class DlmLifecyclePolicyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -105,6 +110,21 @@ export class DlmLifecyclePolicyStack extends cdk.Stack {
             // issue #5546: the REMOVAL redeploy also changes the count, so
             // the kept Description rides a real UpdateLifecyclePolicy call.
             retainRule: { count: isRemoval ? 2 : 1 },
+            // go-to-k/cdkd#8474: DLM reads these back in an unstable order, so
+            // phase 1b's zero-drift check proves they compare as a set. The
+            // policy targets a tag no volume carries: nothing is copied.
+            crossRegionCopyRules: [
+              {
+                targetRegion: 'us-west-2',
+                encrypted: false,
+                retainRule: { interval: 1, intervalUnit: 'DAYS' },
+              },
+              {
+                targetRegion: 'us-east-2',
+                encrypted: false,
+                retainRule: { interval: 1, intervalUnit: 'DAYS' },
+              },
+            ],
           },
         ],
       },
@@ -181,9 +201,26 @@ export class DlmLifecyclePolicyStack extends cdk.Stack {
       tags: [{ key: 'cdkd-integ', value: 'dlm-lifecycle-policy' }],
     });
 
+    // go-to-k/cdkd#8474: DISABLED, and no Multi-AZ volume exists, so it never
+    // snapshots or copies anything.
+    const multiAzPolicy = new dlm.CfnLifecyclePolicy(this, 'MultiAzPolicy', {
+      description: 'cdkd integ multi-az policy',
+      executionRoleArn: role.roleArn,
+      state: 'DISABLED',
+      tags: [{ key: 'cdkd-integ', value: 'dlm-lifecycle-policy' }],
+    });
+    multiAzPolicy.addPropertyOverride('PolicyClass', 'MULTI_AVAILABILITY_ZONE_POLICY');
+    multiAzPolicy.addPropertyOverride('CrossRegionCopyConfiguration', {
+      CopyInterval: { Interval: isUpdate ? 12 : 6, IntervalUnit: 'HOURS' },
+      // Two destinations: DLM reads them back reordered (#8474), so phase 1b's
+      // zero-drift check proves the list compares as a set.
+      Destinations: [{ TargetRegion: 'us-west-2' }, { TargetRegion: 'us-east-2' }],
+    });
+
     new cdk.CfnOutput(this, 'PolicyId', { value: policy.ref });
     new cdk.CfnOutput(this, 'PolicyArn', { value: policy.attrArn });
     new cdk.CfnOutput(this, 'DefaultPolicyId', { value: defaultPolicy.ref });
     new cdk.CfnOutput(this, 'EventPolicyId', { value: eventPolicy.ref });
+    new cdk.CfnOutput(this, 'MultiAzPolicyId', { value: multiAzPolicy.ref });
   }
 }

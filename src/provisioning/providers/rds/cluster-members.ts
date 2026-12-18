@@ -667,6 +667,9 @@ export const CLUSTER_BOOLEAN_SCALARS = [
   'EnableHttpEndpoint',
   'EnableLocalWriteForwarding',
   'EnableGlobalWriteForwarding',
+  // go-to-k/cdkd#8475: the network mode flags (`cluster-networking.ts`).
+  'EnableVPCNetworking',
+  'EnableInternetAccessGateway',
 ] as const;
 
 /**

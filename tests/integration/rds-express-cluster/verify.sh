@@ -10,8 +10,25 @@
 #   1. deploy: the record is provisionedBy=sdk, the writer is `available`, the
 #      recorded writer resource id equals the live DbiResourceId, and the stack
 #      output endpoint equals the live cluster endpoint.
+#      go-to-k/cdkd#8475: the declared network mode, against express
+#      configuration's defaults (EnableVPCNetworking true,
+#      EnableInternetAccessGateway false: the default VPC), reads back from
+#      DescribeDBClusters.
 #   2. UPDATE (CDKD_TEST_UPDATE=true): BackupRetentionPeriod 1 -> 7 live, and the
-#      record still carries the same writer resource id.
+#      record still carries the same writer resource id. go-to-k/cdkd#8475: the
+#      same deploy moves the cluster out of its VPC onto an internet access
+#      gateway; the live cluster reports VPCNetworkingEnabled false /
+#      InternetAccessGatewayEnabled true and the record stays provisionedBy=sdk.
+#      After phases 1 and 2, `cdkd drift --json` must have compared the cluster
+#      and report no EnableVPCNetworking / EnableInternetAccessGateway change.
+#   2b. CDKD_TEST_NET=omit: the template stops declaring the flags; the live
+#      mode stays False/True and the record declares neither.
+#   2c. CDKD_TEST_NET=in-vpc + CDKD_TEST_FAIL=true: the move into the VPC is
+#      followed by a queue AWS refuses (DependsOn the cluster), so the deploy
+#      fails and cdkd rolls back; the live mode is False/True again (cdkd
+#      restores the observed pre-deploy mode, unlike CloudFormation, by
+#      maintainer decision), the record still declares neither flag and the
+#      state holds no FailingQueue.
 #   3. refusal: with an out-of-band instance in the cluster, `cdkd destroy`
 #      exits 2 with "besides the writer express configuration created" and
 #      deletes NOTHING (the writer is not `deleting`, the cluster and the state
@@ -209,6 +226,50 @@ assert_writer_recorded() { # usage: assert_writer_recorded <expected resource id
   echo "    OK ($2): record carries cdkd:ExpressWriterResourceId=${got}"
 }
 
+# go-to-k/cdkd#8475: the live network mode, and the record still on the SDK route.
+assert_network_mode() { # usage: assert_network_mode <vpc> <gateway> <phase label>
+  local vpc gateway by
+  vpc="$(cluster_field VPCNetworkingEnabled)" || { echo "FAIL ($3): could not read VPCNetworkingEnabled" >&2; exit 1; }
+  gateway="$(cluster_field InternetAccessGatewayEnabled)" || { echo "FAIL ($3): could not read InternetAccessGatewayEnabled" >&2; exit 1; }
+  if [ "${vpc}" != "$1" ] || [ "${gateway}" != "$2" ]; then
+    echo "FAIL ($3): live VPCNetworkingEnabled=${vpc} InternetAccessGatewayEnabled=${gateway}, expected $1 / $2 (go-to-k/cdkd#8475)" >&2
+    exit 1
+  fi
+  by="$(cluster_record | jq -r '.provisionedBy // "sdk"')" || { echo "FAIL ($3): could not read the ExpressCluster record" >&2; exit 1; }
+  if [ "${by}" != "sdk" ]; then
+    echo "FAIL ($3): ExpressCluster is provisionedBy '${by}', expected sdk — EnableVPCNetworking / EnableInternetAccessGateway must not route it to Cloud Control (go-to-k/cdkd#8475)" >&2
+    exit 1
+  fi
+  echo "    OK ($3): VPCNetworkingEnabled=${vpc} InternetAccessGatewayEnabled=${gateway}, provisionedBy=sdk"
+}
+
+# go-to-k/cdkd#8475: `cdkd drift` reads the network flags back
+# (VPCNetworkingEnabled / InternetAccessGatewayEnabled under the CFn names) and
+# reports neither on the cluster. Reads only the ExpressCluster entry; the
+# sentinel requires that entry to have been COMPARED (clean or drifted), so a
+# report that skipped it cannot pass as "no network drift".
+assert_network_drift_clean() { # usage: assert_network_drift_clean <phase label>
+  local report verdict drift_rc=0
+  # Exit 1 is drift (judged below from the report), so the status is kept, not fatal.
+  report="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json)" || drift_rc=$?
+  verdict="$(jq -r --arg stack "${STACK}" '
+    [.[] | select(.stack == $stack)] as $r |
+    if ($r | length) != 1 then "no-report" else
+      ([$r[0].clean[]? | select(.logicalId | startswith("ExpressCluster"))] | length) as $clean |
+      [$r[0].drifted[]? | select(.logicalId | startswith("ExpressCluster"))] as $d |
+      if ($clean + ($d | length)) != 1 then "not-compared" else
+        ([$d[].changes[]?.path | select(test("^Enable(VPCNetworking|InternetAccessGateway)"))] | join(","))
+        as $net | if $net == "" then "clean" else "drift:" + $net end
+      end
+    end' <<<"${report}")" || return 1
+  if [ "${verdict}" != "clean" ]; then
+    echo "FAIL ($1): cdkd drift (rc ${drift_rc}) on the ExpressCluster network flags reads '${verdict}', expected clean (go-to-k/cdkd#8475)" >&2
+    exit 1
+  fi
+  echo "    OK ($1): cdkd drift compared ExpressCluster and reports no network-flag drift"
+}
+
 # --- Phase 1: deploy ----------------------------------------------------------
 echo "==> Phase 1: deploy the express cluster"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -244,6 +305,8 @@ if [ -z "${LIVE_ENDPOINT}" ] || [ "${LIVE_ENDPOINT}" = "None" ] || [ "${OUT_ENDP
   exit 1
 fi
 echo "    OK (phase 1): output endpoint matches the live endpoint"
+assert_network_mode True False "phase 1"
+assert_network_drift_clean "phase 1"
 
 # --- Phase 2: UPDATE ----------------------------------------------------------
 echo "==> Phase 2: UPDATE (BackupRetentionPeriod 1 -> 7)"
@@ -256,12 +319,67 @@ if [ "${BRP}" != "7" ]; then
   exit 1
 fi
 echo "    OK (phase 2): BackupRetentionPeriod=7"
+assert_network_mode False True "phase 2"
+assert_network_drift_clean "phase 2"
 assert_writer_recorded "${WRITER_RESOURCE_ID}" "phase 2"
 NOW_ID="$(cluster_record | jq -r '.physicalId')"
 if [ "${NOW_ID}" != "${CLUSTER_ID}" ]; then
   echo "FAIL: the UPDATE replaced the cluster (${CLUSTER_ID} -> ${NOW_ID}); expected in place" >&2
   exit 1
 fi
+
+# --- Phase 2b/2c: rollback past a network move (go-to-k/cdkd#8475) ---------------
+# The record must declare neither flag before the failing deploy, so the
+# rollback replays a record with no network mode: cdkd then restores the
+# observed pre-deploy mode (VPC off, gateway on), deliberately unlike
+# CloudFormation, whose rollback leaves the moved mode (maintainer decision).
+network_flags_in_record() { # prints the record's declared flags, '' when neither
+  cluster_record | jq -r '[.properties.EnableVPCNetworking, .properties.EnableInternetAccessGateway] | map(select(. != null) | tostring) | join(",")' || return 1
+}
+echo "==> Phase 2b: stop declaring the network flags (the cluster keeps its mode)"
+CDKD_TEST_UPDATE=true CDKD_TEST_NET=omit node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_network_mode False True "phase 2b"
+FLAGS_2B="$(network_flags_in_record)" || { echo "FAIL (phase 2b): could not read the ExpressCluster record" >&2; exit 1; }
+if [ -n "${FLAGS_2B}" ]; then
+  echo "FAIL (phase 2b): the record still declares network flags '${FLAGS_2B}'" >&2
+  exit 1
+fi
+
+echo "==> Phase 2c: move into the VPC beside a failing queue; cdkd rolls back"
+RC=0
+CDKD_TEST_UPDATE=true CDKD_TEST_NET=in-vpc CDKD_TEST_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DESTROY_LOG}" 2>&1 || RC=$?
+if [ "${RC}" = "0" ]; then
+  echo "FAIL (phase 2c): the deploy with the failing queue succeeded; expected a failure and a rollback" >&2
+  cat "${DESTROY_LOG}" >&2
+  exit 1
+fi
+# The queue's OWN refusal proves it was attempted, which DependsOn allows only
+# after the cluster's update (the move into the VPC, and its wait) succeeded;
+# a FailingQueue merely skipped after a failed cluster move would not carry it.
+if ! grep -q 'FailingQueue' "${DESTROY_LOG}"; then
+  echo "FAIL (phase 2c): the deploy failed without naming FailingQueue; the rollback arm did not run as designed" >&2
+  cat "${DESTROY_LOG}" >&2
+  exit 1
+fi
+if ! grep -qE 'InvalidAttributeValue|MessageRetentionPeriod' "${DESTROY_LOG}"; then
+  echo "FAIL (phase 2c): the deploy log lacks the queue's own refusal (InvalidAttributeValue / MessageRetentionPeriod), so the forward move may never have applied and the rollback replay is unproven" >&2
+  cat "${DESTROY_LOG}" >&2
+  exit 1
+fi
+assert_network_mode False True "phase 2c (after rollback)"
+FLAGS_2C="$(network_flags_in_record)" || { echo "FAIL (phase 2c): could not read the ExpressCluster record" >&2; exit 1; }
+if [ -n "${FLAGS_2C}" ]; then
+  echo "FAIL (phase 2c): the rolled-back record declares network flags '${FLAGS_2C}', expected none" >&2
+  exit 1
+fi
+STATE_2C="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")" || { echo "FAIL (phase 2c): could not read the state file" >&2; exit 1; }
+if jq -e '.resources | keys | any(startswith("FailingQueue"))' <<<"${STATE_2C}" >/dev/null; then
+  echo "FAIL (phase 2c): the state still records FailingQueue after the rollback" >&2
+  exit 1
+fi
+echo "    OK (phase 2c): the rollback restored VPC off / gateway on and the record is unchanged"
 
 # --- Phase 3: refusal with an extra instance -----------------------------------
 echo "==> Phase 3: destroy is refused while another instance is in the cluster"
@@ -333,4 +451,4 @@ echo "    OK (phase 4): writer, cluster and state file gone; no snapshot left"
 trap - EXIT INT TERM
 cleanup
 
-echo "[verify] PASS — RDS DBCluster WithExpressConfiguration: sdk route, writer recorded, in-place update, refusal with an extra instance, clean destroy (go-to-k/cdkd#5984)"
+echo "[verify] PASS — RDS DBCluster WithExpressConfiguration: sdk route, writer recorded, in-place update (network mode moved out of the VPC, go-to-k/cdkd#8475), refusal with an extra instance, clean destroy (go-to-k/cdkd#5984)"

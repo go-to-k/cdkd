@@ -29,6 +29,7 @@ import {
   clusterSizeValue,
 } from './cluster-members.js';
 import { engineLifecycleSupportOf } from './instance-members.js';
+import { clusterNetworkingCreateMembers } from './cluster-networking.js';
 import { awsErrorName } from './shared.js';
 import { parseZonedTimestamp } from './zoned-timestamp.js';
 
@@ -627,6 +628,8 @@ function sharedRestoreMembers(
       VpcSecurityGroupIds: properties['VpcSecurityGroupIds'] as string[],
     }),
     ...(engineLifecycleSupport !== undefined && { EngineLifecycleSupport: engineLifecycleSupport }),
+    // go-to-k/cdkd#8475: both restore calls take the network mode flags.
+    ...clusterNetworkingCreateMembers(properties),
     ...(tags.length > 0 && { Tags: tags }),
   };
 }

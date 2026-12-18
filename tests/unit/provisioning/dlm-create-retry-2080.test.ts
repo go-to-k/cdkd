@@ -96,6 +96,8 @@ interface FakePolicy {
   defaultPolicy: boolean;
   /** A default policy's `PolicyDetails.ResourceType` (`VOLUME` / `INSTANCE`). */
   resourceType?: string;
+  /** go-to-k/cdkd#8474: a MultiAvailabilityZone policy's class, on the list summary too. */
+  policyClass?: string;
   created: Date;
 }
 
@@ -134,6 +136,9 @@ class FakeDlm {
           ...(input['DefaultPolicy'] !== undefined && {
             resourceType: input['DefaultPolicy'] as string,
           }),
+          ...(input['PolicyClass'] !== undefined && {
+            policyClass: input['PolicyClass'] as string,
+          }),
         });
         if (this.loseNextCreateResponse) {
           const error = this.loseNextCreateResponse;
@@ -149,6 +154,7 @@ class FakeDlm {
             PolicyId: p.id,
             Description: p.description,
             DefaultPolicy: p.defaultPolicy,
+            ...(p.policyClass !== undefined && { PolicyClass: p.policyClass }),
           })),
         };
       }
@@ -269,6 +275,18 @@ describe('DLMLifecyclePolicyProvider CreateLifecyclePolicy retry safety (issue #
     aws.loseNextCreateResponse = transient500();
 
     await createWithRetry({ ...PROPS, DefaultPolicy: 'VOLUME' });
+
+    const line = reportLine()!;
+    expect(line).toContain('1 lifecycle policy(ies) were created');
+    expect(line).toContain('policy-00000000000000002');
+    expect(line).not.toContain('policy-00000000000000001');
+  });
+
+  it('matches a MultiAvailabilityZone policy only against a create of that class (go-to-k/cdkd#8474)', async () => {
+    aws.seed({ description: 'nightly snapshots', defaultPolicy: false });
+    aws.loseNextCreateResponse = transient500();
+
+    await createWithRetry({ ...PROPS, PolicyClass: 'MULTI_AVAILABILITY_ZONE_POLICY' });
 
     const line = reportLine()!;
     expect(line).toContain('1 lifecycle policy(ies) were created');

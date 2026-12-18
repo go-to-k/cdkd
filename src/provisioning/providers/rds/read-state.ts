@@ -16,6 +16,7 @@ import { liveLogExports, liveProcessorFeatures } from './instance-members.js';
 import { readAdditionalStorageVolumes } from './additional-storage-volumes.js';
 import { isDbIdentifier } from './shared.js';
 import { pendingMovedAttributeKeys } from './instance-moved-attributes.js';
+import { clusterNetworkingReadback } from './cluster-networking.js';
 
 /**
  * go-to-k/cdkd#5487: the live values of a record's unsettled names. Only
@@ -641,6 +642,9 @@ export async function readCurrentStateDBCluster(
       cluster.LocalWriteForwardingStatus === 'requested' ||
       cluster.LocalWriteForwardingStatus === 'enabled';
   }
+  // go-to-k/cdkd#8475: each network mode flag RDS reports, compared only
+  // where the template declares it (`getDriftUnknownPaths`).
+  Object.assign(result, clusterNetworkingReadback(cluster));
   // go-to-k/cdkd#5639: as for a DB instance.
   result['AssociatedRoles'] = associatedRolesReadback(cluster.AssociatedRoles);
   if (cluster.DBClusterArn) await this.attachTags(result, cluster.DBClusterArn);
