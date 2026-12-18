@@ -654,6 +654,8 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
  * deletes the replication and leaves the destination file system.
  * `AWS::RDS::DBInstance`: measured on #8546. The automated backups it
  * replicated to another region turn `retained` and stay.
+ * `AWS::Redshift::Cluster` / `AWS::RedshiftServerless::Namespace`: measured
+ * on #8557. The snapshots copied to another region stay there.
  *
  * A stateful type whose delete has a `DELETE_COMPANION_ROWS` row has an entry
  * (`stateful-replace-leftovers-population-8241.test.ts`).
@@ -670,6 +672,14 @@ export const STATEFUL_REPLACE_LEFTOVERS: ReadonlyMap<string, string> = new Map([
   [
     'AWS::EFS::FileSystem',
     'when the old file system is a replication source, its destination file system is retained by AWS and keeps billing',
+  ],
+  [
+    'AWS::Redshift::Cluster',
+    'when the old cluster copies its snapshots to another region, the copies are retained by AWS there and keep billing',
+  ],
+  [
+    'AWS::RedshiftServerless::Namespace',
+    'when the old namespace copies its snapshots to another region, the copies are retained by AWS there and keep billing',
   ],
 ]);
 

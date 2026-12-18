@@ -519,6 +519,7 @@ recreate-via-cc-api	2026-12-16T02:27:15Z	PASS	151	verify.sh	#8336 c00b1476a plus
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
+redshift-serverless-snapshot-copy	2026-12-18T01:37:04Z	PASS	1703	verify.sh	PR head 97489455d; run2
 ref-shape-compound-cc-ids	2026-11-29T14:31:21Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 refactor-command	2026-12-13T17:48:45Z	PASS	108	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2

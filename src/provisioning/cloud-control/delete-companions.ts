@@ -13,6 +13,8 @@ import {
 } from '../providers/rds/replicated-backups.js';
 import { DescribeMountTargetsCommand, EFSClient } from '@aws-sdk/client-efs';
 import { LambdaClient, ListLayerVersionsCommand } from '@aws-sdk/client-lambda';
+import { RedshiftClient } from '@aws-sdk/client-redshift';
+import { RedshiftServerlessClient } from '@aws-sdk/client-redshift-serverless';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -32,6 +34,10 @@ import {
   everyDestinationDeclared,
   readEfsReplication,
 } from './efs-replica-companions.js';
+import { BLUE_GREEN_ROWS } from './blue-green-companions.js';
+import { SECURITY_LAKE_ROWS } from './security-lake-companions.js';
+import { SNAPSHOT_COPY_ROWS } from './snapshot-copy-companions.js';
+import { withReadDeadline } from './companion-read-deadline.js';
 
 /**
  * What an ORDINARY delete leaves in AWS that the service created on the
@@ -68,6 +74,9 @@ export interface DeleteCompanionClients {
   rds: () => Sender;
   /** ECR in `region` (a replication destination may be another region). */
   ecrIn: (region: string) => Sender;
+  /** Redshift and Redshift Serverless in `region` (a snapshot copy's region too). */
+  redshiftIn: (region: string) => Sender;
+  redshiftServerlessIn: (region: string) => Sender;
 }
 
 export interface DeleteCompanionDeps {
@@ -99,12 +108,12 @@ export interface CompanionSink {
   /** An ordering the commands need, said once below the list. */
   order?: string;
   /** Survivors read only once the delete succeeded (replaces `survivors`). */
-  after?: () => Promise<readonly DeleteSurvivor[]>;
+  after?: (signal?: AbortSignal) => Promise<readonly DeleteSurvivor[]>;
 }
 
 export interface CapturedCompanions {
   /** Survivors known before the delete, or read once it succeeded. */
-  survivors: () => Promise<readonly DeleteSurvivor[]>;
+  survivors: (signal?: AbortSignal) => Promise<readonly DeleteSurvivor[]>;
   unidentified?: readonly string[];
   billing: string;
   order?: string;
@@ -473,16 +482,17 @@ async function canaryCompanions(
   const cmd = pasteableAwsCommand(deps.mask);
   const region = deps.region;
   sink.billing = 'each layer version is kept as Lambda code storage until it is deleted';
-  // After the delete: no deadline signal (the pre-delete read is over).
+  // After the delete, under the report's own deadline signal (never the pre-delete read's).
   const lambda = deps.clients.lambda();
-  sink.after = async () => {
+  sink.after = async (signal) => {
     const versions: number[] = [];
     let marker: string | undefined;
     do {
       let page: { LayerVersions?: Array<{ Version?: number }>; NextMarker?: string };
       try {
         page = (await lambda.send(
-          new ListLayerVersionsCommand({ LayerName: layerName, Marker: marker })
+          new ListLayerVersionsCommand({ LayerName: layerName, Marker: marker }),
+          signal !== undefined ? { abortSignal: signal } : undefined
         )) as typeof page;
       } catch (error) {
         if (isNotFound(error)) break;
@@ -672,6 +682,9 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
     routedToCloudControlBy: ['Domain', 'DBSecurityGroups', 'TdeCredentialArn'],
     namesSameServiceCopy: true,
   },
+  ...SNAPSHOT_COPY_ROWS,
+  ...BLUE_GREEN_ROWS,
+  ...SECURITY_LAKE_ROWS,
 };
 
 /**
@@ -792,7 +805,8 @@ export async function reportDeleteCompanions(
   capture: CompanionCapture,
   resourceType: string,
   logicalId: string,
-  logger: Logger
+  logger: Logger,
+  timeoutMs = COMPANION_READ_TIMEOUT_MS
 ): Promise<void> {
   const row = DELETE_COMPANION_ROWS[resourceType];
   if (row === undefined) return;
@@ -809,7 +823,7 @@ export async function reportDeleteCompanions(
   const captured = capture.captured;
   let survivors: readonly DeleteSurvivor[];
   try {
-    survivors = await captured.survivors();
+    survivors = await withReadDeadline((s) => captured.survivors(s), timeoutMs);
   } catch (error) {
     logger.warn(
       safeMsg`Deleted ${logicalId} (${resourceType}), but could not list what ${service} left ` +
@@ -891,7 +905,8 @@ export async function reportFailedDeleteCompanions(
   resourceType: string,
   logicalId: string,
   logger: Logger,
-  failure: string
+  failure: string,
+  timeoutMs = COMPANION_READ_TIMEOUT_MS
 ): Promise<boolean> {
   const row = DELETE_COMPANION_ROWS[resourceType];
   if (row === undefined) return false;
@@ -909,7 +924,7 @@ export async function reportFailedDeleteCompanions(
   const captured = capture.captured;
   let survivors: readonly DeleteSurvivor[];
   try {
-    survivors = await captured.survivors();
+    survivors = await withReadDeadline((s) => captured.survivors(s), timeoutMs);
   } catch {
     survivors = [];
   }
@@ -954,6 +969,10 @@ export async function defaultDeleteCompanionDeps(
     let client: T | undefined;
     return () => (client ??= make());
   };
+  const perRegion = <T>(make: (r: string) => T): ((r: string) => T) => {
+    const byRegion = new Map<string, T>();
+    return (r) => byRegion.get(r) ?? byRegion.set(r, make(r)).get(r)!;
+  };
   return {
     region,
     clients: {
@@ -965,17 +984,15 @@ export async function defaultDeleteCompanionDeps(
       ec2: lazy(() => new EC2Client({ ...ambientClientDefaults(), credentials, region })),
       efs: lazy(() => new EFSClient({ ...ambientClientDefaults(), credentials, region })),
       rds: lazy(() => new RDSClient({ ...ambientClientDefaults(), credentials, region })),
-      ecrIn: (() => {
-        const byRegion = new Map<string, ECRClient>();
-        return (r: string) => {
-          let client = byRegion.get(r);
-          if (client === undefined) {
-            client = new ECRClient({ ...ambientClientDefaults(), credentials, region: r });
-            byRegion.set(r, client);
-          }
-          return client;
-        };
-      })(),
+      ecrIn: perRegion(
+        (r) => new ECRClient({ ...ambientClientDefaults(), credentials, region: r })
+      ),
+      redshiftIn: perRegion(
+        (r) => new RedshiftClient({ ...ambientClientDefaults(), credentials, region: r })
+      ),
+      redshiftServerlessIn: perRegion(
+        (r) => new RedshiftServerlessClient({ ...ambientClientDefaults(), credentials, region: r })
+      ),
     },
   };
 }
