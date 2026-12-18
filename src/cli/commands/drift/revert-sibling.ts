@@ -6,6 +6,10 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
 import { isWritableParentType } from './cross-stack-writers.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../../../deployment/secret-redaction/recorded-secrecy.js';
 
 /**
  * Whether a record holds a value cdkd cannot read (a `***` mask or a
@@ -13,10 +17,7 @@ import { isWritableParentType } from './cross-stack-writers.js';
  * naming this one (fails closed).
  */
 function holdsRedaction(value: unknown): boolean {
-  if (typeof value === 'string') return value === '***' || value.includes('{{resolve:');
-  if (Array.isArray(value)) return value.some(holdsRedaction);
-  if (typeof value === 'object' && value !== null) return Object.values(value).some(holdsRedaction);
-  return false;
+  return holdsMaskLeaf(value) || valueMentionsDynamicReference(value);
 }
 
 /** Whether `value` holds `needle` as a string leaf, or inside one (an ARN, a `Fn::Join` result). */
