@@ -43,7 +43,13 @@ interface Case {
   path: string;
   provider: ResourceProvider;
   values: readonly [unknown, unknown, unknown];
+  /** The ADDED arm's sent value: v0 spelled as text CloudFormation would send (a number or boolean as its string). */
+  respelled: unknown;
 }
+
+/** `v` as the template text CloudFormation converts to the schema type. */
+const respell = (v: unknown): unknown =>
+  typeof v === 'number' || typeof v === 'boolean' ? String(v) : v;
 
 const cases: Case[] = [];
 for (const type of realAws.getRegisteredTypes().sort()) {
@@ -54,7 +60,14 @@ for (const type of realAws.getRegisteredTypes().sort()) {
   if (tree === undefined) continue;
   for (const [key, node] of Object.entries(tree).sort(([a], [b]) => a.localeCompare(b))) {
     if (typeof node === 'string') {
-      if (VALUES[node] !== undefined) cases.push({ type, key, path: key, provider, values: VALUES[node]! });
+      if (VALUES[node] !== undefined) cases.push({
+          type,
+          key,
+          path: key,
+          provider,
+          values: VALUES[node]!,
+          respelled: respell(VALUES[node]![0]),
+        });
       continue;
     }
     // An object property: one member, its first scalar one in the schema.
@@ -70,6 +83,7 @@ for (const type of realAws.getRegisteredTypes().sort()) {
       path: `${key}.${sub}`,
       provider,
       values: [{ [sub]: a }, { [sub]: b }, { [sub]: c }],
+      respelled: { [sub]: respell(a) },
     });
   }
 }
@@ -91,6 +105,41 @@ const decide = (c: Case, prior: [unknown, unknown], next: unknown, read: unknown
     record: record(c.type, { [c.key]: next }),
     readback: { [c.key]: read },
   });
+
+/** An ADDED key: the previous record omits it; the previous baseline holds AWS's value `before`. */
+const decideAdded = (c: Case, before: unknown, next: unknown, read: unknown) =>
+  unappliedSentKeys({
+    provider: c.provider,
+    prior: record(c.type, {}, { observedProperties: { [c.key]: before } }),
+    record: record(c.type, { [c.key]: next }),
+    readback: { [c.key]: read },
+  });
+
+const unreadableOrSettled = (c: Case): boolean => {
+  const [v0, v1] = c.values;
+  const unknown = c.provider.getDriftUnknownPaths?.(c.type) ?? [];
+  const verdict = c.provider.unsettledValueSettled?.(c.type, c.key, { [c.key]: v1 }, v0, { [c.key]: v0 });
+  return unknown.some((u) => c.path === u || c.path.startsWith(`${u}.`)) || verdict === true;
+};
+
+describe('every SDK read-back key: an ADDED key AWS never took is named (#8610, TLA DR-add)', () => {
+  it('ADDED DROPPED is named exactly unless drift cannot read the key; APPLIED and the respelled default never', async () => {
+    const unnamed: string[] = [];
+    const expectedUnnamed: string[] = [];
+    const phantom: string[] = [];
+    for (const c of cases) {
+      const [v0, v1] = c.values;
+      const id = `${c.type}.${c.key}`;
+      if (unreadableOrSettled(c)) expectedUnnamed.push(id);
+      if ((await decideAdded(c, v0, v1, v0)).length === 0) unnamed.push(id);
+      if ((await decideAdded(c, v0, v1, v1)).length > 0) phantom.push(`APPLIED ${id}`);
+      // The template now spells the default AWS already held, in CloudFormation's text form.
+      if ((await decideAdded(c, v0, c.respelled, v0)).length > 0) phantom.push(`DEFAULT ${id}`);
+    }
+    expect(phantom).toEqual([]);
+    expect(unnamed.sort()).toEqual(expectedUnnamed.sort());
+  });
+});
 
 describe('every SDK read-back scalar key: an unapplied write is named, an applied one never (#8610)', () => {
   it('the population is the whole SDK read-back surface (floor)', () => {

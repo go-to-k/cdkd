@@ -17,12 +17,15 @@
  * through ONE comparator (`sentValueUnheld`, the unsettled convergence's):
  *
  * 1. the update CHANGED it: the record's value differs from the previous
- *    record's, both declared (a removal is excluded: CloudFormation keeps
- *    several removed values, and cdkd follows it);
- * 2. the PREVIOUS record's value was held by the previous baseline: proof the
- *    comparator reads this key's spelling for this resource (an ARN for a
- *    name, a default AWS fills, a reordered list), so a key it cannot compare
- *    is never named;
+ *    record's, or the previous record did not declare it (an ADDED key); a
+ *    removal is excluded (CloudFormation keeps several removed values, and
+ *    cdkd follows it);
+ * 2. for a key both records declare, the PREVIOUS record's value was held by
+ *    the previous baseline: proof the comparator reads this key's spelling
+ *    for this resource (an ARN for a name, a default AWS fills, a reordered
+ *    list), so a key it cannot compare is never named. An added key has no
+ *    previous value to prove it with; the previous baseline must hold the key
+ *    (AWS's value before the add is known), and steps 3-4 decide;
  * 3. the read right after the update still equals the previous baseline under
  *    drift's comparator: AWS did not move;
  * 4. the new value is not held by that read.
@@ -57,9 +60,15 @@ export function comparableRecordedValue(value: unknown): boolean {
   );
 }
 
+/** Whether the previous record did not declare `key` (#8610: an added key). */
+function isAdded(previous: Record<string, unknown>, key: string): boolean {
+  return !Object.hasOwn(previous, key) || previous[key] === undefined;
+}
+
 /**
- * The keys of {@link unappliedSentKeys}' step 1 a read can answer: changed by
- * the update, comparable on all four sides, and present in both reads. Cheap
+ * The keys of {@link unappliedSentKeys}' step 1 a read can answer: changed
+ * (or added) by the update, comparable on every side present, and present in
+ * both reads. Cheap
  * (no comparator), so an update whose read moved nothing it sent costs only
  * this walk.
  */
@@ -75,14 +84,14 @@ export function unappliedSentCandidates(
   return Object.keys(current)
     .filter(
       (key) =>
-        Object.hasOwn(previous, key) &&
         Object.hasOwn(before, key) &&
         Object.hasOwn(readback, key) &&
         comparableRecordedValue(current[key]) &&
-        comparableRecordedValue(previous[key]) &&
         comparableRecordedValue(before[key]) &&
         comparableRecordedValue(readback[key]) &&
-        keyOrderFreeJson(current[key]) !== keyOrderFreeJson(previous[key])
+        (isAdded(previous, key) ||
+          (comparableRecordedValue(previous[key]) &&
+            keyOrderFreeJson(current[key]) !== keyOrderFreeJson(previous[key])))
     )
     .sort();
 }
@@ -110,7 +119,8 @@ export async function unappliedSentKeys(args: {
     const sentPrevious = sentDesiredOf(cmp, previous);
     const sentCurrent = sentDesiredOf(cmp, current);
     return candidates.filter((key) => {
-      if (sentValueUnheld(cmp, key, previous, sentPrevious, before)) return false; // step 2
+      // Step 2; an added key passes it (the comparator holds an undeclared value).
+      if (sentValueUnheld(cmp, key, previous, sentPrevious, before)) return false;
       const moved = calculateResourceDrift(
         cmp.canonical({ [key]: before[key] }),
         cmp.canonical({ [key]: readback[key] }),

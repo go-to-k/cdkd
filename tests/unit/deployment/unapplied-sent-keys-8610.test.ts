@@ -174,10 +174,20 @@ describe('an update AWS never applied is unsettled, and drift reports it (#8610)
     expect(record.unsettledProperties).toBeUndefined();
   });
 
-  it('a key the previous record did not declare names nothing (no read proves its spelling)', async () => {
+  it('an ADDED key (the previous record omitted it) is named when the read still shows the previous baseline (TLA DR-add)', async () => {
     const { KinesisStreamSourceConfiguration: _absent, ...before } = firehose(STREAM_A);
-    const { record } = await deploy({ ...DROPPED_SOURCE, before });
-    expect(record.unsettledProperties).toBeUndefined();
+    // The previous baseline holds AWS's value for the key; the read still shows it.
+    const dropped = await deploy({ ...DROPPED_SOURCE, before });
+    expect(dropped.record.unsettledProperties).toEqual(['KinesisStreamSourceConfiguration']);
+    // Applied: the read shows the sent value.
+    const applied = await deploy({ ...DROPPED_SOURCE, before, afterRead: firehose(STREAM_B) });
+    expect(applied.record.unsettledProperties).toBeUndefined();
+    // AWS already held the added value (a default the template now spells): nothing to name.
+    const same = await deploy({ ...DROPPED_SOURCE, before, after: firehose(STREAM_A) });
+    expect(same.record.unsettledProperties).toBeUndefined();
+    // No previous baseline value for the key: nothing proves what AWS held.
+    const unknown = await deploy({ ...DROPPED_SOURCE, before, beforeRead: before });
+    expect(unknown.record.unsettledProperties).toBeUndefined();
   });
 
   it('a create or replacement capture (no in-place mark) names nothing', async () => {

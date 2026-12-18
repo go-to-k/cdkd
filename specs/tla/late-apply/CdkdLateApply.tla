@@ -161,25 +161,28 @@
    DrainMark = TRUE (main): on the success path the drain names P unsettled
    when the update changed P (both sides declared, no removal), the previous
    snapshot held the previous record's value, and the read still shows that
-   snapshot and not d (observed-capture.ts:336; observed-capture-unapplied.ts:96,
-   :139).  A P the provider reports in transition is left unnamed
-   (`hide`, observed-capture-unapplied.ts:172).  A dropped write is modelled
+   snapshot and not d (observed-capture.ts:336; observed-capture-unapplied.ts:105,
+   :149).  A P the provider reports in transition is left unnamed
+   (`hide`, observed-capture-unapplied.ts:182).  A dropped write is modelled
    on the success path only: a failure saves no snapshot, so drift compares
    live against the record itself.  DR.cfg (an SDK route, no lag) holds
    RecordTruthful; DR-prefix.cfg (DrainMark FALSE) violates it: the update
    of A to B is dropped and the record says B, settled, while AWS holds A.
-   Drops = "changed" drops only a write of a P both records declare: the drain
-   needs the previous record's value as proof of the read's spelling, so it
-   names no P the update ADDS.  DR-add.cfg (Drops = "any", that assumption
-   off) violates RecordTruthful: P absent, the template adds it, the write is
-   dropped, and the record says it settled.
+   Drops = "changed" drops only a write of a P both records declare; "any"
+   also an ADDED P (the previous record omits it).  DrainAdd = TRUE (main):
+   the drain names an added P with no calibration step when the previous
+   snapshot holds it (AWS's value before the add), the read still shows that
+   snapshot and not d (observed-capture-unapplied.ts:64, `isAdded`).  DR-add.cfg
+   (Drops = "any") holds RecordTruthful; DR-add-prefix.cfg (DrainAdd FALSE,
+   main before the TLC witness) violates it: P absent, the template adds it,
+   the write is dropped, and the record says it settled.
    `Lags` = FALSE keeps every read-back current (DR); TRUE elsewhere. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
           Detect, Removed, InitUnsettled, ProveRemoval, ConfirmRemoval,
           DetectRemoval, ConfirmForwardRemoval, ConfirmReadd,
-          DrainMark, Drops, Lags
+          DrainMark, Drops, Lags, DrainAdd
 
 None == "none"
 Rec(v, u) == [val |-> v, uns |-> u, obs |-> v]
@@ -267,10 +270,13 @@ Readd(t, r) == ConfirmReadd /\ t # Removed /\ r.val = Removed /\ r.obs # Removed
 \* unsettled when the update changed a declared P, the previous snapshot held
 \* the previous record's value and the read still shows it, not the new one
 \* (unappliedSentKeys' four steps); `hide`: the provider reports P in transition.
+\* An added P (r.val = Removed: the previous record omits it) skips the
+\* calibration step r.obs = r.val; its previous snapshot holds AWS's value.
 Drain(r, f, hide) ==
   IF DrainMark /\ ~hide
-     /\ f.val # Removed /\ r.val # Removed /\ f.val # r.val
-     /\ r.obs = r.val /\ f.obs = r.obs /\ f.obs # f.val
+     /\ f.val # Removed /\ f.val # r.val
+     /\ (IF r.val = Removed THEN DrainAdd ELSE r.obs = r.val)
+     /\ f.obs = r.obs /\ f.obs # f.val
   THEN [f EXCEPT !.uns = TRUE] ELSE f
 
 \* A dropped write (Drops) only on a deploy that succeeds, never a removal (the
