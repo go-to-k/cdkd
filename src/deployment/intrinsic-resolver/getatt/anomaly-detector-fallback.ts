@@ -23,28 +23,41 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 
 const warned = new WeakMap<IntrinsicFunctionResolver, Set<string>>();
 
-/** Why the heal served no AWS id, worded from its outcome. */
-function causeOf(
+/** Why the heal served no AWS id, and the step that fits it, worded from its outcome. */
+function explain(
   resolver: IntrinsicFunctionResolver,
   outcome: StaleAttributeHealOutcome | undefined,
   context: ResolverContext
-): string {
+): { cause: string; remedy: string } {
+  const deploy = proseQuoted(cdkdRemedy('cdkd deploy'));
+  const recordAgain = `Run ${deploy} again to read and record the AWS id`;
   switch (outcome?.kind) {
     case undefined:
-      return 'this command does not re-read the detector';
+      return {
+        cause: 'this command does not re-read the detector',
+        remedy: `Run ${deploy}: it reads and records the AWS id`,
+      };
     case 'not-attempted':
-      return 'no read was attempted';
+      return { cause: 'no read was attempted', remedy: recordAgain };
     case 'not-found':
-      return 'DescribeAnomalyDetectors lists no detector with its metric';
+      return {
+        cause: 'DescribeAnomalyDetectors lists no detector with its metric',
+        remedy:
+          `The detector may have been deleted outside cdkd: check it with ` +
+          `${proseQuoted(cdkdRemedy('cdkd drift'))}, then run ${deploy} once it exists again`,
+      };
     case 'failed':
-      return describeFailureObserved(
-        resolver,
-        'the DescribeAnomalyDetectors read',
-        outcome.error,
-        context
-      );
+      return {
+        cause: describeFailureObserved(
+          resolver,
+          'the DescribeAnomalyDetectors read',
+          outcome.error,
+          context
+        ),
+        remedy: `Grant cloudwatch:DescribeAnomalyDetectors (or fix what failed the read) and run ${deploy} again to record the AWS id`,
+      };
     case 'read':
-      return 'the read reported no AnomalyDetectorId';
+      return { cause: 'the read reported no AnomalyDetectorId', remedy: recordAgain };
   }
 }
 
@@ -81,8 +94,8 @@ export function warnAnomalyDetectorDescriptorServed(
   const key = injectiveKey(context.stackName ?? '', logicalId);
   if (seen.has(key)) return;
   seen.add(key);
-  const cause = causeOf(resolver, outcome, context);
+  const { cause, remedy } = explain(resolver, outcome, context);
   resolver.logger.warn(
-    safeMsg`AnomalyDetector ${displayMasked(resolver, logicalId, context)}: Ref and Fn::GetAtt AnomalyDetectorId / Id keep resolving to cdkd's metric-descriptor id (the value before cdkd recorded the AWS-assigned AnomalyDetectorId CloudFormation returns), because ${cause}. Grant cloudwatch:DescribeAnomalyDetectors and run ${proseQuoted(cdkdRemedy('cdkd deploy'))} again to record the AWS id; consumers receive it from then on.`
+    safeMsg`AnomalyDetector ${displayMasked(resolver, logicalId, context)}: Ref and Fn::GetAtt AnomalyDetectorId / Id keep resolving to cdkd's metric-descriptor id (the value before cdkd recorded the AWS-assigned AnomalyDetectorId CloudFormation returns), because ${cause}. ${remedy}; consumers receive it from then on.`
   );
 }

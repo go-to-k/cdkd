@@ -48,6 +48,7 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
   'getatt-refusals.ts: observed': 'a cdkd-authored sentence from an AWS state name or an error CLASS name',
   'getatt-refusals.ts: remedy': REMEDY,
   'anomaly-detector-fallback.ts: cause': REMEDY,
+  'anomaly-detector-fallback.ts: remedy': REMEDY,
   'unenrichedRemedy(resolver, resourceType, attributeName, healOutcome, context)': REMEDY,
   'getatt-refusals.ts: why': REMEDY,
   'describeAwsFailure(because).detail': "the dynamic-reference lookup's AWS failure, masked by the token's own pass",

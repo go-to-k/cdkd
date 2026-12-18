@@ -178,16 +178,6 @@ export class AttributeFetcher {
   }
 
   /**
-   * Return the orphan's resolved value for `Fn::GetAtt`: the recorded value
-   * when {@link servableRecordedAttribute} serves one, otherwise a live
-   * provider read on first call; subsequent calls reuse the memoized result.
-   *
-   * Returns `{ ok: true, value }` on success; `{ ok: false, reason }`
-   * when the live fetch failed AND the `--force` cache fallback either
-   * was disabled or also lacked the attribute. In the cache-fallback
-   * success path returns `{ ok: true, value, fromCache: true }`.
-   */
-  /**
    * {@link ref}, except for an `AWS::CloudWatch::AnomalyDetector`, whose `Ref`
    * is its `AnomalyDetectorId` (go-to-k/cdkd#8604): answered by {@link getAtt}
    * of it, so `Ref` and `Fn::GetAtt` of one record give the same answer.
@@ -212,6 +202,16 @@ export class AttributeFetcher {
       : { ok: false, reason: 'the AnomalyDetectorId read is not a string' };
   }
 
+  /**
+   * Return the orphan's resolved value for `Fn::GetAtt`: the recorded value
+   * when {@link servableRecordedAttribute} serves one, otherwise a live
+   * provider read on first call; subsequent calls reuse the memoized result.
+   *
+   * Returns `{ ok: true, value }` on success; `{ ok: false, reason }`
+   * when the live fetch failed AND the `--force` cache fallback either
+   * was disabled or also lacked the attribute. In the cache-fallback
+   * success path returns `{ ok: true, value, fromCache: true }`.
+   */
   async getAtt(
     orphanLogicalId: string,
     attribute: string

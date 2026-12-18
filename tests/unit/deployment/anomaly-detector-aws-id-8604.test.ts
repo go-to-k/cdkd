@@ -23,6 +23,7 @@ import {
   servableRecordedAttribute,
 } from '../../../src/analyzer/orphan-rewriter/recorded-attributes.js';
 import { AttributeFetcher } from '../../../src/analyzer/orphan-rewriter/attribute-fetcher.js';
+import { rewriteResourceReferences } from '../../../src/analyzer/orphan-rewriter.js';
 import {
   ANOMALY_DETECTOR_ID_ATTRIBUTES,
   isLegacyAnomalyDetectorIdAttribute,
@@ -273,18 +274,35 @@ describe('O1: a pre-#8604 record whose heal reads no id keeps the descriptor, wa
     log.warn.length = 0;
   });
 
-  const outcomes: Array<[string, StaleAttributeHealOutcome, RegExp]> = [
+  // [name, outcome, cause, remedy]: only a failed read asks for the permission.
+  const outcomes: Array<[string, StaleAttributeHealOutcome, RegExp, RegExp]> = [
     [
       'a denied read',
       { kind: 'failed', error: Object.assign(new Error('denied'), { name: 'AccessDenied' }) },
       /DescribeAnomalyDetectors read/,
+      /Grant cloudwatch:DescribeAnomalyDetectors \(or fix what failed the read\) and run 'cdkd deploy' again/,
     ],
-    ['no detector listed', { kind: 'not-found' }, /lists no detector with its metric/],
-    ['a read with no id', { kind: 'read', attributes: {} }, /reported no AnomalyDetectorId/],
-    ['no read attempted', { kind: 'not-attempted' }, /no read was attempted/],
+    [
+      'no detector listed',
+      { kind: 'not-found' },
+      /lists no detector with its metric/,
+      /may have been deleted outside cdkd: check it with 'cdkd drift', then run 'cdkd deploy' once it exists again/,
+    ],
+    [
+      'a read with no id',
+      { kind: 'read', attributes: {} },
+      /reported no AnomalyDetectorId/,
+      /Run 'cdkd deploy' again to read and record the AWS id/,
+    ],
+    [
+      'no read attempted',
+      { kind: 'not-attempted' },
+      /no read was attempted/,
+      /Run 'cdkd deploy' again to read and record the AWS id/,
+    ],
   ];
 
-  it.each(outcomes)('%s: Ref and both GetAtt names serve the descriptor, one warning', async (_n, outcome, cause) => {
+  it.each(outcomes)('%s: Ref and both GetAtt names serve the descriptor, one warning', async (_n, outcome, cause, remedy) => {
     const healer = vi.fn(async (): Promise<StaleAttributeHealOutcome> => outcome);
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     const ctx = {
@@ -302,12 +320,17 @@ describe('O1: a pre-#8604 record whose heal reads no id keeps the descriptor, wa
     const mine = log.warn.filter((m) => m.includes('AnomalyDetector D'));
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatch(cause);
-    expect(mine[0]).toMatch(/cloudwatch:DescribeAnomalyDetectors/);
+    expect(mine[0]).toMatch(remedy);
+    if (outcome.kind !== 'failed') expect(mine[0]).not.toMatch(/Grant/);
   });
 
   it('a reader with no heal warns too', async () => {
     await expect(resolve({ Ref: 'D' }, LEGACY)).resolves.toBe(DESCRIPTOR);
-    expect(log.warn.some((m) => /AnomalyDetector D: .*does not re-read/.test(m))).toBe(true);
+    expect(
+      log.warn.some((m) =>
+        /AnomalyDetector D: .*does not re-read the detector\. Run 'cdkd deploy': it reads and records the AWS id/.test(m)
+      )
+    ).toBe(true);
   });
 
   it('a record holding the AWS id never warns', async () => {
@@ -415,5 +438,38 @@ describe('O4: the orphan secret check reads a pre-#8604 descriptor copy as absen
     expect(
       secretDerivedLiveAttribute({ ...NEW, properties: masked } as ResourceState, 'Id')
     ).toBeUndefined();
+  });
+});
+
+describe('cdkd orphan rewrites a Ref of a detector to its AWS id (both rewrite arms)', () => {
+  it.each([
+    ['{Ref}', { Ref: 'D' }, AWS_ID],
+    ['Fn::Sub ${D}', { 'Fn::Sub': 'id=${D}' }, `id=${AWS_ID}`],
+  ])('%s of a pre-#8604 record takes the live AWS id, not the descriptor', async (_n, value, want) => {
+    const provider = { getAttribute: vi.fn(async () => AWS_ID) };
+    const registry = {
+      getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      getProvider: () => provider,
+    };
+    const state = {
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      stackName: 's',
+      region: 'us-east-1',
+      resources: {
+        D: LEGACY,
+        Reader: {
+          physicalId: '/p',
+          resourceType: 'AWS::SSM::Parameter',
+          properties: { Name: '/p', Type: 'String', Value: value },
+          dependencies: ['D'],
+        },
+      },
+      outputs: {},
+      lastModified: 0,
+    } as unknown as StackState;
+    const result = await rewriteResourceReferences(state, ['D'], registry as never);
+    expect(result.unresolvable).toEqual([]);
+    expect(result.state.resources['Reader']?.properties['Value']).toBe(want);
+    expect(provider.getAttribute).toHaveBeenCalled();
   });
 });
