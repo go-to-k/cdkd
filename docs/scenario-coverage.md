@@ -284,6 +284,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`drift-sibling-query-logging-archive-rule`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-sibling-query-logging-archive-rule/)
 - [`drift-sibling-recapture-subnet-ipv6`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-sibling-recapture-subnet-ipv6/)
 - [`drift-sns-sibling-subscription`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-sns-sibling-subscription/)
+- [`drift-unapplied-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-unapplied-update/)
 - [`drift-verbatim-readback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-verbatim-readback/)
 - [`dynamodb-autoscaling`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/dynamodb-autoscaling/)
 - [`dynamodb-fix-forward-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/dynamodb-fix-forward-orphan/)
