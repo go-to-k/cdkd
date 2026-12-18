@@ -9,6 +9,7 @@ paths:
 DAG builder, template parser. `drift-*` normalizers:
 [layout-drift.md](layout-drift.md); every area: [code-layout.md](code-layout.md).
 
+- **anomaly-band-delete-edges.ts** — band alarms before anomaly detectors (#8608).
 - **connect-campaign-delete-edges.ts** — offboard by instance ID (#8313).
 - **diff-calculator.ts** — [malformed properties](state-malformed-properties.md).
 - **skipped-outputs.ts** — `skippedOutputs`.

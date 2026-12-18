@@ -7,6 +7,7 @@ import { classifyRollbackOp, isReplacementOp } from './plan/classify.js';
 import { orderInlinePolicyReversals } from '../inline-policy-claims.js';
 import { nearestMemberDependencies, recordedDependencies } from '../deploy-engine/dependencies.js';
 import { orderReplaySteps, type ReplayStep } from './plan/replay-order.js';
+import { computeImplicitDeleteEdges } from '../../analyzer/implicit-delete-deps.js';
 
 export { orderReplaySteps, type ReplayStep } from './plan/replay-order.js';
 
@@ -216,8 +217,8 @@ export function partitionOps(operations: CompletedOperation[]): {
 
 /**
  * Sort CREATE rollback operations so that resources depending on others are
- * deleted first (reverse dependency order), using state dependencies. Same
- * algorithm as the pre-extraction `DeployEngine.sortRollbackCreates`.
+ * deleted first (reverse dependency order), using state dependencies and the
+ * per-resource implicit delete edges (go-to-k/cdkd#8608).
  */
 export function sortRollbackCreates(
   createOps: CompletedOperation[],
@@ -246,6 +247,19 @@ export function sortRollbackCreates(
       if (!dependedBy.has(dep)) dependedBy.set(dep, new Set());
       dependedBy.get(dep)!.add(id);
     }
+  }
+
+  // The per-resource delete edges every other delete graph reads (a composite
+  // alarm before the alarms its rule names, a band alarm before its anomaly
+  // detector, #8608, ...): AWS's constraints hold for a rollback's deletes
+  // too. Cycle-safe against the recorded dependencies.
+  const scoped: Record<string, ResourceState> = {};
+  for (const id of deleteIds) {
+    if (Object.hasOwn(stateResources, id)) scoped[id] = stateResources[id]!;
+  }
+  for (const { before, after } of computeImplicitDeleteEdges(scoped, stateResources)) {
+    // `before` is deleted first: it is one of `after`'s dependents.
+    dependedBy.get(after)?.add(before);
   }
 
   const sorted: CompletedOperation[] = [];

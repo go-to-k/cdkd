@@ -155,6 +155,7 @@ gates:
       - "src/analyzer/dag-builder.ts"
       - "src/analyzer/implicit-delete-deps.ts"
       - "src/analyzer/connect-campaign-delete-edges.ts"
+      - "src/analyzer/anomaly-band-delete-edges.ts"
       - "src/analyzer/lambda-vpc-deps.ts"
       # The retry classifier sits UNDER every mutating AWS call cdkd makes:
       # `withRetry` wraps every provider's create/update/delete, and
@@ -315,6 +316,7 @@ gates:
       - "src/deployment/unsettled-convergence.ts"
       - "src/analyzer/implicit-delete-deps.ts"
       - "src/analyzer/connect-campaign-delete-edges.ts"
+      - "src/analyzer/anomaly-band-delete-edges.ts"
       - "src/provisioning/created-resource-sink.ts"
       - "src/provisioning/cc-cognito-removals.ts"
       - "src/provisioning/cc-top-level-removals.ts"

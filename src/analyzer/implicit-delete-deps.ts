@@ -1,4 +1,5 @@
 import * as cc from '../provisioning/cc-top-level-removals.js';
+import { anomalyBandDeleteEdges } from './anomaly-band-delete-edges.js';
 import { apiGatewayTargetId, retainedApiGatewayChild } from './api-gateway-retained-references.js';
 import { connectCampaignDeleteEdges } from './connect-campaign-delete-edges.js';
 import { lambdaVpcNames, namesVpcTarget } from './lambda-vpc-deps.js';
@@ -217,6 +218,9 @@ export function extractReferencedAlarmNames(alarmRule: string): string[] {
  * And a VPC Lambda BEFORE each subnet and security group its `VpcConfig`
  * names (go-to-k/cdkd#7888), for the ENI it leaves behind.
  *
+ * And an alarm on an anomaly detection band BEFORE each anomaly detector
+ * (go-to-k/cdkd#8608), which CloudWatch re-creates for a live band alarm.
+ *
  * An edge that would close a cycle with the recorded dependencies (or an
  * earlier edge) is skipped, as `DagBuilder` skips one, so the delete graph
  * stays acyclic. The type pairs of {@link IMPLICIT_DELETE_DEPENDENCIES} are not
@@ -272,6 +276,10 @@ export const IMPLICIT_DELETE_EDGE_KINDS: readonly ImplicitDeleteEdgeKind[] = [
     compute: (r, c, e) => connectCampaignDeleteEdges(r, cycleSafeEdgeAdder(c, e)),
   },
   { name: 'retained-reference', compute: computeRetainedReferenceEdges },
+  {
+    name: 'anomaly-band-alarm',
+    compute: (r, c, e) => anomalyBandDeleteEdges(r, cycleSafeEdgeAdder(c, e)),
+  },
 ];
 
 /** first -> the ids deleted after it. */
