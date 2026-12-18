@@ -68,6 +68,7 @@ import {
   restoreEntryOrder,
 } from './not-compared-policies.js';
 import { withoutRecordedOidcSecrets } from '../../../provisioning/providers/elbv2/oidc-secret.js';
+import type { CrossStackWriterLoader } from './cross-stack-writers.js';
 
 /**
  * Run drift detection for one stack and shape the per-resource outcomes
@@ -96,7 +97,10 @@ export async function runDriftForStack(
   nestedChildRecord: (childStackName: string, region: string) => NestedChildRecord,
   // go-to-k/cdkd#4159: the run's account flags, carried on the pasteable
   // commands both modes' malformed-record messages print.
-  refusalRecovery: LockRecoveryContext
+  refusalRecovery: LockRecoveryContext,
+  // go-to-k/cdkd#8605: the writers the bucket's other stacks record in this
+  // region. Required, so no caller drops them by omission.
+  crossStackWriters: CrossStackWriterLoader
 ): Promise<StackDriftReport> {
   const result = await stateBackend.getState(stackName, region);
   if (!result) {
@@ -271,6 +275,16 @@ export async function runDriftForStack(
       region,
       stateBackend
     );
+    // go-to-k/cdkd#8605: a member another stack's record writes onto a resource
+    // here is that record's, as a same-stack sibling's is. An unreadable other
+    // stack is named, and `--revert` refuses what it may have written.
+    const crossStack = await crossStackWriters(stackName, region, state);
+    const crossStackWarnings: string[] = [];
+    if (crossStack.unreadableWriterStacks.length > 0) {
+      const line = safeMsg`Could not read the state of ${crossStack.unreadableWriterStacks.length} other stack(s) in ${region} (${crossStack.unreadableWriterStacks.join(', ')}): a member one of them writes onto a resource of ${displayStackName(stackName)} is reported as drift here, and --revert refuses each resource it may write.`;
+      logger.warn(line);
+      crossStackWarnings.push(line);
+    }
     const entries = Object.entries(state.resources ?? {}).sort(([a], [b]) => a.localeCompare(b));
     // go-to-k/cdkd#3869: each record's needles judged once for the stack.
     const printingBagOf = secretNamePrintingBags(state.resources ?? {}, undefined);
@@ -601,7 +615,7 @@ export async function runDriftForStack(
       await withPrintingSecrets(printing, async () => {
         try {
           let aws: Record<string, unknown> | ResourceNotFound | undefined;
-          const readContext = buildReadCurrentStateContext(state, logicalId);
+          const readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
           if (provider.readCurrentState) {
             aws = await provider.readCurrentState(
               resource.physicalId,
@@ -851,7 +865,7 @@ export async function runDriftForStack(
     // the stack's first v10 write. The cost is one line on a stack that was
     // never imported — a warning, not a refusal, and the direction to err in
     // when the alternative is printing a decrypted secret.
-    const warnings = warnIfPreV10BaselineGap(state, outcomes, logger);
+    const warnings = [...crossStackWarnings, ...warnIfPreV10BaselineGap(state, outcomes, logger)];
 
     return {
       stackName,
@@ -862,6 +876,7 @@ export async function runDriftForStack(
       migrationPending: result.migrationPending ?? false,
       warnings,
       producerRegions,
+      crossStackWriters: crossStack,
     };
   });
 }

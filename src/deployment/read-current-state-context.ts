@@ -16,9 +16,16 @@ import type { StackState } from '../types/state.js';
  */
 export function buildReadCurrentStateContext(
   state: Pick<StackState, 'resources'>,
-  excludedLogicalId: string
+  excludedLogicalId: string,
+  // go-to-k/cdkd#8605: writers recorded by the bucket's OTHER stacks, keyed
+  // `<stackName>/<logicalId>` so none can collide with a logical id here.
+  // `cdkd drift` passes them; a member such a writer names this resource by is
+  // that writer's, exactly as a same-stack sibling's.
+  otherStackWriters?: NonNullable<ReadCurrentStateContext['siblings']>
 ): ReadCurrentStateContext {
-  const siblings: NonNullable<ReadCurrentStateContext['siblings']> = {};
+  const siblings: NonNullable<ReadCurrentStateContext['siblings']> = {
+    ...otherStackWriters,
+  };
   for (const [lid, res] of Object.entries(state.resources ?? {})) {
     if (lid === excludedLogicalId) continue;
     // go-to-k/cdkd#3018, and this one IS at the loop rather than at a load,

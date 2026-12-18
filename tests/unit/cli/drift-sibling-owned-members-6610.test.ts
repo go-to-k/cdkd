@@ -544,4 +544,72 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
       expect(liveProviders).toEqual(['FARGATE', 'FARGATE_SPOT']);
     });
   });
+
+  // go-to-k/cdkd#8605: the writer lives in ANOTHER stack of the bucket (a
+  // consumer subscribing to a topic it imported). Through the real command:
+  // the listing, the per-run loader, detection, `--revert` and its re-read.
+  describe('a writer recorded by another stack of the region (go-to-k/cdkd#8605)', () => {
+    const route = (topic: { state: StackState; etag: string }, consRegion = 'us-east-1') => {
+      mockListStacks.mockResolvedValue([
+        { stackName: 'TestStack', region: 'us-east-1' },
+        { stackName: 'ConsStack', region: consRegion },
+      ]);
+      mockGetState.mockImplementation(async (name: string, region: string) => {
+        if (name === 'TestStack') return topic;
+        if (name === 'ConsStack' && region === consRegion) {
+          return { ...stack({ Sub: subscriptionRecord }), etag: '"c"' };
+        }
+        return null;
+      });
+    };
+
+    it.each([
+      ['captured before the consumer subscribed', [INLINE]],
+      ['captured after the consumer subscribed', [INLINE, SIB]],
+    ])('reports no drift (baseline %s)', async (_label, baseline) => {
+      liveSubs = [INLINE, SIB];
+      route(stack({ Topic: await topicRecord([INLINE], baseline) }));
+
+      expect((await runDrift([])) ?? 0).toBe(0);
+    });
+
+    it('a consumer in another REGION owns nothing here', async () => {
+      liveSubs = [INLINE, SIB];
+      route(stack({ Topic: await topicRecord([INLINE], [INLINE]) }), 'eu-west-1');
+
+      expect(await runDrift([])).toBe(1);
+    });
+
+    it.each([
+      ['captured before the consumer subscribed', [INLINE]],
+      ['captured after the consumer subscribed', [INLINE, SIB]],
+    ])('--revert unsubscribes only the out-of-band subscription, and its re-read agrees (baseline %s)', async (_label, baseline) => {
+      liveSubs = [INLINE, SIB, STRANGER];
+      route(stack({ Topic: await topicRecord([INLINE], baseline) }));
+
+      expect((await runDrift(['--revert', '--yes'])) ?? 0).toBe(0);
+
+      expect(unsubscribed).toEqual([STRANGER.Endpoint]);
+      expect(subscribed).toEqual([]);
+      expect(liveSubs).toEqual([INLINE, SIB]);
+    });
+
+    it('--revert refuses the topic while another stack of the region cannot be read', async () => {
+      liveSubs = [INLINE, SIB, STRANGER];
+      mockListStacks.mockResolvedValue([
+        { stackName: 'TestStack', region: 'us-east-1' },
+        { stackName: 'BrokenStack', region: 'us-east-1' },
+      ]);
+      const topic = stack({ Topic: await topicRecord([INLINE], [INLINE]) });
+      mockGetState.mockImplementation(async (name: string) => {
+        if (name === 'TestStack') return topic;
+        throw new Error('AccessDenied');
+      });
+
+      expect(await runDrift(['--revert', '--yes'])).toBe(2);
+
+      expect(unsubscribed).toEqual([]);
+      expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/BrokenStack/);
+    });
+  });
 });

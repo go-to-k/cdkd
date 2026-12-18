@@ -50,6 +50,7 @@ import {
   undeclaredGrantSiblingMembers,
   stripSiblingOwnedParentMembers,
 } from '../../../provisioning/sibling-owned-members.js';
+import { withoutLostUndeclaredSgRules } from '../../../provisioning/sg-sibling-rules.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { hasOwnKey, ownValue, nullPrototypeRecord } from '../../../utils/own-keys.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
@@ -191,7 +192,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // leaves BOTH sides, so a baseline captured after the sibling's write (or
   // before the fix) compares clean; the table lives in
   // `provisioning/sibling-owned-members.ts`.
-  const siblingStripped = stripSiblingOwnedParentMembers(
+  const siblingOwnedStripped = stripSiblingOwnedParentMembers(
     resource.resourceType,
     resource.physicalId,
     protocolNormalized.baseline,
@@ -199,6 +200,17 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     resource.properties,
     readContext
   );
+  // go-to-k/cdkd#8605: a group rule nothing declares that AWS no longer holds
+  // (another stack's rule its own deploy revoked) is not a loss to report.
+  const siblingStripped = {
+    ...siblingOwnedStripped,
+    baseline: withoutLostUndeclaredSgRules(
+      resource.resourceType,
+      siblingOwnedStripped.baseline,
+      siblingOwnedStripped.aws,
+      resource.properties
+    ),
+  };
   // go-to-k/cdkd#7510: the strip above also gave the baseline the LIVE value
   // of each property a scaler record of the stack (an Application Auto
   // Scaling target, an EC2 Auto Scaling policy) owns at runtime, so it is not

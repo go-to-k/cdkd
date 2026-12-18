@@ -51,6 +51,7 @@ import {
   siblingRevertRefusal,
   customWriterRevertRefusal,
   stackResourceTypes,
+  unreadableWriterRevertRefusal,
   siblingRevertWarning,
 } from './revert-sibling.js';
 import { type UnsetKeyRevert, unsetKeyRevertSplit } from './revert-unset-keys.js';
@@ -161,7 +162,8 @@ export async function runRevert(
           if (record.observedBaselineRefused) return false;
           const refusal =
             siblingRevertRefusal(o, typesByReport.get(report)!, { writeOnlyResend }) ??
-            customWriterRevertRefusal(o, report);
+            customWriterRevertRefusal(o, report) ??
+            unreadableWriterRevertRefusal(o, report);
           if (!refusal) return false;
           siblingRefusals.set(o, refusal);
           return true;

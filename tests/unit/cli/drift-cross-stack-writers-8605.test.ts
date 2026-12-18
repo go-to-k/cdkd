@@ -1,0 +1,352 @@
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  createCrossStackWriterLoader,
+  isWritableParentType,
+  type WriterRecord,
+} from '../../../src/cli/commands/drift/cross-stack-writers.js';
+import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
+import {
+  SIBLING_WRITE_PAIRS,
+  siblingOwnedRevertDesired,
+  stripSiblingOwnedParentMembers,
+} from '../../../src/provisioning/sibling-owned-members.js';
+import { UNREVIEWED_SIBLING_WRITERS } from '../../../src/provisioning/unreviewed-sibling-writers.generated.js';
+import { withoutLostUndeclaredSgRules } from '../../../src/provisioning/sg-sibling-rules.js';
+import {
+  customWriterRevertRefusal,
+  stackResourceTypes,
+  unreadableWriterRevertRefusal,
+} from '../../../src/cli/commands/drift/revert-sibling.js';
+import type { StackState } from '../../../src/types/state.js';
+
+/**
+ * go-to-k/cdkd#8605: a writer recorded by ANOTHER stack of the state bucket
+ * (an `AWS::IAM::Policy` on a role imported with `Role.fromRoleArn`, a
+ * standalone ingress rule on another stack's group) owns its member exactly as
+ * a same-stack sibling does, so `drift` does not report it on the parent and
+ * `--revert` neither removes nor rewrites it.
+ */
+
+type Resources = Record<string, Record<string, unknown>>;
+const stateOf = (resources: Resources) => ({ resources }) as unknown as StackState;
+
+const ROLE = 'shared-role';
+const GROUP = 'sg-0123456789abcdef0';
+const policy = (name: string, resource = 'arn:aws:sqs:us-east-1:111111111111:q') => ({
+  PolicyName: name,
+  PolicyDocument: {
+    Version: '2012-10-17',
+    Statement: [{ Effect: 'Allow', Action: 'sqs:ReceiveMessage', Resource: resource }],
+  },
+});
+const ownRule = { IpProtocol: 'tcp', FromPort: 80, ToPort: 80, CidrIp: '10.0.0.0/16' };
+const peerRule = { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, SourceSecurityGroupId: 'sg-peer' };
+const rogueRule = { IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp: '0.0.0.0/0' };
+
+/** Writer samples, one per sibling family the drift comparison consults. */
+const WRITER_CASES: Array<{
+  label: string;
+  parentType: string;
+  parentId: string;
+  writer: WriterRecord;
+  properties: Record<string, unknown>;
+  baseline: Record<string, unknown>;
+  aws: Record<string, unknown>;
+}> = [
+  {
+    label: 'AWS::IAM::Policy on a role (inline Policies)',
+    parentType: 'AWS::IAM::Role',
+    parentId: ROLE,
+    writer: {
+      resourceType: 'AWS::IAM::Policy',
+      physicalId: 'ImportedRolePolicy',
+      properties: { ...policy('ImportedRolePolicy'), Roles: [ROLE] },
+    },
+    properties: { RoleName: ROLE },
+    baseline: { RoleName: ROLE, Policies: [] },
+    aws: { RoleName: ROLE, Policies: [policy('ImportedRolePolicy'), policy('Rogue')] },
+  },
+  {
+    label: 'AWS::IAM::ManagedPolicy attached to a role (ManagedPolicyArns)',
+    parentType: 'AWS::IAM::Role',
+    parentId: ROLE,
+    writer: {
+      resourceType: 'AWS::IAM::ManagedPolicy',
+      physicalId: 'arn:aws:iam::111111111111:policy/ConsManaged',
+      properties: { Roles: [ROLE], PolicyDocument: policy('x').PolicyDocument },
+    },
+    properties: { RoleName: ROLE, ManagedPolicyArns: ['arn:aws:iam::aws:policy/ReadOnlyAccess'] },
+    baseline: { RoleName: ROLE, ManagedPolicyArns: ['arn:aws:iam::aws:policy/ReadOnlyAccess'] },
+    aws: {
+      RoleName: ROLE,
+      ManagedPolicyArns: [
+        'arn:aws:iam::111111111111:policy/ConsManaged',
+        'arn:aws:iam::aws:policy/ReadOnlyAccess',
+      ],
+    },
+  },
+  {
+    label: 'AWS::EC2::SecurityGroupIngress on a group (SecurityGroupIngress)',
+    parentType: 'AWS::EC2::SecurityGroup',
+    parentId: GROUP,
+    writer: {
+      resourceType: 'AWS::EC2::SecurityGroupIngress',
+      physicalId: 'PeerIngress',
+      properties: { GroupId: GROUP, ...peerRule },
+    },
+    properties: { SecurityGroupIngress: [ownRule] },
+    baseline: { SecurityGroupIngress: [ownRule] },
+    aws: { SecurityGroupIngress: [ownRule, peerRule, rogueRule] },
+  },
+  {
+    label: 'AWS::SNS::Subscription on a topic (Subscription)',
+    parentType: 'AWS::SNS::Topic',
+    parentId: 'arn:aws:sns:us-east-1:111111111111:t',
+    writer: {
+      resourceType: 'AWS::SNS::Subscription',
+      physicalId: 'sub-arn',
+      properties: {
+        TopicArn: 'arn:aws:sns:us-east-1:111111111111:t',
+        Protocol: 'sqs',
+        Endpoint: 'arn:aws:sqs:us-east-1:111111111111:q',
+      },
+    },
+    properties: {},
+    baseline: { Subscription: [] },
+    aws: {
+      Subscription: [
+        { Protocol: 'sqs', Endpoint: 'arn:aws:sqs:us-east-1:111111111111:q' },
+        { Protocol: 'email', Endpoint: 'evil@example.com' },
+      ],
+    },
+  },
+];
+
+describe('createCrossStackWriterLoader', () => {
+  const backend = (records: Record<string, unknown>) => ({
+    getState: vi.fn(async (stack: string, region: string, _options?: { readOnly?: boolean }) => {
+      const rec = records[`${region}/${stack}`];
+      if (rec instanceof Error) throw rec;
+      return rec === undefined ? null : { state: rec, etag: 'e' };
+    }),
+  });
+  const role = { resourceType: 'AWS::IAM::Role', physicalId: ROLE, properties: {} };
+  const writer = WRITER_CASES[0]!.writer;
+
+  it('reads every other stack of the region once, keyed by stack, never this stack or another region', async () => {
+    const b = backend({
+      'us-east-1/Cons': { resources: { Pol: writer } },
+      'us-east-1/Other': { resources: { Q: { resourceType: 'AWS::SQS::Queue', properties: {} } } },
+      'eu-west-1/Far': { resources: { Pol: writer } },
+    });
+    const load = createCrossStackWriterLoader(b as never, [
+      { stackName: 'Prod', region: 'us-east-1' },
+      { stackName: 'Cons', region: 'us-east-1' },
+      { stackName: 'Other', region: 'us-east-1' },
+      { stackName: 'Far', region: 'eu-west-1' },
+      { stackName: 'Legacy' },
+    ]);
+    const out = await load('Prod', 'us-east-1', stateOf({ Role: role }));
+    expect(Object.keys(out.siblings).sort()).toEqual(['Cons/Pol', 'Other/Q']);
+    expect(out.siblings['Cons/Pol']).toMatchObject({ resourceType: 'AWS::IAM::Policy' });
+    expect(out.unreadableWriterStacks).toEqual([]);
+    await load('Prod2', 'us-east-1', stateOf({ Role: role }));
+    const reads = b.getState.mock.calls.map(([s, r]) => `${r}/${s}`).sort();
+    expect(reads).toEqual(['us-east-1/Cons', 'us-east-1/Other', 'us-east-1/Prod']);
+    for (const call of b.getState.mock.calls) expect(call[2]).toEqual({ readOnly: true });
+  });
+
+  it('reads nothing for a stack holding no type a writer can write into', async () => {
+    const b = backend({ 'us-east-1/Cons': { resources: { Pol: writer } } });
+    const load = createCrossStackWriterLoader(b as never, [
+      { stackName: 'Fn', region: 'us-east-1' },
+      { stackName: 'Cons', region: 'us-east-1' },
+    ]);
+    const out = await load(
+      'Fn',
+      'us-east-1',
+      stateOf({ Q: { resourceType: 'AWS::SQS::Queue', properties: {} } })
+    );
+    expect(out.siblings).toEqual({});
+    expect(b.getState).not.toHaveBeenCalled();
+  });
+
+  it('names a stack whose record cannot be read (a throw or a malformed bag), never guessing its writers', async () => {
+    const b = backend({
+      'us-east-1/Broken': new Error('AccessDenied'),
+      'us-east-1/Torn': { resources: ['not', 'a', 'map'] },
+      'us-east-1/Cons': { resources: { Pol: writer, Bad: null } },
+    });
+    const load = createCrossStackWriterLoader(b as never, [
+      { stackName: 'Broken', region: 'us-east-1' },
+      { stackName: 'Torn', region: 'us-east-1' },
+      { stackName: 'Cons', region: 'us-east-1' },
+    ]);
+    const out = await load('Prod', 'us-east-1', stateOf({ Role: role }));
+    expect(out.unreadableWriterStacks).toEqual(['Broken', 'Torn']);
+    expect(Object.keys(out.siblings)).toEqual(['Cons/Pol']);
+  });
+
+  it('covers every parent type a recorded writer or an unreviewed writer can write into', () => {
+    const parents = [
+      ...SIBLING_WRITE_PAIRS.filter((p) => p.verdict !== 'none').map((p) => p.parent),
+      ...UNREVIEWED_SIBLING_WRITERS.keys(),
+    ];
+    expect(parents.length).toBeGreaterThan(20);
+    for (const parent of parents) expect(isWritableParentType(parent), parent).toBe(true);
+    expect(isWritableParentType('AWS::SQS::Queue')).toBe(false);
+  });
+});
+
+describe('a writer in another stack owns its member as a same-stack sibling does', () => {
+  for (const c of WRITER_CASES) {
+    it(`${c.label}: detection and revert answer the same in both placements`, () => {
+      const parent = { resourceType: c.parentType, physicalId: c.parentId, properties: c.properties };
+      const sameStack = buildReadCurrentStateContext(
+        stateOf({ Parent: parent, Writer: c.writer as never }),
+        'Parent'
+      );
+      const otherStack = buildReadCurrentStateContext(stateOf({ Parent: parent }), 'Parent', {
+        'Cons/Writer': c.writer,
+      });
+      const alone = buildReadCurrentStateContext(stateOf({ Parent: parent }), 'Parent');
+      const strip = (ctx: typeof alone) =>
+        stripSiblingOwnedParentMembers(c.parentType, c.parentId, c.baseline, c.aws, c.properties, ctx);
+      const desired = (ctx: typeof alone) =>
+        siblingOwnedRevertDesired(c.parentType, c.parentId, c.baseline, c.aws, c.properties, ctx);
+      expect(strip(otherStack)).toEqual(strip(sameStack));
+      expect(desired(otherStack)).toEqual(desired(sameStack));
+      // Without the writer the member is compared: the case is not vacuous.
+      expect(strip(alone)).not.toEqual(strip(sameStack));
+    });
+  }
+
+  it('a same-stack logical id equal to another stack writer key keeps both', () => {
+    const ctx = buildReadCurrentStateContext(
+      stateOf({ Parent: { resourceType: 'AWS::IAM::Role', physicalId: ROLE, properties: {} } }),
+      'Parent',
+      { 'Cons/Parent': WRITER_CASES[0]!.writer }
+    );
+    expect(Object.keys(ctx.siblings ?? {})).toEqual(['Cons/Parent']);
+  });
+});
+
+describe('withoutLostUndeclaredSgRules', () => {
+  const T = 'AWS::EC2::SecurityGroup';
+  const stale = { IpProtocol: 'tcp', FromPort: 5432, ToPort: 5432, CidrIp: '10.1.0.0/16' };
+
+  it('drops a recorded rule the template does not declare and AWS no longer holds', () => {
+    const baseline = { SecurityGroupIngress: [ownRule, stale] };
+    expect(
+      withoutLostUndeclaredSgRules(T, baseline, { SecurityGroupIngress: [ownRule] }, {
+        SecurityGroupIngress: [ownRule],
+      })
+    ).toEqual({ SecurityGroupIngress: [ownRule] });
+  });
+
+  it('keeps a declared rule AWS lost (revert restores it) and every rule AWS holds', () => {
+    const baseline = { SecurityGroupIngress: [ownRule, stale] };
+    const out = withoutLostUndeclaredSgRules(
+      T,
+      baseline,
+      { SecurityGroupIngress: [stale] },
+      { SecurityGroupIngress: [ownRule] }
+    );
+    expect(out).toBe(baseline);
+  });
+
+  it('drops nothing when a declared or live rule cannot be identified', () => {
+    const baseline = { SecurityGroupIngress: [ownRule, stale] };
+    const out = withoutLostUndeclaredSgRules(
+      T,
+      baseline,
+      { SecurityGroupIngress: [ownRule] },
+      { SecurityGroupIngress: [{ ...ownRule, FromPort: '***' }] }
+    );
+    expect(out).toBe(baseline);
+  });
+
+  it('applies to egress too and to no other type', () => {
+    const egress = { IpProtocol: 'tcp', FromPort: 8080, ToPort: 8080, CidrIp: '10.0.0.0/8' };
+    expect(
+      withoutLostUndeclaredSgRules(T, { SecurityGroupEgress: [egress] }, { SecurityGroupEgress: [] }, {})
+    ).toEqual({ SecurityGroupEgress: [] });
+    const other = { SecurityGroupIngress: [stale] };
+    expect(withoutLostUndeclaredSgRules('AWS::EC2::Instance', other, {}, {})).toBe(other);
+  });
+});
+
+describe("the allow-all egress AWS creates stays compared (docs: 'A group whose template declares no SecurityGroupEgress')", () => {
+  const T = 'AWS::EC2::SecurityGroup';
+  it.each([
+    ['IPv4, ports omitted as AWS reads them', { IpProtocol: '-1', CidrIp: '0.0.0.0/0' }],
+    ['IPv4, ports -1', { IpProtocol: '-1', FromPort: -1, ToPort: -1, CidrIp: '0.0.0.0/0' }],
+    ['IPv6', { IpProtocol: '-1', CidrIpv6: '::/0' }],
+  ])('%s: kept while the template declares no egress list', (_l, rule) => {
+    const baseline = { SecurityGroupEgress: [rule] };
+    expect(withoutLostUndeclaredSgRules(T, baseline, { SecurityGroupEgress: [] }, {})).toBe(baseline);
+  });
+
+  it('dropped like any undeclared rule once the template declares an egress list', () => {
+    const rule = { IpProtocol: '-1', CidrIp: '0.0.0.0/0' };
+    expect(
+      withoutLostUndeclaredSgRules(
+        T,
+        { SecurityGroupEgress: [rule] },
+        { SecurityGroupEgress: [] },
+        { SecurityGroupEgress: [] }
+      )
+    ).toEqual({ SecurityGroupEgress: [] });
+  });
+});
+
+describe('revert refusals see writers in other stacks', () => {
+  const crossStackWriters = (siblings: Record<string, WriterRecord>, unreadable: string[] = []) => ({
+    siblings,
+    unreadableWriterStacks: unreadable,
+  });
+
+  it('stackResourceTypes includes the types other stacks record', () => {
+    const types = stackResourceTypes({
+      state: stateOf({ R: { resourceType: 'AWS::IAM::Role', properties: {} } }),
+      crossStackWriters: crossStackWriters({
+        'Cons/W': { resourceType: 'AWS::Lambda::Permission', properties: {} },
+      }),
+    });
+    expect([...types].sort()).toEqual(['AWS::IAM::Role', 'AWS::Lambda::Permission']);
+  });
+
+  it('refuses a writable type beside an unreadable stack, and only then', () => {
+    const report = { crossStackWriters: crossStackWriters({}, ['Broken']) };
+    expect(unreadableWriterRevertRefusal({ resourceType: 'AWS::IAM::Role' }, report)).toMatch(
+      /could not be read/
+    );
+    expect(unreadableWriterRevertRefusal({ resourceType: 'AWS::SQS::Queue' }, report)).toBeUndefined();
+    expect(
+      unreadableWriterRevertRefusal({ resourceType: 'AWS::IAM::Role' }, { crossStackWriters: crossStackWriters({}) })
+    ).toBeUndefined();
+  });
+
+  it('refuses an undeclared, unrecorded key while a custom resource of another stack names the resource', () => {
+    const state = stateOf({
+      B: {
+        resourceType: 'AWS::S3::Bucket',
+        physicalId: 'my-bucket',
+        properties: {},
+        observedProperties: {},
+      },
+    });
+    const outcome = { logicalId: 'B', changes: [{ path: 'WebsiteConfiguration' }] } as never;
+    const cr = (bucket: string): WriterRecord => ({
+      resourceType: 'Custom::AWS',
+      properties: { Create: JSON.stringify({ parameters: { Bucket: bucket } }) },
+    });
+    expect(
+      customWriterRevertRefusal(outcome, { state, crossStackWriters: crossStackWriters({ 'C/Cr': cr('my-bucket') }) })
+    ).toMatch(/in another stack names this resource/);
+    expect(
+      customWriterRevertRefusal(outcome, { state, crossStackWriters: crossStackWriters({ 'C/Cr': cr('other') }) })
+    ).toBeUndefined();
+    expect(customWriterRevertRefusal(outcome, { state })).toBeUndefined();
+  });
+});

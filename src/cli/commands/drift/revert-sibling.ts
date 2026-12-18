@@ -5,10 +5,46 @@ import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
+import { isWritableParentType } from './cross-stack-writers.js';
+
+/** Whether `value` holds `needle` as a string leaf, or inside one (an ARN, a `Fn::Join` result). */
+function namesValue(value: unknown, needle: string): boolean {
+  if (typeof value === 'string') return value.includes(needle);
+  if (Array.isArray(value)) return value.some((v) => namesValue(v, needle));
+  if (typeof value === 'object' && value !== null) {
+    return Object.values(value).some((v) => namesValue(v, needle));
+  }
+  return false;
+}
 
 /** One type index per report. Write-ahead state updates only clear attestations. */
-export function stackResourceTypes(report: StackDriftReport): ReadonlySet<string> {
-  return new Set(Object.values(report.state.resources).map((r) => r.resourceType));
+export function stackResourceTypes(
+  report: Pick<StackDriftReport, 'state' | 'crossStackWriters'>
+): ReadonlySet<string> {
+  // go-to-k/cdkd#8605: an unreviewed writer in another stack of the region can
+  // write a resource here as well as one in this stack.
+  return new Set([
+    ...Object.values(report.state.resources).map((r) => r.resourceType),
+    ...Object.values(report.crossStackWriters?.siblings ?? {}).map((r) => r.resourceType),
+  ]);
+}
+
+/**
+ * go-to-k/cdkd#8605: a resource of a type some writer can write into, in a
+ * stack beside another stack whose record could not be read. That stack may
+ * write a member here the revert would remove, so the resource is refused.
+ */
+export function unreadableWriterRevertRefusal(
+  outcome: Pick<DriftedOutcome, 'resourceType'>,
+  report: Pick<StackDriftReport, 'crossStackWriters'>
+): string | undefined {
+  const unreadable = report.crossStackWriters?.unreadableWriterStacks ?? [];
+  if (unreadable.length === 0 || !isWritableParentType(outcome.resourceType)) return undefined;
+  return (
+    `the state of ${unreadable.length} other stack(s) in this region could not be read, ` +
+    'and a resource there may manage a member of this resource. ' +
+    'Re-run when every stack can be read, or use --accept to keep the live value.'
+  );
 }
 
 /**
@@ -89,7 +125,7 @@ const NON_WRITING_CUSTOM_RESOURCES: ReadonlySet<string> = new Set([
 
 export function customWriterRevertRefusal(
   outcome: Pick<DriftedOutcome, 'logicalId' | 'changes'>,
-  report: Pick<StackDriftReport, 'state'>
+  report: Pick<StackDriftReport, 'state' | 'crossStackWriters'>
 ): string | undefined {
   const resources = report.state.resources;
   const record = hasOwnKey(resources, outcome.logicalId) ? resources[outcome.logicalId] : undefined;
@@ -102,15 +138,33 @@ export function customWriterRevertRefusal(
       (!hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)))
   );
   if (keys.length === 0) return undefined;
+  const isWriterType = (type: string): boolean =>
+    (type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource') &&
+    !NON_WRITING_CUSTOM_RESOURCES.has(type);
   const writer = Object.values(resources).find(
     (r) =>
-      (r.resourceType.startsWith('Custom::') ||
-        r.resourceType === 'AWS::CloudFormation::CustomResource') &&
-      !NON_WRITING_CUSTOM_RESOURCES.has(r.resourceType) &&
+      isWriterType(r.resourceType) &&
       Array.isArray(r.dependencies) &&
       r.dependencies.includes(outcome.logicalId)
   );
-  if (writer === undefined) return undefined;
+  // go-to-k/cdkd#8605: a custom resource in another stack has no dependency
+  // edge here; it reaches this resource through the physical id its
+  // properties name.
+  const physicalId = record.physicalId;
+  const crossWriter =
+    writer === undefined && typeof physicalId === 'string' && physicalId !== ''
+      ? Object.values(report.crossStackWriters?.siblings ?? {}).find(
+          (r) => isWriterType(r.resourceType) && namesValue(r.properties, physicalId)
+        )
+      : undefined;
+  if (writer === undefined && crossWriter === undefined) return undefined;
+  if (writer === undefined) {
+    return (
+      `custom resource ${crossWriter!.resourceType} in another stack names this resource and may manage ` +
+      `${keys.sort().join(', ')}, which the template does not declare. ` +
+      'Check ownership and reconcile the live value manually, or use --accept to keep it.'
+    );
+  }
   return (
     `custom resource ${writer.resourceType} in this stack depends on this resource and may manage ` +
     `${keys.sort().join(', ')}, which the template does not declare. ` +

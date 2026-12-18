@@ -8,6 +8,7 @@ import type { Logger } from '../../../types/config.js';
 import { PartialFailureError } from '../../../utils/error-handler.js';
 import { S3StateBackend, type StackStateRef } from '../../../state/s3-state-backend.js';
 import { producerRecordKey } from '../../../state/record-keys.js';
+import { createCrossStackWriterLoader } from './cross-stack-writers.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { AwsClients, setAwsClients, runWithStackAwsClients } from '../../../utils/aws-clients.js';
 import { describeAwsFailure, verboseAwareText } from '../../../utils/aws-failure-text.js';
@@ -223,6 +224,9 @@ export async function driftCommand(
 
     const stateRefs = await stateBackend.listStacks();
     const targetRefs = resolveTargetRefs(stacks, stateRefs, options);
+    // go-to-k/cdkd#8605: one loader for the run, so each other stack's record
+    // is read at most once.
+    const crossStackWriters = createCrossStackWriterLoader(stateBackend, stateRefs);
     // go-to-k/cdkd#4533: what a nested `AWS::CloudFormation::Stack` row's own
     // `<parent>~<child>` record is in THIS run, decided once over the listing.
     const selectedKeys = new Set(targetRefs.map(stackRefKey));
@@ -315,7 +319,8 @@ export async function driftCommand(
           // makes the run write-capable.
           options.accept || options.revert ? 'refuse' : 'repair',
           nestedChildRecord,
-          refusalRecovery
+          refusalRecovery,
+          crossStackWriters
         )
       );
       reports.push(report);
@@ -444,7 +449,8 @@ export async function driftCommand(
                 resolvePrincipalUniqueId,
                 'refuse',
                 nestedChildRecord,
-                refusalRecovery
+                refusalRecovery,
+                crossStackWriters
               )
             );
           }
