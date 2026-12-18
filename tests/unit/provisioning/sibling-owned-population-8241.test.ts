@@ -29,7 +29,7 @@ import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-sn
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
-const BASELINE_CEILING = 260;
+const BASELINE_CEILING = 43;
 const COVERAGE = JSON.parse(readFileSync(resolve(REPO, 'docs/_generated/provider-coverage.json'), 'utf8')) as {
   readonly tier1: readonly string[];
 };

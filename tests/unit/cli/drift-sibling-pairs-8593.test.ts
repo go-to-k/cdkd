@@ -9,12 +9,20 @@ import { describe, it, expect } from 'vite-plus/test';
 import { siblingRevertRefusal } from '../../../src/cli/commands/drift/revert-sibling.js';
 import { UNREVIEWED_SIBLING_WRITERS } from '../../../src/provisioning/unreviewed-sibling-writers.generated.js';
 import { REVIEWED_NONE_PAIRS_8593 } from '../../../src/provisioning/sibling-owned-members/pairs-reviewed-8593.js';
+import { REVIEWED_NONE_PAIRS_8593_OTHER_A } from '../../../src/provisioning/sibling-owned-members/pairs-reviewed-8593-other-a.js';
+import { REVIEWED_NONE_PAIRS_8593_OTHER_B } from '../../../src/provisioning/sibling-owned-members/pairs-reviewed-8593-other-b.js';
 import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members/pairs.js';
 import type { DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
 import { deriveCandidates, loadSpec } from '../../../scripts/sibling-owned-candidates.js';
 
 // A row the spec does not derive would pass every absence check below.
 const CANDIDATES = deriveCandidates(loadSpec());
+
+const REVIEWED = [
+  ...REVIEWED_NONE_PAIRS_8593,
+  ...REVIEWED_NONE_PAIRS_8593_OTHER_A,
+  ...REVIEWED_NONE_PAIRS_8593_OTHER_B,
+];
 
 const BASELINE = new Set(
   readFileSync(new URL('../../../scripts/sibling-owned-unreviewed-baseline.txt', import.meta.url), 'utf8')
@@ -31,11 +39,12 @@ const outcome = (resourceType: string, paths: readonly string[]) =>
 describe('reviewed none pairs (#8593)', () => {
   it('reviews a non-empty population, each pair once', () => {
     expect(REVIEWED_NONE_PAIRS_8593.length).toBe(78);
-    const ids = REVIEWED_NONE_PAIRS_8593.map(([c, p]) => `${c} ${p}`);
+    expect(REVIEWED_NONE_PAIRS_8593_OTHER_A.length + REVIEWED_NONE_PAIRS_8593_OTHER_B.length).toBe(217);
+    const ids = REVIEWED.map(([c, p]) => `${c} ${p}`);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it.each(REVIEWED_NONE_PAIRS_8593.map(([c, p, k]) => [c, p, k] as const))(
+  it.each(REVIEWED.map(([c, p, k]) => [c, p, k] as const))(
     '%s -> %s is recorded none, off the baseline and not refused on %s',
     (child, parent, key) => {
       expect(CANDIDATES.has(`${child} ${parent}`), 'a derived sibling-writer candidate').toBe(true);

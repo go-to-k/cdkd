@@ -5,34 +5,8 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   readonly { child: string; keys: readonly string[] }[]
 > = new Map([
   [
-    'AWS::ACMPCA::CertificateAuthorityActivation',
-    [
-      {
-        child: 'AWS::ACMPCA::Certificate',
-        keys: ['Certificate', 'CertificateAuthorityArn', 'CertificateChain'],
-      },
-    ],
-  ],
-  [
     'AWS::APIPortal::ProductDisplayOrder',
     [{ child: 'AWS::APIPortal::ProductPage', keys: ['ProductPageArns'] }],
-  ],
-  ['AWS::APS::Workspace', [{ child: 'AWS::APS::AnomalyDetector', keys: ['Alias'] }]],
-  [
-    'AWS::Amplify::App',
-    [
-      {
-        child: 'AWS::Amplify::Branch',
-        keys: [
-          'AutoBranchCreationConfig',
-          'BasicAuthConfig',
-          'BuildSpec',
-          'ComputeRoleArn',
-          'EnableBranchAutoDeletion',
-          'EnvironmentVariables',
-        ],
-      },
-    ],
   ],
   [
     'AWS::AmplifyGen3::App',
@@ -49,45 +23,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::ApiGatewayV2::Deployment', keys: ['DeploymentId'] }],
   ],
   [
-    'AWS::AppConfig::ConfigurationProfile',
-    [{ child: 'AWS::AppConfig::Deployment', keys: ['KmsKeyIdentifier'] }],
-  ],
-  [
-    'AWS::AppConfig::DeploymentStrategy',
-    [{ child: 'AWS::AppConfig::Deployment', keys: ['DeploymentDurationInMinutes'] }],
-  ],
-  [
-    'AWS::AppConfig::Extension',
-    [{ child: 'AWS::AppConfig::ExtensionAssociation', keys: ['Parameters'] }],
-  ],
-  [
-    'AWS::AppFlow::Flow',
-    [{ child: 'AWS::AppFlow::ConnectorProfile', keys: ['DestinationFlowConfigList'] }],
-  ],
-  ['AWS::AppSync::Api', [{ child: 'AWS::AppSync::GraphQLApi', keys: ['EventConfig'] }]],
-  ['AWS::AppSync::DataSource', [{ child: 'AWS::AppSync::Resolver', keys: ['MetricsConfig'] }]],
-  [
-    'AWS::AppSync::FunctionConfiguration',
-    [
-      {
-        child: 'AWS::AppSync::Resolver',
-        keys: [
-          'Code',
-          'CodeS3Location',
-          'DataSourceName',
-          'MaxBatchSize',
-          'RequestMappingTemplate',
-          'RequestMappingTemplateS3Location',
-          'ResponseMappingTemplate',
-          'ResponseMappingTemplateS3Location',
-          'Runtime',
-          'SyncConfig',
-        ],
-      },
-    ],
-  ],
-  ['AWS::AppSync::GraphQLApi', [{ child: 'AWS::AppSync::Resolver', keys: ['ResolverCountLimit'] }]],
-  [
     'AWS::AutoScaling::AutoScalingGroup',
     [
       { child: 'AWS::ARCRegionSwitch::Plan', keys: ['*'] },
@@ -95,76 +30,9 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       { child: 'AWS::RTBFabric::ResponderGateway', keys: ['*'] },
     ],
   ],
-  ['AWS::B2BI::Profile', [{ child: 'AWS::B2BI::Partnership', keys: ['Email', 'Phone'] }]],
-  [
-    'AWS::Backup::BackupVault',
-    [
-      {
-        child: 'AWS::Backup::LogicallyAirGappedBackupVault',
-        keys: ['AccessPolicy', 'BackupVaultTags', 'LockConfiguration', 'Notifications'],
-      },
-    ],
-  ],
-  [
-    'AWS::Backup::LogicallyAirGappedBackupVault',
-    [
-      {
-        child: 'AWS::Backup::BackupVault',
-        keys: ['AccessPolicy', 'BackupVaultName', 'BackupVaultTags', 'Notifications'],
-      },
-    ],
-  ],
-  ['AWS::Batch::ComputeEnvironment', [{ child: 'AWS::Batch::JobQueue', keys: ['State'] }]],
-  [
-    'AWS::Batch::JobQueue',
-    [
-      { child: 'AWS::Batch::QuotaShare', keys: ['State'] },
-      { child: 'AWS::Events::Rule', keys: ['State'] },
-    ],
-  ],
   [
     'AWS::BcmPricingCalculator::BillScenario',
     [{ child: 'AWS::BcmPricingCalculator::BillEstimate', keys: ['ExpiresAt'] }],
-  ],
-  [
-    'AWS::Bedrock::Agent',
-    [{ child: 'AWS::Bedrock::EnforcedGuardrailConfiguration', keys: ['GuardrailConfiguration'] }],
-  ],
-  [
-    'AWS::Bedrock::DataAutomationLibrary',
-    [
-      { child: 'AWS::Bedrock::Blueprint', keys: ['EncryptionConfiguration'] },
-      { child: 'AWS::Bedrock::DataAutomationProject', keys: ['EncryptionConfiguration'] },
-    ],
-  ],
-  [
-    'AWS::Bedrock::Flow',
-    [{ child: 'AWS::Bedrock::EnforcedGuardrailConfiguration', keys: ['Definition'] }],
-  ],
-  [
-    'AWS::BedrockAgentCore::Harness',
-    [
-      { child: 'AWS::BedrockAgentCore::Memory', keys: ['Memory'] },
-      { child: 'AWS::BedrockAgentCore::Runtime', keys: ['Environment'] },
-    ],
-  ],
-  ['AWS::Budgets::Budget', [{ child: 'AWS::Budgets::BudgetsAction', keys: ['ResourceTags'] }]],
-  ['AWS::CE::AnomalyMonitor', [{ child: 'AWS::CE::AnomalySubscription', keys: ['ResourceTags'] }]],
-  [
-    'AWS::Chime::AppInstance',
-    [
-      { child: 'AWS::Chime::AppInstanceBot', keys: ['Metadata'] },
-      { child: 'AWS::Chime::AppInstanceUser', keys: ['Metadata'] },
-      { child: 'AWS::Chime::Channel', keys: ['Metadata'] },
-    ],
-  ],
-  [
-    'AWS::CleanRooms::Collaboration',
-    [{ child: 'AWS::CleanRooms::Membership', keys: ['IsMetricsEnabled'] }],
-  ],
-  [
-    'AWS::CloudFormation::Stack',
-    [{ child: 'AWS::CloudFormation::ChangeSet', keys: ['NotificationARNs', 'TemplateURL'] }],
   ],
   [
     'AWS::CloudWatch::Alarm',
@@ -236,10 +104,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
-    'AWS::CodeArtifact::Domain',
-    [{ child: 'AWS::CodeArtifact::Repository', keys: ['PermissionsPolicyDocument'] }],
-  ],
-  [
     'AWS::Cognito::UserPool',
     [
       {
@@ -249,104 +113,8 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
-    'AWS::Comprehend::Flywheel',
-    [
-      { child: 'AWS::Comprehend::DocumentClassifier', keys: ['DataSecurityConfig'] },
-      { child: 'AWS::Comprehend::EntityRecognizer', keys: ['DataSecurityConfig'] },
-      { child: 'AWS::Comprehend::EntityRecognizerEndpoint', keys: ['DataAccessRoleArn'] },
-    ],
-  ],
-  [
-    'AWS::Config::RemediationConfiguration',
-    [{ child: 'AWS::Config::ConfigRule', keys: ['ConfigRuleName'] }],
-  ],
-  ['AWS::Connect::ContactFlow', [{ child: 'AWS::Connect::TaskTemplate', keys: ['InstanceArn'] }]],
-  ['AWS::Connect::HoursOfOperation', [{ child: 'AWS::Connect::Queue', keys: ['InstanceArn'] }]],
-  ['AWS::Connect::QuickConnect', [{ child: 'AWS::Connect::Queue', keys: ['InstanceArn'] }]],
-  ['AWS::Connect::RoutingProfile', [{ child: 'AWS::Connect::User', keys: ['InstanceArn'] }]],
-  ['AWS::Connect::Rule', [{ child: 'AWS::Connect::Notification', keys: ['Actions'] }]],
-  [
-    'AWS::CustomerProfiles::EventTrigger',
-    [{ child: 'AWS::CustomerProfiles::Integration', keys: ['ObjectTypeName'] }],
-  ],
-  [
-    'AWS::CustomerProfiles::ObjectType',
-    [{ child: 'AWS::CustomerProfiles::DomainObjectType', keys: ['EncryptionKey', 'Fields'] }],
-  ],
-  ['AWS::DMS::DataProvider', [{ child: 'AWS::DMS::Endpoint', keys: ['Settings'] }]],
-  [
-    'AWS::DMS::ReplicationConfig',
-    [{ child: 'AWS::DMS::ReplicationInstance', keys: ['ComputeConfig'] }],
-  ],
-  ['AWS::DataBrew::Project', [{ child: 'AWS::DataBrew::Job', keys: ['DatasetName', 'RoleArn'] }]],
-  [
-    'AWS::DataSync::LocationFSxONTAP',
-    [
-      { child: 'AWS::DataSync::LocationFSxWindows', keys: ['Protocol'] },
-      { child: 'AWS::DataSync::LocationSMB', keys: ['Protocol'] },
-    ],
-  ],
-  ['AWS::DataSync::Task', [{ child: 'AWS::DataSync::LocationS3', keys: ['TaskReportConfig'] }]],
-  [
-    'AWS::DataZone::EnvironmentProfile',
-    [
-      {
-        child: 'AWS::DataZone::Environment',
-        keys: ['EnvironmentBlueprintIdentifier', 'UserParameters'],
-      },
-    ],
-  ],
-  [
-    'AWS::DataZone::PolicyGrant',
-    [{ child: 'AWS::DataZone::ProjectMembership', keys: ['Principal'] }],
-  ],
-  [
     'AWS::DataZone::Project',
     [{ child: 'AWS::DataZone::Environment', keys: ['GlossaryTerms', 'UserParameters'] }],
-  ],
-  [
-    'AWS::DataZone::ProjectProfile',
-    [
-      {
-        child: 'AWS::DataZone::Project',
-        keys: [
-          'AllowCustomProjectResourceTags',
-          'ProjectResourceTags',
-          'ProjectResourceTagsDescription',
-        ],
-      },
-    ],
-  ],
-  [
-    'AWS::Deadline::Farm',
-    [
-      { child: 'AWS::Deadline::Budget', keys: ['DisplayName'] },
-      { child: 'AWS::Deadline::Fleet', keys: ['DisplayName'] },
-      { child: 'AWS::Deadline::Limit', keys: ['DisplayName'] },
-      { child: 'AWS::Deadline::Queue', keys: ['DisplayName'] },
-      { child: 'AWS::Deadline::StorageProfile', keys: ['DisplayName'] },
-    ],
-  ],
-  [
-    'AWS::Deadline::Fleet',
-    [{ child: 'AWS::Deadline::Worker', keys: ['MaxWorkerCount', 'MinWorkerCount'] }],
-  ],
-  [
-    'AWS::DirectConnect::DirectConnectGateway',
-    [
-      {
-        child: 'AWS::DirectConnect::DirectConnectGatewayAssociation',
-        keys: ['DirectConnectGatewayName'],
-      },
-    ],
-  ],
-  [
-    'AWS::DirectConnect::Lag',
-    [{ child: 'AWS::DirectConnect::Connection', keys: ['ConnectionsBandwidth'] }],
-  ],
-  [
-    'AWS::DocDB::DBCluster',
-    [{ child: 'AWS::DocDB::DBInstance', keys: ['PreferredMaintenanceWindow'] }],
   ],
   [
     'AWS::EC2::ClientVpnEndpoint',
@@ -356,10 +124,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
         keys: ['TransitGatewayConfiguration'],
       },
     ],
-  ],
-  [
-    'AWS::EC2::Instance',
-    [{ child: 'AWS::ElasticLoadBalancing::LoadBalancer', keys: ['SecurityGroups'] }],
   ],
   [
     'AWS::EC2::NetworkInterface',
@@ -373,39 +137,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   [
     'AWS::EC2::VerifiedAccessInstance',
     [{ child: 'AWS::EC2::VerifiedAccessTrustProvider', keys: ['VerifiedAccessTrustProviders'] }],
-  ],
-  [
-    'AWS::ECR::PublicPremiumRepository',
-    [
-      {
-        child: 'AWS::ECR::PublicRepository',
-        keys: ['RepositoryCatalogData', 'RepositoryPolicyText'],
-      },
-      {
-        child: 'AWS::ECR::Repository',
-        keys: ['RepositoryCatalogData', 'RepositoryName', 'RepositoryPolicyText'],
-      },
-    ],
-  ],
-  [
-    'AWS::ECR::PublicRepository',
-    [
-      {
-        child: 'AWS::ECR::PublicPremiumRepository',
-        keys: ['RepositoryCatalogData', 'RepositoryPolicyText'],
-      },
-      {
-        child: 'AWS::ECR::Repository',
-        keys: ['RepositoryCatalogData', 'RepositoryName', 'RepositoryPolicyText'],
-      },
-    ],
-  ],
-  [
-    'AWS::ECR::Repository',
-    [
-      { child: 'AWS::ECR::PublicPremiumRepository', keys: ['RepositoryPolicyText'] },
-      { child: 'AWS::ECR::PublicRepository', keys: ['RepositoryPolicyText'] },
-    ],
   ],
   [
     'AWS::ECS::Cluster',
@@ -432,7 +163,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
-  ['AWS::EKS::CertificateAuthority', [{ child: 'AWS::EKS::Cluster', keys: ['ClusterName'] }]],
   [
     'AWS::EKS::Cluster',
     [
@@ -443,27 +173,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   ['AWS::EMR::Cluster', [{ child: 'AWS::EMR::Step', keys: ['Steps'] }]],
-  [
-    'AWS::EMR::InstanceFleetConfig',
-    [{ child: 'AWS::EMR::InstanceGroupConfig', keys: ['InstanceTypeConfigs'] }],
-  ],
-  [
-    'AWS::EMRContainers::JobTemplate',
-    [{ child: 'AWS::EMRContainers::Endpoint', keys: ['JobTemplateData'] }],
-  ],
-  [
-    'AWS::EMRContainers::SecurityConfiguration',
-    [{ child: 'AWS::EMRContainers::VirtualCluster', keys: ['ContainerProvider'] }],
-  ],
-  [
-    'AWS::ElastiCache::CacheCluster',
-    [
-      {
-        child: 'AWS::ElastiCache::Snapshot',
-        keys: ['SnapshotArns', 'SnapshotName', 'SnapshotRetentionLimit', 'SnapshotWindow'],
-      },
-    ],
-  ],
   [
     'AWS::ElastiCache::GlobalReplicationGroup',
     [
@@ -482,206 +191,10 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
-    'AWS::ElastiCache::ReplicationGroup',
-    [
-      {
-        child: 'AWS::ElastiCache::Snapshot',
-        keys: [
-          'SnapshotArns',
-          'SnapshotName',
-          'SnapshotRetentionLimit',
-          'SnapshotWindow',
-          'SnapshottingClusterId',
-        ],
-      },
-    ],
-  ],
-  [
-    'AWS::ElastiCache::ServerlessCache',
-    [
-      {
-        child: 'AWS::ElastiCache::ServerlessCacheSnapshot',
-        keys: ['SnapshotArnsToRestore', 'SnapshotRetentionLimit'],
-      },
-    ],
-  ],
-  [
-    'AWS::ElastiCache::Snapshot',
-    [
-      { child: 'AWS::ElastiCache::CacheCluster', keys: ['CacheClusterId'] },
-      { child: 'AWS::ElastiCache::ReplicationGroup', keys: ['ReplicationGroupId'] },
-    ],
-  ],
-  [
-    'AWS::ElasticBeanstalk::ConfigurationTemplate',
-    [{ child: 'AWS::ElasticBeanstalk::Environment', keys: ['EnvironmentId', 'OptionSettings'] }],
-  ],
-  [
-    'AWS::ElasticBeanstalk::Environment',
-    [
-      {
-        child: 'AWS::ElasticBeanstalk::ConfigurationTemplate',
-        keys: ['OptionSettings', 'PlatformArn'],
-      },
-    ],
-  ],
-  [
     'AWS::ElasticLoadBalancing::LoadBalancer',
     [{ child: 'AWS::AutoScaling::AutoScalingGroup', keys: ['AvailabilityZones'] }],
   ],
-  [
-    'AWS::EntityResolution::IdMappingWorkflow',
-    [
-      {
-        child: 'AWS::EntityResolution::MatchingWorkflow',
-        keys: ['InputSourceConfig', 'OutputSourceConfig', 'RoleArn'],
-      },
-    ],
-  ],
-  [
-    'AWS::EntityResolution::MatchingWorkflow',
-    [
-      {
-        child: 'AWS::EntityResolution::IdMappingWorkflow',
-        keys: ['InputSourceConfig', 'OutputSourceConfig', 'RoleArn'],
-      },
-    ],
-  ],
-  [
-    'AWS::EventSchemas::RegistryPolicy',
-    [{ child: 'AWS::EventSchemas::Registry', keys: ['RegistryName'] }],
-  ],
-  ['AWS::Events::EventBus', [{ child: 'AWS::Pipes::Pipe', keys: ['KmsKeyIdentifier'] }]],
-  [
-    'AWS::FIS::ExperimentTemplate',
-    [{ child: 'AWS::FIS::TargetAccountConfiguration', keys: ['RoleArn'] }],
-  ],
-  ['AWS::FMS::ResourceSet', [{ child: 'AWS::FMS::Policy', keys: ['ResourceTypeList'] }]],
-  ['AWS::FSx::Backup', [{ child: 'AWS::FSx::FileSystem', keys: ['FileSystemId'] }]],
-  ['AWS::FSx::FileSystem', [{ child: 'AWS::FSx::Backup', keys: ['BackupId'] }]],
-  ['AWS::Forecast::Dataset', [{ child: 'AWS::Forecast::DatasetGroup', keys: ['Domain'] }]],
-  [
-    'AWS::GameLift::ContainerFleet',
-    [
-      { child: 'AWS::GameLift::Fleet', keys: ['Locations'] },
-      { child: 'AWS::GameLift::GameServerGroup', keys: ['Locations'] },
-    ],
-  ],
-  ['AWS::GameLift::Fleet', [{ child: 'AWS::GameLift::GameServerGroup', keys: ['Locations'] }]],
-  [
-    'AWS::GameLift::GameSessionQueue',
-    [
-      {
-        child: 'AWS::GameLift::MatchmakingConfiguration',
-        keys: ['CustomEventData', 'NotificationTarget'],
-      },
-    ],
-  ],
-  [
-    'AWS::Glue::Catalog',
-    [
-      { child: 'AWS::Glue::Database', keys: ['CreateDatabaseDefaultPermissions'] },
-      {
-        child: 'AWS::Glue::Table',
-        keys: ['AllowFullTableExternalDataAccess', 'CreateTableDefaultPermissions'],
-      },
-    ],
-  ],
-  ['AWS::Glue::Crawler', [{ child: 'AWS::Glue::Trigger', keys: ['Schedule'] }]],
   ['AWS::Glue::Table', [{ child: 'AWS::Glue::TableOptimizer', keys: ['TableInput'] }]],
-  ['AWS::Glue::Trigger', [{ child: 'AWS::Glue::Job', keys: ['Actions'] }]],
-  ['AWS::IAM::Role', [{ child: 'AWS::RolesAnywhere::Profile', keys: ['ManagedPolicyArns'] }]],
-  [
-    'AWS::ImageBuilder::ContainerRecipe',
-    [{ child: 'AWS::ImageBuilder::Image', keys: ['ImageOsVersionOverride', 'ParentImage'] }],
-  ],
-  [
-    'AWS::ImageBuilder::ImageRecipe',
-    [{ child: 'AWS::ImageBuilder::Image', keys: ['ParentImage'] }],
-  ],
-  [
-    'AWS::Inspector::AssessmentTemplate',
-    [{ child: 'AWS::Events::Rule', keys: ['RulesPackageArns'] }],
-  ],
-  ['AWS::IoT::AccountAuditConfiguration', [{ child: 'AWS::IoT::Logging', keys: ['RoleArn'] }]],
-  [
-    'AWS::IoT::CACertificate',
-    [{ child: 'AWS::IoT::ProvisioningTemplate', keys: ['RegistrationConfig'] }],
-  ],
-  [
-    'AWS::IoT::Job',
-    [
-      {
-        child: 'AWS::IoT::JobTemplate',
-        keys: [
-          'AbortConfig',
-          'DestinationPackageVersions',
-          'JobExecutionsRetryConfig',
-          'JobExecutionsRolloutConfig',
-          'JobTemplateArn',
-          'PresignedUrlConfig',
-          'TimeoutConfig',
-        ],
-      },
-    ],
-  ],
-  ['AWS::IoT::Logging', [{ child: 'AWS::IoT::AccountAuditConfiguration', keys: ['RoleArn'] }]],
-  [
-    'AWS::IoTFleetWise::SignalCatalog',
-    [{ child: 'AWS::IoTFleetWise::ModelManifest', keys: ['Nodes'] }],
-  ],
-  [
-    'AWS::IoTSiteWise::AssetModel',
-    [
-      {
-        child: 'AWS::IoTSiteWise::Asset',
-        keys: [
-          'AssetModelCompositeModels',
-          'AssetModelDescription',
-          'AssetModelExternalId',
-          'AssetModelHierarchies',
-          'AssetModelName',
-          'AssetModelProperties',
-          'AssetModelType',
-          'EnforcedAssetModelInterfaceRelationships',
-        ],
-      },
-    ],
-  ],
-  ['AWS::KMS::Key', [{ child: 'AWS::EFS::FileSystem', keys: ['BypassPolicyLockoutSafetyCheck'] }]],
-  [
-    'AWS::Kendra::Index',
-    [
-      { child: 'AWS::Kendra::DataSource', keys: ['RoleArn'] },
-      { child: 'AWS::Kendra::Faq', keys: ['RoleArn'] },
-      { child: 'AWS::Kendra::QuerySuggestionsBlockList', keys: ['RoleArn'] },
-      { child: 'AWS::Kendra::Thesaurus', keys: ['RoleArn'] },
-    ],
-  ],
-  [
-    'AWS::Kinesis::Stream',
-    [{ child: 'AWS::QLDB::Stream', keys: ['StreamEncryption', 'StreamModeDetails'] }],
-  ],
-  [
-    'AWS::KinesisFirehose::DeliveryStream',
-    [
-      {
-        child: 'AWS::Logs::Destination',
-        keys: [
-          'AmazonOpenSearchServerlessDestinationConfiguration',
-          'AmazonopensearchserviceDestinationConfiguration',
-          'ElasticsearchDestinationConfiguration',
-          'ExtendedS3DestinationConfiguration',
-          'HttpEndpointDestinationConfiguration',
-          'IcebergDestinationConfiguration',
-          'RedshiftDestinationConfiguration',
-          'S3DestinationConfiguration',
-          'SnowflakeDestinationConfiguration',
-          'SplunkDestinationConfiguration',
-        ],
-      },
-    ],
-  ],
   [
     'AWS::LakeFormation::DataLakeSettings',
     [
@@ -692,46 +205,19 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
-    'AWS::LakeFormation::PrincipalPermissions',
-    [
-      { child: 'AWS::LakeFormation::DataCellsFilter', keys: ['Resource'] },
-      { child: 'AWS::LakeFormation::Tag', keys: ['Resource'] },
-    ],
-  ],
-  [
-    'AWS::LakeFormation::TagAssociation',
-    [
-      { child: 'AWS::LakeFormation::DataCellsFilter', keys: ['Resource'] },
-      { child: 'AWS::LakeFormation::Tag', keys: ['LFTags'] },
-    ],
-  ],
-  [
     'AWS::Lambda::Function',
     [
       { child: 'AWS::Lambda::Version', keys: ['FunctionScalingConfig'] },
       { child: 'AWS::Lambda::WebFunctionRevision', keys: ['KmsKeyArn'] },
-      { child: 'AWS::Scheduler::Schedule', keys: ['KmsKeyArn'] },
     ],
   ],
   ['AWS::Lambda::Runtime', [{ child: 'AWS::Lambda::RuntimeAlias', keys: ['ReleaseLifecycle'] }]],
-  ['AWS::LicenseManager::License', [{ child: 'AWS::LicenseManager::Grant', keys: ['HomeRegion'] }]],
-  [
-    'AWS::MSK::Cluster',
-    [
-      { child: 'AWS::MSK::Channel', keys: ['LoggingInfo'] },
-      { child: 'AWS::MSK::ServerlessCluster', keys: ['ClientAuthentication'] },
-    ],
-  ],
   [
     'AWS::MediaConnect::Bridge',
     [
       { child: 'AWS::MediaConnect::BridgeOutput', keys: ['Outputs'] },
       { child: 'AWS::MediaConnect::BridgeSource', keys: ['SourceFailoverConfig', 'Sources'] },
     ],
-  ],
-  [
-    'AWS::MediaConnect::DestinationEndpoint',
-    [{ child: 'AWS::MediaConnect::FlowVpcInterface', keys: ['Configuration'] }],
   ],
   [
     'AWS::MediaConnect::Flow',
@@ -745,42 +231,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
-    'AWS::MediaConnect::FlowSource',
-    [{ child: 'AWS::MediaConnect::BridgeSource', keys: ['GatewayBridgeSource'] }],
-  ],
-  [
-    'AWS::MediaConnect::RouterNetworkInterface',
-    [{ child: 'AWS::MediaConnect::FlowVpcInterface', keys: ['Configuration'] }],
-  ],
-  [
-    'AWS::MediaConnect::SourceEndpoint',
-    [{ child: 'AWS::MediaConnect::FlowVpcInterface', keys: ['Configuration'] }],
-  ],
-  [
-    'AWS::MediaPackageV2::ChannelGroup',
-    [{ child: 'AWS::MediaPackageV2::Channel', keys: ['ChannelGroupName'] }],
-  ],
-  ['AWS::MediaTailor::Channel', [{ child: 'AWS::MediaTailor::Program', keys: ['FillerSlate'] }]],
-  [
-    'AWS::MediaTailor::ChannelPolicy',
-    [{ child: 'AWS::MediaTailor::Channel', keys: ['ChannelName'] }],
-  ],
-  [
-    'AWS::MemoryDB::Cluster',
-    [
-      {
-        child: 'AWS::MemoryDB::Snapshot',
-        keys: [
-          'FinalSnapshotName',
-          'SnapshotArns',
-          'SnapshotName',
-          'SnapshotRetentionLimit',
-          'SnapshotWindow',
-        ],
-      },
-    ],
-  ],
-  [
     'AWS::MemoryDB::MultiRegionCluster',
     [
       {
@@ -789,137 +239,9 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
-  ['AWS::MemoryDB::Snapshot', [{ child: 'AWS::MemoryDB::Cluster', keys: ['ClusterName'] }]],
-  [
-    'AWS::Neptune::DBCluster',
-    [
-      {
-        child: 'AWS::Neptune::DBInstance',
-        keys: ['DBInstanceParameterGroupName', 'PreferredMaintenanceWindow'],
-      },
-    ],
-  ],
-  [
-    'AWS::NetworkFirewall::Firewall',
-    [{ child: 'AWS::NetworkFirewall::VpcEndpointAssociation', keys: ['VpcEndpoint'] }],
-  ],
-  [
-    'AWS::NetworkFirewall::FirewallPolicy',
-    [{ child: 'AWS::NetworkFirewall::Firewall', keys: ['FirewallPolicy', 'FirewallPolicyName'] }],
-  ],
-  [
-    'AWS::NetworkFlowMonitor::Scope',
-    [{ child: 'AWS::NetworkFlowMonitor::PerformanceMonitor', keys: ['Targets'] }],
-  ],
-  ['AWS::NetworkManager::Site', [{ child: 'AWS::NetworkManager::Device', keys: ['Location'] }]],
-  [
-    'AWS::ODB::AutonomousDatabase',
-    [
-      {
-        child: 'AWS::ODB::AutonomousDatabaseBackup',
-        keys: ['BackupRetentionPeriodInDays', 'DisplayName'],
-      },
-    ],
-  ],
-  [
-    'AWS::ODB::CloudExadataInfrastructure',
-    [{ child: 'AWS::ODB::CloudAutonomousVmCluster', keys: ['MaintenanceWindow'] }],
-  ],
-  [
-    'AWS::ODB::OdbNetwork',
-    [
-      { child: 'AWS::ODB::AutonomousDatabase', keys: ['DisplayName'] },
-      { child: 'AWS::ODB::CloudAutonomousVmCluster', keys: ['DisplayName'] },
-      { child: 'AWS::ODB::CloudVmCluster', keys: ['DisplayName'] },
-      { child: 'AWS::ODB::OdbPeeringConnection', keys: ['DisplayName'] },
-    ],
-  ],
-  [
-    'AWS::Omics::Workflow',
-    [
-      {
-        child: 'AWS::Omics::WorkflowVersion',
-        keys: [
-          'ContainerRegistryMap',
-          'DefinitionRepository',
-          'ParameterTemplate',
-          'StorageType',
-          'readmeMarkdown',
-        ],
-      },
-    ],
-  ],
-  [
-    'AWS::PCS::Cluster',
-    [
-      { child: 'AWS::PCS::ComputeNodeGroup', keys: ['Networking', 'SlurmConfiguration'] },
-      { child: 'AWS::PCS::Queue', keys: ['SlurmConfiguration'] },
-    ],
-  ],
-  [
-    'AWS::QBusiness::Application',
-    [
-      { child: 'AWS::QBusiness::DataAccessor', keys: ['DisplayName'] },
-      { child: 'AWS::QBusiness::DataSource', keys: ['DisplayName', 'RoleArn'] },
-      { child: 'AWS::QBusiness::Index', keys: ['DisplayName'] },
-      { child: 'AWS::QBusiness::Plugin', keys: ['DisplayName'] },
-      { child: 'AWS::QBusiness::Retriever', keys: ['DisplayName', 'RoleArn'] },
-      { child: 'AWS::QBusiness::WebExperience', keys: ['RoleArn'] },
-    ],
-  ],
-  ['AWS::QBusiness::Index', [{ child: 'AWS::QBusiness::DataSource', keys: ['DisplayName'] }]],
-  [
-    'AWS::QuickSight::DataSet',
-    [
-      { child: 'AWS::QuickSight::Analysis', keys: ['FolderArns', 'Permissions'] },
-      { child: 'AWS::QuickSight::Dashboard', keys: ['FolderArns', 'Permissions'] },
-      { child: 'AWS::QuickSight::Template', keys: ['Permissions'] },
-      { child: 'AWS::QuickSight::TopicV2', keys: ['FolderArns', 'Permissions'] },
-    ],
-  ],
   [
     'AWS::QuickSight::DataSource',
     [{ child: 'AWS::QuickSight::KnowledgeBase', keys: ['Permissions'] }],
-  ],
-  [
-    'AWS::QuickSight::Folder',
-    [
-      { child: 'AWS::QuickSight::Analysis', keys: ['Permissions'] },
-      { child: 'AWS::QuickSight::Dashboard', keys: ['Permissions'] },
-      { child: 'AWS::QuickSight::DataSet', keys: ['Permissions'] },
-      { child: 'AWS::QuickSight::DataSource', keys: ['Permissions'] },
-      { child: 'AWS::QuickSight::TopicV2', keys: ['Permissions'] },
-    ],
-  ],
-  [
-    'AWS::QuickSight::Template',
-    [
-      {
-        child: 'AWS::QuickSight::Analysis',
-        keys: ['Definition', 'Permissions', 'SourceEntity', 'ValidationStrategy'],
-      },
-      {
-        child: 'AWS::QuickSight::Dashboard',
-        keys: [
-          'Definition',
-          'Permissions',
-          'SourceEntity',
-          'ValidationStrategy',
-          'VersionDescription',
-        ],
-      },
-    ],
-  ],
-  [
-    'AWS::QuickSight::Theme',
-    [
-      { child: 'AWS::QuickSight::Analysis', keys: ['Permissions'] },
-      { child: 'AWS::QuickSight::Dashboard', keys: ['Permissions', 'VersionDescription'] },
-    ],
-  ],
-  [
-    'AWS::QuickSight::Topic',
-    [{ child: 'AWS::QuickSight::TopicV2', keys: ['CustomInstructions', 'DataSets', 'FolderArns'] }],
   ],
   [
     'AWS::RDS::DBCluster',
@@ -971,44 +293,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
-  ['AWS::RTBFabric::Link', [{ child: 'AWS::RTBFabric::LinkRoutingRule', keys: ['GatewayId'] }]],
-  [
-    'AWS::Redshift::Cluster',
-    [
-      { child: 'AWS::Redshift::EndpointAccess', keys: ['VpcSecurityGroupIds'] },
-      {
-        child: 'AWS::Redshift::Snapshot',
-        keys: [
-          'AutomatedSnapshotRetentionPeriod',
-          'ManualSnapshotRetentionPeriod',
-          'SnapshotClusterIdentifier',
-          'SnapshotCopyGrantName',
-          'SnapshotCopyManual',
-          'SnapshotCopyRetentionPeriod',
-          'SnapshotIdentifier',
-        ],
-      },
-    ],
-  ],
-  ['AWS::Redshift::ScheduledAction', [{ child: 'AWS::Redshift::Cluster', keys: ['TargetAction'] }]],
-  [
-    'AWS::Redshift::Snapshot',
-    [
-      {
-        child: 'AWS::Redshift::Cluster',
-        keys: ['ClusterIdentifier', 'ManualSnapshotRetentionPeriod'],
-      },
-    ],
-  ],
-  [
-    'AWS::RedshiftServerless::Namespace',
-    [
-      {
-        child: 'AWS::RedshiftServerless::Snapshot',
-        keys: ['FinalSnapshotName', 'FinalSnapshotRetentionPeriod', 'SnapshotCopyConfigurations'],
-      },
-    ],
-  ],
   [
     'AWS::RoboMaker::RobotApplication',
     [{ child: 'AWS::RoboMaker::RobotApplicationVersion', keys: ['CurrentRevisionId'] }],
@@ -1018,170 +302,19 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::RoboMaker::SimulationApplicationVersion', keys: ['CurrentRevisionId'] }],
   ],
   [
-    'AWS::Route53GlobalResolver::DnsView',
-    [{ child: 'AWS::Route53GlobalResolver::FirewallRule', keys: ['FirewallRulesFailOpen'] }],
-  ],
-  [
-    'AWS::S3::Bucket',
-    [
-      { child: 'AWS::IVSChat::LoggingConfiguration', keys: ['LoggingConfiguration'] },
-      { child: 'AWS::IoTAnalytics::Dataset', keys: ['VersioningConfiguration'] },
-      { child: 'AWS::MWAA::Environment', keys: ['LoggingConfiguration'] },
-      { child: 'AWS::Timestream::ScheduledQuery', keys: ['NotificationConfiguration'] },
-      { child: 'AWS::WAFv2::LoggingConfiguration', keys: ['LoggingConfiguration'] },
-    ],
-  ],
-  ['AWS::S3Tables::Namespace', [{ child: 'AWS::S3Tables::Table', keys: ['TableBucketARN'] }]],
-  [
-    'AWS::S3Tables::TableBucket',
-    [{ child: 'AWS::S3Tables::Table', keys: ['StorageClassConfiguration', 'TableBucketName'] }],
-  ],
-  [
-    'AWS::S3Tables::TableBucketPolicy',
-    [{ child: 'AWS::S3Tables::Table', keys: ['TableBucketARN'] }],
-  ],
-  [
-    'AWS::S3Vectors::VectorBucket',
-    [{ child: 'AWS::S3Vectors::Index', keys: ['EncryptionConfiguration'] }],
-  ],
-  [
     'AWS::SMSVOICE::Pool',
     [{ child: 'AWS::SMSVOICE::NotifyConfiguration', keys: ['DeletionProtectionEnabled'] }],
-  ],
-  ['AWS::SSMContacts::Plan', [{ child: 'AWS::SSMContacts::Contact', keys: ['ContactId'] }]],
-  [
-    'AWS::SageMaker::DataQualityJobDefinition',
-    [
-      { child: 'AWS::SageMaker::EndpointConfig', keys: ['NetworkConfig'] },
-      { child: 'AWS::SageMaker::Model', keys: ['NetworkConfig'] },
-      { child: 'AWS::SageMaker::NotebookInstance', keys: ['JobResources'] },
-    ],
-  ],
-  ['AWS::SageMaker::DeviceFleet', [{ child: 'AWS::SageMaker::Device', keys: ['DeviceFleetName'] }]],
-  ['AWS::SageMaker::Domain', [{ child: 'AWS::SageMaker::Space', keys: ['DefaultSpaceSettings'] }]],
-  [
-    'AWS::SageMaker::Endpoint',
-    [{ child: 'AWS::SageMaker::InferenceComponent', keys: ['DeploymentConfig'] }],
-  ],
-  [
-    'AWS::SageMaker::EndpointConfig',
-    [{ child: 'AWS::SageMaker::Endpoint', keys: ['EndpointConfigName'] }],
-  ],
-  [
-    'AWS::SageMaker::ModelBiasJobDefinition',
-    [
-      { child: 'AWS::SageMaker::EndpointConfig', keys: ['NetworkConfig'] },
-      { child: 'AWS::SageMaker::Model', keys: ['NetworkConfig'] },
-      { child: 'AWS::SageMaker::NotebookInstance', keys: ['JobResources'] },
-    ],
   ],
   [
     'AWS::SageMaker::ModelCard',
     [{ child: 'AWS::SageMaker::ModelPackage', keys: ['Content', 'SecurityConfig'] }],
   ],
   [
-    'AWS::SageMaker::ModelExplainabilityJobDefinition',
-    [
-      { child: 'AWS::SageMaker::EndpointConfig', keys: ['NetworkConfig'] },
-      { child: 'AWS::SageMaker::Model', keys: ['NetworkConfig'] },
-      { child: 'AWS::SageMaker::NotebookInstance', keys: ['JobResources'] },
-    ],
-  ],
-  [
-    'AWS::SageMaker::ModelPackageGroup',
-    [
-      {
-        child: 'AWS::SageMaker::ModelPackage',
-        keys: ['ModelPackageGroupDescription', 'ModelPackageGroupName', 'ModelPackageGroupPolicy'],
-      },
-    ],
-  ],
-  [
-    'AWS::SageMaker::ModelQualityJobDefinition',
-    [
-      { child: 'AWS::SageMaker::EndpointConfig', keys: ['NetworkConfig'] },
-      { child: 'AWS::SageMaker::Model', keys: ['NetworkConfig'] },
-      { child: 'AWS::SageMaker::NotebookInstance', keys: ['JobResources'] },
-    ],
-  ],
-  [
-    'AWS::SageMaker::MonitoringSchedule',
-    [
-      { child: 'AWS::SageMaker::EndpointConfig', keys: ['MonitoringScheduleConfig'] },
-      { child: 'AWS::SageMaker::Model', keys: ['MonitoringScheduleConfig'] },
-      { child: 'AWS::SageMaker::NotebookInstance', keys: ['MonitoringScheduleConfig'] },
-    ],
-  ],
-  [
-    'AWS::SageMaker::ProcessingJob',
-    [
-      { child: 'AWS::SageMaker::EndpointConfig', keys: ['NetworkConfig'] },
-      { child: 'AWS::SageMaker::Model', keys: ['NetworkConfig'] },
-      { child: 'AWS::SageMaker::NotebookInstance', keys: ['ProcessingResources'] },
-    ],
-  ],
-  [
     'AWS::SecurityHub::ConfigurationPolicy',
-    [
-      { child: 'AWS::SecurityHub::PolicyAssociation', keys: ['ConfigurationPolicy'] },
-      { child: 'AWS::SecurityHub::SecurityControl', keys: ['ConfigurationPolicy'] },
-    ],
+    [{ child: 'AWS::SecurityHub::SecurityControl', keys: ['ConfigurationPolicy'] }],
   ],
-  [
-    'AWS::ServiceCatalog::CloudFormationProvisionedProduct',
-    [{ child: 'AWS::ServiceCatalog::TagOption', keys: ['ProvisioningParameters'] }],
-  ],
-  [
-    'AWS::ServiceCatalog::ServiceAction',
-    [{ child: 'AWS::ServiceCatalog::TagOption', keys: ['Definition'] }],
-  ],
-  ['AWS::StepFunctions::StateMachine', [{ child: 'AWS::Pipes::Pipe', keys: ['RoleArn'] }]],
   [
     'AWS::VpcLattice::ResourceGateway',
     [{ child: 'AWS::VpcLattice::ResourceConfiguration', keys: ['ResourceConfigDnsResolution'] }],
-  ],
-  [
-    'AWS::VpcLattice::Service',
-    [{ child: 'AWS::VpcLattice::ServiceNetworkServiceAssociation', keys: ['DnsEntry'] }],
-  ],
-  ['AWS::WAFv2::WebACL', [{ child: 'AWS::WAFv2::WebACLAssociation', keys: ['AssociationConfig'] }]],
-  [
-    'AWS::WorkSpaces::Directory',
-    [
-      {
-        child: 'AWS::WorkSpaces::Workspace',
-        keys: [
-          'WorkspaceAccessProperties',
-          'WorkspaceCreationProperties',
-          'WorkspaceDirectoryDescription',
-          'WorkspaceDirectoryName',
-          'WorkspaceType',
-        ],
-      },
-    ],
-  ],
-  [
-    'AWS::WorkSpacesWeb::BrowserSettings',
-    [{ child: 'AWS::WorkSpacesWeb::Portal', keys: ['AdditionalEncryptionContext'] }],
-  ],
-  [
-    'AWS::WorkSpacesWeb::DataProtectionSettings',
-    [{ child: 'AWS::WorkSpacesWeb::Portal', keys: ['AdditionalEncryptionContext', 'DisplayName'] }],
-  ],
-  [
-    'AWS::WorkSpacesWeb::IpAccessSettings',
-    [{ child: 'AWS::WorkSpacesWeb::Portal', keys: ['AdditionalEncryptionContext', 'DisplayName'] }],
-  ],
-  [
-    'AWS::WorkSpacesWeb::SessionLogger',
-    [{ child: 'AWS::WorkSpacesWeb::Portal', keys: ['AdditionalEncryptionContext', 'DisplayName'] }],
-  ],
-  [
-    'AWS::WorkSpacesWeb::UserSettings',
-    [{ child: 'AWS::WorkSpacesWeb::Portal', keys: ['AdditionalEncryptionContext'] }],
-  ],
-  [
-    'AWS::WorkspacesInstances::Volume',
-    [{ child: 'AWS::WorkspacesInstances::VolumeAssociation', keys: ['VolumeType'] }],
   ],
 ]);
