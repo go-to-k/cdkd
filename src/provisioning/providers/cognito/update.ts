@@ -596,11 +596,9 @@ export async function update(
         'VerificationMessageTemplate'
       ] as VerificationMessageTemplateType;
     }
-    // go-to-k/cdkd#8617: AWS stores the read-back's `{}` as "always remember".
+    // go-to-k/cdkd#8617: AWS stores `{}` as "always remember"; a state-borne one means none.
     const device = properties['DeviceConfiguration'];
-    const readBackNone =
-      context?.desiredFromAwsReadback === true && isEmptyObjectPlaceholder(device);
-    if (device && !readBackNone) {
+    if (device && !(stateBorneDesired && isEmptyObjectPlaceholder(device))) {
       updateParams.DeviceConfiguration = device as DeviceConfigurationType;
     }
     // Class 2 sanitize: `UserPoolAddOns: {}` would be rejected because

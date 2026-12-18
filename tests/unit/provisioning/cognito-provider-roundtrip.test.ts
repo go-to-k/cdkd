@@ -101,10 +101,10 @@ describe('CognitoUserPoolProvider read-update round-trip', () => {
 
   // go-to-k/cdkd#8617: AWS stores `DeviceConfiguration: {}` as both members
   // false, which turns device remembering ON. The read-back's placeholder
-  // (drift --revert) is left out, so it stays off; a template's declared `{}`
-  // is sent as create sends it.
-  it('the read-back DeviceConfiguration placeholder is left out of a revert, a declared one is sent', async () => {
-    const send = async (context?: { desiredFromAwsReadback: boolean }) => {
+  // (drift --revert) or a state record's (rollback replay) is left out, so it
+  // stays off; a template's declared `{}` is sent as create sends it.
+  it('a state-borne DeviceConfiguration placeholder is left out of UpdateUserPool, a declared one is sent', async () => {
+    const send = async (context?: { desiredFromAwsReadback?: boolean; replayingState?: boolean }) => {
       mockSend.mockReset();
       mockSend.mockResolvedValueOnce({}); // UpdateUserPool
       mockSend.mockResolvedValueOnce({
@@ -116,6 +116,8 @@ describe('CognitoUserPoolProvider read-update round-trip', () => {
       return (call![0].input as Record<string, unknown>).DeviceConfiguration;
     };
     expect(await send({ desiredFromAwsReadback: true })).toBeUndefined();
+    // A rollback replaying a state record that holds the placeholder.
+    expect(await send({ replayingState: true })).toBeUndefined();
     expect(await send()).toEqual({});
   });
 
