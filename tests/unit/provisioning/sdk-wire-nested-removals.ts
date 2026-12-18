@@ -402,7 +402,9 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'WarmUpConfiguration': '#7683',
   },
   'AWS::CloudWatch::AnomalyDetector': {
-    'Configuration': '#7683',
+    // #8601 (after #7683's older members): CloudFormation resets a removed
+    // AdaptationSpeed / OutlierFilteringStrength, as the whole-Configuration Put does.
+    'Configuration': '#8601',
     'Configuration.ExcludedTimeRanges.*': '#7683',
   },
   'AWS::CodeBuild::Project': {

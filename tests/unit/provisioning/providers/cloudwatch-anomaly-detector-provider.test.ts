@@ -323,6 +323,25 @@ describe('CloudWatchAnomalyDetectorProvider', () => {
       expect(putInput()['Configuration']).toEqual({ AdaptationSpeed: 'FAST' });
     });
 
+    // #8601: CloudFormation resets the tuning when Configuration is removed
+    // entirely (measured), as a Put with no Configuration does.
+    it('sends no Configuration when the template removes it', async () => {
+      const tuple = { Namespace: 'AWS/SQS', MetricName: 'NumberOfMessagesSent', Stat: 'Sum' };
+      mockSend.mockResolvedValueOnce({});
+      await provider.update(
+        'Detector',
+        'AWS/SQS:NumberOfMessagesSent:Sum',
+        TYPE,
+        tuple,
+        { ...tuple, Configuration: { AdaptationSpeed: 'FAST' } }
+      );
+      expect(putInput()).toEqual({
+        Namespace: 'AWS/SQS',
+        MetricName: 'NumberOfMessagesSent',
+        Stat: 'Sum',
+      });
+    });
+
     it('wraps AWS errors in ProvisioningError', async () => {
       mockSend.mockRejectedValueOnce(new Error('boom'));
       await expect(

@@ -165,6 +165,17 @@ describe('CloudWatchAnomalyDetectorProvider.readCurrentState (go-to-k/cdkd#6769)
     expect(calls).toBe(2);
   });
 
+  it('re-reads on the capture after its own write until a removed AdaptationSpeed is gone', async () => {
+    const stale = liveSingle({ Configuration: { ExcludedTimeRanges: [], AdaptationSpeed: 'FAST' } });
+    let calls = 0;
+    mockSend.mockReset();
+    mockSend.mockImplementation(() =>
+      Promise.resolve({ AnomalyDetectors: [calls++ === 0 ? stale : liveSingle()] })
+    );
+    expect(await read(TUPLE, { afterOwnWrite: true })).toEqual({ ...TUPLE, Configuration: {} });
+    expect(calls).toBe(2);
+  });
+
   it('declares a metric-math query Label unreadable (DescribeAnomalyDetectors never returns it)', () => {
     expect(provider.getDriftUnknownPaths(TYPE)).toEqual([
       'MetricMathAnomalyDetector.MetricDataQueries.*.Label',

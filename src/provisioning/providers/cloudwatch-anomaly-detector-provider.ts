@@ -440,8 +440,8 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
 
   /**
    * Resolve a `Fn::GetAtt` attribute. The registry schema exposes a single
-   * read-only attribute, `Id` (also published as `AnomalyDetectorId`) — cdkd's
-   * deterministic physical id.
+   * read-only attribute, `AnomalyDetectorId` (formerly `Id`); both answer cdkd's
+   * descriptor physical id, not the AWS id CloudFormation returns (#8601).
    */
   // eslint-disable-next-line @typescript-eslint/require-await -- the id is derived locally; no AWS call needed
   async getAttribute(
