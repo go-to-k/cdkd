@@ -60,6 +60,7 @@ import {
   undeclaredGrantSiblingMembers,
   stripSiblingOwnedParentMembers,
 } from '../../../provisioning/sibling-owned-members.js';
+import { withoutLostUndeclaredSgRules } from '../../../provisioning/sg-sibling-rules.js';
 import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
 import {
   undeclaredGrantDriftKeys,
@@ -496,7 +497,12 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     // go-to-k/cdkd#6610: every other `sibling-owned-members.ts` pair leaves
     // the desired bag the same way, then takes its LIVE members back from the
     // readback (the previous side), which a Cloud Control read never filtered.
-    const siblingContext = buildReadCurrentStateContext(report.state, outcome.logicalId);
+    const siblingContext = buildReadCurrentStateContext(
+      report.state,
+      outcome.logicalId,
+      // go-to-k/cdkd#8605: the other stacks' writers detection compared with.
+      report.crossStackWriters?.siblings
+    );
     // go-to-k/cdkd#6627: an IAM principal's undeclared grant key goes back as
     // "none" plus the recorded members AWS still holds, the baseline detection
     // compared, so the provider removes each other live member one by one and
@@ -543,6 +549,14 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       outcome.awsProperties,
       stateResource.properties,
       siblingContext
+    );
+    // go-to-k/cdkd#8605: never re-authorize a group rule nothing declares that
+    // AWS no longer holds; detection did not report its loss either.
+    desiredProperties = withoutLostUndeclaredSgRules(
+      outcome.resourceType,
+      desiredProperties,
+      outcome.awsProperties,
+      stateResource.properties
     );
     if (provider.canonicalizeDriftPair) {
       const uncanonicalized = desiredProperties;

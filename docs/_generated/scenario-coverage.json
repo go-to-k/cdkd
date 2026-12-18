@@ -1369,6 +1369,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-cross-stack-writers",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-ecs-capacity-association",
       "annotated": false,
       "scenarios": []
@@ -5076,6 +5081,7 @@
     "docdb-restore",
     "drift-cc-read-only-props",
     "drift-cc-unset-keys",
+    "drift-cross-stack-writers",
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",
     "drift-json-string-content",

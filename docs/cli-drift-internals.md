@@ -245,7 +245,10 @@ outside a deploy — for both, no AWS call is made and the message names the
 remedy.
 
 The `possible sibling writer` count covers updates that could undo another
-resource's write in the same stack. The plan checks drifted top-level keys
+resource's write, in the same stack or in a record of another stack of the
+same state bucket and region that contains the resource's physical id or a
+recorded ARN, and
+resources beside another stack whose state could not be read. The plan checks drifted top-level keys
 and properties the update would send again, including write-only values
 absent from the live read. The final update repeats the check before sending. If cdkd
 cannot narrow a potential Auto Scaling group writer to specific keys, the

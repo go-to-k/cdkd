@@ -408,6 +408,44 @@ describe('cdkd drift on a sibling SecurityGroupIngress moved out of band (go-to-
     expect(code).toBe(2);
   });
 
+  // go-to-k/cdkd#8605: the same refusal when the rule record lives in another
+  // stack of the region (a cross-stack `connections.allowFrom` rule).
+  it("the same refusal holds when the rule record belongs to another stack (go-to-k/cdkd#8605)", async () => {
+    live = [INLINE, { id: SIBLING_ID, port: 8444, cidr: '10.1.0.0/16' }];
+    const ccUpdate = vi.fn(async () => ({ physicalId: GROUP, wasReplaced: false }));
+    const ec2 = new EC2Provider();
+    const cc = {
+      readCurrentState: async () => ({
+        GroupName: 'A',
+        GroupDescription: 'A',
+        VpcId: 'vpc-1',
+        SecurityGroupIngress: live.map((r) => cfnRule(r)),
+        SecurityGroupEgress: [],
+      }),
+      update: ccUpdate,
+    };
+    mockRegistryGetProvider.mockImplementation((type) => (type === 'AWS::EC2::SecurityGroup' ? cc : ec2));
+    const own = stack();
+    own.state.resources['SgA']!.provisionedBy = 'cc-api';
+    const rule = own.state.resources['SgARule']!;
+    delete own.state.resources['SgARule'];
+    const cons = stack();
+    cons.state = { ...cons.state, stackName: 'ConsStack', resources: { SgARule: rule } };
+    mockListStacks.mockResolvedValue([
+      { stackName: 'TestStack', region: 'us-east-1' },
+      { stackName: 'ConsStack', region: 'us-east-1' },
+    ]);
+    mockGetState.mockImplementation(async (name: string) =>
+      structuredClone(name === 'ConsStack' ? cons : own)
+    );
+
+    const { code } = await runDrift(['--revert', '--yes']);
+
+    expect(ccUpdate).not.toHaveBeenCalled();
+    expect(revoked).toEqual([]);
+    expect(code).toBe(2);
+  });
+
   describe('a Cloud Control-provisioned group (its update replaces a changed rule list whole)', () => {
     const ccGroup = (tags: Array<{ Key: string; Value: string }> = []) => {
       const update = vi.fn(async () => ({ physicalId: GROUP, wasReplaced: false }));

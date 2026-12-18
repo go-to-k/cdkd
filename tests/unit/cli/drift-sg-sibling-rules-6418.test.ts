@@ -247,9 +247,15 @@ function stateWith(opts: {
 }
 
 /** Run `cdkd drift TestStack [...flags]`; returns the exit code it asked for, if any. */
+let stdout = '';
+
 async function runDrift(flags: string[]): Promise<number | undefined> {
   const original = process.stdout.write.bind(process.stdout);
-  process.stdout.write = (() => true) as typeof process.stdout.write;
+  stdout = '';
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    stdout += String(chunk);
+    return true;
+  }) as typeof process.stdout.write;
   try {
     const cmd = createDriftCommand();
     cmd.exitOverride();
@@ -423,5 +429,78 @@ describe('cdkd drift on a security group a sibling SecurityGroupIngress / Egress
 
     expect(authorized).toEqual([{ direction: 'ingress', port: 5432 }]);
     expect(revoked).toEqual([]);
+  });
+
+  // go-to-k/cdkd#8605: the standalone rule lives in ANOTHER stack of the bucket
+  // (CDK places a cross-stack `connections.allowFrom` rule in the dependent stack).
+  describe('a rule written by another stack of the region (go-to-k/cdkd#8605)', () => {
+    const split = (baseline: LiveRule[]) => {
+      const { state } = stateWith({ declaredIngress: [INLINE_HTTPS], baselineIngress: baseline });
+      const { SgAfromB } = state.resources;
+      const own = { ...state, resources: { SgA: state.resources['SgA']! } };
+      const cons = { ...state, stackName: 'ConsStack', resources: { SgAfromB: SgAfromB! } };
+      mockListStacks.mockResolvedValue([
+        { stackName: 'TestStack', region: 'us-east-1' },
+        { stackName: 'ConsStack', region: 'us-east-1' },
+      ]);
+      mockGetState.mockImplementation(async (name: string) => ({
+        state: structuredClone(name === 'ConsStack' ? cons : own),
+        etag: '"etag-1"',
+      }));
+    };
+
+    it.each([
+      ['captured before the authorize', [INLINE_HTTPS]],
+      ['captured after the authorize', [INLINE_HTTPS, SIBLING_PG]],
+    ])('reports no drift, and --revert revokes ONLY the out-of-band rule (baseline %s)', async (_label, baseline) => {
+      live = [INLINE_HTTPS, SIBLING_PG];
+      split(baseline);
+      expect((await runDrift([])) ?? 0).toBe(0);
+
+      live = [INLINE_HTTPS, SIBLING_PG, STRANGER];
+      await runDrift(['--revert', '--yes']);
+
+      expect(revoked).toEqual([{ direction: 'ingress', port: 9999 }]);
+      expect(authorized).toEqual([]);
+      expect(live.map((r) => r.port).sort()).toEqual([443, 5432]);
+    });
+  });
+
+  // go-to-k/cdkd#8605: a rule the baseline absorbed from a writer this stack
+  // cannot see (another stack's rule, since revoked by that stack's deploy).
+  describe('a recorded rule nothing declares that AWS no longer holds (go-to-k/cdkd#8605)', () => {
+    const FORMER: LiveRule = { direction: 'ingress', port: 6000, cidr: '10.7.0.0/16' };
+
+    it('is not drift', async () => {
+      live = [INLINE_HTTPS, SIBLING_PG];
+      mockGetState.mockResolvedValue(
+        stateWith({ declaredIngress: [INLINE_HTTPS], baselineIngress: [INLINE_HTTPS, FORMER] })
+      );
+
+      expect((await runDrift([])) ?? 0).toBe(0);
+    });
+
+    it('beside an out-of-band rule, the report names that rule and not the lost one', async () => {
+      live = [INLINE_HTTPS, SIBLING_PG, STRANGER];
+      mockGetState.mockResolvedValue(
+        stateWith({ declaredIngress: [INLINE_HTTPS], baselineIngress: [INLINE_HTTPS, FORMER] })
+      );
+
+      expect(await runDrift(['--json'])).toBe(1);
+      expect(stdout).toContain('9999');
+      expect(stdout).not.toContain('6000');
+    });
+
+    it('--revert of an out-of-band rule never re-authorizes it', async () => {
+      live = [INLINE_HTTPS, SIBLING_PG, STRANGER];
+      mockGetState.mockResolvedValue(
+        stateWith({ declaredIngress: [INLINE_HTTPS], baselineIngress: [INLINE_HTTPS, FORMER] })
+      );
+
+      await runDrift(['--revert', '--yes']);
+
+      expect(revoked).toEqual([{ direction: 'ingress', port: 9999 }]);
+      expect(authorized).toEqual([]);
+    });
   });
 });
