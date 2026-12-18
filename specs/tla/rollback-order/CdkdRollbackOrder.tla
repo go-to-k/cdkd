@@ -97,7 +97,7 @@
    PLAN, Fix7556 = FALSE (main before #7556; the `-prefix` configs).  Its
    citations below name that tree: `git show f51e8739d:<file>`.
      step 1  UPDATE ops in reverse completion order, then
-       orderDeleteFirstAfterDependencies (plan.ts:189, #6423)     Fix6423
+       orderDeleteFirstAfterDependencies (plan.ts:188, #6423)     Fix6423
        orderInPlaceRevertsAfterDependencies (in-place-order@f51e8739d:44,
          #7377 with walls through unchanged records, op-reach@f51e8739d:25)  Fix7377
          as a stable topological sort (#7535 / PR #7537)            Fix7537
@@ -260,7 +260,7 @@ JournaledDF(r) == kind[r] = "df" \/ (kind[r] = "pdf" /\ Fix8001)
 Renamed == {r \in Res : kind[r] = "cfGone" \/ (kind[r] = "pdf" /\ ~Fix8001)}
 
 \* ------------------------------------- orderDeleteFirstAfterDependencies
-\* plan.ts:189-237: latest-first, each delete-first reversal to just after its
+\* plan.ts:188-236: latest-first, each delete-first reversal to just after its
 \* last old-record dependency (renamed ones excluded), unless an op between
 \* reaches it.  Returns <<out, moved>>.
 DFOne(out, op, S) ==
@@ -414,8 +414,9 @@ Exec(k, st, as, so) ==
           THEN Exec(k + 1, pre[1], Append(pre[2], Act("delNew", op)), so)
           ELSE Exec(k + 1, pre[1] \cup {op}, pre[2] \o RunActs(op), so)
 
-\* sortRollbackCreates (plan.ts:223-298): levels of ops no remaining created
-\* op depends on (through other records), each level in completion order.
+\* sortRollbackCreates (plan.ts:256-318 at f51e8739d; :223-298 at head):
+\* levels of ops no remaining created op depends on (through other records),
+\* each level in completion order.
 \* The per-resource implicit delete edges it also reads (#8608) order types
 \* this model's resources never have; band-recreate models that kind.
 CDeps(r) == Nearest(r, [x \in Res |-> CurDeps(x)], SetOf(CreateOps))
