@@ -112,7 +112,8 @@ function flatInputs(lines: readonly string[]): Map<string, unknown> {
 
 /**
  * The leaves that differ, as `<key>: <with> vs <without>`, whether one sent an
- * empty leaf, and whether one sent a non-empty leaf the other wire lacks.
+ * empty leaf, and whether one sent a non-empty leaf the other wire lacks or
+ * holds with another non-empty value.
  */
 function wireDelta(
   a: Outcome,
@@ -131,6 +132,10 @@ function wireDelta(
     const call = key.slice(0, key.indexOf(' '));
     const inBothCalls = [...fb.keys()].some((k) => k.startsWith(`${call} `));
     if (fa.has(key) && !fb.has(key) && inBothCalls && !isEmptyLeaf(va) && va !== undefined) {
+      sentConcrete = true;
+    }
+    // A concrete value both wires send that the placeholder changes.
+    if (fa.has(key) && fb.has(key) && !isEmptyLeaf(va) && !isEmptyLeaf(vb) && va !== undefined) {
       sentConcrete = true;
     }
     lines.push(`${key}: ${JSON.stringify(va)} vs ${JSON.stringify(vb)}`);

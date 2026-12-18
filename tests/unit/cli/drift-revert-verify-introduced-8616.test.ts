@@ -228,6 +228,19 @@ describe('cdkd drift --revert reports drift the revert itself made (go-to-k/cdkd
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
+  it('a later re-read that cannot compare the resource drops the earlier introduced warning', async () => {
+    // `undefined` from the read is the "no provider could read it back" outcome.
+    const provider = providerReading(DRIFTED, { ...RECORDED, BatchSize: 11 }, undefined);
+    mockRegistryGetProvider.mockReturnValue(provider);
+
+    await runRevert();
+
+    expect(provider.readCurrentState).toHaveBeenCalledTimes(3);
+    expect(text(warnSpy)).toContain('cdkd could not verify it: no provider could read it back.');
+    expect(text(warnSpy)).not.toContain('did not drift before the revert');
+    expect(text(infoSpy)).toContain('Revert summary: 1 reverted, 1 not verified.');
+  });
+
   it('a path that drifted before the revert and still differs is not reported as introduced', async () => {
     // Both drifted before; the revert targets both and AWS keeps BatchSize.
     const provider = providerReading(

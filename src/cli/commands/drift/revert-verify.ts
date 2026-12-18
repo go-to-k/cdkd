@@ -231,6 +231,7 @@ export async function verifyRevertedStack(
       const outcome = byId.get(r.logicalId);
       const reason = unverifiableReason(outcome);
       if (reason !== undefined) {
+        introducedPaths.delete(r);
         unverified++;
         logger.warn(
           safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but cdkd could not verify it: ${reason}.`
@@ -266,6 +267,7 @@ export async function verifyRevertedStack(
       } catch {
         // A provider canonicalizer that throws on the re-read's shape. Its
         // text is not printed: the bags it read hold resolved secrets.
+        introducedPaths.delete(r);
         unverified++;
         logger.warn(
           safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but cdkd could not verify it: comparing the re-read with the value sent failed.`

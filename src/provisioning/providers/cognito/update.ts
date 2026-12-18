@@ -598,7 +598,9 @@ export async function update(
     }
     // go-to-k/cdkd#8617: AWS stores the read-back's `{}` as "always remember".
     const device = properties['DeviceConfiguration'];
-    if (device && !isEmptyObjectPlaceholder(device)) {
+    const readBackNone =
+      context?.desiredFromAwsReadback === true && isEmptyObjectPlaceholder(device);
+    if (device && !readBackNone) {
       updateParams.DeviceConfiguration = device as DeviceConfigurationType;
     }
     // Class 2 sanitize: `UserPoolAddOns: {}` would be rejected because

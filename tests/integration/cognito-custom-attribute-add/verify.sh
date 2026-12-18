@@ -458,6 +458,58 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
 fi
 echo "    cdkd drift clean after the revert"
 
+# go-to-k/cdkd#8617: device remembering turned on outside cdkd is reported and
+# reverted. The revert's desired value is the read-back placeholder, which is
+# left out of UpdateUserPool, and an omitted DeviceConfiguration is off.
+echo "==> Phase 2e': device remembering turned on out of band; --revert turns it off"
+P2E_DEVICE_OOB="$(aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}" --output json \
+  | jq -c --arg id "${PID}" '.UserPool
+      | {Policies, DeletionProtection, LambdaConfig, AutoVerifiedAttributes, SmsVerificationMessage,
+         EmailVerificationMessage, EmailVerificationSubject, VerificationMessageTemplate,
+         SmsAuthenticationMessage, UserAttributeUpdateSettings,
+         EmailConfiguration, SmsConfiguration, UserPoolTags, AdminCreateUserConfig,
+         UserPoolAddOns, AccountRecoverySetting, UserPoolTier, MfaConfiguration, PoolName: .Name}
+      | del(.AdminCreateUserConfig.UnusedAccountValidityDays)
+      | (if .UserPoolTags then .UserPoolTags |= with_entries(select(.key | startswith("aws:") | not)) else . end)
+      | with_entries(select(.value != null))
+      | . + {UserPoolId: $id,
+             DeviceConfiguration: {ChallengeRequiredOnNewDevice: false, DeviceOnlyRememberedOnUserPrompt: true}}')"
+[ -n "${P2E_DEVICE_OOB}" ] || { echo "FAIL: Phase 2e': could not build the out-of-band UpdateUserPool input" >&2; exit 1; }
+aws cognito-idp update-user-pool --region "${REGION}" --cli-input-json "${P2E_DEVICE_OOB}" >/dev/null
+DEVICE_SEEDED="$(aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}" \
+  --query 'UserPool.DeviceConfiguration.DeviceOnlyRememberedOnUserPrompt' --output text)"
+[ "${DEVICE_SEEDED}" = "True" ] || { echo "FAIL: Phase 2e' could not seed device remembering out of band, got '${DEVICE_SEEDED}'" >&2; exit 1; }
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_RC=$?
+set -e
+if [ "${DRIFT_RC}" -ne 1 ]; then
+  printf '%s\n' "${DRIFT_OUT}" >&2
+  echo "FAIL: cdkd drift on device remembering turned on out of band exited ${DRIFT_RC}, expected 1 (drift)" >&2
+  exit 1
+fi
+case "${DRIFT_OUT}" in
+  *"DeviceConfiguration"*) ;;
+  *) printf '%s\n' "${DRIFT_OUT}" >&2; echo "FAIL: cdkd drift did not name DeviceConfiguration (issue #8617)" >&2; exit 1 ;;
+esac
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+DEVICE_AFTER="$(aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}" \
+  --query 'UserPool.DeviceConfiguration' --output json)"
+if [ "${DEVICE_AFTER}" != "null" ]; then
+  echo "FAIL: drift --revert left device remembering on (issue #8617), DeviceConfiguration is ${DEVICE_AFTER}" >&2
+  exit 1
+fi
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_RC=$?
+set -e
+if [ "${DRIFT_RC}" -ne 0 ]; then
+  printf '%s\n' "${DRIFT_OUT}" >&2
+  echo "FAIL: cdkd drift after the device-remembering revert exited ${DRIFT_RC}, expected 0" >&2
+  exit 1
+fi
+echo "    device remembering reported, reverted to off, drift clean"
+
 # --- Phase 2f: an SMS-configured pool under OFF (issues #7175 / #7172) ------
 echo "==> Phase 2f: re-deploy with mfa: OFF and an SMS caller role"
 CDKD_TEST_UPDATE=true CDKD_TEST_MFA=off-sms node "${LOCAL_DIST}" deploy "${STACK}" \

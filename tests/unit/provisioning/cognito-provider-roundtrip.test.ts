@@ -97,9 +97,26 @@ describe('CognitoUserPoolProvider read-update round-trip', () => {
     // Class 2: empty-object placeholders must NOT reach the wire.
     expect(input.SmsConfiguration).toBeUndefined();
     expect(input.UserPoolAddOns).toBeUndefined();
-    // go-to-k/cdkd#8617: AWS stores `DeviceConfiguration: {}` as both members
-    // false, which turns device remembering ON; omitted, it stays off.
-    expect(input.DeviceConfiguration).toBeUndefined();
+  });
+
+  // go-to-k/cdkd#8617: AWS stores `DeviceConfiguration: {}` as both members
+  // false, which turns device remembering ON. The read-back's placeholder
+  // (drift --revert) is left out, so it stays off; a template's declared `{}`
+  // is sent as create sends it.
+  it('the read-back DeviceConfiguration placeholder is left out of a revert, a declared one is sent', async () => {
+    const send = async (context?: { desiredFromAwsReadback: boolean }) => {
+      mockSend.mockReset();
+      mockSend.mockResolvedValueOnce({}); // UpdateUserPool
+      mockSend.mockResolvedValueOnce({
+        UserPool: { Arn: `arn:aws:cognito-idp:us-east-1:0:userpool/${PHYS_ID}` },
+      }); // DescribeUserPool
+      const bag = { UserPoolName: 'p', DeviceConfiguration: {} };
+      await provider.update('L', PHYS_ID, 'AWS::Cognito::UserPool', bag, bag, context);
+      const call = mockSend.mock.calls.find((c) => c[0] instanceof UpdateUserPoolCommand);
+      return (call![0].input as Record<string, unknown>).DeviceConfiguration;
+    };
+    expect(await send({ desiredFromAwsReadback: true })).toBeUndefined();
+    expect(await send()).toEqual({});
   });
 
   // Mechanical guard for Class 2 — non-empty SmsConfiguration / UserPoolAddOns
