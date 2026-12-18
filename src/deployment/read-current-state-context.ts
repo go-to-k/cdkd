@@ -18,7 +18,7 @@ export function buildReadCurrentStateContext(
   state: Pick<StackState, 'resources'>,
   excludedLogicalId: string,
   // go-to-k/cdkd#8605: writers recorded by the bucket's OTHER stacks, keyed
-  // `<stackName>/<logicalId>` so none can collide with a logical id here.
+  // `injectiveKey(stackName, logicalId)` so none can collide with a logical id here.
   // `cdkd drift` passes them; a member such a writer names this resource by is
   // that writer's, exactly as a same-stack sibling's.
   otherStackWriters?: NonNullable<ReadCurrentStateContext['siblings']>

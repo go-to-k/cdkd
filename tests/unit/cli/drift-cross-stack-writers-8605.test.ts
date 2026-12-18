@@ -4,6 +4,7 @@ import {
   isWritableParentType,
   type WriterRecord,
 } from '../../../src/cli/commands/drift/cross-stack-writers.js';
+import { injectiveKey } from '../../../src/state/record-keys.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import {
   SIBLING_WRITE_PAIRS,
@@ -147,8 +148,8 @@ describe('createCrossStackWriterLoader', () => {
       { stackName: 'Legacy' },
     ]);
     const out = await load('Prod', 'us-east-1', stateOf({ Role: role }));
-    expect(Object.keys(out.siblings).sort()).toEqual(['Cons/Pol', 'Other/Q']);
-    expect(out.siblings['Cons/Pol']).toMatchObject({ resourceType: 'AWS::IAM::Policy' });
+    expect(Object.keys(out.siblings).sort()).toEqual([injectiveKey('Cons', 'Pol'), injectiveKey('Other', 'Q')].sort());
+    expect(out.siblings[injectiveKey('Cons', 'Pol')]).toMatchObject({ resourceType: 'AWS::IAM::Policy' });
     expect(out.unreadableWriterStacks).toEqual([]);
     await load('Prod2', 'us-east-1', stateOf({ Role: role }));
     const reads = b.getState.mock.calls.map(([s, r]) => `${r}/${s}`).sort();
@@ -184,7 +185,7 @@ describe('createCrossStackWriterLoader', () => {
     ]);
     const out = await load('Prod', 'us-east-1', stateOf({ Role: role }));
     expect(out.unreadableWriterStacks).toEqual(['Broken', 'Torn']);
-    expect(Object.keys(out.siblings)).toEqual(['Cons/Pol']);
+    expect(Object.keys(out.siblings)).toEqual([injectiveKey('Cons', 'Pol')]);
   });
 
   it('covers every parent type a recorded writer or an unreviewed writer can write into', () => {

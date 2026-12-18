@@ -21,6 +21,7 @@
 import { SIBLING_WRITE_PAIRS } from '../../../provisioning/sibling-owned-members.js';
 import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
 import { isReadableResourceEntry } from '../../../state/malformed-resources-bag.js';
+import { injectiveKey, producerRecordKey } from '../../../state/record-keys.js';
 import type { S3StateBackend, StackStateRef } from '../../../state/s3-state-backend.js';
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
@@ -29,7 +30,7 @@ export type WriterRecord = NonNullable<ReadCurrentStateContext['siblings']>[stri
 
 /** What the other stacks of a region contribute to one stack's drift. */
 export interface CrossStackWriters {
-  /** Keyed `<stackName>/<logicalId>`: never a logical id of the drifted stack. */
+  /** Keyed `injectiveKey(stackName, logicalId)`: never a logical id of the drifted stack. */
   siblings: Record<string, WriterRecord>;
   /** Other stacks of the region whose record could not be read. */
   unreadableWriterStacks: string[];
@@ -70,7 +71,7 @@ export function createCrossStackWriterLoader(
 ): CrossStackWriterLoader {
   const cache = new Map<string, Promise<Loaded>>();
   const load = (ref: { stackName: string; region: string }): Promise<Loaded> => {
-    const key = `${ref.region}\u0000${ref.stackName}`;
+    const key = producerRecordKey(ref.stackName, ref.region);
     let pending = cache.get(key);
     if (pending === undefined) {
       pending = stateBackend.getState(ref.stackName, ref.region, { readOnly: true }).then(
@@ -107,7 +108,7 @@ export function createCrossStackWriterLoader(
       for (const [lid, res] of Object.entries(rec.resources)) {
         if (!isReadableResourceEntry(res)) continue;
         const entry = res as ResourceState;
-        siblings[`${ref.stackName}/${lid}`] = {
+        siblings[injectiveKey(ref.stackName, lid)] = {
           resourceType: entry.resourceType,
           physicalId: entry.physicalId,
           properties: entry.properties ?? {},

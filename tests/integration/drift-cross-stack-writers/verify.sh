@@ -7,8 +7,6 @@
 # members: it never deletes, rewrites or revokes the consumer's, and never
 # re-authorizes a rule the consumer has since dropped.
 set -euo pipefail
-# (go-to-k/cdkd#7496).
-set -euo pipefail
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
 # A destroy/leak assertion must distinguish "not found" from any other probe
 # failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
@@ -39,6 +37,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
+# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 PROD="CdkdDriftCrossStackWritersProd"
