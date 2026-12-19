@@ -77,10 +77,14 @@ describe('a deferred old delete whose old copy is gone at the rollback (#8632)',
   let calls: string[];
   let ctx: RollbackExecutorContext;
   let read: ReturnType<typeof vi.fn>;
+  let sent: Array<{ logicalId: string; properties: Record<string, unknown> }>;
+  let warns: string[];
 
   beforeEach(() => {
     live = new Set(['B-new', 'A']);
     calls = [];
+    sent = [];
+    warns = [];
     // AWS's trait: A's old configuration names B's old copy, so its revert is
     // refused while that copy does not exist; B's new copy cannot be deleted
     // while A or Z still names it.
@@ -106,10 +110,13 @@ describe('a deferred old delete whose old copy is gone at the rollback (#8632)',
         live.add(id);
         return { physicalId: id, attributes: {} };
       }),
-      update: vi.fn(async (logicalId: string, physicalId: string) => {
+      update: vi.fn(
+        async (logicalId: string, physicalId: string, _t: string, properties: Record<string, unknown>) => {
+        sent.push({ logicalId, properties });
         run(`update ${logicalId}`);
         return { physicalId, wasReplaced: false, attributes: {} };
-      }),
+      }
+      ),
       delete: vi.fn(async (logicalId: string, physicalId: string) => {
         run(`delete ${logicalId} ${physicalId}`);
         live.delete(physicalId);
@@ -119,7 +126,7 @@ describe('a deferred old delete whose old copy is gone at the rollback (#8632)',
     const logger = {
       debug: vi.fn(),
       info: vi.fn(),
-      warn: vi.fn(),
+      warn: vi.fn((m: string) => warns.push(m)),
       error: vi.fn(),
       setLevel: vi.fn(),
       child: () => logger,
@@ -166,7 +173,41 @@ describe('a deferred old delete whose old copy is gone at the rollback (#8632)',
     expect(result.failures).toBe(0);
     expect(calls).toEqual(['update A', 'delete B B-new']);
     expect(s['B']!.physicalId).toBe('B');
-    // Read at the first step (postponed) and again at the delete step.
-    expect(read.mock.calls.filter((c) => c[0] === 'B')).toHaveLength(2);
+    // Read once: the postponed first step's verdict is reused at the delete step.
+    expect(read.mock.calls.filter((c) => c[0] === 'B')).toHaveLength(1);
+  });
+
+  it('records no moved value for a postponed survivor: its reader is sent the old copy, once', async () => {
+    // B is a table replaced create-first whose old copy survived; A reads its
+    // stream ARN, which a replacement moves. Postponing B's first step must
+    // not note a move from the old stream to the new one (the record still
+    // names the new copy then), or A would be sent the copy deleted next.
+    live.add('B');
+    const TABLE = 'AWS::DynamoDB::Table';
+    const OLD_STREAM = 'arn:aws:dynamodb:us-east-1:123456789012:table/B/stream/OLD-1';
+    const NEW_STREAM = 'arn:aws:dynamodb:us-east-1:123456789012:table/B-new/stream/NEW-2';
+    const b: CompletedOperation = {
+      ...deferredB(),
+      resourceType: TABLE,
+      previousState: {
+        ...rec('B', { TableName: 'B' }, [], TABLE),
+        attributes: { StreamArn: OLD_STREAM },
+      },
+      properties: { TableName: 'B-new' },
+    };
+    const a: CompletedOperation = {
+      ...readerA(),
+      previousState: rec('A', { v: 'old', Src: OLD_STREAM }, ['B']),
+      properties: { v: 'new', Src: NEW_STREAM },
+    };
+    const s: Record<string, ResourceState> = {
+      B: { ...rec('B-new', { TableName: 'B-new' }, [], TABLE), attributes: { StreamArn: NEW_STREAM } },
+      A: rec('A', { v: 'new', Src: NEW_STREAM }, ['B']),
+    };
+    const result = await replayRollback([b, a], s, 'S', ctx);
+    expect(result.failures).toBe(0);
+    expect(calls).toEqual(['update A', 'delete B B-new']);
+    expect(sent.map((u) => u.properties['Src'])).toEqual([OLD_STREAM]);
+    expect(warns.join('\n')).not.toContain('still reference the one it replaced');
   });
 });

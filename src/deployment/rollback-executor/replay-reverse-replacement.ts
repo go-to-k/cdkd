@@ -56,6 +56,7 @@ import {
   probeReplacedSurvivor,
   unverifiedIdentityCause,
   type ForeignSurvivorVerdict,
+  type ReplacedSurvivorVerdict,
 } from './replaced-survivor.js';
 import { stateOrphanRecordRemedy } from '../../provisioning/state-orphan-remedy.js';
 import type { MarkedRecreateScope } from './replay-reverse-replacement/failures.js';
@@ -146,6 +147,18 @@ function refuseUndecidableSameIdReversal(s: ReplayOpScope): void {
   );
 }
 
+/**
+ * go-to-k/cdkd#8632: the verdict a postponed first step read, per replay state
+ * bag and op, taken back by its delete step so a survivor is read once. An
+ * unanswered read (`unknown`, `unreadable`, `interrupted`) is read again.
+ */
+const postponedVerdicts = new WeakMap<object, Map<string, ReplacedSurvivorVerdict>>();
+const REREAD_VERDICTS: ReadonlySet<ReplacedSurvivorVerdict> = new Set([
+  'unknown',
+  'unreadable',
+  'interrupted',
+]);
+
 /** `replaySingle`'s 'reverse-replacement' arm (#4426). */
 export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> {
   const {
@@ -186,11 +199,20 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   // duplicates it (auto-named) or collides with it (named).
   let unconfirmedFoundGone = false;
   if (op.oldResourceMaySurvive !== undefined) {
-    let survivor = await probeReplacedSurvivor(s, oldType);
+    const verdictKey = `${op.logicalId}\u0000${String(prev.physicalId)}`;
+    const held = postponedVerdicts.get(stateResources)?.get(verdictKey);
+    postponedVerdicts.get(stateResources)?.delete(verdictKey);
+    let survivor =
+      held !== undefined && !REREAD_VERDICTS.has(held)
+        ? held
+        : await probeReplacedSurvivor(s, oldType);
     // go-to-k/cdkd#8632: run ahead of the ops naming the old copy, only to
     // re-create one AWS reports gone; any other verdict is reached again at
     // the delete step, after those ops moved off the new copy.
     if (survivor !== 'gone' && s.deferral?.postpone !== undefined) {
+      const verdicts = postponedVerdicts.get(stateResources) ?? new Map();
+      verdicts.set(verdictKey, survivor);
+      postponedVerdicts.set(stateResources, verdicts);
       s.deferral.postpone();
       return;
     }
