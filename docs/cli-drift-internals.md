@@ -233,7 +233,11 @@ WITHOUT `--accept` / `--revert` and read its exit code, or read `--json`'s
 resource refused because it was deleted outside cdkd (see
 [Deleted resources](cli-drift-accept-revert.md#deleted-resources)), a
 `provider.update` call that failed, one that threw
-`ResourceUpdateNotSupportedError`, and — counted and reported separately,
+`ResourceUpdateNotSupportedError`, a resource whose update would send the id of
+one the same run found deleted (counted as `naming a resource deleted outside
+cdkd`, no AWS call made; see
+[Deleted resources](cli-drift-accept-revert.md#deleted-resources)), and —
+counted and reported separately,
 since it never reached `provider.update` at all — a resource whose recorded
 dynamic reference(s) cdkd could not re-resolve. Grant the caller
 `secretsmanager:GetSecretValue` / `ssm:GetParameter`, or fix the reference.

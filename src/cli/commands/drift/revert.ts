@@ -6,8 +6,8 @@ import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-mask
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
-import { CdkdError, PartialFailureError } from '../../../utils/error-handler.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import { CdkdError } from '../../../utils/error-handler.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { writeAheadRevertAttestations } from './revert-attestation.js';
 import { LockManager } from '../../../state/lock-manager.js';
@@ -74,7 +74,8 @@ import {
   tryGetLiveTopLevelWriteOnlyProperties,
 } from '../../../provisioning/write-only-properties.js';
 import { reportAwsEmulatorRegistryMiss } from '../../../provisioning/describe-type.js';
-import { REVERT_RECREATE_REMEDY } from '../../../provisioning/revert-no-replace.js';
+import { finishRevertRun } from './revert-summary.js';
+import { deletedReferenceRefusals, revertTemplatePaths } from './revert-deleted-refs.js';
 import {
   humanTextSink,
   printRevertPlan,
@@ -292,6 +293,22 @@ export async function runRevert(
     )
   );
 
+  // go-to-k/cdkd#8655: a revert sending the id of a resource this run found
+  // deleted; refused in the plan and before any update. No AWS call.
+  const deletedRefRefusals = deletedReferenceRefusals(
+    reports,
+    (o, report) =>
+      revertTemplatePaths(
+        writeOnlyResend.get(o) ?? [],
+        regionScope(report.region).registry.getProviderFor({
+          resourceType: o.resourceType,
+          provisionedBy: report.state.resources[o.logicalId]?.provisionedBy,
+        }).provisionedBy === 'cc-api',
+        [...getSettledWriteOnlyPropertyPaths(o.resourceType), ...maskedMemberPaths(o.resourceType)]
+      ),
+    (o) => writeOnlyUnknown.has(o) || siblingRefusals.has(o) || maskedRefusals.has(o)
+  );
+
   // go-to-k/cdkd#7989: Cloud Control routed outcomes whose revert would
   // change a create-only property. Cloud Control refuses any patch touching
   // one, so the update could never succeed; refused in the plan and before
@@ -306,7 +323,8 @@ export async function runRevert(
           o.kind !== 'drifted' ||
           writeOnlyUnknown.has(o) ||
           siblingRefusals.has(o) ||
-          maskedRefusals.has(o)
+          maskedRefusals.has(o) ||
+          deletedRefRefusals.has(o)
         )
           return [];
         const record = report.state.resources[o.logicalId];
@@ -340,7 +358,8 @@ export async function runRevert(
         writeOnlyUnknown.has(o) ||
         createOnlyDrift.has(o) ||
         siblingRefusals.has(o) ||
-        maskedRefusals.has(o)
+        maskedRefusals.has(o) ||
+        deletedRefRefusals.has(o)
       )
         continue;
       const record = report.state.resources[o.logicalId];
@@ -380,10 +399,12 @@ export async function runRevert(
     unsetKeys,
     siblingRefusals,
     writeOnlyFilled,
-    maskedRefusals
+    maskedRefusals,
+    deletedRefRefusals
   );
   const blocked = blockedOutcomes({
     masked: maskedRefusals,
+    deletedRef: deletedRefRefusals,
     sibling: siblingRefusals,
     writeOnlyUnknown,
     createOnly: createOnlyDrift,
@@ -442,6 +463,15 @@ export async function runRevert(
             tally.totalUnresolvable++;
             logger.error(
               safeMsg`  ✗ ${report.stackName}/${d.logicalId} (${d.resourceType}): refused to revert — ${masked}`
+            );
+            return [];
+          }
+          const deletedRef = deletedRefRefusals.get(d);
+          if (deletedRef) {
+            tally.totalDeletedRefRefused = (tally.totalDeletedRefRefused ?? 0) + 1;
+            logger.error(
+              safeMsg`  ✗ ${report.stackName}/${d.logicalId} (${d.resourceType}): refused to revert — ` +
+                deletedRef
             );
             return [];
           }
@@ -844,100 +874,12 @@ export async function runRevert(
     totalIntroduced += verified.introduced;
   }
 
-  const { totalFailed, totalUnsupported, totalSucceeded, totalUnresolvable, totalSiblingRefused } =
-    tally;
-  const unappliedRefused = tally.totalUnappliedRefused ?? 0;
-  const resourceErrors =
-    totalFailed + totalUnsupported + totalUnresolvable + totalSiblingRefused + unappliedRefused;
-  const summaryParts = [`${totalSucceeded} reverted`];
-  if (totalNotApplied > 0) summaryParts.push(`${totalNotApplied} not applied by AWS`);
-  if (totalWithheld > 0) summaryParts.push(`${totalWithheld} withheld by cdkd`);
-  if (totalUnverified > 0) summaryParts.push(`${totalUnverified} not verified`);
-  if (totalIntroduced > 0)
-    summaryParts.push(`${totalIntroduced} differ where nothing drifted before`);
-  if (totalUnsupported > 0) summaryParts.push(`${totalUnsupported} update-not-supported`);
-  if (totalSiblingRefused > 0) summaryParts.push(`${totalSiblingRefused} possible sibling writer`);
-  if (totalUnresolvable > 0) summaryParts.push(`${totalUnresolvable} reference-unresolvable`);
-  if (unappliedRefused > 0) summaryParts.push(`${unappliedRefused} unapplied-write refused`);
-  if (totalFailed > 0) summaryParts.push(`${totalFailed} failed`);
-  if (writeAheadFailedStacks.length > 0) {
-    summaryParts.push(`${writeAheadFailedStacks.length} stack(s) not reverted`);
-  }
-  logger.info(`\nRevert summary: ${summaryParts.join(', ')}.`);
-
-  // Appended to whichever error below ends the run, so one error names every
-  // cause; thrown on its own when it is the only one.
-  const notAppliedSentence =
-    totalNotApplied > 0
-      ? `${totalNotApplied} reverted resource(s) were not applied by AWS: the update was accepted, ` +
-        `but a re-read still shows the drift on the paths named above. Re-running --revert sends ` +
-        `the same update; this is usually a cdkd provider sending a value the service ignores, ` +
-        `so please report it.`
-      : '';
-  // go-to-k/cdkd#8452: a write cdkd itself withheld is no AWS failure to report.
-  const withheldSentence =
-    totalWithheld > 0
-      ? `${totalWithheld} reverted resource(s) still differ where cdkd withheld a write; each line above names why and the next step.`
-      : '';
-  const notDoneSentence = [notAppliedSentence, withheldSentence].filter((t) => t !== '').join(' ');
-
-  if (writeAheadFailedStacks.length > 0) {
-    throw new PartialFailureError(
-      `Nothing was reverted for ${writeAheadFailedStacks.join(', ')}: cdkd could not save state ` +
-        `before sending secret values, so no AWS update ran there (the cause is logged above). ` +
-        `Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }, { literal: '--revert' }]).command} ` +
-        `once state writes succeed.` +
-        (resourceErrors > 0
-          ? ` Other stacks also reported ${resourceErrors} resource error(s) above.`
-          : '') +
-        (notDoneSentence ? ` ${notDoneSentence}` : '')
-    );
-  }
-
-  // go-to-k/cdkd#7360: `--replace` is not the remedy. See REVERT_RECREATE_REMEDY.
-  if (totalUnsupported > 0) {
-    logger.warn(
-      `${totalUnsupported} resource(s) cannot be reverted in place, and a deploy does not re-create them: ` +
-        `after a drift the template still matches cdkd state, so a deploy (with or without --replace) ` +
-        `leaves them unchanged. To put the cdkd-state values back into AWS, for each of them, ${REVERT_RECREATE_REMEDY}.`
-    );
-  }
-
-  if (resourceErrors > 0) {
-    throw new PartialFailureError(
-      `Revert completed with ${resourceErrors} resource ` +
-        `error(s) (${totalFailed} AWS update failure(s), ${totalUnsupported} ` +
-        `update-not-supported, ${totalUnresolvable + totalSiblingRefused + unappliedRefused} refused or unresolvable — those never ` +
-        `reached provider.update; each per-resource message above names its cause and remedy, ` +
-        `e.g. missing secretsmanager:GetSecretValue / ssm:GetParameter grants for an ` +
-        `unresolvable reference). ` +
-        // USAGE text in Commander's own spelling, matching the four sites in
-        // `state.ts` and `destroy.ts` this PR converts for the same reason: the
-        // reader supplies their own stack name, and `[stacks...]` is what
-        // `cdkd drift --help` prints. The old `<stack>` disagreed with it.
-        //
-        // The fence does NOT report this site: a hole inside a prose `'...'`
-        // span is inert under its shape A (the operator selects the span WITH
-        // its quotes); the command-tail walk blanks quoted runs first.
-        //
-        // The placeholder is QUOTED: `[stacks...]` is a bracket EXPRESSION
-        // (one character of `s t a c k .`), so bash and zsh expand it against
-        // a file named `s` and the line silently retargets a write to AWS.
-        // `commandHole('stacks...')` prints `'<stacks...>'` (angle brackets, as
-        // `state.ts`'s `Usage:` lines do), the one spelling measured inert
-        // under a shell; only the bracket kind differs from `--help`.
-        `Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }]).command} to see the remaining drift, then ` +
-        `${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }, { literal: '--revert' }]).command} to retry.` +
-        (notDoneSentence ? ` ${notDoneSentence}` : '')
-    );
-  }
-
-  if (totalNotApplied > 0 || totalWithheld > 0) {
-    throw new PartialFailureError(
-      `${notDoneSentence} Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }]).command} ` +
-        `to see what still differs.`
-    );
-  }
+  finishRevertRun(
+    tally,
+    { totalNotApplied, totalWithheld, totalUnverified, totalIntroduced },
+    writeAheadFailedStacks,
+    logger
+  );
 }
 
 /** The per-run counters {@link runRevert} prints its summary from. */
@@ -949,6 +891,8 @@ export interface RevertTally {
   totalUnresolvable: number;
   /** go-to-k/cdkd#8610: resources with a key refused for an unapplied-write mark. */
   totalUnappliedRefused?: number;
+  /** go-to-k/cdkd#8655: resources whose revert names a resource deleted outside cdkd. */
+  totalDeletedRefRefused?: number;
   /**
    * go-to-k/cdkd#7025 step 6: every resource counted in `totalSucceeded`, with
    * the drifted paths its revert sent, for the post-revert verification.

@@ -673,7 +673,7 @@ termination-protection	2026-11-29T12:59:45Z	PASS	62	verify.sh	rc ok, orph clean;
 throttle-wide-dag	2026-11-28T18:09:29Z	PASS	267	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 type-change-replacement	2026-11-29T11:22:24Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 unrecognized-key-autoroute	2026-12-09T20:42:38Z	PASS	203	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
-update-deleted-outside	2026-11-29T12:30:15Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
+update-deleted-outside	2026-12-19T15:50:59Z	PASS	145	verify.sh	rc ok, orph clean; #8655 phase 2b Reader+Pointer refusals
 update-policy-mutations	2026-11-29T12:57:27Z	PASS	73	verify.sh	rc ok, orph clean; #7208 full sweep
 update-replace	2026-11-29T12:56:11Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 vpc-lambda	2026-12-12T05:20:51Z	PASS	366	standard	#8092 PR #8112 sha cbd2d69fb; deploy+destroy ok, orph clean

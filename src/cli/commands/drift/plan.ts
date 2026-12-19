@@ -388,7 +388,9 @@ export function printRevertPlan(
    */
   writeOnlyFilled?: ReadonlySet<DriftedOutcome>,
   /** go-to-k/cdkd#8506: refused, a masked member having no value to send. */
-  maskedRefusals?: ReadonlyMap<DriftedOutcome, string>
+  maskedRefusals?: ReadonlyMap<DriftedOutcome, string>,
+  /** go-to-k/cdkd#8655: refused, the revert naming a resource this run found deleted. */
+  deletedRefRefusals?: ReadonlyMap<DriftedOutcome, string>
 ): void {
   for (const report of reports) {
     // Issue #2135: same exhaustive question `runRevert` asks, for the same
@@ -431,6 +433,11 @@ export function printRevertPlan(
       const maskedRefusal = maskedRefusals?.get(o);
       if (maskedRefusal) {
         out.write(safeMsg`  ⊘ ${reportResource(o)}: NOT reverted — ` + maskedRefusal + '\n');
+        continue;
+      }
+      const deletedRefRefusal = deletedRefRefusals?.get(o);
+      if (deletedRefRefusal) {
+        out.write(safeMsg`  ⊘ ${reportResource(o)}: NOT reverted — ${deletedRefRefusal}` + '\n');
         continue;
       }
       const siblingRefusal = siblingRefusals?.get(o);
