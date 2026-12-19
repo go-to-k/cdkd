@@ -33,6 +33,14 @@ export function lastTopicPolicySegment(physicalId: string): string {
   return segments[segments.length - 1] ?? physicalId;
 }
 
+/** A create / import result: the physical id and the `Id` CloudFormation returns for it. */
+export function topicPolicyResult(physicalId: string): {
+  physicalId: string;
+  attributes: { Id: string };
+} {
+  return { physicalId, attributes: { Id: lastTopicPolicySegment(physicalId) } };
+}
+
 /**
  * The `Id` attribute an update or import records: the recorded one when it is
  * a non-empty string (CloudFormation keeps the create-time value), else the
