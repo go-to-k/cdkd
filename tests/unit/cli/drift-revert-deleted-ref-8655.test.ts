@@ -6,6 +6,7 @@ import {
   deletedReferenceRefusals,
   deletedResourceIds,
   revertTemplatePaths,
+  valuesAtPath,
 } from '../../../src/cli/commands/drift/revert-deleted-refs.js';
 import type { DriftedOutcome, StackDriftReport } from '../../../src/cli/commands/drift/outcome.js';
 
@@ -113,6 +114,12 @@ vi.mock('../../../src/provisioning/write-only-properties.js', async (importOrigi
     ...actual,
     tryGetLiveTopLevelWriteOnlyProperties: vi.fn(async (type: string) =>
       type === 'AWS::Test::Writer' ? new Set(['Target']) : new Set<string>()
+    ),
+    // A nested write-only member the Cloud Control update grafts from the template.
+    getSettledWriteOnlyPropertyPaths: vi.fn((type: string) =>
+      type === 'AWS::Test::Grafted'
+        ? [['Config', 'Secret']]
+        : (actual['getSettledWriteOnlyPropertyPaths'] as (t: string) => unknown)(type)
     ),
   };
 });
@@ -289,6 +296,52 @@ describe('cdkd drift --revert refuses a revert naming a resource deleted in the 
     );
   });
 
+  it.each([
+    ['cc-api', true],
+    ['sdk', false],
+  ] as const)(
+    'a nested write-only path grafted from the template counts on the Cloud Control route only (%s)',
+    async (route, refused) => {
+      const graftedUpdate = vi.fn(async () => ({ physicalId: 'g', wasReplaced: false }));
+      const base = mockRegistryGetProvider.getMockImplementation()!;
+      mockRegistryGetProvider.mockImplementation((type: string) =>
+        type === 'AWS::Test::Grafted'
+          ? {
+              readCurrentState: vi.fn(async () => ({ Description: 'live', Config: {} })),
+              update: graftedUpdate,
+            }
+          : base(type)
+      );
+      mockGetState.mockImplementation(async () =>
+        state(
+          { DistributionConfig: distConfig(MANAGED_ID, FN) },
+          {
+            Grafted: {
+              physicalId: 'g',
+              resourceType: 'AWS::Test::Grafted',
+              provisionedBy: route,
+              properties: { Description: 'd', Config: { Secret: POLICY_ID } },
+              observedProperties: { Description: 'd', Config: {} },
+            },
+          }
+        )
+      );
+
+      await runRevert();
+
+      const line =
+        '✗ TestStack/Grafted (AWS::Test::Grafted): refused to revert — its revert would send the id of ' +
+        `Policy (${POLICY_TYPE})`;
+      if (refused) {
+        expect(graftedUpdate).not.toHaveBeenCalled();
+        expect(text(errorSpy)).toContain(line);
+      } else {
+        expect(graftedUpdate).toHaveBeenCalledTimes(1);
+        expect(text(errorSpy)).not.toContain(line);
+      }
+    }
+  );
+
   it('beside another error, the retry stays for that one and says the refused ones refuse again', async () => {
     subUpdate.mockRejectedValue(new Error('Throttled'));
     mockGetState.mockImplementation(async () =>
@@ -443,6 +496,28 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
       [{ kind: 'deleted', logicalId: 'BucketPolicy', resourceType: 'AWS::S3::BucketPolicy' }]
     );
     expect(deletedResourceIds([external])).toEqual([]);
+  });
+
+  it("an ARN another stack's loaded writer or a live record's attribute holds is not the deleted one's", () => {
+    const fnArn = 'arn:aws:lambda:us-east-1:123456789012:function:f';
+    const gone = { physicalId: 'u-1', resourceType: 'AWS::Lambda::Url', properties: {}, attributes: { FunctionArn: fnArn } };
+    const row = [{ kind: 'deleted', logicalId: 'Url', resourceType: 'AWS::Lambda::Url' }];
+    // Held by a live record's ARN attribute only, never its physical id or the deleted record's properties.
+    const live = report('S', { Url: gone, Fn: { physicalId: 'f', resourceType: 'AWS::Lambda::Function', properties: {}, attributes: { Arn: fnArn } } }, row);
+    expect(deletedResourceIds([live]).map((d) => [d.physicalId, d.arns])).toEqual([['u-1', []]]);
+    // Held by another stack's writer that detection loaded.
+    const cross = {
+      ...report('S', { Url: gone }, row),
+      crossStackWriters: { siblings: { 'T/Fn': { resourceType: 'AWS::Lambda::Function', physicalId: fnArn } } },
+    } as unknown as StackDriftReport;
+    expect(deletedResourceIds([cross]).map((d) => [d.physicalId, d.arns])).toEqual([['u-1', []]]);
+    expect(deletedResourceIds([report('S', { Url: gone }, row)]).map((d) => d.arns)).toEqual([[fnArn]]);
+  });
+
+  it('valuesAtPath walks `*` into lists only', () => {
+    expect(valuesAtPath({ A: [{ x: 1 }, { x: 2 }] }, ['A', '*', 'x'])).toEqual([1, 2]);
+    expect(valuesAtPath({ A: { x: 1 } }, ['A', '*', 'x'])).toEqual([]);
+    expect(valuesAtPath({ A: { x: 1 } }, ['A', 'x'])).toEqual([1]);
   });
 
   it('the baseline decides a drifted key: observedProperties over properties', () => {
