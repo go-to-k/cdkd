@@ -1,6 +1,7 @@
 /**
  * go-to-k/cdkd#8533: AWS's default egress rules of a VPC security group, and
- * their removal when the template declares `SecurityGroupEgress`.
+ * their removal when the template declares egress rules (a non-empty
+ * `SecurityGroupEgress`).
  *
  * AWS gives a new group an all-traffic egress rule to `0.0.0.0/0` and, in a
  * VPC with an IPv6 CIDR block, a second one to `::/0`. A group holding an
@@ -9,9 +10,10 @@
  * later; a group holding none does not (measured us-east-1).
  * CloudFormation removes both when the template declares egress rules, at
  * create and on the update that first declares them, and leaves both on a
- * group that declares none, `[]` included (measured, go-to-k/cdkd#8631). A `RevokeSecurityGroupEgress` naming both fails
- * whole (`InvalidPermission.NotFound`) in a VPC without an IPv6 block, so each
- * rule is revoked by its own call.
+ * group that declares none, `[]` included (measured, go-to-k/cdkd#8631). A
+ * `RevokeSecurityGroupEgress` naming both fails whole
+ * (`InvalidPermission.NotFound`) in a VPC without an IPv6 block, so each rule
+ * is revoked by its own call.
  */
 import { RevokeSecurityGroupEgressCommand, type SecurityGroup } from '@aws-sdk/client-ec2';
 import { recordOwnWriteRemoval } from '../../own-write-removals.js';
@@ -81,7 +83,7 @@ function isIpv6DefaultShaped(rule: unknown): boolean {
 
 /**
  * Whether a group's drift baseline holds AWS's `::/0` default although its
- * template declares `SecurityGroupEgress` without a `::/0` all-traffic rule
+ * template declares egress rules without a `::/0` all-traffic one
  * (go-to-k/cdkd#8533). A group CloudFormation creates from that template does
  * not hold it (measured); a baseline holding it was captured from a group a
  * cdkd before #8533 left open, or from one AWS gave it when its VPC got an
