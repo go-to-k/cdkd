@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { appliedModel } from './cc-patch-model.js';
+import { COGNITO_DEFAULT_ACR_CONFIGURATION } from './cognito-acr-levels.js';
 import type { UpdateContext } from '../types/resource.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
 
@@ -150,6 +151,15 @@ export interface CcReadBackDefault {
  *   again (all measured). An `EcsProperties` job definition reads back
  *   `TaskProperties[0].PlatformVersion: "LATEST"` the same way, refused as
  *   "platformVersion not applicable for EC2" (measured).
+ * - `AWS::Cognito::UserPool`: every pool reads back `AcrConfiguration` with
+ *   each level at its default (`urn:cognito:loa:<n>`) although no template
+ *   declared it, and `UpdateUserPool` reads a re-sent level as step-up
+ *   authentication, which a `LITE` pool refuses ("The following features need
+ *   to be disabled for the LITE pricing tier configured: Step-Up
+ *   Authentication"), so every update of a `LITE` pool, and a move to `LITE`,
+ *   failed (go-to-k/cdkd#8645). With it removed each succeeds and AWS still
+ *   reports the default levels, on `ESSENTIALS` too (all measured). The SDK
+ *   provider drops default levels by the same rule (`cognito-acr-levels.ts`).
  *
  * A path joins by measurement, never by reading its schema, with the exact
  * value seen refused: a different value is something the user or AWS chose,
@@ -201,6 +211,9 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
     },
   ],
   'AWS::Cassandra::Table': [{ path: ['WarmThroughput'], anyValueWhenUndeclared: true }],
+  'AWS::Cognito::UserPool': [
+    { path: ['AcrConfiguration'], value: COGNITO_DEFAULT_ACR_CONFIGURATION, undeclaredOnly: true },
+  ],
   'AWS::Connect::User': [{ path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] }],
   // #8334: a read-back-only enum. Even changing just the table's write
   // limit validates every replica. Preserve the rest of each replica.

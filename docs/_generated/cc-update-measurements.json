@@ -1,8 +1,8 @@
 {
   "summary": {
     "types": 347,
-    "clean": 262,
-    "refuses": 32,
+    "clean": 259,
+    "refuses": 35,
     "no-mutable-property": 43,
     "not-measured": 0,
     "excluded": 10
@@ -299,10 +299,12 @@
     },
     {
       "type": "AWS::AppSync::Resolver",
-      "probe": "RequestMappingTemplate (UpdateResolver)",
-      "result": "clean",
-      "issue": 8310,
-      "measured": "2026-12-15"
+      "probe": "DataSourceName beside CodeS3Location / Request|ResponseMappingTemplateS3Location (UpdateResolver)",
+      "result": "refuses",
+      "fix": "cc-read-back-exclusive-keys",
+      "issue": 8644,
+      "measured": "2026-12-19",
+      "note": "read-back Code / mapping template sent beside the declared *S3Location (\"Cannot set both the Code and the CodeS3Location.\", and per template); the same patch plus `remove /<read-back key>` succeeds. An inline RequestMappingTemplate update was clean (#8310)"
     },
     {
       "type": "AWS::AppSync::SourceApiAssociation",
@@ -849,10 +851,12 @@
     },
     {
       "type": "AWS::Cognito::UserPool",
-      "probe": "Policies.PasswordPolicy.MinimumLength (UpdateUserPool)",
-      "result": "clean",
-      "issue": 8310,
-      "measured": "2026-12-15"
+      "probe": "UserPoolTags on a LITE pool, and UserPoolTier ESSENTIALS -> LITE (UpdateUserPool)",
+      "result": "refuses",
+      "fix": "cc-read-back-default-paths",
+      "issue": 8645,
+      "measured": "2026-12-19",
+      "note": "Every pool reads back AcrConfiguration with each level at its default; re-sent, a LITE pool refuses it as step-up authentication, and the same patch plus `remove /AcrConfiguration` succeeds (ESSENTIALS too, default levels still reported). Policies.PasswordPolicy.MinimumLength on an ESSENTIALS pool was clean (#8310)"
     },
     {
       "type": "AWS::Cognito::UserPoolClient",
@@ -1689,10 +1693,12 @@
     },
     {
       "type": "AWS::KinesisFirehose::DeliveryStream",
-      "probe": "ExtendedS3DestinationConfiguration.Prefix (UpdateDestination)",
-      "result": "clean",
-      "issue": 8310,
-      "measured": "2026-12-15"
+      "probe": "Tags beside the legacy S3DestinationConfiguration (UpdateDestination)",
+      "result": "refuses",
+      "fix": "cc-read-back-exclusive-keys",
+      "issue": 8644,
+      "measured": "2026-12-19",
+      "note": "The read model holds an S3 destination only as ExtendedS3DestinationConfiguration; the re-added write-only S3DestinationConfiguration beside it is refused (\"Exactly one of s3DestinationUpdate or extendedS3DestinationUpdate must be specified.\"), and the same patch plus `remove /ExtendedS3DestinationConfiguration` succeeds. ExtendedS3DestinationConfiguration.Prefix was clean (#8310)"
     },
     {
       "type": "AWS::KinesisVideo::SignalingChannel",

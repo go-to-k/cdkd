@@ -8,6 +8,7 @@ import { isThrottlingError, isTransientServerError } from '../../../deployment/r
 import { isAwsAuthoredFailure, safeStringify } from '../../../utils/aws-failure-text.js';
 import { isDeepStrictEqual } from 'node:util';
 import { readEnabledMfas } from './mfa-request.js';
+import { isDefaultAcrLevel } from '../../cognito-acr-levels.js';
 
 /**
  * The `UpdateUserPool` members a `DeletionProtection`-only write ECHOES BACK
@@ -177,11 +178,8 @@ export function customAcrLevels(acr: unknown): UserPoolType['AcrConfiguration'] 
     return acr as UserPoolType['AcrConfiguration'];
   }
   const custom = Object.fromEntries(
-    Object.entries(acr as Record<string, { AcrValue?: unknown } | undefined>).filter(
-      ([level, cfg]) => {
-        const n = /^Level([1-4])$/.exec(level)?.[1];
-        return n === undefined || cfg?.AcrValue !== `urn:cognito:loa:${n}`;
-      }
+    Object.entries(acr as Record<string, unknown>).filter(
+      ([level, cfg]) => !isDefaultAcrLevel(level, cfg)
     )
   );
   return Object.keys(custom).length > 0

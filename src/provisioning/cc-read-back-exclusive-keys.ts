@@ -34,6 +34,15 @@ export interface CcReadBackExclusiveKey {
  *   holds the inline `Code` / mapping templates; the write-only `*S3Location`
  *   spelling (CDK's `Code.fromAsset`) fails with "Cannot set both the Code
  *   and the CodeS3Location." (and the same for each mapping template).
+ *   `AWS::AppSync::Resolver` refuses each of the same three pairs the same
+ *   way (go-to-k/cdkd#8644 class sweep).
+ * - `AWS::KinesisFirehose::DeliveryStream` (go-to-k/cdkd#8644): the model
+ *   holds an S3 destination as `ExtendedS3DestinationConfiguration`; the
+ *   legacy write-only `S3DestinationConfiguration`, re-added on every update,
+ *   fails with "Exactly one of s3DestinationUpdate or
+ *   extendedS3DestinationUpdate must be specified.". An Elasticsearch or
+ *   OpenSearch Service destination reads back under no key at all, and a tag
+ *   update re-adding it succeeds (both measured), so neither has a row.
  *
  * The same patch plus `remove /<readBack>` was measured to succeed for each,
  * with AWS then reporting the new value. A type joins by measurement, never by
@@ -47,11 +56,19 @@ export const CC_READ_BACK_EXCLUSIVE_KEYS: Readonly<
     { readBack: 'RequestMappingTemplate', writtenAs: ['RequestMappingTemplateS3Location'] },
     { readBack: 'ResponseMappingTemplate', writtenAs: ['ResponseMappingTemplateS3Location'] },
   ],
+  'AWS::AppSync::Resolver': [
+    { readBack: 'Code', writtenAs: ['CodeS3Location'] },
+    { readBack: 'RequestMappingTemplate', writtenAs: ['RequestMappingTemplateS3Location'] },
+    { readBack: 'ResponseMappingTemplate', writtenAs: ['ResponseMappingTemplateS3Location'] },
+  ],
   'AWS::Bedrock::Flow': [
     { readBack: 'Definition', writtenAs: ['DefinitionString', 'DefinitionS3Location'] },
   ],
   'AWS::Events::EventBusPolicy': [
     { readBack: 'Statement', writtenAs: ['Action', 'Principal', 'Condition'] },
+  ],
+  'AWS::KinesisFirehose::DeliveryStream': [
+    { readBack: 'ExtendedS3DestinationConfiguration', writtenAs: ['S3DestinationConfiguration'] },
   ],
   'AWS::StepFunctions::StateMachineAlias': [
     { readBack: 'RoutingConfiguration', writtenAs: ['DeploymentPreference'] },
