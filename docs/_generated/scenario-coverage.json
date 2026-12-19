@@ -3014,6 +3014,11 @@
       "scenarios": []
     },
     {
+      "name": "no-wait-agentcore-runtime-v2",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "no-wait-cr-nat-egress",
       "annotated": false,
       "scenarios": []
@@ -5277,6 +5282,7 @@
     "network-firewall-keep-nat-gateways",
     "nlb-quic-server-id",
     "no-wait-agentcore-runtime-endpoint",
+    "no-wait-agentcore-runtime-v2",
     "no-wait-cr-nat-egress",
     "no-wait-getatt-rds-endpoint",
     "nodejs-function",
