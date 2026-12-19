@@ -555,6 +555,7 @@ role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
 rollback-command	2026-12-02T02:44:27Z	PASS	872	verify.sh	rc ok, orph clean, own bucket, us-east-2 (#7558 @81c01060a)
 rollback-cross-region-secret	2026-11-30T18:48:08Z	PASS	290	verify.sh	rc ok, orph clean, own bucket (#7441)
+rollback-deferred-old-gone	2026-12-19T11:44:51Z	PASS	150	verify.sh	rc ok, orph clean
 rollback-deletion-policy-snapshot	2026-11-29T12:44:39Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-explicit-name-rewrite	2026-11-29T18:56:20Z	PASS	201	verify.sh	PR7326 de840d42b; own state bucket, rc 0, orph clean
 rollback-failure-injection	2026-12-02T02:44:27Z	PASS	391	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
