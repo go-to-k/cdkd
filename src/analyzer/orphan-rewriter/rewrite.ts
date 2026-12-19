@@ -245,7 +245,7 @@ async function rewriteValue(
   if ('Ref' in obj && Object.keys(obj).length === 1 && typeof obj['Ref'] === 'string') {
     const target = obj['Ref'];
     if (orphanSet.has(target)) {
-      const result = fetcher.ref(target);
+      const result = await fetcher.refValue(target);
       if (!result.ok) {
         // Same shape as the `Fn::GetAtt` arm below: record the site and leave
         // the original intrinsic in place. `attribute` is the literal `Ref`,
@@ -449,7 +449,7 @@ async function rewriteSubTemplate(
     if (dot < 0) {
       // ${X} — Ref form.
       if (orphanSet.has(inner)) {
-        const result = fetcher.ref(inner);
+        const result = await fetcher.refValue(inner);
         if (!result.ok) {
           // Mirrors the `${X.attr}` arm below: preserve the placeholder and
           // record the site, so a non-`--force` run aborts instead of splicing

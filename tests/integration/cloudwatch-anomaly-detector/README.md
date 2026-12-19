@@ -6,14 +6,17 @@ the `AWS::CloudWatch::AnomalyDetector` SDK provider.
 The type is `NON_PROVISIONABLE` in the CloudFormation registry (no Cloud
 Control handlers), so before the SDK provider cdkd's pre-flight rejected any
 template declaring it. `PutAnomalyDetector` is an upsert keyed by the metric
-descriptor; `DeleteAnomalyDetector` takes the same descriptor; there is no
-server-generated identifier, so cdkd derives a deterministic physical id from
-the descriptor.
+descriptor; `DeleteAnomalyDetector` takes the same descriptor, so cdkd derives
+a deterministic physical id from the descriptor. The AWS-assigned
+`AnomalyDetectorId` the Put answers is recorded as an attribute: `Ref`,
+`Fn::GetAtt AnomalyDetectorId` and `Fn::GetAtt Id` return it, as CloudFormation
+does (go-to-k/cdkd#8604).
 
 ## Phases
 
 1. **Deploy**: SQS queue + a single-metric anomaly detection model on its
-   `NumberOfMessagesSent` metric; assert `DescribeAnomalyDetectors` returns it.
+   `NumberOfMessagesSent` metric; assert `DescribeAnomalyDetectors` returns it,
+   and that the `Ref` / `GetAtt` outputs are its AWS id (not the physical id).
 2. **Update** (`CDKD_TEST_UPDATE=true`): add a `Configuration`
    (MetricTimeZone + ExcludedTimeRanges) — the only in-place-mutable property
    per the registry schema (all descriptor fields are createOnly and classify

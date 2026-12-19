@@ -201,6 +201,22 @@ export function elasticBeanstalkChildRefFromPhysicalId(
 }
 
 /**
+ * CloudFormation's `Ref` for an `AWS::CloudWatch::AnomalyDetector`: the AWS id
+ * (measured, go-to-k/cdkd#8604), which the record holds as its
+ * `AnomalyDetectorId` attribute while the physical id is cdkd's metric
+ * descriptor. A record holding none serves the physical id, and one written
+ * before #8604 holds the descriptor there (the same value): the resolver heals
+ * such a record first (`resolveRef`), and a reader with no heal keeps the
+ * pre-#8604 value.
+ */
+export function anomalyDetectorRefFromPhysicalId(
+  physicalId: string,
+  stateLookup?: RefStateLookup
+): string {
+  return stateLookup?.(['AnomalyDetectorId']) ?? physicalId;
+}
+
+/**
  * The issue #6612 types whose `Ref` a per-type helper derives from the physical
  * id (and, for an ambiguous id, a recorded anchor). `cfnRefValueFromPhysicalId`
  * consults it; `scripts/gen-ref-segment-coverage.ts` reads it as a mapping table.
@@ -215,6 +231,7 @@ export const REF_FROM_PHYSICAL_ID_HELPERS: ReadonlyMap<
   ['AWS::ApplicationAutoScaling::ScalingPolicy', scalingPolicyRefFromPhysicalId],
   ['AWS::ElasticBeanstalk::ConfigurationTemplate', elasticBeanstalkChildRefFromPhysicalId],
   ['AWS::ElasticBeanstalk::ApplicationVersion', elasticBeanstalkChildRefFromPhysicalId],
+  ['AWS::CloudWatch::AnomalyDetector', anomalyDetectorRefFromPhysicalId],
 ]);
 
 /**

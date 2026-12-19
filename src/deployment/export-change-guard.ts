@@ -24,6 +24,10 @@ import {
 } from '../analyzer/diff-calculator/shared.js';
 import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from '../analyzer/diff-calculator/in-place-cc-derived-attrs.generated.js';
 import { REF_ARN_ATTRIBUTE_HEALED } from './intrinsic-resolver/ref-values/type-refs.js';
+import {
+  ANOMALY_DETECTOR_ID_ATTRIBUTES,
+  ANOMALY_DETECTOR_TYPE,
+} from '../provisioning/anomaly-detector-id.js';
 import { importableOutputKeys } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { producerRecordKey } from '../state/record-keys.js';
@@ -203,10 +207,19 @@ async function valueMayChange(
   const legacyPlaintexts: string[] = [];
   // go-to-k/cdkd#7285: `respelledRefs` collects the `Ref` spellings that moved
   // from a physical id to the ARN recorded beside it, `[arn, physicalId]`.
+  // go-to-k/cdkd#8604: the AnomalyDetectors whose `Ref` / id attribute it
+  // reads, respelled from the descriptor to the AWS id once `desired` resolves.
+  const anomalyDetectorReads: string[] = [];
   for (const [logicalId, reads] of extractGetAttRefs(output.Value)) {
     if (reads.has(REF_READ)) {
       const respelled = respelledRefOf(resources?.[logicalId]);
       if (respelled !== undefined) respelledRefs.push(respelled);
+    }
+    if (
+      resources?.[logicalId]?.resourceType === ANOMALY_DETECTOR_TYPE &&
+      [REF_READ, ...ANOMALY_DETECTOR_ID_ATTRIBUTES].some((read) => reads.has(read))
+    ) {
+      anomalyDetectorReads.push(logicalId);
     }
     const masked = legacyMaskedReads?.get(logicalId);
     for (const read of reads) {
@@ -262,6 +275,10 @@ async function valueMayChange(
   // have shown the move; after it the published side holds the mask and the
   // rule above applies as always.
   if (onlyTheMaskMoved(desired, publishedValue, legacyPlaintexts)) return 'unchanged';
+  for (const logicalId of anomalyDetectorReads) {
+    const respelled = await anomalyDetectorRespelling(logicalId, resources, resolve);
+    if (respelled !== undefined) respelledRefs.push(respelled);
+  }
   // go-to-k/cdkd#7285: a value published by a cdkd whose `Ref` served the
   // physical id where CloudFormation's is the recorded ARN moves only its
   // spelling; a consumer still reads the old one until its own deploy, as it
@@ -315,6 +332,31 @@ function respelledRefOf(
     return undefined;
   }
   return [arn, record.physicalId];
+}
+
+/**
+ * `[awsId, physicalId]` for an AnomalyDetector whose `Ref` and id attribute a
+ * cdkd before go-to-k/cdkd#8604 served as the descriptor physical id, and
+ * which now resolve to the AWS id; `undefined` otherwise. The id is resolved
+ * as the export is (`resolve`), so a record written before #8604 is healed by
+ * the same memoized read, never a second one.
+ */
+async function anomalyDetectorRespelling(
+  logicalId: string,
+  resources: StackState['resources'] | undefined,
+  resolve: (value: unknown) => Promise<unknown>
+): Promise<readonly [string, string] | undefined> {
+  const physicalId = resources?.[logicalId]?.physicalId;
+  if (typeof physicalId !== 'string') return undefined;
+  let awsId: unknown;
+  try {
+    awsId = await resolve({ 'Fn::GetAtt': [logicalId, 'AnomalyDetectorId'] });
+  } catch {
+    return undefined;
+  }
+  return typeof awsId === 'string' && awsId !== '' && awsId !== physicalId
+    ? [awsId, physicalId]
+    : undefined;
 }
 
 /**

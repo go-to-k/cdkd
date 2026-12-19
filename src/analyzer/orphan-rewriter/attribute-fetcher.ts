@@ -6,6 +6,10 @@ import {
   refStateLookupFromResource,
 } from '../../deployment/intrinsic-function-resolver.js';
 import { SECRET_MASK } from '../../deployment/secret-redaction.js';
+import {
+  ANOMALY_DETECTOR_ID_ATTRIBUTES,
+  ANOMALY_DETECTOR_TYPE,
+} from '../../provisioning/anomaly-detector-id.js';
 import { displayIdent, displaySafe } from '../../utils/display-safe.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { ResourceState } from '../../types/state.js';
@@ -174,6 +178,31 @@ export class AttributeFetcher {
   }
 
   /**
+   * {@link ref}, except for an `AWS::CloudWatch::AnomalyDetector`, whose `Ref`
+   * is its `AnomalyDetectorId` (go-to-k/cdkd#8604): answered by {@link getAtt}
+   * of it, so `Ref` and `Fn::GetAtt` of one record give the same answer.
+   */
+  async refValue(
+    orphanLogicalId: string
+  ): Promise<{ ok: true; value: string } | { ok: false; reason: string }> {
+    const o = Object.hasOwn(this.orphans, orphanLogicalId)
+      ? this.orphans[orphanLogicalId]
+      : undefined;
+    if (
+      o === undefined ||
+      !isResolvableOrphanRecord(o) ||
+      o.resourceType !== ANOMALY_DETECTOR_TYPE
+    ) {
+      return this.ref(orphanLogicalId);
+    }
+    const result = await this.getAtt(orphanLogicalId, 'AnomalyDetectorId');
+    if (!result.ok) return result;
+    return typeof result.value === 'string'
+      ? { ok: true, value: result.value }
+      : { ok: false, reason: 'the AnomalyDetectorId read is not a string' };
+  }
+
+  /**
    * Return the orphan's resolved value for `Fn::GetAtt`: the recorded value
    * when {@link servableRecordedAttribute} serves one, otherwise a live
    * provider read on first call; subsequent calls reuse the memoized result.
@@ -254,6 +283,20 @@ export class AttributeFetcher {
           `${secretDerived}, so cdkd does not write it into the referring resource's state. ` +
           SECRET_DERIVED_REMEDY,
       };
+    }
+
+    // go-to-k/cdkd#8604: an AnomalyDetector's recorded AWS id is keyed by its
+    // descriptor, never by a reusable name, so no takeover can make it another
+    // detector's: served without the live read, which cannot answer for a
+    // metric-math detector at all. A pre-#8604 record's descriptor copy is not
+    // servable, so it still takes the live read.
+    if (
+      orphan.resourceType === ANOMALY_DETECTOR_TYPE &&
+      ANOMALY_DETECTOR_ID_ATTRIBUTES.includes(attribute) &&
+      recorded.served
+    ) {
+      this.cache.set(cacheKey, recorded.value);
+      return { ok: true, value: recorded.value };
     }
 
     let provider;
@@ -354,7 +397,12 @@ export class AttributeFetcher {
     // stored attribute; both read a value the resource can never hold (a
     // security group's `VpcId: ''`, written by a pre-#3097 binary) as ABSENT,
     // or `--force` would splice `''` into the referring resource as its VPC.
-    const cached = isImpossibleEmptyStoredAttribute(orphan.resourceType, attribute, stored)
+    const cached = isImpossibleEmptyStoredAttribute(
+      orphan.resourceType,
+      attribute,
+      stored,
+      orphan.physicalId
+    )
       ? undefined
       : stored;
     if (cached === undefined) {

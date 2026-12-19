@@ -293,7 +293,12 @@ export async function resolveGetAtt(
     if (staleShape?.kind === 'served') return staleShape.value;
     const flatValue =
       staleShape?.kind === 'absent' ||
-      isImpossibleEmptyStoredAttribute(resource.resourceType, attributeName, storedValue)
+      isImpossibleEmptyStoredAttribute(
+        resource.resourceType,
+        attributeName,
+        storedValue,
+        resource.physicalId
+      )
         ? undefined
         : storedValue;
     if (flatValue !== undefined) {

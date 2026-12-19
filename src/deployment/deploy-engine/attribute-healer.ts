@@ -1,3 +1,4 @@
+import { isLegacyAnomalyDetectorIdAttribute } from '../../provisioning/anomaly-detector-id.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import { isDeepStrictEqual } from 'node:util';
 import { injectiveKey } from '../../state/record-keys.js';
@@ -353,6 +354,8 @@ export class AttributeHealer {
       healed.attributes,
       (key, value, healedValue) =>
         isStalePlaceholderArnAttribute(record.resourceType, key, value) ||
+        // go-to-k/cdkd#8604: a pre-#8604 descriptor copy where the AWS id belongs.
+        isLegacyAnomalyDetectorIdAttribute(record.resourceType, key, value, record.physicalId) ||
         // go-to-k/cdkd#4849: a masked copy of the record's own physical id.
         isMaskedOwnIdCopy(
           record,

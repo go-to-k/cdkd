@@ -30,6 +30,7 @@ import {
   readHealedAttribute,
 } from '../stale-attribute-heal.js';
 import { describeFailureObserved } from './getatt-refusals.js';
+import { warnAnomalyDetectorDescriptorServed } from './getatt/anomaly-detector-fallback.js';
 import { constructAttribute, noteAttributeSecrecy } from './getatt.js';
 import { assembleFlatObjectAttribute } from './getatt/flat-object-attributes.js';
 import { needsStaleShapeRead, staleShapeAbsenceIsStale } from './getatt-stale-shape.js';
@@ -287,6 +288,14 @@ export async function constructWithStaleRecordHeal(
   logicalId: string
 ): Promise<unknown> {
   if (context.attributeHealer === undefined) {
+    warnAnomalyDetectorDescriptorServed(
+      resolver,
+      resource,
+      logicalId,
+      attributeName,
+      undefined,
+      context
+    );
     return constructGuardedAttribute(resolver, resource, attributeName, context, logicalId);
   }
   try {
@@ -350,6 +359,14 @@ export async function constructWithStaleRecordHeal(
       resource.resourceType
     );
   }
+  warnAnomalyDetectorDescriptorServed(
+    resolver,
+    resource,
+    logicalId,
+    attributeName,
+    outcome,
+    context
+  );
   return constructGuardedAttribute(
     resolver,
     resource,
