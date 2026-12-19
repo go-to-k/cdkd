@@ -91,8 +91,8 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
     // Literals: a snapshot refresh or a row change that moves one shows here.
     expect({ measured: count('measured'), held: count('held'), unmeasured: count('unmeasured') }).toEqual({
       measured: 16,
-      held: 13,
-      unmeasured: 33,
+      held: 14,
+      unmeasured: 34,
     });
   });
 

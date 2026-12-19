@@ -1927,7 +1927,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ['AWS::DRS::SourceNetwork', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::DSQL::Cluster',
-    '{"EncryptionDetails":{"$":["EncryptionStatus","EncryptionType","KmsKeyArn"]},"MetricGroups":{"$":["MetricGroup"]},"MultiRegionProperties":{"$":["Clusters","WitnessRegion"]},"Source":{"$":["PointInTime"],"PointInTime":{"$":["SourceClusterIdentifier","Target"],"Target":{"$":["Timespec","Timestamp"],"Timespec":{"$":["Nanoseconds","Seconds"]}}}},"Tags":{"$":["Key","Value"]}}',
+    '{"EncryptionDetails":{"$":["EncryptionStatus","EncryptionType","KmsKeyArn"]},"MetricGroups":{"$":["MetricGroup"]},"MultiRegionProperties":{"$":["Clusters","MultiRegionEnabled","WitnessRegion"]},"Source":{"$":["PointInTime"],"PointInTime":{"$":["SourceClusterIdentifier","Target"],"Target":{"$":["Timespec","Timestamp"],"Timespec":{"$":["Nanoseconds","Seconds"]}}}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::DSQL::Stream',

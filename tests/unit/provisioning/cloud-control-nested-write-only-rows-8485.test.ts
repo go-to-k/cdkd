@@ -65,6 +65,8 @@ const KEYSPACE = 'AWS::Cassandra::Keyspace';
 const REPLICATION = { ReplicationStrategy: 'MULTI_REGION', RegionList: ['us-east-1', 'us-west-2'] };
 const SES = 'AWS::SES::EmailIdentity';
 const DKIM = { DomainSigningSelector: 's', DomainSigningPrivateKey: 'k' };
+const DSQL = 'AWS::DSQL::Cluster';
+const MULTI_REGION = { WitnessRegion: 'us-west-2', MultiRegionEnabled: true };
 
 describe('nested write-only rows at the wire (go-to-k/cdkd#8485)', () => {
   let provider: CloudControlProvider;
@@ -116,6 +118,32 @@ describe('nested write-only rows at the wire (go-to-k/cdkd#8485)', () => {
     );
     expect(patches()[0]).toEqual([{ op: 'add', path: '/Tags', value: TAGS_B }]);
     expect(patches()[1]).toContainEqual({ op: 'add', path: '/DkimSigningAttributes', value: DKIM });
+  });
+
+  it('a multi-Region DSQL cluster: Tags-only leaves the key out (its re-send calls UpdateCluster); another sibling change re-adds it', async () => {
+    await update(DSQL, { MultiRegionProperties: MULTI_REGION, Tags: TAGS_B }, { MultiRegionProperties: MULTI_REGION, Tags: TAGS_A });
+    await update(
+      DSQL,
+      { MultiRegionProperties: MULTI_REGION, DeletionProtectionEnabled: false },
+      { MultiRegionProperties: MULTI_REGION, DeletionProtectionEnabled: true }
+    );
+    expect(patches()[0]).toEqual([{ op: 'add', path: '/Tags', value: TAGS_B }]);
+    expect(patches()[1]).toContainEqual({ op: 'add', path: '/MultiRegionProperties', value: MULTI_REGION });
+  });
+
+  it('a DSQL cluster declaring KmsEncryptionKey re-sends the key: never measured beside the omission', async () => {
+    const bag = { MultiRegionProperties: MULTI_REGION, KmsEncryptionKey: 'AWS_OWNED_KMS_KEY' };
+    await update(DSQL, { ...bag, Tags: TAGS_B }, { ...bag, Tags: TAGS_A });
+    expect(patches()[0]).toContainEqual({ op: 'add', path: '/MultiRegionProperties', value: MULTI_REGION });
+  });
+
+  it('a DSQL cluster declaring an unchanged Source still leaves the key out: Source is create-only, never re-sent unchanged', async () => {
+    const source = { PointInTime: { SourceClusterIdentifier: 'src', Target: { Timestamp: '2026-01-01T00:00:00Z' } } };
+    const bag = { MultiRegionProperties: MULTI_REGION, Source: source };
+    const schema = { ...JSON.parse(schemaOf(DSQL)), createOnlyProperties: ['/properties/Source'] };
+    mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify(schema) });
+    await update(DSQL, { ...bag, Tags: TAGS_B }, { ...bag, Tags: TAGS_A });
+    expect(patches()[0]).toEqual([{ op: 'add', path: '/Tags', value: TAGS_B }]);
   });
 
   it('an S3 bucket: a Tags-only patch leaves a lifecycle with a delete-marker rule out; a sibling change re-adds it', async () => {
@@ -237,6 +265,7 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
     ['AWS::OpenSearchServerless::Index', 'Settings'],
     ['AWS::SageMaker::InferenceComponent', 'RuntimeConfig'],
     ['AWS::SageMaker::InferenceComponent', 'Specifications'],
+    ['AWS::DSQL::Cluster', 'MultiRegionProperties'],
     ['AWS::DynamoDB::GlobalTable', 'GlobalSecondaryIndexes'],
     ['AWS::DynamoDB::GlobalTable', 'Replicas'],
     ['AWS::DynamoDB::GlobalTable', 'WriteProvisionedThroughputSettings'],
@@ -271,6 +300,7 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
     ],
     'AWS::Backup::BackupVault LockConfiguration': ['BackupVaultTags'],
     'AWS::Batch::ComputeEnvironment ComputeResources': ['State'],
+    'AWS::DSQL::Cluster MultiRegionProperties': ['Tags'],
     'AWS::DynamoDB::GlobalTable GlobalSecondaryIndexes': ['Replicas', 'StreamSpecification'],
     'AWS::DynamoDB::GlobalTable Replicas': ['StreamSpecification'],
     'AWS::DynamoDB::GlobalTable WriteProvisionedThroughputSettings': ['Replicas', 'StreamSpecification'],
@@ -541,6 +571,7 @@ describe('the #8485 rows against the committed schema snapshot', () => {
     ['AWS::Batch::ComputeEnvironment ComputeResources', 'UpdateToLatestImageVersion'],
     ['AWS::Cassandra::Keyspace ReplicationSpecification', 'RegionList'],
     ['AWS::DMS::Endpoint DocDbSettings', 'SecretsManagerSecretId'],
+    ['AWS::DSQL::Cluster MultiRegionProperties', 'MultiRegionEnabled'],
     ['AWS::DMS::Endpoint GcpMySQLSettings', 'Password'],
     ['AWS::DMS::Endpoint KafkaSettings', 'SaslPassword,SslClientKeyPassword'],
     ['AWS::DMS::Endpoint MicrosoftSqlServerSettings', 'Password'],

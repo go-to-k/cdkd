@@ -1048,7 +1048,10 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::DRS::RecoveryPlan', []],
   ['AWS::DRS::ReplicationConfigurationTemplate', []],
   ['AWS::DRS::SourceNetwork', []],
-  ['AWS::DSQL::Cluster', [['KmsEncryptionKey'], ['Source']]],
+  [
+    'AWS::DSQL::Cluster',
+    [['KmsEncryptionKey'], ['MultiRegionProperties', 'MultiRegionEnabled'], ['Source']],
+  ],
   ['AWS::DSQL::Stream', []],
   [
     'AWS::DynamoDB::GlobalTable',

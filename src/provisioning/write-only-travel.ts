@@ -44,6 +44,11 @@ export const NESTED_MEMBER_ROWS: ReadonlyArray<[string, ReadonlyMap<string, Trav
   // `RegionList` of a multi-region keyspace: re-send FAILED ("No new
   // replication region provided."), every update.
   ['AWS::Cassandra::Keyspace', new Map([['ReplicationSpecification', []]])],
+  // `MultiRegionEnabled` of a multi-Region cluster: re-send called UpdateCluster
+  // with the multi-Region properties again; omitted, TagResource only, the
+  // witness Region and clusters kept. CloudFormation's Tags-only update made no
+  // UpdateCluster either.
+  ['AWS::DSQL::Cluster', new Map([['MultiRegionProperties', everyKeyBut('Tags')]])],
   // `MasterUserOptions`: re-send called UpdateDomainConfig.
   ['AWS::OpenSearchService::Domain', new Map([['AdvancedSecurityOptions', everyKeyBut('Tags')]])],
   // `MasterUserOptions`: the handler calls UpdateElasticsearchDomainConfig on

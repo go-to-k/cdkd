@@ -7,7 +7,7 @@ import * as dsql from 'aws-cdk-lib/aws-dsql';
  * path (no SDK Provider is registered for AWS::DSQL::Cluster — Tier 2 in the
  * provider coverage report).
  *
- * covers: AWS::DSQL::Cluster
+ * covers: AWS::DSQL::Cluster (single-Region, and multi-Region in PENDING_SETUP)
  *
  * DSQL clusters have NO user-settable name — the service generates the
  * identifier — so verify.sh discovers the cluster via the stack outputs
@@ -24,6 +24,9 @@ import * as dsql from 'aws-cdk-lib/aws-dsql';
  * happened, then asserts a destroy attempt FAILS while protection is on,
  * and finally destroys with --remove-protection (issue #1312: the generic
  * CC protection flip) while protection is still on.
+ * A second, multi-Region cluster changes only its tag in Phase 2: verify.sh
+ * asserts its patch leaves `MultiRegionProperties` out (#8629), and that
+ * destroy removes it too.
  */
 export class DsqlStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -40,7 +43,23 @@ export class DsqlStack extends cdk.Stack {
       ],
     });
 
+    // A multi-Region cluster left in PENDING_SETUP (no peer). Phase 2 changes
+    // only its tag: the unchanged `MultiRegionProperties`, write-only through
+    // `MultiRegionEnabled`, must stay out of the patch, whose re-send made the
+    // handler call UpdateCluster again (#8629).
+    const region = process.env.CDK_DEFAULT_REGION ?? process.env.AWS_REGION ?? 'us-east-1';
+    const multiRegion = new dsql.CfnCluster(this, 'MultiRegionCluster', {
+      deletionProtectionEnabled: false,
+      multiRegionProperties: { witnessRegion: region === 'us-west-2' ? 'us-east-2' : 'us-west-2' },
+      tags: [
+        { key: 'cdkd-integ', value: 'dsql' },
+        { key: 'phase', value: phase },
+      ],
+    });
+    multiRegion.addPropertyOverride('MultiRegionProperties.MultiRegionEnabled', true);
+
     new cdk.CfnOutput(this, 'ClusterId', { value: cluster.ref });
     new cdk.CfnOutput(this, 'ClusterArn', { value: cluster.attrResourceArn });
+    new cdk.CfnOutput(this, 'MultiRegionClusterId', { value: multiRegion.ref });
   }
 }

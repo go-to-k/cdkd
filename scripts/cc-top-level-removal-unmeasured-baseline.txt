@@ -323,7 +323,7 @@ AWS::DRS::LaunchConfigurationTemplate CopyPrivateIp CopyTags ExportBucketArn Lau
 AWS::DRS::RecoveryPlan Description Tags
 AWS::DRS::ReplicationConfigurationTemplate AssociateDefaultSecurityGroup AutoReplicateNewDisks CreatePublicIP DataPlaneRouting DefaultLargeStagingDiskType EbsEncryptionKeyArn InternetProtocol ReplicationServerInstanceType Tags UseDedicatedReplicationServer
 AWS::DRS::SourceNetwork Tags
-AWS::DSQL::Cluster MultiRegionProperties RecoveryPeriodInDays
+AWS::DSQL::Cluster RecoveryPeriodInDays
 AWS::DSQL::Stream Tags
 AWS::DataBrew::Dataset Source
 AWS::DataBrew::Job EncryptionKeyArn OutputLocation
