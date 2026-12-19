@@ -15,9 +15,7 @@
  * What counts as naming a deleted resource is decided by PROVENANCE. A deleted
  * resource's identity values are its physical id and every string its
  * recorded `attributes` hold (an ARN, a DNS name, a queue URL, an endpoint, a
- * name) that is not a bare word or number (an attribute's `Off` / `None`
- * state or a port is no identity). A reader with a recorded edge to it may
- * name it by ANY of them:
+ * name). A reader with a recorded edge to it may name it by ANY of them:
  * - its own record lists the deleted resource in `dependencies` (same stack);
  * - it depends on the nested stack row whose child (at any depth) holds the
  *   deleted resource, and that child's outputs carry the value;
@@ -27,9 +25,13 @@
  * - its stack imports (`imports`, `Fn::ImportValue`) or reads
  *   (`outputReads`, `Fn::GetStackOutput`) an output of the deleted
  *   resource's stack that carries the value.
- * A value counts whole or contained in a string at a token boundary. The edge
- * is what makes a generic value (`80`, `default`) safe to match: only a reader
- * whose value provably came from the deleted resource is refused.
+ * A value counts whole or contained in a string at a token boundary, except
+ * an attribute that is a bare word or number (an `Off` state, a port), which
+ * counts only as a whole leaf: `Off` is not in `Turns Off nightly`. The edge is
+ * what makes a generic value safe to match: only a reader whose value
+ * provably came from the deleted resource is refused, and a residual match
+ * (an exact enum leaf over a real edge) fails safe, refused by name with
+ * nothing sent.
  *
  * A reader with no recorded edge (a literal reference, a record written
  * before edges were recorded) is matched by the deleted resource's ARNs only:
@@ -63,6 +65,11 @@ export interface DeletedResourceIds {
   logicalId: string;
   /** Its own identity values: the physical id and every attribute string. */
   ids: readonly string[];
+  /**
+   * The attribute values among `ids` that are a bare word or number (an `Off`
+   * state, a port): they count only as a WHOLE leaf, never inside a string.
+   */
+  wholeOnly: ReadonlySet<string>;
   /** The ARNs among `ids`, which also match a reader with no recorded edge. */
   arns: readonly string[];
 }
@@ -78,18 +85,12 @@ function stringLeaves(value: unknown, into: Set<string>): Set<string> {
   return into;
 }
 
-/**
- * A value that can only be this resource's: not a bare word or number (an
- * attribute's `Off` / `None` state, a port). The physical id always counts.
- */
-const isIdentifierShaped = (value: string): boolean =>
-  !/^[A-Za-z]+$/.test(value) && !/^[0-9]+$/.test(value);
+/** A bare word or number (an attribute's `Off` / `None` state, a port). */
+const isBareToken = (value: string): boolean => /^[A-Za-z]+$/.test(value) || /^[0-9]+$/.test(value);
 
-/** A record's identity values: its physical id and every identifier-shaped attribute string. */
+/** A record's identity values: its physical id and every attribute string. */
 function recordIds(record: RecordIds): Set<string> {
-  const ids = stringLeaves(record.physicalId, new Set());
-  for (const v of stringLeaves(record.attributes, new Set())) if (isIdentifierShaped(v)) ids.add(v);
-  return ids;
+  return stringLeaves(record.attributes, stringLeaves(record.physicalId, new Set()));
 }
 
 type RunReport = Pick<
@@ -130,6 +131,7 @@ export function deletedResourceIds(reports: readonly RunReport[]): DeletedResour
         region: report.region,
         logicalId: o.logicalId,
         ids,
+        wholeOnly: new Set(ids.filter((v) => v !== record.physicalId && isBareToken(v))),
         arns: ids.filter((v) => v.startsWith('arn:') && v.length > 'arn:'.length),
       });
     }
@@ -155,13 +157,22 @@ function containsToken(text: string, needle: string): boolean {
   return false;
 }
 
-/** Whether a string leaf of `value` equals, or holds at a token boundary, one of `needles`. */
-export function namesAnyValue(value: unknown, needles: readonly string[]): boolean {
+/**
+ * Whether a string leaf of `value` equals, or holds at a token boundary, one
+ * of `needles`; one in `wholeOnly` only by equality.
+ */
+export function namesAnyValue(
+  value: unknown,
+  needles: readonly string[],
+  wholeOnly: ReadonlySet<string> = new Set()
+): boolean {
   if (needles.length === 0) return false;
-  if (typeof value === 'string') return needles.some((n) => containsToken(value, n));
-  if (Array.isArray(value)) return value.some((v) => namesAnyValue(v, needles));
+  if (typeof value === 'string') {
+    return needles.some((n) => (wholeOnly.has(n) ? value === n : containsToken(value, n)));
+  }
+  if (Array.isArray(value)) return value.some((v) => namesAnyValue(v, needles, wholeOnly));
   if (typeof value === 'object' && value !== null) {
-    return Object.values(value).some((v) => namesAnyValue(v, needles));
+    return Object.values(value).some((v) => namesAnyValue(v, needles, wholeOnly));
   }
   return false;
 }
@@ -191,7 +202,7 @@ export function deletedValuesReaderMayName(
   const stateOf = (stackName: string, region: string) =>
     reports.find((r) => r.stackName === stackName && r.region === region)?.state;
   const carriedBy = (outputs: unknown[]): string[] =>
-    deleted.ids.filter((id) => outputs.some((v) => namesAnyValue(v, [id])));
+    deleted.ids.filter((id) => outputs.some((v) => namesAnyValue(v, [id], deleted.wholeOnly)));
   const values = new Set<string>(deleted.arns);
   if (report.region === deleted.region) {
     // The record `rec` of stack `stack` reaches the deleted resource: by its own
@@ -279,7 +290,9 @@ export function deletedResourcesNamedByRevert(
     // region shares) does not excuse sending another (its DNS name).
     return sent.some(([path, values]) => {
       const held = valuesAtPath(outcome.awsProperties, path);
-      return needles.some((n) => namesAnyValue(values, [n]) && !namesAnyValue(held, [n]));
+      return needles.some(
+        (n) => namesAnyValue(values, [n], d.wholeOnly) && !namesAnyValue(held, [n], d.wholeOnly)
+      );
     });
   });
 }

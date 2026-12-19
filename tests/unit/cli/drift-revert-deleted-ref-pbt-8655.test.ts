@@ -36,9 +36,15 @@ function leaves(value: unknown): string[] {
   return [];
 }
 
-function oracleNames(value: unknown, needles: readonly string[]): boolean {
-  const res = needles.map((n) => new RegExp(`(^|[^A-Za-z0-9_-])${escapeRe(n)}($|[^A-Za-z0-9_.-])`));
-  return leaves(value).some((leaf) => res.some((re) => re.test(leaf)));
+// A bare word or number (an attribute's state, a port) matches only a whole leaf.
+const BARE = /^(?:[A-Za-z]+|[0-9]+)$/;
+function oracleNames(value: unknown, needles: readonly string[], whole: ReadonlySet<string> = new Set()): boolean {
+  const tests = needles.map((n) =>
+    whole.has(n)
+      ? (leaf: string) => leaf === n
+      : (leaf: string) => new RegExp(`(^|[^A-Za-z0-9_-])${escapeRe(n)}($|[^A-Za-z0-9_.-])`).test(leaf)
+  );
+  return leaves(value).some((leaf) => tests.some((t) => t(leaf)));
 }
 
 const report = (
@@ -213,17 +219,13 @@ describe('a revert never sends a new reference to a resource deleted in the same
         ).has(outcome);
 
         // The deleted record's own identity values.
-        const own = [
-          s.physicalId,
-          ...Object.values(attributes).filter(
-            (v) => typeof v === 'string' && !/^[A-Za-z]+$/.test(v) && !/^[0-9]+$/.test(v)
-          ),
-        ].filter(
+        const own = [s.physicalId, ...Object.values(attributes)].filter(
           (v): v is string =>
             typeof v === 'string' && !(v === s.physicalId && (s.givenOwnId || s.liveHoldsId))
         );
+        const whole = new Set(own.filter((v) => v !== s.physicalId && BARE.test(v)));
         const arns = own.filter((v) => v.startsWith('arn:'));
-        const carried = own.filter((v) => oracleNames(s.output, [v]));
+        const carried = own.filter((v) => oracleNames(s.output, [v], whole));
         const needles = !s.edge
           ? arns
           : s.where === 'same' || s.where === 'nestedParent'
@@ -233,7 +235,7 @@ describe('a revert never sends a new reference to a resource deleted in the same
               : arns;
         const payload = buildRevertNewProperties(outcome.changes, s.baseline, s.aws);
         const adds = (sent: unknown, k: string) =>
-          needles.some((n) => oracleNames(sent, [n]) && !oracleNames(s.aws[k], [n]));
+          needles.some((n) => oracleNames(sent, [n], whole) && !oracleNames(s.aws[k], [n], whole));
         const addsReference =
           s.changed.some((k) => adds(payload[k], k)) || s.resent.some((k) => adds(s.declared[k], k));
         expect(refused).toBe(addsReference);

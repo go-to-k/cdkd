@@ -442,14 +442,14 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     expect(sends({ Resource: `${queueArn}.fifo` })).toBe(false);
   });
 
-  it('a recorded edge makes every identity value count, whole or at a token boundary; no edge, ARNs only', () => {
+  it('a recorded edge makes every identity value count (a bare word or number only whole); no edge, ARNs only', () => {
     const endpoint = 'db-1.abc123.us-east-1.rds.amazonaws.com';
     const gone = {
       physicalId: '42',
       resourceType: 'AWS::X::Y',
       properties: {},
-      // A bare word or number (a state, a port) is no identity, edge or not.
-      attributes: { Endpoint: endpoint, Port: '8080', State: 'Off' },
+      // A bare word or number (a state, a port, a plain name) counts only as a whole leaf.
+      attributes: { Endpoint: endpoint, Port: '8080', State: 'Off', QueueName: 'myqueue' },
     };
     const row = { kind: 'deleted', logicalId: 'Rule', resourceType: 'AWS::X::Y' };
     const sends = (value: unknown, deps?: string[]) => {
@@ -467,7 +467,12 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     expect(sends('420', ['Rule'])).toBe(false);
     expect(sends('id-42', ['Rule'])).toBe(false);
     expect(sends('Turns Off nightly', ['Rule'])).toBe(false);
-    expect(sends('8080', ['Rule'])).toBe(false);
+    expect(sends('db:8080', ['Rule'])).toBe(false);
+    expect(sends('my myqueue', ['Rule'])).toBe(false);
+    expect(sends('myqueue', ['Rule'])).toBe(true);
+    expect(sends('8080', ['Rule'])).toBe(true);
+    expect(sends({ Names: ['a', 'Off'] }, ['Rule'])).toBe(true);
+    expect(sends('myqueue')).toBe(false);
     // No edge: a non-ARN value never refuses, however it matches.
     expect(sends('42')).toBe(false);
     expect(sends(endpoint, ['Other'])).toBe(false);
