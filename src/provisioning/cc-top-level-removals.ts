@@ -136,8 +136,10 @@ export interface CcRemovalMeasurement {
    * ({@link ccKeptRemovalKeysToOmit}).
    */
   readonly omitRemoval?: string;
-  /** For a reset, also remove this live spelling when neither key remains declared. */
-  readonly removeReadBack?: string;
+  /** Other live spellings of the value (#8643), removed too while none is declared. */
+  readonly removeReadBack?: readonly string[];
+  /** For a refusal: only while the desired `property` declares `member` (#8673). */
+  readonly onlyWhileMemberDeclared?: { readonly property: string; readonly member: string };
   /**
    * For a refusal: also refused when the desired value is an empty array,
    * which the handler sends as nothing too (go-to-k/cdkd#8169, CodeBuild
@@ -823,9 +825,9 @@ function nothingRecorded(value: unknown): boolean {
 
 /**
  * Whether a `refuse-cfn-fails` row's sibling condition holds
- * (`onlyWhileDeclared` / `onlyWhileUndeclared`), given which siblings the
- * desired properties declare. Shared with the rollback keep (#8039), whose
- * desired side is the restored record.
+ * (`onlyWhileDeclared` / `onlyWhileUndeclared` / `onlyWhileMemberDeclared`),
+ * given which siblings the desired properties declare and hold. Shared with
+ * the rollback keep (#8039), whose desired side is the restored record.
  */
 export function refusalAppliesBeside(
   measurement: CcRemovalMeasurement,
@@ -839,6 +841,18 @@ export function refusalAppliesBeside(
     return false;
   }
   if (measurement.onlyWhileUndeclared?.some(declared)) return false;
+  const nested = measurement.onlyWhileMemberDeclared;
+  if (nested !== undefined) {
+    const holder = values(nested.property)[1];
+    if (
+      typeof holder !== 'object' ||
+      holder === null ||
+      Array.isArray(holder) ||
+      !declaresCcProperty((holder as Record<string, unknown>)[nested.member])
+    ) {
+      return false;
+    }
+  }
   const key = measurement.onlyWhileSetUnchanged;
   if (!key) return true;
   // EC2 adds and removes individual CIDRs. Reordering or exchanging an

@@ -7,8 +7,9 @@
  *
  * A refusal is unconditional only where no sibling can lift it. Where a
  * sibling's presence lifts it, the row is refused only in the measured shape
- * (`onlyWhileDeclared` / `onlyWhileUndeclared`); where a sibling's value or
- * the removed value decides, the row stays unmeasured.
+ * (`onlyWhileDeclared` / `onlyWhileUndeclared`, or `onlyWhileMemberDeclared`
+ * for a sibling's member, #8673); where any other sibling value or the
+ * removed value decides, the row stays unmeasured.
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-10 (dated in scripts/cfn-verdicts.ts)
  */
@@ -18,7 +19,10 @@ const BATCH_10 = { measuredOn: '2026-12-19', evidence: '#8040' } as const;
 export const RESET_10: CcRemovalMeasurement = { ...BATCH_10, verdict: 'reset' };
 export const KEPT_10: CcRemovalMeasurement = { ...BATCH_10, verdict: 'kept-cfn-parity' };
 
-type Condition = Pick<CcRemovalMeasurement, 'onlyWhileDeclared' | 'onlyWhileUndeclared'>;
+type Condition = Pick<
+  CcRemovalMeasurement,
+  'onlyWhileDeclared' | 'onlyWhileUndeclared' | 'onlyWhileMemberDeclared'
+>;
 
 /** CloudFormation failed the removal (a Cloud Control-only type); Cloud Control failed it or reported success while AWS kept the value. */
 export function refused10(
@@ -54,6 +58,29 @@ export function omitted10(
     ...(onlyWhileUndeclared ? { onlyWhileUndeclared } : {}),
   };
 }
+
+// Glue reads one job capacity back under all four keys (#8643). A lone
+// `remove` left the handler re-sending the others, so the job kept its
+// capacity where CloudFormation resets it to 10 DPUs (G.1X, 10 workers).
+const GLUE_CAPACITY = ['AllocatedCapacity', 'MaxCapacity', 'NumberOfWorkers', 'WorkerType'];
+const otherCapacityKeys = (key: string): readonly string[] =>
+  GLUE_CAPACITY.filter((other) => other !== key);
+function glueWorkers(property: string, other: string): CcRemovalMeasurement {
+  return {
+    ...refusedViaCc10(
+      'Glue sets WorkerType and NumberOfWorkers together ("Please set both Worker Type and Number of Workers.")',
+      `remove ${other} together with ${property}, or keep ${property}`,
+      { onlyWhileDeclared: [other] }
+    ),
+    removeReadBack: otherCapacityKeys(property),
+  };
+}
+export const GLUE_JOB_CAPACITY_10: Readonly<Record<string, CcRemovalMeasurement>> = {
+  AllocatedCapacity: { ...RESET_10, removeReadBack: otherCapacityKeys('AllocatedCapacity') },
+  MaxCapacity: { ...RESET_10, removeReadBack: otherCapacityKeys('MaxCapacity') },
+  NumberOfWorkers: glueWorkers('NumberOfWorkers', 'WorkerType'),
+  WorkerType: glueWorkers('WorkerType', 'NumberOfWorkers'),
+};
 
 // CloudWatch rejects an alarm left without a member its form needs. Each
 // row names the siblings whose presence makes another form valid.
@@ -269,6 +296,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::EC2::NatGateway',
     {
+      // The read model pairs each secondary allocation with its private
+      // address. With the addresses undeclared too, both are removed and the
+      // address is released, as under CloudFormation; a lone remove failed in
+      // the handler. With them declared, CloudFormation fails too (#8660).
+      // cfn-verdict: cc-top-level-removal-refusals-batch-10
+      SecondaryAllocationIds: {
+        ...refusedViaCc10(
+          'the NAT gateway handler fails this update while SecondaryPrivateIpAddresses stays declared, under CloudFormation too ("getSecondaryAllocationIds() is null")',
+          'remove SecondaryPrivateIpAddresses together with SecondaryAllocationIds, or keep SecondaryAllocationIds',
+          { onlyWhileDeclared: ['SecondaryPrivateIpAddresses'] }
+        ),
+        evidence: '#8660',
+        removeReadBack: ['SecondaryPrivateIpAddresses'],
+      },
       SecondaryPrivateIpAddressCount: RESET_10,
       SecondaryPrivateIpAddresses: KEPT_10,
       Tags: RESET_10,
@@ -407,6 +448,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
       Description: RESET_10,
       ExecutionClass: RESET_10,
       ExecutionProperty: RESET_10,
+      ...GLUE_JOB_CAPACITY_10,
       GlueVersion: KEPT_10,
       JobMode: RESET_10,
       JobRunQueuingEnabled: RESET_10,

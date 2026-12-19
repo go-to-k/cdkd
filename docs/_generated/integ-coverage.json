@@ -2168,6 +2168,7 @@
     {
       "resourceType": "AWS::EC2::EIP",
       "integs": [
+        "cc-removal-read-back-groups",
         "ec2-association-replace",
         "ec2-eip-instance-association",
         "ec2-vpc",
@@ -2176,6 +2177,9 @@
         "vpc-nat-gateway"
       ],
       "signals": {
+        "cc-removal-read-back-groups": [
+          "l1"
+        ],
         "ec2-association-replace": [
           "l1",
           "literal"
@@ -2285,6 +2289,7 @@
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-protection-flip-eks",
+        "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -2436,6 +2441,9 @@
         ],
         "cc-protection-flip-eks": [
           "l2"
+        ],
+        "cc-removal-read-back-groups": [
+          "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
           "l2"
@@ -2787,6 +2795,7 @@
         "cc-handler-default-name",
         "cc-nat-secondary-count",
         "cc-protection-flip-eks",
+        "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
@@ -2934,6 +2943,10 @@
         ],
         "cc-protection-flip-eks": [
           "l2"
+        ],
+        "cc-removal-read-back-groups": [
+          "l1",
+          "literal"
         ],
         "cc-scheduled-action-rhp-revert": [
           "l2"
@@ -4687,6 +4700,7 @@
         "cc-nat-secondary-count",
         "cc-protection-flip-eks",
         "cc-rds-omissions",
+        "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-4",
@@ -4863,6 +4877,9 @@
           "l2"
         ],
         "cc-rds-omissions": [
+          "l1"
+        ],
+        "cc-removal-read-back-groups": [
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
@@ -5774,6 +5791,7 @@
         "cc-nat-secondary-count",
         "cc-protection-flip-eks",
         "cc-rds-omissions",
+        "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
@@ -5964,6 +5982,9 @@
           "l2"
         ],
         "cc-rds-omissions": [
+          "l1"
+        ],
+        "cc-removal-read-back-groups": [
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
@@ -6458,6 +6479,7 @@
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-protection-flip-eks",
+        "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
@@ -6608,6 +6630,9 @@
         ],
         "cc-protection-flip-eks": [
           "l2"
+        ],
+        "cc-removal-read-back-groups": [
+          "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
           "l2"
@@ -8157,11 +8182,16 @@
     {
       "resourceType": "AWS::Glue::Job",
       "integs": [
+        "cc-removal-read-back-groups",
         "cc-to-sdk-reroute-common-types-3",
         "drift-revert-readback-placeholders",
         "glue-update-hardening"
       ],
       "signals": {
+        "cc-removal-read-back-groups": [
+          "l1",
+          "literal"
+        ],
         "cc-to-sdk-reroute-common-types-3": [
           "l1",
           "literal"
@@ -8642,6 +8672,7 @@
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
         "cc-read-back-resends",
+        "cc-removal-read-back-groups",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -8859,6 +8890,9 @@
         ],
         "cc-read-back-resends": [
           "l2"
+        ],
+        "cc-removal-read-back-groups": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -9954,6 +9988,7 @@
         "bench-cdk-sample",
         "bootstrap-free-region",
         "cache-streaming",
+        "cc-removal-read-back-groups",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-2",
         "cc-to-sdk-reroute-common-types-6",
@@ -10151,6 +10186,10 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-removal-read-back-groups": [
+          "l1",
+          "literal"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l2"

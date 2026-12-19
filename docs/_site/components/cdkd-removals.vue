@@ -105,12 +105,14 @@ onMounted(async () => {
             >The old value is kept only when the template omits all of these settings — {{ row.measurement.onlyWhileUndeclared.join(', ') }}. Declaring any of them resets the removed value.</div>
             <div v-else-if="row.measurement.onlyWhileUndeclared"
             >The refusal applies only if the template omits all of the following — {{ row.measurement.onlyWhileUndeclared.join(', ') }}.</div>
+            <div v-if="row.measurement.onlyWhileMemberDeclared"
+            >The refusal applies only while {{ row.measurement.onlyWhileMemberDeclared.property }} declares {{ row.measurement.onlyWhileMemberDeclared.member }}.</div>
             <div v-if="row.measurement.onlyWhileSetUnchanged"
             >Also requires unchanged membership in {{ row.measurement.onlyWhileSetUnchanged }}. Reordering does not change membership.</div>
             <div v-if="row.measurement.refusedWhenEmptied"
             >An empty list also triggers this refusal.</div>
             <div v-if="row.measurement.removeReadBack"
-            >When both keys are absent, cdkd also removes {{ row.measurement.removeReadBack }} from the live model.</div>
+            >When none of these keys is declared, cdkd also removes {{ row.measurement.removeReadBack.join(', ') }} from the live model.</div>
             <div v-if="row.measurement.omitRemoval"
             >cdkd omits the removal from the update because {{ row.measurement.omitRemoval }}.</div>
             <div v-if="row.measurement.cause">{{ row.measurement.cause }}</div>

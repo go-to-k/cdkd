@@ -412,6 +412,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       MemorySize: RESET_10,
       RecursiveLoop: RESET_10,
       ReservedConcurrentExecutions: RESET_10,
+      // CloudFormation validates inline code against the runtime; Cloud
+      // Control reported success and AWS kept the runtime (#8673). With S3
+      // code both engines keep the runtime (measured 2026-12-19), so only
+      // the ZipFile shape is refused.
+      // cfn-verdict: cc-top-level-removal-refusals-batch-8
+      Runtime: {
+        ...refusedViaCc10(
+          'CloudFormation fails this update ("Using the ZipFile attribute requires a runtime to be specified"), and Cloud Control reports success while Lambda keeps the old runtime',
+          'keep Runtime in the template while Code declares ZipFile',
+          { onlyWhileMemberDeclared: { property: 'Code', member: 'ZipFile' } }
+        ),
+        evidence: '#8673',
+      },
       RuntimeManagementConfig: RESET_10,
       Tags: RESET_10,
       Timeout: RESET_10,

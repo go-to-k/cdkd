@@ -63,11 +63,18 @@ const REFUSE_ROWS: Array<[string, string]> = [...CC_TOP_LEVEL_REMOVALS].flatMap(
 
 /**
  * The bag every per-row case starts from: the siblings a row refused only
- * beside them (`onlyWhileDeclared`, #8040) needs, held on every side.
+ * beside them (`onlyWhileDeclared`, #8040) or beside a sibling's member
+ * (`onlyWhileMemberDeclared`, #8673) needs, held on every side.
  */
 function baseBag(type: string, property: string): Record<string, unknown> {
-  const siblings = CC_TOP_LEVEL_REMOVALS.get(type)?.[property]?.onlyWhileDeclared ?? [];
-  return { VpcIdentifier: 'vpc-1', ...Object.fromEntries(siblings.map((s) => [s, 's'])) };
+  const row = CC_TOP_LEVEL_REMOVALS.get(type)?.[property];
+  const siblings = row?.onlyWhileDeclared ?? [];
+  const nested = row?.onlyWhileMemberDeclared;
+  return {
+    VpcIdentifier: 'vpc-1',
+    ...Object.fromEntries(siblings.map((s) => [s, 's'])),
+    ...(nested ? { [nested.property]: { [nested.member]: 's' } } : {}),
+  };
 }
 
 /** Refused rows whose name ends in "key" but names no key material. */

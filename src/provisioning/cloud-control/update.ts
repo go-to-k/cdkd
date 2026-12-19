@@ -543,13 +543,13 @@ export async function applyUpdateInIdLogScope(
       }
       return { ...result, effectiveProperties: effective };
     };
-    if (resourceType === NETWORK_INTERFACE_TYPE) {
+    // #8643: any type whose read model spells one value under several keys.
+    if (patch.length > 0 || resourceType === NETWORK_INTERFACE_TYPE) {
       patch = await withCcRemovalReadBackResets(
         resourceType,
         patch,
         cleanProperties,
-        () =>
-          live.readRequired('identify the network interface allocations to preserve or release'),
+        (purpose) => live.readRequired(purpose),
         context,
         (list, entries, dropCount) => {
           keptAllocations ??= new Map();

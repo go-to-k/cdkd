@@ -53,8 +53,8 @@ budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 f
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph clean, step D #7975
 cc-aoss-index-refresh-interval	2026-12-17T21:00:30Z	PASS	320	verify.sh	rc ok, orph clean, d3dca6c0b
-cc-api-fallback	2026-12-19T16:20:25Z	PASS	285	verify.sh	#8670 955ab59db, us-east-1, rc 0, destroy clean, 0 orphans, AWS/state postflight clean
-cc-api-fallback-transitions	2026-12-19T16:20:25Z	PASS	105	verify.sh	#8670 955ab59db, us-east-1, rc 0, destroy clean, 0 orphans, AWS/state postflight clean
+cc-api-fallback	2026-12-19T17:44:29Z	PASS	285	verify.sh	rc ok, orph clean (#8677)
+cc-api-fallback-transitions	2026-12-19T17:44:29Z	PASS	103	verify.sh	rc ok, orph clean (#8677)
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-cognito-removals	2026-12-15T09:52:58Z	PASS	561	verify.sh	rc ok, orph clean
@@ -81,6 +81,7 @@ cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
 cc-read-back-resends	2026-12-19T13:50:53Z	PASS	291	verify.sh	rc ok, orph clean, destroy 9 deleted 0 errors (#8658)
 cc-read-masked-members	2026-12-17T07:09:38Z	PASS	91	verify.sh	#8522 phases 3/3b pass; us-east-1; own bucket
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
+cc-removal-read-back-groups	2026-12-19T17:44:29Z	PASS	758	verify.sh	rc ok, orph clean (#8677)
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-scheduled-action-rhp-revert	2026-11-29T10:47:07Z	PASS	277	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute	2026-12-15T16:52:45Z	PASS	171	verify.sh	rc ok, AWS pending confirmation metadata awaiting automatic expiry, us-west-2

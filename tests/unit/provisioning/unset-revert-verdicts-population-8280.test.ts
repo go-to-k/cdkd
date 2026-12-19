@@ -59,9 +59,11 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // ResilienceHubV2 TestTemplate (8; us-east-1 answers TypeNotFound), MWAA Environment
 // IdentityCenterConfiguration and Teams, VpcLattice Service MaxRequestDurationSeconds.
 // #8040 batch 10: -183 cc-api pairs measured to reset on removal.
-const BASELINE_PAIRS = 12008;
+// #8643: -2 cc-api Glue Job MaxCapacity / AllocatedCapacity, measured to reset
+// with their read-back group.
+const BASELINE_PAIRS = 12006;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '24cfd05e93a9e3c23d3519198b2f25a67334ee452360ca0ea8ab84a08e6fae3f';
+const BASELINE_DIGEST = '5c6895e259a5c27fab2855377ee21678a6b9d56eaea9ec10845f89bbc0332cc3';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
