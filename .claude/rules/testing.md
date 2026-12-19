@@ -158,8 +158,8 @@ V=$(...)` masks the status entirely. Best-effort cleanup is exempt via
 Each is the shape a fixture must take; the named test blocks a wrong change.
 
 - A flag is declared on the **subcommand it targets**; `--region` is NOT a no-op
-  where accepted ([cli-internals.md](cli-internals.md)) and `state destroy` takes
-  `--yes`. (`integ-cli-flags.test.ts`.)
+  where accepted ([cli-internals.md](cli-internals.md)); `state destroy` accepts
+  `--yes`; a direct `deploy --recreate-via-cc-api` call passes `-y` / `--yes`. (`integ-cli-flags.test.ts`.)
 - **No Lambda version literals** — counters are monotonic per function/layer NAME
   and never reset; read N from the live alias and assert `$((N + 1))`.
   (`integ-verify-version-literals.test.ts`.)

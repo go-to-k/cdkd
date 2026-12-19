@@ -67,11 +67,14 @@ Run `/verify-pr`, which adds a **live-test of the changed behavior** to
   (deploy → the redeploy that reproduced it → destroy); a change on EVERY Cloud
   Control type's path adds a multi-type fixture such as
   `cc-to-sdk-reroute-common-types-2` (#8145). A lane barred from
-  real-AWS RUNS still WRITES the arm; the parent runs it. After editing a
+  real-AWS RUNS still WRITES the arm and dry-runs what needs no AWS: `bash -n`,
+  each needle found in `src/` or a real cdkd log (a construct prints its
+  synthesized logical id), shell functions called bare, never via `env -u`
+  (rc 127), a `--recreate-via-cc-api` target SDK-recorded at that step; the
+  parent runs it (#8675). After editing a
   fixture's `lib/**`, run `npm install` then `npx tsc --noEmit -p .` in it:
   `node bin/app.ts` strips types unchecked, so a prop the pinned aws-cdk-lib
-  lacks vanishes from the template (#4779, #7781: a new schema key needs
-  `addPropertyOverride`). Then synth the arm's phase and `jq` its key PRESENT;
+  lacks vanishes from the template (#7781: `addPropertyOverride` it). Then synth the arm's phase and `jq` its key PRESENT;
   a REMOVAL arm synths its removal phase and `jq`s the key ABSENT first: an
   L2 re-emits its default (#7545). "No fixture can reach
   it" needs `grep -rl '<type's last segment>' tests/integration/*/lib` empty
@@ -90,8 +93,7 @@ Run `/verify-pr`, which adds a **live-test of the changed behavior** to
   (`.ts` / `.mjs` helpers read output; a top-level helper's hit means every
   fixture sourcing it); dropped AWS text (an id an SDK error echoes) has no
   literal, so grep its error code and API call, in fixtures the PR never edits
-  too (#5268). Run each fixture named before merge, whatever the change's own
-  tier: no vitest run executes them, so one stays red on `main` (#5046).
+  too (#5268). Run each fixture named before merge, whatever the tier (#5046).
   Before an AWS run, a fixture whose newest PASS in
   `docs/_generated/integ-last-run.tsv` predates a pre-flight merged on its path
   has each phase read offline against `main`'s pre-flights (#8391).
