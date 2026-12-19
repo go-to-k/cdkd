@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vite-plus/test';
 import {
   ReplacementRulesRegistry,
   attributeTypeChangedForSharedAttribute,
-  globalTableLocalSecondaryIndexesRemoved,
+  dynamoDbLocalSecondaryIndexesRemoved,
 } from '../../../src/analyzer/replacement-rules.js';
 
 /**
@@ -80,13 +80,16 @@ describe('attributeTypeChangedForSharedAttribute', () => {
 });
 
 /**
- * go-to-k/cdkd#5489: CloudFormation REPLACES a GlobalTable whose declared
- * `LocalSecondaryIndexes` list is removed, and fails the update in place for
- * an added one (CFn A/B, us-east-1 + us-west-2, 2026-10-28).
+ * go-to-k/cdkd#5489 (GlobalTable) and go-to-k/cdkd#8635 (Table): CloudFormation
+ * REPLACES a DynamoDB table whose declared `LocalSecondaryIndexes` list is
+ * removed, and fails the update in place for an added or changed one (CFn
+ * A/Bs: GlobalTable us-east-1 + us-west-2, 2026-10-28; Table us-east-1,
+ * 2026-12-19, and #5354 for a changed list). Both types share one predicate.
  */
-describe('ReplacementRulesRegistry — DynamoDB GlobalTable LocalSecondaryIndexes', () => {
+describe.each(['AWS::DynamoDB::GlobalTable', 'AWS::DynamoDB::Table'])(
+  'ReplacementRulesRegistry — %s LocalSecondaryIndexes',
+  (GT) => {
   const registry = new ReplacementRulesRegistry();
-  const GT = 'AWS::DynamoDB::GlobalTable';
   const lsi = [
     {
       IndexName: 'lsi1',
@@ -114,10 +117,24 @@ describe('ReplacementRulesRegistry — DynamoDB GlobalTable LocalSecondaryIndexe
     ['absent to empty', undefined, []],
   ])('stays an update (refused by the provider) when the list is %s', (_label, prev, next) => {
     expect(registry.requiresReplacement(GT, 'LocalSecondaryIndexes', prev, next)).toBe(false);
-    expect(globalTableLocalSecondaryIndexesRemoved(prev, next)).toBe(false);
+    expect(dynamoDbLocalSecondaryIndexesRemoved(prev, next)).toBe(false);
   });
 
+  it('decides through the one shared predicate', () => {
+    expect(registry.rules.get(GT)?.conditionalReplacements?.get('LocalSecondaryIndexes')).toBe(
+      dynamoDbLocalSecondaryIndexesRemoved
+    );
+    expect(registry.rules.get(GT)?.updateableProperties?.has('LocalSecondaryIndexes') ?? false).toBe(
+      false
+    );
+  });
+  }
+);
+
+describe('AWS::DynamoDB::GlobalTable classification', () => {
   it("leaves TableName to the schema's createOnly fallback", () => {
+    const registry = new ReplacementRulesRegistry();
+    const GT = 'AWS::DynamoDB::GlobalTable';
     expect(registry.isClassified(GT, 'TableName')).toBe(false);
     expect(registry.isClassified(GT, 'LocalSecondaryIndexes')).toBe(true);
   });

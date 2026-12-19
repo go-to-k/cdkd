@@ -112,7 +112,11 @@ export async function update(
     // change set for an LSI projection change reports `Replacement: False` /
     // `RequiresRecreation: Never`, and executing it — or one adding or
     // removing an LSI — fails the table's update (`UPDATE_FAILED`) and rolls
-    // the stack back. So the change is REFUSED here, before any mutating
+    // the stack back. Removing the WHOLE declared list (to absent or `[]`) is
+    // the exception: CloudFormation replaces the table (go-to-k/cdkd#8635),
+    // and so does the diff (`dynamoDbLocalSecondaryIndexesRemoved` in the
+    // replacement rules), so that change never reaches this update() from a
+    // template. Every other change is REFUSED here, before any mutating
     // call, instead of being dropped: `update()` used to never read the list,
     // so the deploy went green, state recorded the new indexes, and AWS kept
     // the old ones. A change whose desired list the LIVE table already holds

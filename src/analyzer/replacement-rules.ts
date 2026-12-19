@@ -24,7 +24,7 @@ export {
   workloadIdentityTemplatePresenceToggled,
   eventInvokeConfigFunctionChanged,
   attributeTypeChangedForSharedAttribute,
-  globalTableLocalSecondaryIndexesRemoved,
+  dynamoDbLocalSecondaryIndexesRemoved,
   budgetNameChanged,
   iamRolePathChanged,
   glueTableNameChanged,

@@ -278,18 +278,20 @@ export function attributeTypeChangedForSharedAttribute(
 }
 
 /**
- * Conditional-replacement predicate for
- * `AWS::DynamoDB::GlobalTable.LocalSecondaryIndexes` (go-to-k/cdkd#5489).
+ * Conditional-replacement predicate for `LocalSecondaryIndexes` on BOTH
+ * DynamoDB table types: `AWS::DynamoDB::GlobalTable` (go-to-k/cdkd#5489) and
+ * `AWS::DynamoDB::Table` (go-to-k/cdkd#8635).
  *
- * The CFn schema lists the property as `conditionalCreateOnlyProperties`, and
- * a CloudFormation A/B (us-east-1 + us-west-2, 2026-10-28) measured both
- * directions: REMOVING a declared list replaced the table, while ADDING one
- * failed the update in place ("LocalSecondaryIndex template can be updated
- * only to values matching existing resource"). So only a non-empty list going
- * to absent / `[]` replaces; an added or changed list stays an update, which
- * the provider refuses before any call.
+ * CloudFormation A/Bs measured the same split on each type: REMOVING a
+ * declared list (to absent or `[]`) replaced the table (GlobalTable:
+ * us-east-1 + us-west-2, 2026-10-28; Table: us-east-1, 2026-12-19, new
+ * physical id), while ADDING or CHANGING one failed the update in place
+ * (GlobalTable: "LocalSecondaryIndex template can be updated only to values
+ * matching existing resource"; Table: #5354, `RequiresRecreation: Never`).
+ * So only a non-empty list going to absent / `[]` replaces; an added or
+ * changed list stays an update, which each provider refuses before any call.
  */
-export function globalTableLocalSecondaryIndexesRemoved(
+export function dynamoDbLocalSecondaryIndexesRemoved(
   oldValue: unknown,
   newValue: unknown
 ): boolean {

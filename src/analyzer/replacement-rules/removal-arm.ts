@@ -150,6 +150,14 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
     },
   ],
   [
+    'AWS::DynamoDB::Table#LocalSecondaryIndexes',
+    {
+      refs: [8635],
+      measured:
+        'CloudFormation replaced the table (new physical id) when a declared list was removed; Cloud Control refused the in-place update',
+    },
+  ],
+  [
     'AWS::EC2::Instance#SecurityGroupIds',
     {
       refs: [5446],

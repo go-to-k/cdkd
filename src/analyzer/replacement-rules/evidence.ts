@@ -63,6 +63,9 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ['AWS::Lambda::EventInvokeConfig#FunctionName', conditional('deviation', 4118, 7038)],
   ['AWS::DynamoDB::GlobalTable#LocalSecondaryIndexes', conditional('cfn-measured', 5489)],
   ['AWS::DynamoDB::Table#AttributeDefinitions', conditional('cfn-measured', 7038)],
+  // CloudFormation replaced the table on a removed list (#8635) and failed a
+  // changed one in place (#5354).
+  ['AWS::DynamoDB::Table#LocalSecondaryIndexes', conditional('cfn-measured', 8635, 5354)],
   ['AWS::IAM::Role#Path', conditional('cfn-measured', 4739)],
   ['AWS::IoT::ThingType#ThingTypeProperties', conditional('cfn-measured', 7083)],
   ['AWS::SSM::Document#Content', conditional('cfn-measured', 6568)],
