@@ -164,12 +164,14 @@ export function renamedReverseReplacement(
     : undefined;
   const oldId = op.previousState?.physicalId;
   if (typeof oldId !== 'string' || typeof current?.physicalId !== 'string') return false;
-  if (current.physicalId === oldId) return false;
+  const oldType = op.previousState?.resourceType ?? op.resourceType;
+  // go-to-k/cdkd#8674: a copy is its (type, physical id); a type change that
+  // kept the id returns its old resource as another one, as a rename does.
+  if (current.physicalId === oldId && current.resourceType === oldType) return false;
   if (pendingNewIds.has(oldId)) return false;
   // Another record holds the old id (a name handed down a chain of renames,
   // whose holder reverts later): re-created early, it would collide with, or
   // a name-idempotent create would return, that live resource.
-  const oldType = op.previousState?.resourceType ?? op.resourceType;
   for (const [logicalId, other] of Object.entries(stateResources)) {
     if (logicalId === op.logicalId || typeof other?.physicalId !== 'string') continue;
     if (releasing.has(logicalId)) continue;

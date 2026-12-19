@@ -65,14 +65,19 @@ interface Shape {
    * none, or neither id.
    */
   record: 'new' | 'new+holder' | 'old' | 'absent' | 'other';
-  oldCopy: 'alive' | 'gone' | 'unreadable' | 'unknown';
+  /** What a read of the old copy answers; `slot-*`: a parent-slot record (#8076). */
+  oldCopy: 'alive' | 'gone' | 'unreadable' | 'unknown' | 'slot-moved' | 'slot-unread';
+  /** The deploy's deferred delete of the old copy is still recorded (#6399). */
+  pending: boolean;
   /** A re-create gets the old id back, or AWS mints another. */
   recreatedAs: 'old' | 'fresh';
   reader: 'direct' | 'via-unchanged' | 'created';
   readerFirst: boolean;
 }
 
-function* shapesFor(reader: Shape['reader'], readerFirst: boolean): Generator<Shape> {
+function* shapes(): Generator<Shape> {
+  for (const reader of ['direct', 'via-unchanged', 'created'] as const)
+  for (const readerFirst of [false, true])
   for (const renamed of [true, false])
     for (const form of ['replaced', 'not-replaced', 'unstated', 'left'] as const)
       for (const typeChanged of [false, true])
@@ -80,8 +85,16 @@ function* shapesFor(reader: Shape['reader'], readerFirst: boolean): Generator<Sh
           for (const maySurvive of [undefined, 'deferred', 'unconfirmed', 'kept'] as const)
             for (const deletedFirst of [undefined, true] as const)
               for (const record of ['new', 'new+holder', 'old', 'absent', 'other'] as const)
-                if (renamed || record !== 'new+holder')
-                for (const oldCopy of ['alive', 'gone', 'unreadable', 'unknown'] as const)
+                if (renamed || typeChanged || record !== 'new+holder')
+                for (const oldCopy of [
+                  'alive',
+                  'gone',
+                  'unreadable',
+                  'unknown',
+                  'slot-moved',
+                  'slot-unread',
+                ] as const)
+                for (const pending of maySurvive === 'deferred' ? [false, true] : [false])
                   for (const recreatedAs of ['old', 'fresh'] as const)
                     yield {
                       renamed,
@@ -92,6 +105,7 @@ function* shapesFor(reader: Shape['reader'], readerFirst: boolean): Generator<Sh
                       deletedFirst,
                       record,
                       oldCopy,
+                      pending,
                       recreatedAs,
                       reader,
                       readerFirst,
@@ -99,7 +113,19 @@ function* shapesFor(reader: Shape['reader'], readerFirst: boolean): Generator<Sh
 }
 
 /** What X's arm did, for the per-arm floors. */
-type Arm = 'revert' | 'recreate' | 'recreate-delete-first' | 'recreate-deferred' | 'readopt' | 'repoint';
+const ARMS = [
+  'revert',
+  'revert-left',
+  'recreate',
+  'recreate-type-change',
+  'recreate-delete-first',
+  'recreate-deferred',
+  'readopt',
+  'readopt-pending',
+  'recreate-slot-moved',
+  'repoint',
+] as const;
+type Arm = (typeof ARMS)[number];
 
 async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[] }> {
   const oldId = OLD_ID;
@@ -139,8 +165,12 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[] }> {
     shape.reader === 'created'
       ? { logicalId: 'R', changeType: 'CREATE', resourceType: QUEUE, provisionedBy: 'sdk', physicalId: 'R' }
       : inPlace('R', [via], { old: oldId, now: newId });
-  const live = new Set<string>(['D', 'R', 'U', newId]);
-  if (shape.oldCopy !== 'gone') live.add(oldId);
+  // AWS's namespaces are per type: a type change may keep the physical id.
+  const key = (type: string, id: string): string => `${type} ${id}`;
+  const live = new Set<string>([key(QUEUE, 'D'), key(QUEUE, 'R'), key(QUEUE, 'U'), key(x.resourceType, newId)]);
+  if (shape.oldCopy !== 'gone') live.add(key(xType, oldId));
+  const isOldCopy = (id: string, type: string): boolean => id === oldId && type === xType;
+  const oldRecord = rec(oldId, { TopicName: oldId, v: 'old' }, ['D'], xType);
   const state: Record<string, ResourceState> = {
     D: rec('D', { v: 'new', Ref: '' }),
     R: rec('R', { v: 'new', Ref: newId }, [via]),
@@ -167,27 +197,38 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[] }> {
   const calls: string[] = [];
   const sentR: unknown[] = [];
   const provider = {
-    create: vi.fn(async (logicalId: string, _t: string, props: Record<string, unknown>) => {
+    create: vi.fn(async (logicalId: string, type: string, props: Record<string, unknown>) => {
       calls.push(`create ${logicalId}`);
       const id = shape.recreatedAs === 'fresh' ? FRESH_ID : String(props['TopicName'] ?? logicalId);
-      live.add(id);
+      live.add(key(type, id));
       return { physicalId: id, attributes: {} };
     }),
     update: vi.fn(
-      async (logicalId: string, physicalId: string, _t: string, props: Record<string, unknown>) => {
+      async (logicalId: string, physicalId: string, type: string, props: Record<string, unknown>) => {
         calls.push(`update ${logicalId}`);
         if (logicalId === 'R') sentR.push(props['Ref']);
-        return { physicalId, wasReplaced: false, attributes: {} };
+        // An in-place update of a name renames the resource it runs on.
+        const id = typeof props['TopicName'] === 'string' ? props['TopicName'] : physicalId;
+        if (live.delete(key(type, physicalId))) live.add(key(type, id));
+        return { physicalId: id, wasReplaced: false, attributes: {} };
       }
     ),
-    delete: vi.fn(async (logicalId: string, physicalId: string) => {
-      calls.push(`delete ${logicalId} ${physicalId}`);
-      live.delete(physicalId);
+    delete: vi.fn(async (logicalId: string, physicalId: string, type: string) => {
+      // X's old copy under its own type: a type change may keep the id.
+      const oldType = logicalId === 'X' && type !== x.resourceType ? ' (old type)' : '';
+      calls.push(`delete ${logicalId} ${physicalId}${oldType}`);
+      live.delete(key(type, physicalId));
     }),
-    readCurrentState: vi.fn(async (physicalId: string) => {
-      if (physicalId === oldId && shape.oldCopy === 'unreadable') return {};
-      if (physicalId === oldId && shape.oldCopy === 'unknown') throw new Error('InternalFailure');
-      return live.has(physicalId) ? { TopicName: physicalId } : RESOURCE_NOT_FOUND;
+    parentSlotMoved: vi.fn(async (physicalId: string, _l: string, type: string) => {
+      const old = isOldCopy(physicalId, type);
+      if (old && shape.oldCopy === 'slot-unread') throw new Error('InternalFailure');
+      return old && shape.oldCopy === 'slot-moved';
+    }),
+    readCurrentState: vi.fn(async (physicalId: string, _l: string, type: string) => {
+      const old = isOldCopy(physicalId, type);
+      if (old && shape.oldCopy === 'unreadable') return {};
+      if (old && shape.oldCopy === 'unknown') throw new Error('InternalFailure');
+      return live.has(key(type, physicalId)) ? { TopicName: physicalId } : RESOURCE_NOT_FOUND;
     }),
   };
   const logger = {
@@ -201,6 +242,9 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[] }> {
   const ctx: RollbackExecutorContext = {
     region: 'us-east-1',
     logger,
+    ...(shape.pending && {
+      supersededResources: [{ logicalId: 'X', supersededAt: 0, state: oldRecord }],
+    }),
     providerRegistry: {
       getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
       getProvider: () => provider,
@@ -208,7 +252,7 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[] }> {
   };
   // Completion order: D first (X's old record names it), R before or after X.
   const xh = holder ? [x, h] : [x];
-  await replayRollback(shape.readerFirst ? [d, r, ...xh] : [d, ...xh, r], state, 'S', ctx);
+  const result = await replayRollback(shape.readerFirst ? [d, r, ...xh] : [d, ...xh, r], state, 'S', ctx);
 
   const first = (p: (c: string) => boolean): number => calls.findIndex(p);
   const last = (p: (c: string) => boolean): number => calls.findLastIndex(p);
@@ -229,58 +273,54 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[] }> {
   }
   // A delete-first reversal's delete is exempt: the forward deleted the old
   // copy under the same references (`orderReplaySteps`).
-  if (shape.renamed && shape.deletedFirst !== true) {
+  if ((shape.renamed || shape.typeChanged) && shape.deletedFirst !== true) {
     const xDeleteNew = first((c) => c === `delete X ${newId}`);
     const rMovedOff = shape.reader === 'created' ? first((c) => c === 'delete R R') : first(rWrite);
     if (xDeleteNew >= 0 && rMovedOff > xDeleteNew) out.push("X's new copy deleted while R still named it");
   }
 
+  // A reversal that took the old copy back from the new one leaves no new
+  // copy behind (a record already back at the start belongs to an earlier
+  // replay, which settled the new copy).
+  const fromNew = shape.record === 'new' || shape.record === 'new+holder';
+  const back = state['X']?.physicalId === oldId && state['X']?.resourceType === xType;
+  const twoCopies = shape.renamed || shape.typeChanged;
+  if (fromNew && back && twoCopies && result.failures === 0 && live.has(key(x.resourceType, newId))) {
+    out.push("X's old copy is back but its new copy was left in AWS");
+  }
+
   const arms: Arm[] = [];
   const created = calls.includes('create X');
-  if (calls.includes('update X')) arms.push('revert');
+  const deletedNew = calls.includes(`delete X ${newId}`);
+  if (calls.includes('update X')) arms.push(shape.form === 'left' ? 'revert-left' : 'revert');
+  if (created && shape.typeChanged) arms.push('recreate-type-change');
+  if (created && shape.oldCopy === 'slot-moved') arms.push('recreate-slot-moved');
   if (created && shape.maySurvive === 'deferred') arms.push('recreate-deferred');
   else if (created && shape.deletedFirst === true) arms.push('recreate-delete-first');
   else if (created) arms.push('recreate');
-  if (!created && !calls.includes('update X') && calls.includes(`delete X ${newId}`)) arms.push('readopt');
+  if (!created && !calls.includes('update X') && deletedNew) {
+    const unanswered = shape.oldCopy === 'unreadable' || shape.oldCopy === 'unknown';
+    arms.push(shape.pending && unanswered ? 'readopt-pending' : 'readopt');
+  }
   if (sentR.includes(FRESH_ID)) arms.push('repoint');
   return { broken: out.map((v) => `${JSON.stringify(shape)}: ${v} [${calls.join(', ')}]`), arms };
 }
 
 describe('every arm write is ordered as a write (#8632 class)', () => {
-  const seen = new Map<Arm, number>();
-  const cases = (['direct', 'via-unchanged', 'created'] as const).flatMap((reader) =>
-    [false, true].map((readerFirst) => ({ reader, readerFirst }))
-  );
-
-  it.each(cases)(
-    'no journal shape breaks the replay order (reader $reader, reader first: $readerFirst)',
-    async ({ reader, readerFirst }) => {
-      const found: string[] = [];
-      let count = 0;
-      for (const shape of shapesFor(reader, readerFirst)) {
-        count++;
-        const { broken, arms } = await run(shape);
-        found.push(...broken);
-        for (const arm of arms) seen.set(arm, (seen.get(arm) ?? 0) + 1);
-      }
-      expect(count).toBe(9216);
-      expect(found).toEqual([]);
-    },
-    120_000
-  );
-
-  // Floors per arm: the enumeration must reach each arm that writes or
-  // deletes, or the order check above sees nothing of it.
-  it('reaches every arm', () => {
-    for (const arm of [
-      'revert',
-      'recreate',
-      'recreate-delete-first',
-      'recreate-deferred',
-      'readopt',
-      'repoint',
-    ] as const) {
-      expect([arm, (seen.get(arm) ?? 0) > 0]).toEqual([arm, true]);
+  it('no journal shape breaks the replay order, and every arm is reached', async () => {
+    const found: string[] = [];
+    const seen = new Map<Arm, number>();
+    let count = 0;
+    for (const shape of shapes()) {
+      count++;
+      const { broken, arms } = await run(shape);
+      found.push(...broken);
+      for (const arm of arms) seen.set(arm, (seen.get(arm) ?? 0) + 1);
     }
-  });
+    expect(count).toBe(109_440);
+    expect(found).toEqual([]);
+    // Floors per arm: the enumeration must reach each arm that writes or
+    // deletes, or the order check above sees nothing of it.
+    expect(ARMS.filter((arm) => (seen.get(arm) ?? 0) === 0)).toEqual([]);
+  }, 300_000);
 });
