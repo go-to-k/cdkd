@@ -205,7 +205,7 @@ drift-revert-readback-placeholders	2026-12-12T20:33:08Z	PASS	245	verify.sh	PR #8
 drift-revert-storage-lens	2026-12-18T01:45:04Z	PASS	70	verify.sh	rc ok
 drift-revert-vpc	2026-12-17T19:18:38Z	PASS	421	verify.sh	rc ok, orph clean
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-s3-fresh-bucket-baseline	2026-12-19T16:54:32Z	PASS	130	verify.sh	rc ok, orph clean; #8654/#8661
+drift-s3-fresh-bucket-baseline	2026-12-19T18:21:07Z	PASS	131	verify.sh	rc ok, orph clean; #8661 refresh arm
 drift-sdk-unset-keys	2026-12-17T20:39:47Z	PASS	476	verify.sh	rc ok, orph clean
 drift-sg-sibling-rules	2026-12-11T06:16:55Z	PASS	361	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
 drift-sibling-query-logging-archive-rule	2026-12-18T23:13:12Z	PASS	175	verify.sh	rc ok, orph clean
@@ -570,7 +570,7 @@ rollback-invalid-refusal	2026-12-17T01:13:00Z	PASS	751	verify.sh	rc ok, orph cle
 rollback-lost-copy-settle	2026-12-05T09:53:29Z	PASS	166	verify.sh	rc ok, settle warning + 2nd rollback exit 1 asserted, orph clean
 rollback-minted-id-survivor	2026-12-15T01:09:46Z	PASS	60	verify.sh	PR 8322, destroy 0 errors, 0 orphans
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
-rollback-observed-baseline-refresh	2026-12-19T17:51:39Z	PASS	141	verify.sh	rc ok, orph clean; #8661 on #8653's rollback
+rollback-observed-baseline-refresh	2026-12-19T18:21:07Z	PASS	141	verify.sh	rc ok, orph clean; #8661 on #8678
 rollback-orphan-reader-keep	2026-12-16T20:26:02Z	PASS	100	verify.sh	rc ok, orph clean
 rollback-regenerated-secret	2026-12-02T02:44:27Z	PASS	191	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-replacement-retain	2026-12-02T02:44:27Z	PASS	110	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
