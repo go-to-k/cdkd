@@ -65,8 +65,8 @@ describe('exclusive read-back pairs, every pair × every op kind (go-to-k/cdkd#8
   );
 
   it('covers every measured pair (a literal floor: a dropped entry fails here)', () => {
-    expect(Object.keys(CC_READ_BACK_EXCLUSIVE_KEYS)).toHaveLength(4);
-    expect(pairs).toHaveLength(9);
+    expect(Object.keys(CC_READ_BACK_EXCLUSIVE_KEYS)).toHaveLength(6);
+    expect(pairs).toHaveLength(13);
   });
 
   it('holds the mechanism premise: each written key is write-only, each read-back key is readable', () => {
@@ -75,8 +75,11 @@ describe('exclusive read-back pairs, every pair × every op kind (go-to-k/cdkd#8
       const readOnly = READ_ONLY_PATHS_SNAPSHOT.get(type);
       expect(writeOnly, type).toBeDefined();
       expect(writeOnly!.some((p) => p.length === 1 && p[0] === key), `${type} ${key}`).toBe(true);
-      expect(writeOnly!.some((p) => p[0] === readBack), `${type} ${readBack}`).toBe(false);
-      expect(readOnly!.some((p) => p[0] === readBack), `${type} ${readBack}`).toBe(false);
+      // The read-back key itself is readable; a write-only member under it
+      // (Firehose's ExtendedS3DestinationConfiguration.CustomTimeZone) is not it.
+      const isTop = (p: readonly string[]) => p.length === 1 && p[0] === readBack;
+      expect(writeOnly!.some(isTop), `${type} ${readBack}`).toBe(false);
+      expect(readOnly!.some(isTop), `${type} ${readBack}`).toBe(false);
     }
   });
 
@@ -104,7 +107,7 @@ describe('exclusive read-back pairs, every pair × every op kind (go-to-k/cdkd#8
         cases++;
       }
     }
-    expect(cases).toBe(36);
+    expect(cases).toBe(52);
   });
 });
 

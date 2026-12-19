@@ -942,6 +942,7 @@
       "integs": [
         "appsync",
         "cc-patch-read-back-paths",
+        "cc-read-back-resends",
         "import-migrate-appsync",
         "secret-derived-immutable-names"
       ],
@@ -953,6 +954,9 @@
         "cc-patch-read-back-paths": [
           "l1",
           "literal"
+        ],
+        "cc-read-back-resends": [
+          "l1"
         ],
         "import-migrate-appsync": [
           "l1"
@@ -969,6 +973,7 @@
         "appsync",
         "appsync-schema-update-drift",
         "cc-patch-read-back-paths",
+        "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-8",
         "drift-revert-readback-placeholders",
         "getatt-appsync-s3express-s3tables",
@@ -988,6 +993,9 @@
         "cc-patch-read-back-paths": [
           "l1",
           "literal"
+        ],
+        "cc-read-back-resends": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
@@ -1022,6 +1030,7 @@
       "integs": [
         "appsync",
         "appsync-schema-update-drift",
+        "cc-read-back-resends",
         "drift-revert-readback-placeholders",
         "import-migrate-appsync"
       ],
@@ -1030,6 +1039,9 @@
           "l1"
         ],
         "appsync-schema-update-drift": [
+          "l1"
+        ],
+        "cc-read-back-resends": [
           "l1"
         ],
         "drift-revert-readback-placeholders": [
@@ -1044,11 +1056,16 @@
       "resourceType": "AWS::AppSync::Resolver",
       "integs": [
         "appsync",
+        "cc-read-back-resends",
         "import-migrate-appsync"
       ],
       "signals": {
         "appsync": [
           "l1"
+        ],
+        "cc-read-back-resends": [
+          "l1",
+          "literal"
         ],
         "import-migrate-appsync": [
           "l1"
@@ -1612,6 +1629,7 @@
         "appsync",
         "bedrock-agentcore",
         "cc-cognito-removals",
+        "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-2",
         "cc-write-only-create-only",
         "cognito",
@@ -1644,6 +1662,9 @@
           "l2"
         ],
         "cc-cognito-removals": [
+          "literal"
+        ],
+        "cc-read-back-resends": [
           "literal"
         ],
         "cc-to-sdk-reroute-common-types-2": [
@@ -8603,6 +8624,7 @@
         "cc-getatt-readback",
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
+        "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -8817,6 +8839,9 @@
         ],
         "cc-read-back-empty-lists": [
           "l1"
+        ],
+        "cc-read-back-resends": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -9773,6 +9798,7 @@
     {
       "resourceType": "AWS::KinesisFirehose::DeliveryStream",
       "integs": [
+        "cc-read-back-resends",
         "cloudwatch-metric-stream-default-name",
         "create-only-resolved-move",
         "drift-revert-firehose",
@@ -9783,6 +9809,9 @@
         "stream-delete-redeploy"
       ],
       "signals": {
+        "cc-read-back-resends": [
+          "literal"
+        ],
         "cloudwatch-metric-stream-default-name": [
           "literal"
         ],
@@ -11701,6 +11730,7 @@
         "cc-getatt-readback",
         "cc-handler-default-name",
         "cc-read-back-empty-lists",
+        "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-4",
         "ci-cd",
         "cloudtrail-trail",
@@ -11818,6 +11848,9 @@
         ],
         "cc-read-back-empty-lists": [
           "l1"
+        ],
+        "cc-read-back-resends": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types-4": [
           "l1"

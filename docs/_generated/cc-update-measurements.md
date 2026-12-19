@@ -13,8 +13,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 ## Summary
 
 - Types: **347**
-- clean: **262**
-- refuses: **32**
+- clean: **259**
+- refuses: **35**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **10**
@@ -422,7 +422,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::AppSync::DomainNameApiAssociation | excluded | none: prerequisite unavailable |  | #7213 |  | The association requires an AppSync domain with a publicly trusted certificate. |
 | AWS::AppSync::FunctionConfiguration | refuses | Description beside CodeS3Location / Request\|ResponseMappingTemplateS3Location (UpdateFunction) | `cc-read-back-exclusive-keys` | #8046 | 2026-12-11 | read-back Code / mapping template sent beside the declared *S3Location |
 | AWS::AppSync::GraphQLApi | clean | IntrospectionConfig (UpdateGraphqlApi) |  | #8310 | 2026-12-15 |  |
-| AWS::AppSync::Resolver | clean | RequestMappingTemplate (UpdateResolver) |  | #8310 | 2026-12-15 |  |
+| AWS::AppSync::Resolver | refuses | DataSourceName beside CodeS3Location / Request\|ResponseMappingTemplateS3Location (UpdateResolver) | `cc-read-back-exclusive-keys` | #8644 | 2026-12-19 | read-back Code / mapping template sent beside the declared *S3Location ("Cannot set both the Code and the CodeS3Location.", and per template); the same patch plus `remove /<read-back key>` succeeds. An inline RequestMappingTemplate update was clean (#8310) |
 | AWS::AppSync::SourceApiAssociation | clean | Description (UpdateSourceApiAssociation) |  | #7213 | 2026-11-29 |  |
 | AWS::ApplicationAutoScaling::ScalableTarget | clean | MaxCapacity (RegisterScalableTarget) |  | #6676 | 2026-11-20 |  |
 | AWS::ApplicationAutoScaling::ScalingPolicy | clean | TargetTrackingScalingPolicyConfiguration.TargetValue (PutScalingPolicy) |  | #6676 | 2026-11-20 |  |
@@ -497,7 +497,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::CodeStarNotifications::NotificationRule | clean | DetailType (UpdateNotificationRule) |  | #7213 | 2026-11-29 |  |
 | AWS::Cognito::IdentityPool | clean | AllowUnauthenticatedIdentities true->false (UpdateIdentityPool) |  | #6676 | 2026-11-20 |  |
 | AWS::Cognito::IdentityPoolRoleAttachment | clean | Roles.unauthenticated added out of band (drift --revert) (SetIdentityPoolRoles) |  | #7212 | 2026-11-28 |  |
-| AWS::Cognito::UserPool | clean | Policies.PasswordPolicy.MinimumLength (UpdateUserPool) |  | #8310 | 2026-12-15 |  |
+| AWS::Cognito::UserPool | refuses | UserPoolTags on a LITE pool, and UserPoolTier ESSENTIALS -> LITE (UpdateUserPool) | `cc-read-back-default-paths` | #8645 | 2026-12-19 | Every pool reads back AcrConfiguration with each level at its default; re-sent, a LITE pool refuses it as step-up authentication, and the same patch plus `remove /AcrConfiguration` succeeds (ESSENTIALS too, default levels still reported). Policies.PasswordPolicy.MinimumLength on an ESSENTIALS pool was clean (#8310) |
 | AWS::Cognito::UserPoolClient | clean | RefreshTokenValidity (UpdateUserPoolClient) |  | #6676 | 2026-11-20 |  |
 | AWS::Cognito::UserPoolDomain | clean | ManagedLoginVersion 1->2 (UpdateUserPoolDomain) |  | #6676 | 2026-11-20 | Update measured only: ManagedLoginVersion is schema write-only so drift cannot see it, and the other mutable keys (CustomDomainConfig) need a custom domain plus an ACM certificate, not measured |
 | AWS::Cognito::UserPoolGroup | clean | Description (UpdateGroup) |  | #6676 | 2026-11-20 |  |
@@ -611,7 +611,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::KMS::Key | clean | Description (UpdateKeyDescription) |  | #8310 | 2026-12-15 |  |
 | AWS::Kinesis::ResourcePolicy | clean | ResourcePolicy (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |
 | AWS::Kinesis::Stream | clean | RetentionPeriodHours (IncreaseStreamRetentionPeriod) |  | #8310 | 2026-12-15 |  |
-| AWS::KinesisFirehose::DeliveryStream | clean | ExtendedS3DestinationConfiguration.Prefix (UpdateDestination) |  | #8310 | 2026-12-15 |  |
+| AWS::KinesisFirehose::DeliveryStream | refuses | Tags beside the legacy S3DestinationConfiguration (UpdateDestination) | `cc-read-back-exclusive-keys` | #8644 | 2026-12-19 | The read model holds an S3 destination only as ExtendedS3DestinationConfiguration; the re-added write-only S3DestinationConfiguration beside it is refused ("Exactly one of s3DestinationUpdate or extendedS3DestinationUpdate must be specified."), and the same patch plus `remove /ExtendedS3DestinationConfiguration` succeeds. ExtendedS3DestinationConfiguration.Prefix was clean (#8310) |
 | AWS::KinesisVideo::SignalingChannel | refuses | MessageTtlSeconds (UpdateSignalingChannel) | `cc-read-back-empty-keys` | #7798 | 2026-12-06 | A channel created without Tags reads back `Tags: []`; an UpdateResource of MessageTtlSeconds is refused by Cloud Control model validation (`#/Tags: expected minimum item count: 1, found: 0`), and the same patch plus `remove /Tags` succeeds |
 | AWS::KinesisVideo::Stream | refuses | DataRetentionInHours (UpdateDataRetention) | `cc-read-back-empty-keys` | #7798 | 2026-12-06 | A stream created without Tags reads back `Tags: []`, refused by Cloud Control model validation (`#/Tags: expected minimum item count: 1, found: 0`) on a deploy and on drift --revert; CloudFormation updates the same stream |
 | AWS::Lambda::Alias | clean | Description (UpdateAlias) |  | #7213 | 2026-11-29 |  |

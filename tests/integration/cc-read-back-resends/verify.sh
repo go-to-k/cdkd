@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
+# A destroy/leak assertion must distinguish "not found" from any other probe
+# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
+# failure as "gone" and silently passes the leak check.
+# gone_probe returns 0 when the probe fails with a not-found error (resource
+# confirmed gone), 1 when the probe succeeds (resource still exists), and
+# hard-FAILs the run on any other probe failure (undetermined result).
+# The first-arg guard catches a forgotten assert_gone description: without it,
+# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
+# "command not found" error would match the signature -- a silent pass.
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+# ---------------------------------------------------------------------------
+
+cd "$(dirname "$0")"
+STACK="CdkdCcReadBackResendsExample"
+REGION="${AWS_REGION:-us-east-1}"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+fail() { echo "FAIL: $*" >&2; exit 1; }
+[ -n "${STATE_BUCKET:-}" ] || fail "STATE_BUCKET required"
+[ -f "${LOCAL_DIST}" ] || fail "build dist first"
+CDKD_TEST_RUN_ID="$(node -p "require('node:crypto').randomBytes(8).toString('hex')")"
+export CDKD_TEST_RUN_ID
+NAME="${STACK}-${CDKD_TEST_RUN_ID}"
+STATE_PREFIX="cdkd-8644-${CDKD_TEST_RUN_ID}"
+STATE_KEY="${STATE_PREFIX}/${STACK}/${REGION}/state.json"
+LOCK_KEY="${STATE_PREFIX}/${STACK}/${REGION}/lock.json"
+JOURNAL_KEY="${STATE_PREFIX}/${STACK}/${REGION}/rollback-journal.json"
+echo "==> Run ${NAME}"
+
+state() { # logical id
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ce --arg id "$1" '.resources[$id]'
+}
+assert_no_state() {
+  local key
+  for key in "${STATE_KEY}" "${LOCK_KEY}" "${JOURNAL_KEY}"; do
+    assert_gone "${key} exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}" --region "${REGION}"
+  done
+}
+STARTED=false
+cleanup() { (
+  set +eu
+  if [ "${STARTED}" = true ]; then
+    case "${NAME}" in
+      CdkdCcReadBackResendsExample-?*) ;;
+      *) echo "WARN: teardown sweep refused for '${NAME}'" >&2; return 1 ;;
+    esac
+    # Any recorded resource (a first deploy can fail with only the bucket or
+    # role recorded) is destroyed from state.
+    if aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - --region "${REGION}" |
+      jq -e '(.resources // {}) | length > 0' >/dev/null; then
+      node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
+        --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
+    fi
+    # A failed creation can leave an unrecorded stream or pool: sweep both by
+    # the exact per-run name.
+    aws firehose delete-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}" >/dev/null 2>&1
+    aws appsync list-graphql-apis --region "${REGION}" --output json |
+      jq -r --arg name "${NAME}" '.graphqlApis[] | select(.name == $name) | .apiId' |
+      while read -r id; do aws appsync delete-graphql-api --api-id "${id}" --region "${REGION}"; done
+    local page token="" id
+    local -a args=()
+    while :; do
+      page="$(aws cognito-idp list-user-pools --region "${REGION}" --max-results 60 \
+        --no-paginate "${args[@]}" --output json)" || break
+      jq -r --arg name "${NAME}" '.UserPools[] | select(.Name == $name) | .Id' <<<"${page}" |
+        while read -r id; do
+          if aws cognito-idp describe-user-pool --region "${REGION}" --user-pool-id "${id}" --output json |
+            jq -e --arg name "${NAME}" --arg id "${id}" '.UserPool | .Id == $id and .Name == $name' >/dev/null; then
+            aws cognito-idp delete-user-pool --region "${REGION}" --user-pool-id "${id}"
+          fi
+        done
+      token="$(jq -r '.NextToken // empty' <<<"${page}")"
+      [ -n "${token}" ] || break
+      args=(--next-token "${token}")
+    done
+  fi
+) }
+# EXIT owns teardown even on interruption. The signal handler only reports it.
+interrupted() { echo "Interrupted, cleaning up ${NAME}" >&2; }
+trap cleanup EXIT
+trap '(exit 130); interrupted; exit 130' INT
+trap '(exit 143); interrupted; exit 143' TERM
+assert_no_state
+STARTED=true
+
+deploy() {
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes "$@"
+}
+assert_cc() { # logical id
+  state "$1" | jq -e '.provisionedBy == "cc-api"' >/dev/null || fail "$1 left Cloud Control"
+}
+assert_pool() { # tag
+  local live
+  live="$(aws cognito-idp describe-user-pool --user-pool-id "${POOL}" --region "${REGION}" --output json |
+    jq -ce --arg name "${NAME}" '.UserPool | select(.Name == $name) | {tier: .UserPoolTier, tag: .UserPoolTags.Probe}')" ||
+    fail "unexpected pool"
+  jq -e --arg tag "$1" '.tier == "LITE" and .tag == $tag' <<<"${live}" >/dev/null ||
+    fail "expected a LITE pool tagged $1, got ${live}"
+}
+assert_stream() { # tag and prefix phase
+  local tag prefix
+  tag="$(aws firehose list-tags-for-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}" \
+    --output json | jq -er '.Tags[] | select(.Key == "Probe") | .Value')" || return 1
+  prefix="$(aws firehose describe-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}" \
+    --output json | jq -er '.DeliveryStreamDescription.Destinations[0].ExtendedS3DestinationDescription.Prefix')" || return 1
+  [ "${tag}" = "$1" ] && [ "${prefix}" = "$1/" ] || fail "expected stream tag $1 and prefix $1/, got ${tag} ${prefix}"
+}
+assert_resolver() { # phase
+  local api code
+  api="$(aws appsync list-graphql-apis --region "${REGION}" --output json |
+    jq -er --arg name "${NAME}" '[.graphqlApis[] | select(.name == $name) | .apiId] | if length == 1 then .[0] else error("not one api") end')" || return 1
+  code="$(aws appsync get-resolver --api-id "${api}" --type-name Query --field-name probe --region "${REGION}" \
+    --output json | jq -er '.resolver.code')" || return 1
+  grep -qF "resends-$1" <<<"${code}" || fail "expected the resolver to run the $1 code, got ${code}"
+}
+
+unset CDKD_TEST_UPDATE
+echo "==> Create the pool and the stream, then move both to Cloud Control"
+deploy
+deploy --recreate-via-cc-api Pool --recreate-via-cc-api Stream --recreate-via-cc-api Resolver \
+  --force-stateful-recreation
+assert_cc Pool
+assert_cc Stream
+assert_cc Resolver
+POOL="$(state Pool | jq -er '.physicalId')"
+assert_pool before
+assert_stream before
+assert_resolver before
+
+echo "==> Update the LITE pool's tag, the stream's tag and prefix, and the resolver's code on Cloud Control"
+CDKD_TEST_UPDATE=after deploy --pin-cc-api Pool --pin-cc-api Stream --pin-cc-api Resolver
+assert_cc Pool
+assert_cc Stream
+assert_cc Resolver
+[ "$(state Pool | jq -er '.physicalId')" = "${POOL}" ] || fail "the pool was replaced"
+assert_pool after
+assert_stream after
+assert_resolver after
+
+echo "==> Destroy and verify cleanup"
+BUCKET="$(state Bucket83908E77 | jq -er '.physicalId')"
+ROLE="$(state Role1ABCC5F0 | jq -er '.physicalId')"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
+assert_gone "Cloud Control pool still exists" aws cognito-idp describe-user-pool --user-pool-id "${POOL}" --region "${REGION}"
+assert_gone "Cloud Control stream still exists" aws firehose describe-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}"
+assert_gone "bucket ${BUCKET} still exists" aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
+assert_gone "role ${ROLE} still exists" aws iam get-role --role-name "${ROLE}"
+APIS="$(aws appsync list-graphql-apis --region "${REGION}" --output json |
+  jq -er --arg name "${NAME}" '[.graphqlApis[] | select(.name == $name)] | length')"
+[ "${APIS}" = 0 ] || fail "${APIS} GraphQL API(s) named ${NAME} still exist"
+assert_no_state
+trap - EXIT INT TERM
+echo "[verify] PASS — Cloud Control updates of a legacy-S3 Firehose stream, a LITE Cognito user pool and an S3-code AppSync resolver, and clean destroy"
