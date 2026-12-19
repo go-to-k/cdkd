@@ -17,6 +17,7 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { applyDefaultNameForFallback } from '../../provisioning/resource-name.js';
 import { acceptedCreateOnlyDropsEvidence } from '../../provisioning/property-coverage.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
+import { withoutUnsettledProperties } from '../../state/unsettled-properties.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
@@ -184,8 +185,14 @@ export function skipFailedReplacedDeleted(s: ReplacedDeletedScope, keptNewCopy?:
  * `op.previousState` through the replay-CREATE context the reverse
  * replacement uses, and record it under its new physical id. A failure
  * throws to the replay's shared catch, which keeps the op for a re-run.
+ * `cause` `own-update` (go-to-k/cdkd#8642): an in-place update's own handler
+ * removed it (`settleFailedOpRevertError`), so the re-created record keeps no
+ * unsettled name: it holds exactly the record's properties.
  */
-export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Promise<void> {
+export async function recreateFailedReplacedDeleted(
+  s: ReplacedDeletedScope,
+  cause: 'replacement' | 'own-update' = 'replacement'
+): Promise<void> {
   const { op, stateResources, ctx, mask, secrets } = s;
   const { logger } = ctx;
   // go-to-k/cdkd#7725: sent (and recorded) with the ids this rollback restored
@@ -204,8 +211,10 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
   }
   const oldType = prev.resourceType;
   logger.info(
-    safeMsg`  Rollback: re-creating ${shownLogicalId(op.logicalId)} (${refusalResourceType(oldType)}): its replacement deleted ` +
-      `the old resource before the new one's create failed`
+    safeMsg`  Rollback: re-creating ${shownLogicalId(op.logicalId)} (${refusalResourceType(oldType)}): ` +
+      (cause === 'own-update'
+        ? `the failed update removed it before it failed (AWS reports it gone)`
+        : `its replacement deleted the old resource before the new one's create failed`)
   );
   const { provider, provisionedBy } = ctx.providerRegistry.getProviderFor({
     resourceType: oldType,
@@ -320,6 +329,10 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
       prevRecord.attributes
     )
   );
+  // #8642: a copy made from the record's bag holds it whole; nothing is unsettled.
+  if (cause === 'own-update') {
+    stateResources[op.logicalId] = withoutUnsettledProperties(stateResources[op.logicalId]!);
+  }
   // go-to-k/cdkd#7129, as the reverse replacement's re-create: the new
   // resource's drift baseline, read back as the deploy's CREATE captures it.
   if (createDeclaredNoEcho === undefined) {

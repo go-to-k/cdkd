@@ -128,6 +128,11 @@ export async function rollbackFailedDeploy(
   const rollbackOutputs = (state: StackState): StackState['outputs'] =>
     movedOutputs(state, rollbackRevisionMoves, stackName, engine.logger, 'rollback');
 
+  // go-to-k/cdkd#8642: this run's own update of the op reached AWS and did not
+  // settle (its marks), so a gone resource is its own removal, not outside cdkd.
+  const ownRunMarked = (op: FailedOperation): boolean =>
+    (engine.unsettledMarks.get(op.logicalId)?.size ?? 0) > 0;
+
   // On SIGINT, skip rollback — just save partial state, record a rollback
   // journal segment so the interrupted deploy is REVERTIBLE (not just
   // resumable), and let the caller exit.
@@ -284,7 +289,8 @@ export async function rollbackFailedDeploy(
         // for it (and drops its record when it meets it).
         const { gone, kept } = await partitionDeletedOutsideCdkd(
           deletedOutsideReadDeps(engine.rollbackDeps()),
-          rollbackResult.remainingFailedOps
+          rollbackResult.remainingFailedOps,
+          ownRunMarked // #8642: one its own update removed is kept
         );
         for (const op of gone) engine.logger.warn(deletedOutsideCdkdMessage(op, false));
         // go-to-k/cdkd#6204: a failed CREATE with no physical id is only
@@ -381,7 +387,8 @@ export async function rollbackFailedDeploy(
           stackName,
           rollbackRemainingFailedOps,
           initialDeploy,
-          rollbackRevisionMoves
+          rollbackRevisionMoves,
+          ownRunMarked
         )
       );
     }
@@ -439,7 +446,8 @@ export async function rollbackFailedDeploy(
             stackName,
             rollbackRemainingFailedOps,
             initialDeploy,
-            rollbackRevisionMoves
+            rollbackRevisionMoves,
+            ownRunMarked
           )
         );
       }

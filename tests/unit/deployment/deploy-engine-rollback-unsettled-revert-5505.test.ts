@@ -94,13 +94,17 @@ async function deploy(opts: {
   interruptAt?: (poll: number) => boolean;
   /** `readCurrentState`'s answer; absent = no read path. */
   read?: () => Promise<unknown>;
+  /** The provider's `create` (a rollback re-create, go-to-k/cdkd#8642). */
+  create?: (props: Record<string, unknown>) => Promise<unknown>;
 }): Promise<Run> {
   const calls: Call[] = [];
   const segments: Array<Record<string, unknown>> = [];
   let polls = 0;
   let engineRef: DeployEngine | undefined;
   const provider: Record<string, unknown> = {
-    create: vi.fn(),
+    create: vi.fn(async (_id: string, _type: string, props: Record<string, unknown>) =>
+      opts.create?.(props)
+    ),
     update: vi.fn(
       async (
         _id: string,
@@ -304,9 +308,12 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
     expect(keptForRevertFailed(run)).toBe(true);
   });
 
-  // go-to-k/cdkd#6106: a revert that fails because the resource was deleted
-  // outside cdkd is skipped with the remedy, and no retry advice follows it.
-  it('names a resource deleted outside cdkd once, with no --revert-failed advice', async () => {
+  // go-to-k/cdkd#8642 (was #6106's case here): the deploy's own update marked a
+  // key (its call reached AWS) and the resource is gone after it, so that
+  // update's own handler removed it: the rollback re-creates it from the
+  // record instead of naming it deleted outside cdkd.
+  it('re-creates a resource its own failed update removed, never "deleted outside cdkd"', async () => {
+    const created: Array<Record<string, unknown>> = [];
     const run = await deploy({
       template: encrypted,
       update: failsThen(async () => {
@@ -316,12 +323,112 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
       // The unsettled read answers (so the revert runs); the existence read is gone.
       live: () => ({}),
       read: async () => RESOURCE_NOT_FOUND,
+      create: async (props) => {
+        created.push(props);
+        return { physicalId: 'stream', attributes: {} };
+      },
     });
     expect(run.calls).toHaveLength(2);
-    expect(warned('could not revert what the failed update left unsettled')).toBe(false);
-    expect(warned('AWS reports this resource no longer exists (deleted outside cdkd)')).toBe(true);
+    expect(created).toEqual([{ DeliveryStreamName: 'stream' }]);
+    expect(infoed('the failed update removed it before it failed')).toBe(true);
+    expect(warned('deleted outside cdkd')).toBe(false);
     expect(warned('--revert-failed')).toBe(false);
     expect(keptForRevertFailed(run)).toBe(false);
+    expect(run.saved?.resources['S']?.physicalId).toBe('stream');
+    expect(run.saved?.resources['S']).not.toHaveProperty('unsettledProperties');
+  });
+
+  // Review of #8642: an EARLIER deploy's unsettled name is no evidence that
+  // this update removed the resource; one deleted outside cdkd since stays so.
+  it('a record carrying only an earlier deploy\'s unsettled name keeps "deleted outside cdkd"', async () => {
+    const created: unknown[] = [];
+    const run = await deploy({
+      record: { unsettledProperties: [ENC] },
+      template: encrypted,
+      // This run's update finds nothing there and marks nothing (a handler NotFound).
+      update: async (call) => {
+        if (call === 0) throw failure('NotFound');
+      },
+      moving: () => [],
+      live: () => ({}),
+      read: async () => RESOURCE_NOT_FOUND,
+      create: async (props) => {
+        created.push(props);
+        return { physicalId: 'stream', attributes: {} };
+      },
+    });
+    expect(run.thrown).toBeDefined();
+    expect(created).toEqual([]);
+    expect(warned('AWS reports this resource no longer exists (deleted outside cdkd)')).toBe(true);
+    expect(keptForRevertFailed(run)).toBe(false);
+  });
+
+  // Review of #8642: this run's update marked again the name an earlier deploy
+  // left, and its handler removed the resource: still its own removal.
+  it('re-creates a resource whose update re-marked only an earlier deploy\'s name', async () => {
+    const created: unknown[] = [];
+    const run = await deploy({
+      record: { unsettledProperties: [ENC] },
+      template: encrypted,
+      update: failsThen(async () => {
+        throw failure('ResourceNotFoundException');
+      }),
+      moving: () => [],
+      live: () => ({}),
+      read: async () => RESOURCE_NOT_FOUND,
+      create: async (props) => {
+        created.push(props);
+        return { physicalId: 'stream', attributes: {} };
+      },
+    });
+    expect(created).toEqual([{ DeliveryStreamName: 'stream' }]);
+    expect(warned('deleted outside cdkd')).toBe(false);
+    expect(keptForRevertFailed(run)).toBe(false);
+  });
+
+  // Review of #8642 (settle site): this run re-marked only the earlier name and
+  // its re-create failed. The settle reads this run's marks, so the op stays
+  // for --revert-failed instead of being called "deleted outside cdkd".
+  it('keeps a re-marked removal whose re-create failed, never "deleted outside cdkd"', async () => {
+    const run = await deploy({
+      record: { unsettledProperties: [ENC] },
+      template: encrypted,
+      update: failsThen(async () => {
+        throw failure('ResourceNotFoundException');
+      }),
+      moving: () => [],
+      live: () => ({}),
+      read: async () => RESOURCE_NOT_FOUND,
+      create: async () => {
+        throw failure('LimitExceeded');
+      },
+    });
+    expect(warned('deleted outside cdkd')).toBe(false);
+    expect(keptForRevertFailed(run)).toBe(true);
+  });
+
+  it('keeps the op for --revert-failed when the re-create of a removed resource fails', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: failsThen(async () => {
+        throw failure('ResourceNotFoundException');
+      }),
+      moving: () => [],
+      live: () => ({}),
+      read: async () => RESOURCE_NOT_FOUND,
+      create: async () => {
+        throw failure('LimitExceeded');
+      },
+    });
+    expect(warned('deleted outside cdkd')).toBe(false);
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual([ENC]);
+    // As any unsettled revert that fails: kept for `--revert-failed`, which
+    // re-creates it (the record still names the unsettled key).
+    expect(warned('could not revert what the failed update left unsettled')).toBe(true);
+    expect(keptForRevertFailed(run)).toBe(true);
+    // The settle line says what ran (`specs/tla/failed-update-revert`'s TruthfulClaim).
+    expect(infoed('restored the pre-deploy state')).toBe(false);
+    expect(infoed('did not revert the failed resource')).toBe(true);
   });
 
   it('reverts nothing for a failed update that marked nothing (still opt-in)', async () => {

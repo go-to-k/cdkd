@@ -831,7 +831,7 @@ describe('DeployEngine — nested child journal lifecycle (#3754)', () => {
       });
       provider['update']!.mockRejectedValue(new Error('boom B'));
       await expect(engine.deploy(value, templateOf(['B']))).rejects.toThrow();
-      const note = logs.info.find((l) => l.includes('restored the pre-deploy state'));
+      const note = logs.info.find((l) => l.includes('pre-failure record was kept'));
       expect(note, label).toBeDefined();
       expect(note!.split('\n').at(-1), label).toBe("Revert it with: cdkd rollback '<stack>' --revert-failed");
       notes.push([label, note!]);

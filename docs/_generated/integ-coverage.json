@@ -189,6 +189,7 @@
       "integs": [
         "api-cognito",
         "apigateway",
+        "cc-failed-update-revert",
         "cc-to-sdk-reroute-common-types-7",
         "local-start-api",
         "local-start-api-user-pool-authorizer",
@@ -201,6 +202,9 @@
         "apigateway": [
           "l1",
           "literal"
+        ],
+        "cc-failed-update-revert": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types-7": [
           "l1",
@@ -301,6 +305,7 @@
         "apigw-stage-props",
         "apigw-stage-throttling",
         "apigw-vpclink-integration-target",
+        "cc-failed-update-revert",
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
         "local-start-api-user-pool-authorizer",
@@ -340,6 +345,10 @@
           "literal"
         ],
         "apigw-vpclink-integration-target": [
+          "l1",
+          "literal"
+        ],
+        "cc-failed-update-revert": [
           "l1",
           "literal"
         ],
@@ -404,6 +413,7 @@
         "apigw-stage-throttling",
         "apigw-vpclink-integration-target",
         "cc-api-fallback",
+        "cc-failed-update-revert",
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
@@ -451,6 +461,9 @@
         ],
         "cc-api-fallback": [
           "literal"
+        ],
+        "cc-failed-update-revert": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types-7": [
           "l1"
@@ -1629,6 +1642,7 @@
         "appsync",
         "bedrock-agentcore",
         "cc-cognito-removals",
+        "cc-failed-update-revert",
         "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-2",
         "cc-write-only-create-only",
@@ -1663,6 +1677,9 @@
         ],
         "cc-cognito-removals": [
           "literal"
+        ],
+        "cc-failed-update-revert": [
+          "l1"
         ],
         "cc-read-back-resends": [
           "literal"
@@ -12302,6 +12319,7 @@
     {
       "resourceType": "AWS::SNS::Subscription",
       "integs": [
+        "cc-failed-update-revert",
         "composite-stack",
         "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
@@ -12321,6 +12339,10 @@
         "sns-subscription-update"
       ],
       "signals": {
+        "cc-failed-update-revert": [
+          "l1",
+          "literal"
+        ],
         "composite-stack": [
           "literal"
         ],
@@ -12388,6 +12410,7 @@
         "bench-sdk",
         "cache-streaming",
         "cc-cleared-sibling-resend",
+        "cc-failed-update-revert",
         "cc-handler-default-name",
         "cc-read-back-empty-lists",
         "cc-to-sdk-reroute",
@@ -12477,6 +12500,9 @@
         ],
         "cc-cleared-sibling-resend": [
           "literal"
+        ],
+        "cc-failed-update-revert": [
+          "l1"
         ],
         "cc-handler-default-name": [
           "l2"
@@ -12823,6 +12849,7 @@
         "bench-cdk-sample",
         "bench-sdk",
         "budgets",
+        "cc-failed-update-revert",
         "cc-getatt-readback",
         "cc-kept-removal-omission",
         "cc-late-apply-rollback",
@@ -12993,6 +13020,9 @@
         ],
         "budgets": [
           "l2"
+        ],
+        "cc-failed-update-revert": [
+          "l1"
         ],
         "cc-getatt-readback": [
           "l2"

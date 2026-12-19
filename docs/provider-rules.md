@@ -1986,8 +1986,11 @@ An `update()` that makes an irreversible call AWS finishes on its own time
 (Firehose's `StartDeliveryStreamEncryption` / `StopDeliveryStreamEncryption`),
 or a second write after a first one landed, calls
 `context?.markUnsettled?.(key)` immediately before that call, never before a
-refusal or a read (#5380). If the update then fails, the record names the key
-unsettled, and the next deploy hands it back in
+refusal or a read (#5380). The Cloud Control route marks every top-level key
+of a patch Cloud Control accepted whose wait does not succeed, except on the
+handler's own `NotFound` (`cloud-control/failed-update-marks.ts`, #8642): a
+handler may apply part of a patch before it fails. If the update then fails,
+the record names the key unsettled, and the next deploy hands it back in
 `UpdateContext.unsettledProperties` even when the template and the record
 agree. Before the removal step the engine replaces each such key's previous
 value with what AWS holds now (`src/deployment/unsettled-convergence.ts`), so

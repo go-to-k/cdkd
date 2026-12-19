@@ -72,6 +72,7 @@ import {
   writesTopLevelObject,
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
+import { markTouchedKeysOnFailure } from './failed-update-marks.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { stringifyJsonProperties, stripNullValues } from './shared.js';
@@ -681,12 +682,10 @@ export async function applyUpdateInIdLogScope(
       this.logger.debug(
         `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
       );
-      return this.waitForOperation(
-        updateResponse.ProgressEvent.RequestToken,
-        logicalId,
-        'UPDATE',
-        resourceType
-      );
+      const token = updateResponse.ProgressEvent.RequestToken;
+      // #8642: the handler ran, so a failure may have applied part of `ops`.
+      const wait = this.waitForOperation(token, logicalId, 'UPDATE', resourceType);
+      return markTouchedKeysOnFailure(wait, ops, context);
     };
     // Steps around the send (#8080/#8138, #7121, #8180; see the helper; a reimport may skip it).
     const sent: string[] = []; // #8171: the LAST send's written keys (under-counts: safe).
