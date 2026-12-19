@@ -22,10 +22,10 @@
                is RESOURCE_NOT_FOUND
      Confirm   read-state.ts:96 a 404 HEAD is confirmed by one GET
                (ConfirmByGet)
-     Miss      observed-capture.ts:205 (not found) and :210 (threw) mark the
-               read missed; observed-capture.ts:278 settleOwnWriteRead stamps
+     Miss      observed-capture.ts:201 (not found) and :206 (threw) mark the
+               read missed; observed-capture.ts:276 settleOwnWriteRead stamps
                the record (MarkMissed); the rollback replay's re-create takes
-               the same stamp (replay-observed-refresh.ts:165, :168)
+               the same stamp (replay-observed-refresh.ts:164, :167)
      Pending   create.ts:446 the record is BUILT with the marker
                (baselinePendingField, PendingMark); the drain replaces it with
                the baseline.  A deploy that fails or is interrupted after the
@@ -35,16 +35,16 @@
      Report    observed-capture-missed.ts:31 captureMissedOf: drift reports a
                marked record with no baseline as not compared (the drift
                command's compare step), never clean
-     Seed      expected-baseline.ts:92 baselineHoldingExpected: a fresh read
+     Seed      expected-baseline.ts:94 baselineHoldingExpected: a fresh read
                becomes the baseline with the record's claim at each
                difference drift reports (SeedExpected).  Its writers:
-     Refresh   observed-capture.ts:315 the deploy-start refresh of a record
+     Refresh   observed-capture.ts:316 the deploy-start refresh of a record
                with no baseline (observed-capture-expected.ts), a NO_CHANGE
                deploy after a missed or failed capture
      Import    import/observed-capture.ts:491 a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read
-     Revert    replay-observed-refresh.ts:193 a rollback in-place revert's
+     Revert    replay-observed-refresh.ts:195 a rollback in-place revert's
                re-read; replay-revert-unapplied.ts:65 the keys it sent, :82 a
                key AWS is still changing is no evidence
 
