@@ -42,7 +42,7 @@
    Paths (one per run):
      fwd      create P, C, F (create.ts:355 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
-              (plan.ts:223 sortRollbackCreates), best-effort continue
+              (plan.ts:230 sortRollbackCreates), best-effort continue
               (replay-single.ts:263); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:395,
               replay-retry.ts:475, budget replay-retry.ts:435)     RbDelBudget
@@ -82,11 +82,11 @@
                       arm opens with the failed forward's own delete-first
                       replacement (`fwdRep`: a new copy, C updated onto it or
                       not reached); after the re-create the replay re-points
-                      C (`rp`, replay-completed.ts:573 `sweepReaders`, the
+                      C (`rp`, replay-completed.ts:594 `sweepReaders`, the
                       substitution revision-readers.ts `noteReversalMove` /
                       `readersToRepoint`), and a reversal that fails while
                       the forward's copy is still live re-points C onto that
-                      copy (replay-completed.ts:508).          RepointReaders
+                      copy (replay-completed.ts:529).          RepointReaders
                       (TRUE on main; FALSE = main before #7723, the
                       `R-7723-prefix` witness).
               rbFail  the rollback of a failed delete-first replacement:
@@ -97,7 +97,7 @@
                       record under a new id
                       (replay-failed-replaced-deleted.ts:256), notes the move
                       (:349 `noteRecreatedOldMove`), and the reader sweep
-                      re-points C (`rp`, replay-completed.ts:573, seeded by
+                      re-points C (`rp`, replay-completed.ts:594, seeded by
                       `reversalUpstreams`).                 RepointRecreated
                       (TRUE on main; FALSE = main before #7725, the
                       `R-7725-prefix` witness).  No refusal fires: that

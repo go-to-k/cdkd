@@ -60,7 +60,7 @@
                   called by update-in-place.ts) and the op is journaled and
                   reversed as "df" (replay-order.ts:137); without it, as
                   "cfGone" (re-create the old copy, then delete the new one)
-       "create"   CREATE; the rollback deletes it (plan.ts:223)
+       "create"   CREATE; the rollback deletes it (plan.ts:230)
      edge[<<r, d>>] (d < r), the edge KINDS:
        "ref"     Ref / Fn::GetAtt in the old and the new template: recorded
                  in the record's `dependencies`, carries d's physical id (r at
@@ -429,7 +429,7 @@ Exec(k, st, as, so) ==
           THEN Exec(k + 1, pre[1], Append(pre[2], Act("delNew", op)), so)
           ELSE Exec(k + 1, pre[1] \cup {op}, pre[2] \o RunActs(op), so)
 
-\* sortRollbackCreates (plan.ts:256-318 at f51e8739d; :223-298 at head):
+\* sortRollbackCreates (plan.ts:256-318 at f51e8739d; :230-305 at head):
 \* levels of ops no remaining created op depends on (through other records),
 \* each level in completion order.
 \* The per-resource implicit delete edges it also reads (#8608) order types
