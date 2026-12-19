@@ -128,7 +128,7 @@ const ARMS = [
 ] as const;
 type Arm = (typeof ARMS)[number];
 
-async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[] }> {
+async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[]; created: boolean }> {
   const oldId = OLD_ID;
   const newId = shape.renamed ? NEW_ID : OLD_ID;
   const xType = shape.form === 'left' ? CUSTOM : shape.scoped ? PERMISSION : TOPIC;
@@ -326,7 +326,7 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[] }> {
     arms.push(shape.pending && unanswered ? 'readopt-pending' : 'readopt');
   }
   if (sentR.includes(FRESH_ID)) arms.push('repoint');
-  return { broken: out.map((v) => `${JSON.stringify(shape)}: ${v} [${calls.join(', ')}]`), arms };
+  return { broken: out.map((v) => `${JSON.stringify(shape)}: ${v} [${calls.join(', ')}]`), arms, created };
 }
 
 describe('every arm write is ordered as a write (#8632 class)', () => {
@@ -334,13 +334,21 @@ describe('every arm write is ordered as a write (#8632 class)', () => {
     const found: string[] = [];
     const seen = new Map<Arm, number>();
     let count = 0;
+    let ran = 0;
+    // A minted id matters only to a re-create: each 'fresh' shape follows its
+    // 'old' twin, and runs only when that twin re-created X.
+    let twinCreated = false;
     for (const shape of shapes()) {
       count++;
-      const { broken, arms } = await run(shape);
+      if (shape.recreatedAs === 'fresh' && !twinCreated) continue;
+      ran++;
+      const { broken, arms, created } = await run(shape);
+      if (shape.recreatedAs === 'old') twinCreated = created;
       found.push(...broken);
       for (const arm of arms) seen.set(arm, (seen.get(arm) ?? 0) + 1);
     }
     expect(count).toBe(120_960);
+    expect(ran).toBeGreaterThan(count / 2);
     expect(found).toEqual([]);
     // Floors per arm: the enumeration must reach each arm that writes or
     // deletes, or the order check above sees nothing of it.
