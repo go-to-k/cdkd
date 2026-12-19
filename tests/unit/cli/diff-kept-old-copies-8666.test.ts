@@ -99,6 +99,18 @@ function states(held: boolean): Record<string, StackState> {
   };
 }
 
+const appStack = (stackName: string, dependencyNames: string[] = []) => ({
+  stackName,
+  template: { Resources: {} },
+  dependencyNames,
+});
+/** `Dep` depends on `Cons`: `cdkd deploy Prod Dep` runs `Cons` too. */
+const app: Record<string, ReturnType<typeof appStack>> = {
+  Prod: appStack('Prod'),
+  Cons: appStack('Cons'),
+  Dep: appStack('Dep', ['Cons']),
+};
+
 async function diffProducer(opts: { held: boolean; selection: string[] }) {
   const records = states(opts.held);
   const listStacks = vi.fn(async () =>
@@ -110,7 +122,8 @@ async function diffProducer(opts: { held: boolean; selection: string[] }) {
   } as unknown as S3StateBackend;
   const keptFor = keptOldCopiesReaders(
     backend,
-    opts.selection.map((stackName) => ({ stackName })),
+    opts.selection.map((name) => app[name]!),
+    Object.values(app),
     async () => 'us-east-1'
   );
   const tree = await buildDiffTree({
@@ -157,6 +170,12 @@ describe('cdkd diff: an old copy a consumer outside the selection uses (#8666)',
     expect(tree.keptOldCopies).toEqual([]);
     expect(diffTreeToJson(tree).keptOldCopies).toBeUndefined();
     expect(lines.join('\n')).toContain('1 old resource(s) an earlier deploy replaced, to delete: R');
+  });
+
+  it('of the producer and a stack depending on the consumer: the deploy runs the consumer too', async () => {
+    const { tree } = await diffProducer({ held: true, selection: ['Prod', 'Dep'] });
+    expect(oldCopies(tree)).toEqual(['R']);
+    expect(tree.keptOldCopies).toEqual([]);
   });
 
   it('an entry not held for consumers is destructive, and nothing else is read', async () => {

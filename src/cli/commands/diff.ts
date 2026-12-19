@@ -675,7 +675,7 @@ async function runDiff(
       targetStacks.map((s) => s.stackName).filter((name, i, names) => names.indexOf(name) !== i)
     );
     // go-to-k/cdkd#8666: what a deploy of this selection keeps for a consumer.
-    const keptFor = keptOldCopiesReaders(diffTreeBackend, targetStacks, regionForStack);
+    const keptFor = keptOldCopiesReaders(diffTreeBackend, targetStacks, allStacks, regionForStack);
     for (const stackInfo of targetStacks) {
       const shownName = sharedNames.has(stackInfo.stackName)
         ? describeStack(stackInfo)

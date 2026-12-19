@@ -256,12 +256,14 @@ diff lists it, until the delete succeeds.
 ```
 
 An old copy a [refused consumer](cross-stack-references.md#a-refused-deploy)
-may still use is kept by a deploy while a stack outside that deploy's stack
-selection names it, so the diff of the same selection shows it on this line,
-with the stacks that still use it, instead of on the line above. It is no
+may still use is kept by a deploy while a stack outside that deploy's run
+(the stacks named, plus the stacks they depend on) names it, so the diff of
+the same stacks shows it on this line, with the stacks that still use it,
+instead of on the line above. It is no
 change: `--fail` and `--fail-on=destructive` ignore it, and
-`--require-approval` does not ask about it. A diff that also selects those
-stacks lists it to delete, as a deploy of them all deletes it. The diff reads
+`--require-approval` does not ask about it. A diff whose run also takes in
+those stacks lists it to delete, as a deploy of them all deletes it. The diff
+has no `-e`, so it lists to delete a copy a `cdkd deploy -e` would keep. The diff reads
 the other stacks' state only while such a copy is kept; one it cannot read
 leaves the copy listed to delete.
 

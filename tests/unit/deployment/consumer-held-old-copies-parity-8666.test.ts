@@ -5,7 +5,8 @@
  * stack selection deletes it (`carriedNotHeldByConsumers`).
  *
  * The population is every combination of: the entry held or not; a consumer
- * absent, outside the selection or inside it; its records naming the old copy
+ * absent, outside the run, selected, or in the run only as the dependency of a
+ * selected stack (`cdkd deploy` without `-e` runs it); its records naming the old copy
  * or not; it reading the producer by `Fn::ImportValue`, `Fn::GetStackOutput`
  * or not at all; the read succeeding, its `getState` failing or the listing
  * failing; and the producer's live record sharing the needle or not. A stack
@@ -47,7 +48,8 @@ const OLD_URL = 'https://sqs.us-east-1.amazonaws.com/111122223333/app-q1';
 const NEW_URL = 'https://sqs.us-east-1.amazonaws.com/111122223333/app-q2';
 const OTHER_URL = 'https://sqs.us-east-1.amazonaws.com/111122223333/app-other1';
 
-type Where = 'none' | 'outside' | 'inRun';
+/** `viaDependent`: in the deploy's run only as a dependency of a selected stack. */
+type Where = 'none' | 'outside' | 'inRun' | 'viaDependent';
 type Reads = 'imports' | 'outputReads' | 'none';
 type Fault = 'ok' | 'getState' | 'list';
 interface Case {
@@ -125,7 +127,7 @@ function backend(c: Case, atCleanup: boolean) {
   const getState = vi.fn(async (name: string) => {
     if (name === 'Prod') throw new Error('the producer reads itself');
     if (c.fault === 'getState') throw new Error('AccessDenied: s3:GetObject');
-    return { state: consumerState(c, atCleanup && c.where === 'inRun'), etag: 'e' };
+    return { state: consumerState(c, atCleanup && inRun(c)), etag: 'e' };
   });
   return { listStacks, getState };
 }
@@ -138,15 +140,28 @@ function engineOver(c: Case, atCleanup: boolean): DeployEngine {
     options: {
       inRunStacks: new Set([
         inRunStackKey('Prod', REGION),
-        ...(c.where === 'inRun' ? [inRunStackKey('Cons', REGION)] : []),
+        ...(inRun(c) ? [inRunStackKey('Cons', REGION)] : []),
+        ...(c.where === 'viaDependent' ? [inRunStackKey('Dep', REGION)] : []),
       ]),
     },
   } as unknown as DeployEngine;
 }
 
+/** In the deploy's run, so deployed (and moved off the old copy) before the held cleanup. */
+const inRun = (c: Case): boolean => c.where === 'inRun' || c.where === 'viaDependent';
+
+/** The app's stacks as `cdkd diff` resolves them; `Dep` depends on `Cons`. */
+const appStack = (stackName: string, dependencyNames: string[] = []) => ({
+  stackName,
+  region: REGION,
+  template: { Resources: {} },
+  dependencyNames,
+});
+const app = { Prod: appStack('Prod'), Cons: appStack('Cons'), Dep: appStack('Dep', ['Cons']) };
+
 const population: Case[] = [];
 for (const held of [true, false])
-  for (const where of ['none', 'outside', 'inRun'] as const)
+  for (const where of ['none', 'outside', 'inRun', 'viaDependent'] as const)
     for (const names of [true, false])
       for (const reads of ['imports', 'outputReads', 'none'] as const)
         for (const fault of ['ok', 'getState', 'list'] as const)
@@ -169,12 +184,14 @@ async function deployDeletes(c: Case): Promise<string[]> {
 
 async function previews(c: Case): Promise<Record<string, string[]>> {
   const state = producerState(c);
-  const selection = [
-    { stackName: 'Prod', region: REGION },
-    ...(c.where === 'inRun' ? [{ stackName: 'Cons', region: REGION }] : []),
+  // The diff's own input: the stacks named, resolved over the app's stacks.
+  const selected = [
+    app.Prod,
+    ...(c.where === 'inRun' ? [app.Cons] : []),
+    ...(c.where === 'viaDependent' ? [app.Dep] : []),
   ];
   const diffBackend = backend(c, false);
-  const diffKept = await keptOldCopiesReaders(diffBackend, selection, async () => REGION)(
+  const diffKept = await keptOldCopiesReaders(diffBackend, selected, Object.values(app), async () => REGION)(
     'Prod',
     REGION
   )(state);
@@ -232,12 +249,11 @@ describe('old copies held for consumers: preview and gates match the deploy (#86
       if (c.fault === 'ok' && deploy.includes('Q')) deleted++;
       if (c.fault !== 'ok' && !deploy.includes('Q') && got.diff!.includes('Q')) superset++;
     }
-    expect(population.length).toBe(216);
+    expect(population.length).toBe(288);
     // Each verdict is reached: kept for an outside consumer, deleted otherwise,
     // and an unread record listed by the preview while the deploy keeps it.
-    expect(kept).toBeGreaterThanOrEqual(4);
-    expect(deleted).toBeGreaterThanOrEqual(20);
-    expect(superset).toBeGreaterThanOrEqual(4);
+    // Exact counts, so a branch of the population that drops out fails here.
+    expect({ kept, deleted, superset }).toEqual({ kept: 4, deleted: 92, superset: 84 });
   });
 
   it('keeps exactly the held entry an outside consumer names, and names it', async () => {
@@ -272,12 +288,46 @@ describe('old copies held for consumers: preview and gates match the deploy (#86
     const state = producerState(c);
     expect((await oldCopiesKeptByThisDeploy(engine, 'Prod', state)).size).toBe(0);
     expect(
-      (await keptOldCopiesReaders(diffBackend, [{ stackName: 'Prod' }], regionOf)('Prod', REGION)(state))
+      (await keptOldCopiesReaders(diffBackend, [app.Prod], Object.values(app), regionOf)('Prod', REGION)(state))
         .size
     ).toBe(0);
     expect(engine.stateBackend.listStacks).not.toHaveBeenCalled();
     expect(diffBackend.listStacks).not.toHaveBeenCalled();
     expect(regionOf).not.toHaveBeenCalled();
+  });
+
+  // The diff keys its run by (stack, region) as the deploy's `inRunStacks`
+  // does: a same-named stack in another region is another stack.
+  it('keys the run by stack and region', async () => {
+    const c: Case = {
+      held: true,
+      where: 'outside',
+      names: true,
+      reads: 'imports',
+      fault: 'ok',
+      shared: false,
+    };
+    const state = producerState(c);
+    const regions: Record<string, string> = { Prod: REGION, Cons: 'eu-west-1' };
+    const regionOf = async (name: string) => regions[name] ?? REGION;
+    // `Cons` in eu-west-1 is selected; the one in us-east-1 naming the copy is not.
+    const diffBackend = backend(c, false);
+    const kept = await keptOldCopiesReaders(
+      diffBackend,
+      [app.Prod, app.Cons],
+      Object.values(app),
+      regionOf
+    )('Prod', REGION)(state);
+    expect(keptOldCopies('Prod', state, kept).map((k) => k.heldBy)).toEqual([['Cons']]);
+    // With `Cons` resolved to us-east-1 it is in the run, so not read.
+    regions['Cons'] = REGION;
+    const inRunKept = await keptOldCopiesReaders(
+      backend(c, false),
+      [app.Prod, app.Cons],
+      Object.values(app),
+      regionOf
+    )('Prod', REGION)(state);
+    expect(inRunKept.size).toBe(0);
   });
 
   it('does not read a stack of the selection', async () => {
