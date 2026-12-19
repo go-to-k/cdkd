@@ -165,6 +165,8 @@ const DIFF_RECURSIVE_ORDER = [
   'deleted-subtree-taint.ts',
   // go-to-k/cdkd#7409: one GET per record for diff.ts's walk.
   'read-once-backend.ts',
+  // go-to-k/cdkd#8666: the old copies a deploy of the selection keeps.
+  'kept-old-copies.ts',
   'build-tree.ts',
   'routes.ts',
   'tree.ts',

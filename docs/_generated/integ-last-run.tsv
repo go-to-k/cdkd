@@ -142,7 +142,7 @@ cross-stack-cfn-fallback	2026-11-29T12:37:40Z	PASS	116	verify.sh	rc ok, orph cle
 cross-stack-early-delete-consumer	2026-11-29T11:42:12Z	PASS	177	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-export-in-use	2026-12-07T18:08:37Z	PASS	191	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 cross-stack-references	2026-12-14T16:13:00Z	PASS	45	standard	PR 8314, destroy 0 errors, 0 orphans
-cross-stack-replace-consumer-rollback	2026-12-15T16:12:36Z	PASS	206	verify.sh	rc ok, orph clean, us-east-1
+cross-stack-replace-consumer-rollback	2026-12-19T15:54:30Z	PASS	272	verify.sh	rc ok, orph clean, us-east-1
 cross-stack-secret-import	2026-12-04T19:47:19Z	PASS	741	verify.sh	rc ok, orph clean (PR #7696)
 custom-resource-getatt-data	2026-12-07T17:49:27Z	PASS	335	verify.sh	rc ok, orph clean (#7847 NoEcho attribute echo)
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
@@ -458,7 +458,7 @@ monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5
 multi-asset	2026-11-29T12:48:37Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 multi-resource	2026-12-16T20:21:26Z	PASS	127	standard	PR8472 6ae157522 us-east-1 rc ok, orph clean
-multi-stack-deps	2026-12-16T20:21:26Z	PASS	100	standard	PR8472 6ae157522 us-east-1 rc ok, orph clean
+multi-stack-deps	2026-12-19T15:56:53Z	PASS	88	standard	PR8668 us-east-1 rc ok, orph clean
 neptune-cluster-port	2026-12-03T13:10:28Z	PASS	301	verify.sh	rc ok, orph clean (#7640 b3)
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
 neptune-restore	2026-11-29T09:01:26Z	PASS	1991	verify.sh	rc ok, orph clean; #7208 full sweep

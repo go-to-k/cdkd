@@ -6,6 +6,8 @@ import { displayStackName, safeMsg } from '../../utils/display-safe.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import { orphanRecordsPrintingBag } from '../secret-name-needles.js';
 import { supersededResourcesOf } from '../superseded-resources.js';
+import { inRunStackKey } from '../export-change-guard.js';
+import type { S3StateBackend } from '../../state/s3-state-backend.js';
 
 /**
  * go-to-k/cdkd#7017: a superseded entry held for a `cdkd deploy` run's
@@ -53,11 +55,12 @@ export async function carriedNotHeldByConsumers(
 ): Promise<SupersededResourceRecord[]> {
   const checked = carried.filter((entry) => entry.heldForConsumers === true);
   if (checked.length === 0) return [...carried];
-  const holders = await consumersNaming(engine, stackName, checked, live);
+  const { named, unread } = await consumersNaming(engine, stackName, checked, live);
   const kept = new Set<SupersededResourceRecord>();
   for (const entry of checked) {
-    const names = holders.get(entry);
-    if (names === undefined || names.length === 0) continue;
+    // A record it cannot read keeps every checked entry.
+    const names = [...(named.get(entry) ?? []), ...unread];
+    if (names.length === 0) continue;
     kept.add(entry);
     const { physicalId, resourceType } = entry.state;
     withPrintingSecrets(orphanRecordsPrintingBag([entry]), () =>
@@ -69,24 +72,77 @@ export async function carriedNotHeldByConsumers(
   return carried.filter((entry) => !kept.has(entry));
 }
 
-/** Entry to the display names of the consumer stacks whose records name it. */
-async function consumersNaming(
+/** What reads the other stacks' records: a `DeployEngine`, or `cdkd diff`'s backend. */
+export interface ConsumerRecordsReader {
+  readonly stateBackend: Pick<S3StateBackend, 'listStacks' | 'getState'>;
+  /** The producer's region. */
+  readonly stackRegion: string;
+}
+
+/**
+ * go-to-k/cdkd#8666: the superseded entries of `state` that a deploy of the
+ * stacks `inRun` (`inRunStackKey` keys; `stackName` itself always counts)
+ * keeps for a consumer, each to the stacks that hold it: the preview of
+ * {@link carriedNotHeldByConsumers}, which `cdkd diff`, the change summary and
+ * `--require-approval` read so they count only what the deploy deletes.
+ *
+ * Only a stack OUTSIDE the run holds an entry: a stack of the run either
+ * imports this stack's outputs, so the held cleanup runs after it deployed
+ * and moved off the old copy (go-to-k/cdkd#7012), or its records' moment of
+ * reading is unordered against the cleanup; either way the deploy may delete
+ * the entry, so it counts as deleted. A record it cannot read keeps nothing
+ * here, though the deploy's cleanup keeps every entry then: that cleanup
+ * reads again and may delete it, so the preview and the gate lean to listing
+ * it. Reads nothing when no entry is held for consumers.
+ */
+export async function oldCopiesKeptForConsumers(
+  reader: ConsumerRecordsReader,
+  stackName: string,
+  state: Pick<StackState, 'supersededResources' | 'resources'> | null | undefined,
+  inRun: ReadonlySet<string> | undefined
+): Promise<Map<SupersededResourceRecord, string[]>> {
+  const checked = supersededResourcesOf(state).filter((entry) => entry.heldForConsumers === true);
+  if (checked.length === 0) return new Map();
+  const { named } = await consumersNaming(
+    reader,
+    stackName,
+    checked,
+    state?.resources ?? {},
+    (ref, refRegion) => inRun?.has(inRunStackKey(ref, refRegion)) === true
+  );
+  return new Map([...named].filter(([, names]) => names.length > 0));
+}
+
+/** go-to-k/cdkd#8666: {@link oldCopiesKeptForConsumers} for `engine`'s deploy run. */
+export function oldCopiesKeptByThisDeploy(
   engine: DeployEngine,
   stackName: string,
-  entries: readonly SupersededResourceRecord[],
-  live: Record<string, ResourceState>
+  state: Pick<StackState, 'supersededResources' | 'resources'>
 ): Promise<Map<SupersededResourceRecord, string[]>> {
-  const region = canonicalizeRegion(engine.stackRegion);
-  const holders = new Map<SupersededResourceRecord, string[]>();
-  const holdAll = (why: string): Map<SupersededResourceRecord, string[]> => {
-    for (const entry of entries) holders.set(entry, [...(holders.get(entry) ?? []), why]);
-    return holders;
-  };
-  let refs: Awaited<ReturnType<DeployEngine['stateBackend']['listStacks']>>;
+  return oldCopiesKeptForConsumers(engine, stackName, state, engine.options.inRunStacks);
+}
+
+/**
+ * Entry to the display names of the consumer stacks whose records name it;
+ * `unread` the stacks whose record could not be read (or the listing), which
+ * may name any entry. `skip` leaves a stack unread (the preview's run).
+ */
+async function consumersNaming(
+  reader: ConsumerRecordsReader,
+  stackName: string,
+  entries: readonly SupersededResourceRecord[],
+  live: Record<string, ResourceState>,
+  skip?: (stackName: string, region: string) => boolean
+): Promise<{ named: Map<SupersededResourceRecord, string[]>; unread: string[] }> {
+  const region = canonicalizeRegion(reader.stackRegion);
+  const named = new Map<SupersededResourceRecord, string[]>();
+  const unread: string[] = [];
+  let refs: Awaited<ReturnType<ConsumerRecordsReader['stateBackend']['listStacks']>>;
   try {
-    refs = await engine.stateBackend.listStacks();
+    refs = await reader.stateBackend.listStacks();
   } catch {
-    return holdAll('a stack cdkd could not list');
+    unread.push('a stack cdkd could not list');
+    return { named, unread };
   }
   // A value a live record still carries (the VPC id an old security group
   // shared with the new one, a region-wide hosted zone id) names no OLD copy:
@@ -98,22 +154,23 @@ async function consumersNaming(
     )
   );
   const readOne = async (ref: (typeof refs)[number]): Promise<void> => {
-    const refRegion = ref.region ?? engine.stackRegion;
+    const refRegion = ref.region ?? reader.stackRegion;
     if (ref.stackName === stackName && canonicalizeRegion(refRegion) === region) return;
+    if (skip?.(ref.stackName, refRegion) === true) return;
     const display = displayStackName(ref.stackName);
     let state: StackState | undefined;
     try {
-      state = (await engine.stateBackend.getState(ref.stackName, refRegion, { readOnly: true }))
+      state = (await reader.stateBackend.getState(ref.stackName, refRegion, { readOnly: true }))
         ?.state;
     } catch {
-      holdAll(`${display} (its state could not be read)`);
+      unread.push(`${display} (its state could not be read)`);
       return;
     }
     if (state === undefined || !readsFrom(state, stackName, region)) return;
     const leaves = leafStrings(state.resources);
     for (const [entry, own] of needles) {
       if (own.some((needle) => leaves.some((leaf) => names(leaf, needle)))) {
-        holders.set(entry, [...(holders.get(entry) ?? []), display]);
+        named.set(entry, [...(named.get(entry) ?? []), display]);
       }
     }
   };
@@ -121,7 +178,7 @@ async function consumersNaming(
   for (let at = 0; at < refs.length; at += READ_CONCURRENCY) {
     await Promise.all(refs.slice(at, at + READ_CONCURRENCY).map(readOne));
   }
-  return holders;
+  return { named, unread };
 }
 
 const READ_CONCURRENCY = 16;

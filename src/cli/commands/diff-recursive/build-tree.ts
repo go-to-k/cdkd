@@ -45,7 +45,9 @@ import {
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import {
   findDestructiveChanges,
+  keptOldCopies,
   pendingOldCopyDeletes,
+  type OldCopiesKeptForConsumers,
 } from '../../../analyzer/destructive-changes.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import type { ReferenceProvenance } from '../../../types/state.js';
@@ -289,6 +291,8 @@ export async function buildDiffTree(args: {
    * subtree. Absent at the root.
    */
   inheritedMixedSecretTagKeys?: ReadonlySet<string>;
+  /** go-to-k/cdkd#8666: the root's old copies its deploy keeps (`oldCopiesKeptForConsumers`). */
+  keptOldCopiesFor?: (state: StackState) => Promise<OldCopiesKeptForConsumers>;
 }): Promise<DiffTreeNode> {
   const {
     stackName,
@@ -328,6 +332,7 @@ export async function buildDiffTree(args: {
     stackTags,
     inheritedMixedSecretParameters,
     inheritedMixedSecretTagKeys,
+    keptOldCopiesFor,
   } = args;
   const unboundHealer = attributeHealerFor?.(stackName, region);
   // go-to-k/cdkd#6871: the stack tags merged as the deploy merges them,
@@ -505,6 +510,11 @@ export async function buildDiffTree(args: {
     changes,
     ccRouteUnavailableReason ?? (() => undefined)
   );
+  // go-to-k/cdkd#8666: read only for an entry held for consumers.
+  const kept =
+    ssmNameHeal === 'pending' || isNestedChild
+      ? undefined
+      : await keptOldCopiesFor?.(stateAfterAdoption);
   // go-to-k/cdkd#7068: what this node PRINTS, masked by provenance; every
   // decision below reads the unmasked `changes`.
   const node: DiffTreeNode = {
@@ -555,8 +565,11 @@ export async function buildDiffTree(args: {
       // Not under a nested row no engine runs for: no deploy deletes them there.
       ...(ssmNameHeal === 'pending'
         ? []
-        : pendingOldCopyDeletes(stackName, { ...state, resources: stateAfterAdoption.resources })),
+        : pendingOldCopyDeletes(stackName, stateAfterAdoption, kept)),
     ],
+    ...(kept !== undefined && {
+      keptOldCopies: keptOldCopies(stackName, stateAfterAdoption, kept),
+    }),
     children: [],
   };
   if (found && !isNestedChild && node.blocking.length === 0) {

@@ -23,7 +23,7 @@ interface StackState {
   exportNames?: string[]; // v9+: see below
   skippedOutputs?: Record<string, string>; // no bump
   orphans?: StackOrphanRecord[]; // no bump: rollback-orphaned Retain records, verbatim; re-adopted on legacy stacks only
-  supersededResources?: SupersededResourceRecord[]; // no bump: a replaced old resource to delete (record scrubbed like orphans); retried at cleanup, deleted by destroy, dropped once a record holds it (#5111); `heldForConsumers`: kept while an importer names it (#7017); diff / `--require-approval` count each as an `oldCopy` destructive change (#7235)
+  supersededResources?: SupersededResourceRecord[]; // no bump: a replaced old copy to delete (scrubbed like orphans); retried at cleanup, deleted by destroy, dropped once a record holds it (#5111); `heldForConsumers`: kept while an importer names it (#7017); diff / `--require-approval` count each as an `oldCopy` destructive change (#7235) unless an outside importer names it (#8666)
   conditionVerdicts?: Record<string, { verdict: boolean; fingerprint: string }>; // no bump: see below
   parentStack?: string; // v6+: nested-stack CHILD records only (absent = top-level); key cdkd/{parentStack}~{parentLogicalId}/{region}/state.json
   parentLogicalId?: string; // v6+: the child's row logical id in the parent
@@ -33,7 +33,7 @@ interface StackState {
   stackIdFromInstance?: true; // v16+: see stackIdTailOf
   retiredNameGenerations?: Record<string, number>; // v13+: logical id -> generation at exit
   pendingMovesOut?: PendingMoveOut[]; // no bump: unfinished `cdkd refactor` move out (ids); deploy/destroy refuse (#5212)
-  terminationProtection?: true; // no bump: written from synth (root only); destroy / state destroy refuse (#5238)
+  terminationProtection?: true; // no bump: from synth (root only); destroy / state destroy refuse (#5238)
   nestedSsmNamesChecked?: true; // no bump: children checked for a pre-#6272 SSM name (#6282)
   nestedStackTags?: Record<string, Record<string, string>>; // no bump: row -> child's applied stack tags (#6871)
   signalReceiverStackId?: string; // no bump: CFn signal receiver's StackId, AWS::StackId's value; destroy deletes it (#6705)
@@ -49,20 +49,20 @@ interface ResourceState {
   physicalId: string;
   resourceType: string;
   properties: Record<string, unknown>; // resolved values cdkd SENT (narrowed or dropped = absent)
-  observedProperties?: Record<string, unknown>; // v3+: AWS-current snapshot (drift baseline)
+  observedProperties?: Record<string, unknown>; // v3+: AWS snapshot (drift baseline)
   ccReadModelOmittedKeys?: string[]; // no bump: sent keys CC's read lacked; capture or same-value rollback keep (#8171, #8184)
   ccUnsetKeysAtCapture?: string[]; // no bump: CC snapshot/SDK-declared keys a read lacked (#8224, #8234)
   undeclaredWrittenKeys?: string[]; // no bump: drift skips these (#8255)
   ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509)
   lateReadPathsUnsetAtCapture?: string[]; // no bump: late-read paths a read left unset (#8456)
   observedCaptureMissed?: true; // no bump: no post-write baseline; drift partial (#8569, #8575)
-  attributes?: Record<string, unknown>; // for Fn::GetAtt resolution
+  attributes?: Record<string, unknown>; // Fn::GetAtt values
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)
   dependencies?: string[]; // for deletion order
   metadata?: Record<string, unknown>;
   deletionPolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate'; // v5+
   updateReplacePolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate'; // v5+
-  provisionedBy?: 'sdk' | 'cc-api'; // v7+: routing layer (absent = pre-v7 = SDK; NOT pinned — routing re-decides)
+  provisionedBy?: 'sdk' | 'cc-api'; // v7+: routing layer (absent = SDK; NOT pinned — routing re-decides)
   observedBaselineRefused?: true; // v10+: import refused a baseline; no writer may synthesize one from `properties`
   observedBaselineRefusalReason?: 'unverifiable-parameter' | 'incomplete-resolution'; // no bump: only the first survives an in-place UPDATE
   noEchoLeaves?: (string | number)[][]; // v11+: coordinates in `properties` stored `***` for a NoEcho parameter / declared-NoEcho GetAtt

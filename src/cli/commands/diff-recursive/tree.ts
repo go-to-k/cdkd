@@ -84,7 +84,8 @@ export function countBlocking(node: DiffTreeNode): number {
 export function treeIsWorthRendering(node: DiffTreeNode): boolean {
   // `treeHasChanges` already covers adoption since go-to-k/cdkd#2943 taught
   // `nodeHasChanges` about it, so this stays a two-term predicate.
-  return treeHasChanges(node) || countBlocking(node) > 0;
+  // go-to-k/cdkd#8666: a kept old copy is no change, but is shown.
+  return treeHasChanges(node) || countBlocking(node) > 0 || (node.keptOldCopies?.length ?? 0) > 0;
 }
 
 export function treeHasChanges(node: DiffTreeNode): boolean {

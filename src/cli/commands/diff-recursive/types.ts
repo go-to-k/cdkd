@@ -12,7 +12,7 @@ import type { RecordedSecretValues } from '../../../deployment/secret-redaction.
 import type { StateNamingSecrets } from '../../../deployment/secret-name-needles.js';
 import type { StaleAttributeHealer } from '../../../deployment/stale-attribute-heal.js';
 import type { LiveDbInstanceZoneReader } from '../../../deployment/zoneless-db-instance-heal.js';
-import type { DestructiveChange } from '../../../analyzer/destructive-changes.js';
+import type { DestructiveChange, KeptOldCopy } from '../../../analyzer/destructive-changes.js';
 import type { SecurityDiff } from '../../../analyzer/security-diff.js';
 import type { AllowedChange, ChangeAllowance } from '../../../analyzer/allow-change.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
@@ -140,6 +140,11 @@ export interface DiffTreeNode {
    * diff read. Drives `--fail-on=destructive`.
    */
   destructiveChanges: DestructiveChange[];
+  /**
+   * go-to-k/cdkd#8666: the old copies the deploy keeps, not deletes, because a
+   * stack outside the diffed selection still uses them. A top-level node only.
+   */
+  keptOldCopies?: KeptOldCopy[];
   /** Direct nested-stack children, DFS order. Empty for leaves and for non-recursive runs. */
   children: DiffTreeNode[];
 }

@@ -49,13 +49,15 @@ cdkd diff --all --json | jq '.[] | select(.changes != []) | .stack'
 ```
 
 Every field at the top level of a record is always present, so a script can
-rely on the same set of keys in every run.
+rely on the same set of keys in every run. The one exception is
+`keptOldCopies`, present only on a record that has one.
 
 | Field | Holds |
 | --- | --- |
 | `changes` | One entry per changed resource. |
 | `outputChanges` | One entry per changed stack output. |
 | `destructiveChanges` | All destructive changes, including those allowed by `--allow-change`. |
+| `keptOldCopies` | Present when the deploy keeps an old copy an earlier deploy replaced, because a stack outside the selection still uses it: `logicalId`, `resourceType`, `constructPath` when recorded, and `heldBy`, the stacks that still use it. |
 | `children` | One record per nested stack. |
 | `unreadable` | Resources in state the diff could not read. |
 | `unreadableContainers` | Whole parts of state the diff could not read. |

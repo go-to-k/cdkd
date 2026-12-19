@@ -3,6 +3,7 @@ import {
   findDestructiveChanges,
   orphanedLogicalIds,
   pendingOldCopyDeletes,
+  type OldCopiesKeptForConsumers,
 } from '../analyzer/destructive-changes.js';
 import {
   findRefactorHints,
@@ -104,6 +105,11 @@ export async function requireDeploymentApproval(args: {
    * this deploy deletes, so `destructive` and `any-change` ask about them.
    */
   supersededResources?: StackState['supersededResources'];
+  /**
+   * go-to-k/cdkd#8666: the old copies the deploy keeps for a stack outside
+   * it that still uses them (`oldCopiesKeptForConsumers`): not asked about.
+   */
+  keptForConsumers?: OldCopiesKeptForConsumers;
   template: CloudFormationTemplate;
   recreateTargetIds?: Iterable<string> | undefined;
   /** Hides secrets in the security table and the list of allowed changes. */
@@ -152,10 +158,11 @@ export async function requireDeploymentApproval(args: {
     const report = formatAllowedChanges(filtered.allowed, `--require-approval=${level}`);
     allowedChanges = args.secretMask ? args.secretMask()(report) : report;
   }
-  const oldCopies = pendingOldCopyDeletes(args.stackName, {
-    supersededResources: args.supersededResources,
-    resources: args.records,
-  });
+  const oldCopies = pendingOldCopyDeletes(
+    args.stackName,
+    { supersededResources: args.supersededResources, resources: args.records },
+    args.keptForConsumers
+  );
   const destructiveChanges = [
     ...findDestructiveChanges(
       args.stackName,
@@ -423,12 +430,14 @@ export async function requireOldCopiesApproval(args: {
   options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
   stackName: string;
   state: Pick<StackState, 'supersededResources' | 'resources'>;
+  /** go-to-k/cdkd#8666: as {@link requireDeploymentApproval}'s. */
+  keptForConsumers?: OldCopiesKeptForConsumers;
   outputsChange?: boolean;
 }): Promise<boolean> {
   const level = args.options.requireApproval;
   const approve = args.options.approveDeployment;
   if ((level !== 'destructive' && level !== 'any-change') || approve === undefined) return false;
-  const oldCopies = pendingOldCopyDeletes(args.stackName, args.state);
+  const oldCopies = pendingOldCopyDeletes(args.stackName, args.state, args.keptForConsumers);
   if (oldCopies.length === 0) return false;
   if (enclosingDeadlineExpired()) throw approvalAfterTimeout(args.stackName);
   let approved: boolean;
