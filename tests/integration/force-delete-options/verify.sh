@@ -3,11 +3,15 @@
 # (issue #7515). Cloud Control DeleteResource sends only the identifier, so a
 # report group holding reports (DeleteReports), a recently used Location API
 # key (ForceDelete) failed every destroy, and a KMS replica key was scheduled
-# for 30 days instead of its declared PendingWindowInDays.
+# for 30 days instead of its declared PendingWindowInDays. Issue #8640: the
+# same for a KMS key and an ECR repository (EmptyOnDelete) recorded as cc-api,
+# whose sticky exemption never sends a delete back to the SDK provider.
 # Phases: create the primary multi-Region key (another region) -> deploy ->
-# run a build into the report group and use the API key, proving the premise
-# (a plain DeleteReportGroup is refused) -> destroy -> everything gone, the
-# replica pending deletion within its declared 7 days.
+# move the KMS key and the ECR repository onto Cloud Control
+# (--recreate-via-cc-api) -> run a build into the report group, use the API
+# key and push an image into the repository, proving the premises (a plain
+# DeleteReportGroup and DeleteRepository are refused) -> destroy -> everything
+# gone, both keys pending deletion within their declared 7 days.
 
 set -euo pipefail
 
@@ -55,6 +59,9 @@ P="cdkd-fdo"
 GROUP_ARN=""
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 PRIMARY_KEY_ARN=""
+# Every AWS::KMS::Key id this run created (the SDK one the recreate replaces, then the Cloud Control one).
+CC_KEY_IDS=""
+SCRATCH=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -72,6 +79,12 @@ cleanup() {
     --delete-reports --region "${REGION}" >/dev/null 2>&1
   aws codebuild delete-project --name "${P}-project" --region "${REGION}" >/dev/null 2>&1
   aws location delete-key --key-name "${P}-key" --force-delete --region "${REGION}" >/dev/null 2>&1
+  aws ecr delete-repository --repository-name "${P}-repo" --force --region "${REGION}" >/dev/null 2>&1
+  for kid in ${CC_KEY_IDS}; do
+    aws kms schedule-key-deletion --key-id "${kid}" --pending-window-in-days 7 --region "${REGION}" >/dev/null 2>&1
+  done
+  CC_KEY_IDS=""
+  [ -z "${SCRATCH}" ] || rm -rf "${SCRATCH}"
   for id in $(aws appconfig list-applications --region "${REGION}" \
     --query "Items[?Name=='${P}-app'].Id" --output text 2>/dev/null); do
     for pid in $(aws appconfig list-configuration-profiles --application-id "${id}" --region "${REGION}" \
@@ -145,6 +158,20 @@ GROUP_ARN=$(record_of_type AWS::CodeBuild::ReportGroup '.physicalId')
 REPLICA_ID=$(record_of_type AWS::KMS::ReplicaKey '.physicalId')
 echo "    OK: Cloud Control records carry DeleteReports, ForceDelete and PendingWindowInDays"
 
+echo "==> Phase 1b: Move the KMS key and the ECR repository onto Cloud Control (#8640)"
+CC_KEY_IDS="$(record_field CcKey '.physicalId')"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --recreate-via-cc-api CcKey --recreate-via-cc-api Repo --force-stateful-recreation
+CC_KEY_ID=$(record_field CcKey '.physicalId')
+CC_KEY_IDS="${CC_KEY_IDS} ${CC_KEY_ID}"
+for id in CcKey Repo; do
+  BY=$(record_field "${id}" '.provisionedBy')
+  [ "${BY}" = "cc-api" ] || { echo "FAIL: premise: ${id} is provisioned by '${BY}' after --recreate-via-cc-api, not Cloud Control (the #8640 route)" >&2; exit 1; }
+done
+[ "$(record_field CcKey '.properties.PendingWindowInDays')" = "7" ] || { echo "FAIL: premise: CcKey PendingWindowInDays not recorded" >&2; exit 1; }
+[ "$(record_field Repo '.properties.EmptyOnDelete')" = "true" ] || { echo "FAIL: premise: Repo EmptyOnDelete not recorded" >&2; exit 1; }
+echo "    OK: CcKey (${CC_KEY_ID}) and Repo are recorded cc-api with their delete parameters"
+
 echo "==> Phase 2: Use the report group and the API key"
 STATUS=""
 for attempt in 1 2 3 4 5; do
@@ -177,8 +204,42 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' "https://places.geo.${REGION}.amaz
 [ "${CODE}" = "200" ] || { echo "FAIL: premise: the API key call answered ${CODE}" >&2; exit 1; }
 echo "    OK: the API key was used"
 
+# One image (a config blob and one layer, uploaded through the ECR API).
+SCRATCH=$(mktemp -d)
+echo hi >"${SCRATCH}/f.txt"
+tar -czf "${SCRATCH}/layer.tgz" -C "${SCRATCH}" f.txt
+upload_blob() { # usage: upload_blob <file>; prints "<digest> <size>"
+  local f="$1" dig size up
+  dig="sha256:$(shasum -a 256 "${f}" | cut -d' ' -f1)"
+  size=$(wc -c <"${f}" | tr -d ' ')
+  up=$(aws ecr initiate-layer-upload --repository-name "${P}-repo" --region "${REGION}" --query uploadId --output text)
+  aws ecr upload-layer-part --repository-name "${P}-repo" --region "${REGION}" --upload-id "${up}" \
+    --part-first-byte 0 --part-last-byte $((size - 1)) --layer-part-blob "fileb://${f}" >/dev/null
+  aws ecr complete-layer-upload --repository-name "${P}-repo" --region "${REGION}" --upload-id "${up}" \
+    --layer-digests "${dig}" >/dev/null
+  echo "${dig} ${size}"
+}
+read -r LAYER_DIGEST LAYER_SIZE < <(upload_blob "${SCRATCH}/layer.tgz")
+DIFF_ID="sha256:$(gunzip -c "${SCRATCH}/layer.tgz" | shasum -a 256 | cut -d' ' -f1)"
+printf '{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["%s"]},"config":{}}' \
+  "${DIFF_ID}" >"${SCRATCH}/config.json"
+read -r CONFIG_DIGEST CONFIG_SIZE < <(upload_blob "${SCRATCH}/config.json")
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"%s","size":%s},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip","digest":"%s","size":%s}]}' \
+  "${CONFIG_DIGEST}" "${CONFIG_SIZE}" "${LAYER_DIGEST}" "${LAYER_SIZE}" >"${SCRATCH}/manifest.json"
+aws ecr put-image --repository-name "${P}-repo" --region "${REGION}" --image-tag v1 \
+  --image-manifest "file://${SCRATCH}/manifest.json" >/dev/null
+if PREMISE=$(aws ecr delete-repository --repository-name "${P}-repo" --region "${REGION}" 2>&1); then
+  echo "FAIL: premise: a DeleteRepository without force succeeded on a repository holding an image" >&2
+  exit 1
+fi
+grep -q 'RepositoryNotEmptyException' <<<"${PREMISE}" || { echo "FAIL: premise: unexpected refusal: ${PREMISE}" >&2; exit 1; }
+echo "    OK: premise holds -- a plain delete of the image-holding repository is refused"
+
 echo "==> Phase 3: Destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# The exit code is checked after the #8640 assertions, so a refused repository
+# delete still reports which delete parameter was dropped (and the key's window).
+DESTROY_RC=0
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force || DESTROY_RC=$?
 
 N=$(aws codebuild batch-get-report-groups --report-group-arns "${GROUP_ARN}" --region "${REGION}" \
   --query 'reportGroups[].arn' --output text)
@@ -190,9 +251,30 @@ DUE=$(aws kms describe-key --key-id "${REPLICA_ID}" --region "${REGION}" --query
 DAYS=$(node -e 'console.log(Math.round((Date.parse(process.argv[1]) - Date.now()) / 86400000))' "${DUE}")
 [ "${DAYS}" -le 8 ] || { echo "FAIL: the replica is due in ${DAYS} days, not the declared 7 (PendingWindowInDays dropped)" >&2; exit 1; }
 echo "    OK: report group and API key gone; replica pending deletion in ${DAYS} days"
+# go-to-k/cdkd#8640: the cc-api key and repository, each checked before either fails the run.
+FAILS=0
+if ! gone_probe aws ecr describe-repositories --repository-names "${P}-repo" --region "${REGION}"; then
+  echo "FAIL: ECR repository ${P}-repo still exists after destroy (EmptyOnDelete dropped)" >&2
+  FAILS=$((FAILS + 1))
+fi
+STATE=$(aws kms describe-key --key-id "${CC_KEY_ID}" --region "${REGION}" --query 'KeyMetadata.KeyState' --output text)
+if [ "${STATE}" != "PendingDeletion" ]; then
+  echo "FAIL: key ${CC_KEY_ID} is '${STATE}' after destroy" >&2
+  FAILS=$((FAILS + 1))
+else
+  DUE=$(aws kms describe-key --key-id "${CC_KEY_ID}" --region "${REGION}" --query 'KeyMetadata.DeletionDate' --output text)
+  DAYS=$(node -e 'console.log(Math.round((Date.parse(process.argv[1]) - Date.now()) / 86400000))' "${DUE}")
+  if [ "${DAYS}" -gt 8 ]; then
+    echo "FAIL: the cc-api key is due in ${DAYS} days, not the declared 7 (PendingWindowInDays dropped)" >&2
+    FAILS=$((FAILS + 1))
+  fi
+fi
+[ "${FAILS}" -eq 0 ] || exit 1
+[ "${DESTROY_RC}" -eq 0 ] || { echo "FAIL: destroy exited ${DESTROY_RC}" >&2; exit 1; }
+echo "    OK: cc-api repository gone; cc-api key pending deletion in ${DAYS} days"
 APPS=$(aws appconfig list-applications --region "${REGION}" --query "Items[?Name=='${P}-app'].Id" --output text)
 [ -z "${APPS}" ] || { echo "FAIL: AppConfig application ${APPS} still exists after destroy" >&2; exit 1; }
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: AppConfig application and state gone"
 
-echo "[verify] PASS -- used report group and API key destroyed; replica scheduled for its declared window"
+echo "[verify] PASS -- used report group, API key and image-holding repository destroyed; replica and cc-api key scheduled for their declared window"

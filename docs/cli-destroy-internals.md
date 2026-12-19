@@ -189,6 +189,8 @@ CloudFormation does; a resource that does not keeps the Cloud Control delete.
 | `AWS::CodeBuild::ReportGroup` | `DeleteReports` | A group holding reports cannot be deleted |
 | `AWS::Location::APIKey` | `ForceDelete` | A key used in the last 90 days cannot be deleted |
 | `AWS::KMS::ReplicaKey` | `PendingWindowInDays` | The replica is scheduled for deletion in 30 days |
+| `AWS::KMS::Key` | `PendingWindowInDays` | The key is scheduled for deletion in 30 days |
+| `AWS::ECR::Repository` | `EmptyOnDelete` | A repository holding images cannot be deleted |
 | `AWS::AppConfig::ConfigurationProfile` | `DeletionProtectionCheck` (`BYPASS` / `APPLY`) | The account's deletion protection setting applies |
 | `AWS::EKS::Addon` | `PreserveOnDelete` | The add-on's software is removed from the cluster |
 | `AWS::Bedrock::Agent` | `SkipResourceInUseCheckOnDelete` | An agent in use cannot be deleted |
@@ -196,6 +198,10 @@ CloudFormation does; a resource that does not keeps the Cloud Control delete.
 | `AWS::WorkspacesInstances::VolumeAssociation` | `DisassociateMode: FORCE` | The volume is disassociated without force |
 | `AWS::ImageBuilder::Image` | `DeletionSettings` (`ExecutionRole`) | The AMIs, snapshots and container images the build made stay |
 | `AWS::NetworkFirewall::Firewall` | `DeleteAssociatedNatGateways: false` (proxy mode) | The NAT gateways Network Firewall created are deleted with the firewall |
+
+An `AWS::KMS::Key` or `AWS::ECR::Repository` reaches this table only when its
+record is on Cloud Control (`--recreate-via-cc-api`, `--pin-cc-api`): a delete
+never returns it to its SDK provider, which sends the value itself.
 
 An `AWS::GameLift::GameServerGroup` is always deleted by cdkd's own GameLift
 call, which sends a declared `DeleteOption`: `RETAIN` keeps the group's Auto

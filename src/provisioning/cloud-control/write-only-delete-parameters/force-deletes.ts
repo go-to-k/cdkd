@@ -132,35 +132,91 @@ function declaredPendingWindow(value: unknown): number | undefined {
 }
 
 /**
- * `AWS::KMS::ReplicaKey` `PendingWindowInDays`: `ScheduleKeyDeletion`'s
- * waiting period. The Cloud Control identifier is the key id. A key already
- * pending deletion (or gone) is this delete's end state, so the gone read
- * treats `PendingDeletion` as gone, as `KMSProvider.delete` does.
+ * `PendingWindowInDays`, `ScheduleKeyDeletion`'s waiting period, of a KMS key
+ * type. The Cloud Control identifier is the key id. A key already pending
+ * deletion (or gone) is this delete's end state, so the gone read treats
+ * `PendingDeletion` and `PendingReplicaDeletion` (a primary key waiting on
+ * its replicas) as gone, as `KMSProvider.delete` does.
  */
-export const kmsReplicaKeyPendingWindow: DirectDelete = {
-  applies: (properties) => declaredPendingWindow(properties?.['PendingWindowInDays']) !== undefined,
-  run: async ({ region, physicalId, properties, logger }) => {
-    const days = declaredPendingWindow(properties?.['PendingWindowInDays'])!;
-    const { KMSClient, ScheduleKeyDeletionCommand, DescribeKeyCommand } =
-      await import('@aws-sdk/client-kms');
-    const client = new KMSClient({ ...ambientClientDefaults(), region });
+function kmsPendingWindow(
+  resourceType: 'AWS::KMS::Key' | 'AWS::KMS::ReplicaKey',
+  label: string
+): DirectDelete {
+  return {
+    applies: (properties) =>
+      declaredPendingWindow(properties?.['PendingWindowInDays']) !== undefined,
+    run: async ({ region, physicalId, properties, logger }) => {
+      const days = declaredPendingWindow(properties?.['PendingWindowInDays'])!;
+      const { KMSClient, ScheduleKeyDeletionCommand, DescribeKeyCommand } =
+        await import('@aws-sdk/client-kms');
+      const client = new KMSClient({ ...ambientClientDefaults(), region });
+      try {
+        await deleteThenWaitGone({
+          what: `${label} ${physicalId}`,
+          resourceType,
+          logger,
+          remove: () =>
+            client.send(
+              new ScheduleKeyDeletionCommand({ KeyId: physicalId, PendingWindowInDays: days })
+            ),
+          status: () =>
+            statusOrGone(async () => {
+              const response = await client.send(new DescribeKeyCommand({ KeyId: physicalId }));
+              const state = response.KeyMetadata?.KeyState;
+              return state === 'PendingDeletion' || state === 'PendingReplicaDeletion'
+                ? undefined
+                : { status: state };
+            }, ['NotFoundException']),
+        });
+      } finally {
+        client.destroy();
+      }
+    },
+  };
+}
+
+/** `AWS::KMS::ReplicaKey` `PendingWindowInDays` (#7515). */
+export const kmsReplicaKeyPendingWindow = kmsPendingWindow(
+  'AWS::KMS::ReplicaKey',
+  'KMS replica key'
+);
+
+/**
+ * `AWS::KMS::Key` `PendingWindowInDays` (go-to-k/cdkd#8640): a record the
+ * sticky exemption keeps on Cloud Control at delete (it flips only with a
+ * template bag, which no delete has) was scheduled with the 30-day default.
+ */
+export const kmsKeyPendingWindow = kmsPendingWindow('AWS::KMS::Key', 'KMS key');
+
+/**
+ * `AWS::ECR::Repository` `EmptyOnDelete` (go-to-k/cdkd#8640): Cloud Control's
+ * `DeleteResource` of a repository holding images fails ("cannot be deleted
+ * because it still contains images", measured), where CloudFormation's
+ * handler sends `force` from the template. The identifier is the repository
+ * name. `DeleteRepository` is synchronous; the read confirms the end state.
+ */
+export const ecrRepositoryEmptyOnDelete: DirectDelete = {
+  applies: (properties) => declaredTrue(properties?.['EmptyOnDelete']),
+  run: async ({ region, physicalId, logger }) => {
+    const { ECRClient, DeleteRepositoryCommand, DescribeRepositoriesCommand } =
+      await import('@aws-sdk/client-ecr');
+    const client = new ECRClient({ ...ambientClientDefaults(), region });
     try {
       await deleteThenWaitGone({
-        what: `KMS replica key ${physicalId}`,
-        resourceType: 'AWS::KMS::ReplicaKey',
+        what: `ECR repository ${physicalId}`,
+        resourceType: 'AWS::ECR::Repository',
         logger,
         remove: () =>
-          client.send(
-            new ScheduleKeyDeletionCommand({ KeyId: physicalId, PendingWindowInDays: days })
-          ),
+          client.send(new DeleteRepositoryCommand({ repositoryName: physicalId, force: true })),
         status: () =>
           statusOrGone(async () => {
-            const response = await client.send(new DescribeKeyCommand({ KeyId: physicalId }));
-            const state = response.KeyMetadata?.KeyState;
-            return state === 'PendingDeletion' || state === 'PendingReplicaDeletion'
-              ? undefined
-              : { status: state };
-          }, ['NotFoundException']),
+            const response = await client.send(
+              new DescribeRepositoriesCommand({ repositoryNames: [physicalId] })
+            );
+            return response.repositories?.some((r) => r.repositoryName === physicalId) === true
+              ? { status: 'present' }
+              : undefined;
+          }, ['RepositoryNotFoundException']),
       });
     } finally {
       client.destroy();

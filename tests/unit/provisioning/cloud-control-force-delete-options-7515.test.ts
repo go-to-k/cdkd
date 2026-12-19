@@ -54,6 +54,11 @@ vi.mock('@aws-sdk/client-kms', () => ({
   ScheduleKeyDeletionCommand: fakeCommand('ScheduleKeyDeletionCommand'),
   DescribeKeyCommand: fakeCommand('DescribeKeyCommand'),
 }));
+vi.mock('@aws-sdk/client-ecr', () => ({
+  ECRClient: fakeClient('ecr'),
+  DeleteRepositoryCommand: fakeCommand('DeleteRepositoryCommand'),
+  DescribeRepositoriesCommand: fakeCommand('DescribeRepositoriesCommand'),
+}));
 vi.mock('@aws-sdk/client-location', () => ({
   LocationClient: fakeClient('location'),
   DeleteKeyCommand: fakeCommand('DeleteKeyCommand'),
@@ -184,6 +189,32 @@ const CASES: Case[] = [
     declared: [{ PendingWindowInDays: 7 }, { PendingWindowInDays: '7' }],
     undeclared: [{}, { PendingWindowInDays: 6 }, { PendingWindowInDays: 31 }, { PendingWindowInDays: 'x' }],
     expectedInput: { KeyId: 'mrk-1234', PendingWindowInDays: 7 },
+  },
+  // go-to-k/cdkd#8640: an 'sdk-coverage' exemption leaves a cc-api record on
+  // Cloud Control at delete, whose DeleteResource schedules 30 days.
+  {
+    type: 'AWS::KMS::Key',
+    service: 'kms',
+    physicalId: '1234abcd-12ab-34cd-56ef-1234567890ab',
+    deleteCmd: 'ScheduleKeyDeletionCommand',
+    readCmd: 'DescribeKeyCommand',
+    gone: () => Promise.resolve({ KeyMetadata: { KeyState: 'PendingReplicaDeletion' } }),
+    declared: [{ PendingWindowInDays: 7 }, { PendingWindowInDays: '7' }],
+    undeclared: [{}, { PendingWindowInDays: 6 }, { PendingWindowInDays: 31 }, { PendingWindowInDays: 'x' }],
+    expectedInput: { KeyId: '1234abcd-12ab-34cd-56ef-1234567890ab', PendingWindowInDays: 7 },
+  },
+  // go-to-k/cdkd#8640: Cloud Control's DeleteResource refuses a repository
+  // holding images ("still contains images", measured).
+  {
+    type: 'AWS::ECR::Repository',
+    service: 'ecr',
+    physicalId: 'my-repo',
+    deleteCmd: 'DeleteRepositoryCommand',
+    readCmd: 'DescribeRepositoriesCommand',
+    gone: notFound('RepositoryNotFoundException'),
+    declared: [{ EmptyOnDelete: true }, { EmptyOnDelete: 'true' }],
+    undeclared: [{}, { EmptyOnDelete: false }, { EmptyOnDelete: 'false' }],
+    expectedInput: { repositoryName: 'my-repo', force: true },
   },
   {
     type: 'AWS::Location::APIKey',
