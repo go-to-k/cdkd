@@ -23,7 +23,7 @@ import type { ResourceState } from '../../../src/types/state.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
-  return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
+  return { ...actual, withRetry: (fn: () => Promise<unknown>) => fn() };
 });
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -206,13 +206,13 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[]; creat
   const calls: string[] = [];
   const sentR: unknown[] = [];
   const provider = {
-    create: vi.fn(async (logicalId: string, type: string, props: Record<string, unknown>) => {
+    create: async (logicalId: string, type: string, props: Record<string, unknown>) => {
       calls.push(`create ${logicalId}`);
       const id = shape.recreatedAs === 'fresh' ? FRESH_ID : String(props['TopicName'] ?? logicalId);
       live.add(key(type, id, props));
       return { physicalId: id, attributes: {} };
-    }),
-    update: vi.fn(
+    },
+    update: 
       async (
         logicalId: string,
         physicalId: string,
@@ -227,8 +227,8 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[]; creat
         if (live.delete(key(type, physicalId, previous))) live.add(key(type, id, props));
         return { physicalId: id, wasReplaced: false, attributes: {} };
       }
-    ),
-    delete: vi.fn(
+    ,
+    delete: 
       async (logicalId: string, physicalId: string, type: string, props?: Record<string, unknown>) => {
         // A copy of X other than its new one: a type change or a move to
         // another function may keep the id.
@@ -236,27 +236,27 @@ async function run(shape: Shape): Promise<{ broken: string[]; arms: Arm[]; creat
         calls.push(`delete ${logicalId} ${physicalId}${other}`);
         live.delete(key(type, physicalId, props));
       }
-    ),
-    parentSlotMoved: vi.fn(async (physicalId: string, _l: string, type: string) => {
+    ,
+    parentSlotMoved: async (physicalId: string, _l: string, type: string) => {
       const old = isOldCopy(physicalId, type);
       if (old && shape.oldCopy === 'slot-unread') throw new Error('InternalFailure');
       return old && shape.oldCopy === 'slot-moved';
-    }),
-    readCurrentState: vi.fn(
+    },
+    readCurrentState: 
       async (physicalId: string, _l: string, type: string, props?: Record<string, unknown>) => {
         const old = isOldCopy(physicalId, type, props);
         if (old && shape.oldCopy === 'unreadable') return {};
         if (old && shape.oldCopy === 'unknown') throw new Error('InternalFailure');
         return live.has(key(type, physicalId, props)) ? { TopicName: physicalId } : RESOURCE_NOT_FOUND;
       }
-    ),
+    ,
   };
   const logger = {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    setLevel: vi.fn(),
+    debug: () => undefined,
+    info: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+    setLevel: () => undefined,
     child: () => logger,
   } as unknown as RollbackExecutorContext['logger'];
   const ctx: RollbackExecutorContext = {
