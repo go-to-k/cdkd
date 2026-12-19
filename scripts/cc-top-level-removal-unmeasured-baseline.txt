@@ -407,7 +407,7 @@ AWS::EC2::LocalGatewayRouteTableVPCAssociation Tags
 AWS::EC2::LocalGatewayRouteTableVirtualInterfaceGroupAssociation Tags
 AWS::EC2::LocalGatewayVirtualInterface Tags
 AWS::EC2::LocalGatewayVirtualInterfaceGroup Tags
-AWS::EC2::NatGateway AvailabilityZoneAddresses SecondaryAllocationIds
+AWS::EC2::NatGateway AvailabilityZoneAddresses
 AWS::EC2::NetworkInsightsAccessScope Tags
 AWS::EC2::NetworkInsightsAccessScopeAnalysis Tags
 AWS::EC2::NetworkInsightsAnalysis AdditionalAccounts Tags
@@ -523,7 +523,6 @@ AWS::Glue::Catalog AllowFullTableExternalDataAccess CreateDatabaseDefaultPermiss
 AWS::Glue::IdentityCenterConfiguration Scopes UserBackgroundSessionsEnabled
 AWS::Glue::Integration DataFilter Description Tags
 AWS::Glue::IntegrationResourceProperty SourceProcessingProperties
-AWS::Glue::Job AllocatedCapacity MaxCapacity NumberOfWorkers WorkerType
 AWS::Glue::Schema CheckpointVersion Description
 AWS::Glue::Trigger Predicate Schedule
 AWS::Glue::UserDefinedFunction ArtifactLocation
@@ -665,7 +664,7 @@ AWS::LakeFormation::DataLakeSettings Admins AllowExternalDataFiltering AllowFull
 AWS::LakeFormation::Resource HybridAccessEnabled RoleArn WithFederation
 AWS::Lambda::EventInvokeConfig DestinationConfig MaximumEventAgeInSeconds MaximumRetryAttempts
 AWS::Lambda::EventSourceMapping AmazonManagedKafkaEventSourceConfig DocumentDBEventSourceConfig Queues SelfManagedKafkaEventSourceConfig
-AWS::Lambda::Function AcceleratorConfig CapacityProviderConfig DurableConfig FunctionScalingConfig ImageConfig Runtime RuntimeConfig
+AWS::Lambda::Function AcceleratorConfig CapacityProviderConfig DurableConfig FunctionScalingConfig ImageConfig RuntimeConfig
 AWS::Lambda::MicrovmImage Tags
 AWS::Lambda::NetworkConnector OperatorRole Tags
 AWS::Lambda::Version FunctionScalingConfig

@@ -349,13 +349,21 @@ export function keptRemovalWarning(
     ? `a deploy of a template without ${safe(property)} is refused`
     : row.onlyWhileUndeclared !== undefined
       ? 'Cloud Control deploys are refused if the template omits all mutable settings'
-      : `a Cloud Control deploy of a template without ${safe(property)} is refused`;
+      : `a Cloud Control deploy of a template without ${safe(property)} is refused${besideText(row)}`;
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): ${safe(property)} is kept, not removed: ` +
     `${t.cause}. ${holds}, ` +
     `so ${refusal}. ` +
     `Instead: ${t.nextStep}.`
   );
+}
+
+/** The sibling condition of a conditioned refusal, for the warning (#8643, #8673). */
+function besideText(row: CcRemovalMeasurement): string {
+  const member = row.onlyWhileMemberDeclared;
+  if (member) return ` while ${safe(member.property)} declares ${safe(member.member)}`;
+  const declared = row.onlyWhileDeclared;
+  return declared ? ` while it declares ${declared.map(safe).join(' or ')}` : '';
 }
 
 function withProperties(

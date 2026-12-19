@@ -1688,15 +1688,23 @@ in the record. A count alone does not identify an address.
 For a list released as a whole, rollback leaves a mixed list unmanaged.
 Dropping `PrivateIpAddresses` releases the listed secondary addresses
 through EC2 and keeps the primary.
+Other types spell one value under a group of keys (`removeReadBack`, #8643):
+a Glue job reads its capacity back as `MaxCapacity`, `AllocatedCapacity`,
+`WorkerType` and `NumberOfWorkers`, and a NAT gateway pairs
+`SecondaryAllocationIds` with `SecondaryPrivateIpAddresses`. Removing one
+spelling removes every live member while the template declares none of them;
+the rollback restore above is the network interface's alone.
 
 Measured outcomes are rows of `CC_TOP_LEVEL_REMOVALS`
 (`src/provisioning/cc-top-level-removals.ts`); a `refuse-cfn-fails` row is
 refused at the deploy's plan, before any AWS call, and blocks `cdkd diff`.
 A row CloudFormation fails only beside a declared sibling carries
 `onlyWhileDeclared` (or `onlyWhileUndeclared` for the inverse), and is
-refused only while that holds on this deploy (#8040); a row whose outcome
-depends on a sibling's VALUE (a policy type, a destination kind) is not
-recorded and stays in the baseline.
+refused only while that holds on this deploy (#8040). `onlyWhileMemberDeclared`
+refuses only while a sibling object declares a member (Lambda `Runtime`
+beside `Code.ZipFile`, #8673); any other row whose outcome depends on a
+sibling's VALUE (a policy type, a destination kind) is not recorded and
+stays in the baseline.
 A `refuse-cc-cannot` row is refused the same way where CloudFormation applies
 the removal but Cloud Control cannot (its handler sends nothing AWS acts on);
 `refusedWhenEmptied` also refuses an emptied list (CodeBuild Fleet `Tags`,

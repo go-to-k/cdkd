@@ -13,7 +13,8 @@ export function removalRows(types: RemovalType[]) {
       conditional: Boolean(
         measurement?.onlyWhileDeclared ||
         measurement?.onlyWhileUndeclared ||
-        measurement?.onlyWhileSetUnchanged,
+        measurement?.onlyWhileSetUnchanged ||
+        measurement?.onlyWhileMemberDeclared,
       ),
       outcome: measurement ? outcomes[measurement.verdict] : ('Unmeasured' as const),
     })),

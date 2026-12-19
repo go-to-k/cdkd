@@ -901,7 +901,7 @@ cc-api AWS::Glue::DevEndpoint Arguments EndpointName ExtraJarsS3Path ExtraPython
 cc-api AWS::Glue::IdentityCenterConfiguration InstanceArn Scopes UserBackgroundSessionsEnabled
 cc-api AWS::Glue::Integration AdditionalEncryptionContext DataFilter Description IntegrationConfig IntegrationName KmsKeyId SourceArn Tags TargetArn
 cc-api AWS::Glue::IntegrationResourceProperty ResourceArn SourceProcessingProperties TargetProcessingProperties
-cc-api AWS::Glue::Job AllocatedCapacity Command GlueVersion MaxCapacity Name NumberOfWorkers Role WorkerType
+cc-api AWS::Glue::Job Command GlueVersion Name NumberOfWorkers Role WorkerType
 cc-api AWS::Glue::MLTransform Description GlueVersion InputRecordTables MaxCapacity MaxRetries Name NumberOfWorkers Role Timeout TransformEncryption TransformParameters WorkerType
 cc-api AWS::Glue::Partition CatalogId DatabaseName PartitionInput TableName
 cc-api AWS::Glue::Registry Description Name

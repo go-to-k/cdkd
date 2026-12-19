@@ -30,10 +30,9 @@ const sample = (name: string) => {
   return [{ Ipv6Address: '2001:db8::1' }];
 };
 const remove = (key: string): JsonPatchOp => ({ op: 'remove', path: `/${key}` });
-const pairs = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, props]) =>
-  Object.entries(props).flatMap(([key, row]) =>
-    row.removeReadBack ? [{ type, key, other: row.removeReadBack }] : []
-  )
+// The ENI's count and list pairs; groups of other types: cc-removal-read-back-groups-8643.test.ts.
+const pairs = Object.entries(CC_TOP_LEVEL_REMOVALS.get(ENI) ?? {}).flatMap(([key, row]) =>
+  row.removeReadBack ? [{ type: ENI, key, other: row.removeReadBack[0]! }] : []
 );
 
 describe('Cloud Control removal of a value with two read-back keys (#8040)', () => {
@@ -43,7 +42,7 @@ describe('Cloud Control removal of a value with two read-back keys (#8040)', () 
       [`${family}Prefixes`, `${family}PrefixCount`],
     ]);
     expected.push(['Ipv6Addresses', 'Ipv6AddressCount']);
-    expect(pairs.filter(({ type }) => type === ENI).map(({ key, other }) => [key, other]).sort()).toEqual(expected.sort());
+    expect(pairs.map(({ key, other }) => [key, other]).sort()).toEqual(expected.sort());
   });
 
   it.each(pairs)('sends both removals for $type.$key with one shared read', async ({ type, key, other }) => {

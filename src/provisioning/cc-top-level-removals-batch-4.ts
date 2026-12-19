@@ -74,12 +74,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
       // Dropping one alone left the prefix assigned. The IPv6 address pair
       // is asymmetric: removing the count keeps the addresses even under
       // CloudFormation, whereas removing the list releases them.
-      Ipv4PrefixCount: { ...RESET, removeReadBack: 'Ipv4Prefixes' },
-      Ipv4Prefixes: { ...RESET, removeReadBack: 'Ipv4PrefixCount' },
+      Ipv4PrefixCount: { ...RESET, removeReadBack: ['Ipv4Prefixes'] },
+      Ipv4Prefixes: { ...RESET, removeReadBack: ['Ipv4PrefixCount'] },
       Ipv6AddressCount: KEPT,
-      Ipv6Addresses: { ...RESET, removeReadBack: 'Ipv6AddressCount' },
-      Ipv6PrefixCount: { ...RESET, removeReadBack: 'Ipv6Prefixes' },
-      Ipv6Prefixes: { ...RESET, removeReadBack: 'Ipv6PrefixCount' },
+      Ipv6Addresses: { ...RESET, removeReadBack: ['Ipv6AddressCount'] },
+      Ipv6PrefixCount: { ...RESET, removeReadBack: ['Ipv6Prefixes'] },
+      Ipv6Prefixes: { ...RESET, removeReadBack: ['Ipv6PrefixCount'] },
       // As with a change to the list, Cloud Control accepts a removal but
       // leaves the secondaries assigned. The #7099 EC2 reconciliation clears them.
       PrivateIpAddresses: RESET,

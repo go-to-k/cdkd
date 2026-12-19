@@ -216,7 +216,9 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     };
     const conditioned = rows.filter(
       ({ measurement }) =>
-        measurement.onlyWhileDeclared !== undefined || measurement.onlyWhileUndeclared !== undefined
+        measurement.onlyWhileDeclared !== undefined ||
+        measurement.onlyWhileUndeclared !== undefined ||
+        measurement.onlyWhileMemberDeclared !== undefined
     );
     // Batch 1's four sibling-conditioned rows, the Lattice row (#8037),
     // batch 2's and batch 3's (#8040): a floor, so a batch whose conditions
@@ -224,7 +226,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(conditioned.length).toBeGreaterThanOrEqual(43);
     const unknown = conditioned.flatMap(({ type, property, measurement }) =>
       [...(measurement.onlyWhileDeclared ?? []), ...(measurement.onlyWhileUndeclared ?? []),
-        ...(measurement.onlyWhileSetUnchanged ? [measurement.onlyWhileSetUnchanged] : [])]
+        ...(measurement.onlyWhileSetUnchanged ? [measurement.onlyWhileSetUnchanged] : []),
+        ...(measurement.onlyWhileMemberDeclared ? [measurement.onlyWhileMemberDeclared.property] : [])]
         .filter((sibling) => sibling === property || !known(type).has(sibling))
         .map((sibling) => `${type} ${property}: ${sibling}`)
     );
@@ -284,7 +287,10 @@ describe('Cloud Control top-level removal population (#8037)', () => {
         expect(measurement.omitRemoval, label).toBeTruthy();
         expect(measurement.onlyWhileUndeclared, label).toEqual(SDK_OMISSIONS.get(label));
       } else {
-        expect(Object.keys(measurement).sort(), label).toEqual(['evidence', 'measuredOn', 'verdict']);
+        // A read-back group only shapes the Cloud Control patch (#8643).
+        const { removeReadBack, ...rest } = measurement;
+        if (removeReadBack !== undefined) expect(measurement.verdict, label).toBe('reset');
+        expect(Object.keys(rest).sort(), label).toEqual(['evidence', 'measuredOn', 'verdict']);
       }
       expect(secret[type]?.writeOnly?.some(([key]) => key === property), label).not.toBe(true);
     }
@@ -531,11 +537,16 @@ describe('measuredTable (#8040)', () => {
 describe('every refusal row is refused, and only on a removal (#8037, #8169)', () => {
   const refusedRows = rows.filter((r) => refusesRemoval(r.measurement));
 
-  // A row refused only beside a declared sibling is judged with that sibling recorded.
-  const siblingsOf = (type: string, property: string): Record<string, unknown> =>
-    Object.fromEntries(
-      (CC_TOP_LEVEL_REMOVALS.get(type)?.[property]?.onlyWhileDeclared ?? []).map((s) => [s, 's'])
-    );
+  // A row refused only beside a declared sibling (or a sibling's member,
+  // #8673) is judged with that sibling recorded.
+  const siblingsOf = (type: string, property: string): Record<string, unknown> => {
+    const row = CC_TOP_LEVEL_REMOVALS.get(type)?.[property];
+    const nested = row?.onlyWhileMemberDeclared;
+    return {
+      ...Object.fromEntries((row?.onlyWhileDeclared ?? []).map((s) => [s, 's'])),
+      ...(nested ? { [nested.property]: { [nested.member]: 's' } } : {}),
+    };
+  };
 
   const record = (type: string, property: string, value: unknown): Record<string, ResourceState> => ({
     R: {

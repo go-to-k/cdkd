@@ -1,10 +1,14 @@
-/** EC2 ENI allocations have both a count and a list in the read model (#8040). */
+/**
+ * One value the read model spells under several top-level keys (#8040):
+ * EC2 ENI allocations as a count and a list, Glue Job capacity (#8643).
+ */
 import { isIP } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import type { UpdateContext } from '../types/resource.js';
 import { CC_TOP_LEVEL_REMOVALS } from './cc-top-level-removals.js';
 import {
   livePrivateAddresses,
+  NETWORK_INTERFACE_TYPE,
   SECONDARY_ADDRESS_KEY,
 } from './cloud-control/eni-secondary-addresses.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
@@ -42,22 +46,27 @@ function restoredList(model: Bag | undefined, list: string, count: string): Bag[
 }
 
 /**
- * A single remove can succeed while the other key keeps the allocation.
- * Never touch a switch to the paired key or a nested change. The shared
- * read is mandatory here: sending a partial patch can silently lose the
- * record of the allocation. A missing member in a successful read is fine.
+ * A single remove can succeed while another live spelling of the same value
+ * keeps it: the read model's paired key (`removeReadBack`, #8040) or a
+ * whole group of them (Glue Job capacity, NAT gateway secondaries, #8643).
+ * When the removed key and the whole group are undeclared, remove every
+ * member the read holds. Never touch a switch to a paired key or a nested
+ * change. The shared read is mandatory here: sending a partial patch can
+ * silently lose the record of the allocation. A missing member in a
+ * successful read is fine. The rollback restore below is the ENI's alone.
  */
 export async function withCcRemovalReadBackResets(
   resourceType: string,
   patch: JsonPatchOp[],
   desired: Bag,
-  readLive: () => Promise<Bag | undefined>,
+  readLive: (purpose: string) => Promise<Bag | undefined>,
   context?: UpdateContext,
   keep?: (list: string, entries: Bag[], dropCount?: string) => void,
   attempted: Bag = {}
 ): Promise<JsonPatchOp[]> {
   const rows = CC_TOP_LEVEL_REMOVALS.get(resourceType);
   if (!rows) return patch;
+  const eniReplay = context?.replayingState === true && resourceType === NETWORK_INTERFACE_TYPE;
   let result = patch;
   let live: Bag | undefined;
   for (const op of patch) {
@@ -65,32 +74,44 @@ export async function withCcRemovalReadBackResets(
     // The opposite direction of a dropped count: allocating that many
     // *new* prefixes cannot restore the identities the old ENI held.
     const restoreCount =
-      context?.replayingState === true &&
-      (op.op === 'add' || op.op === 'replace') &&
-      key.endsWith('PrefixCount');
+      eniReplay && (op.op === 'add' || op.op === 'replace') && key.endsWith('PrefixCount');
     if (op.op !== 'remove' && !restoreCount) continue;
     const privateReplay =
-      context?.replayingState &&
+      eniReplay &&
       key === SECONDARY_ADDRESS_KEY &&
       !Object.hasOwn(desired, key) &&
       !Object.hasOwn(desired, 'SecondaryPrivateIpAddressCount');
-    const other = privateReplay
-      ? 'SecondaryPrivateIpAddressCount'
-      : Object.hasOwn(rows, key) && rows[key]?.removeReadBack;
-    if (!other || (!restoreCount && Object.hasOwn(desired, key)) || Object.hasOwn(desired, other))
+    const group = privateReplay
+      ? ['SecondaryPrivateIpAddressCount']
+      : Object.hasOwn(rows, key)
+        ? rows[key]?.removeReadBack
+        : undefined;
+    if (
+      !group ||
+      group.length === 0 ||
+      (!restoreCount && Object.hasOwn(desired, key)) ||
+      group.some((member) => Object.hasOwn(desired, member))
+    )
       continue;
-    const path = `/${other}`;
+    const other = group[0]!;
     // A list-to-count rollback emits both ops. Consume the matching list
     // removal in either order before restoring the saved identities.
-    if (restoreCount) result = result.filter((p) => p.op !== 'remove' || p.path !== path);
-    if (result.some((p) => p.path === path || p.path.startsWith(`${path}/`))) continue;
-    live ??= await readLive();
+    if (restoreCount) result = result.filter((p) => p.op !== 'remove' || p.path !== `/${other}`);
+    const touched = (member: string): boolean =>
+      result.some((p) => p.path === `/${member}` || p.path.startsWith(`/${member}/`));
+    const members = group.filter((member) => !touched(member));
+    if (members.length === 0) continue;
+    live ??= await readLive(
+      resourceType === NETWORK_INTERFACE_TYPE
+        ? 'identify the network interface allocations to preserve or release'
+        : 'identify the other live spellings of a removed property'
+    );
     if (!live || Object.keys(live).length === 0) {
       throw new Error(
-        `Cannot safely update ${key}: Cloud Control GetResource did not return the current network interface model. Check read permissions and retry the update.`
+        `Cannot safely update ${key}: Cloud Control GetResource did not return the current ${resourceType} model. Check read permissions and retry the update.`
       );
     }
-    if (context?.replayingState) {
+    if (eniReplay) {
       const [count, list] = key.endsWith('Count') ? [key, other] : [other, key];
       // Private lists with a usable snapshot were normalized before the diff.
       const original = privateReplay
@@ -132,7 +153,9 @@ export async function withCcRemovalReadBackResets(
       }
     }
     if (!Object.hasOwn(live, key)) result = result.filter((p) => p !== op);
-    if (Object.hasOwn(live, other)) result = [...result, { op: 'remove', path }];
+    for (const member of members) {
+      if (Object.hasOwn(live, member)) result = [...result, { op: 'remove', path: `/${member}` }];
+    }
   }
   return result;
 }
