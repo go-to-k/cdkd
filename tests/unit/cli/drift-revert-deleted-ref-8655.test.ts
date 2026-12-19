@@ -473,6 +473,10 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     expect(sends('8080', ['Rule'])).toBe(true);
     expect(sends({ Names: ['a', 'Off'] }, ['Rule'])).toBe(true);
     expect(sends('myqueue')).toBe(false);
+    // AWS holding `Off` only inside prose does not hold the whole `Off` the revert sends.
+    const held = drifted('R', 'AWS::X::Z', ['Ref'], { Ref: 'Turns Off nightly' });
+    const heldReport = report('S', { Rule: gone, R: { physicalId: 'r', resourceType: 'AWS::X::Z', properties: { Ref: 'Off' }, dependencies: ['Rule'] } }, [row, held]);
+    expect(deletedReferenceRefusals([heldReport], () => [], () => false).has(held)).toBe(true);
     // No edge: a non-ARN value never refuses, however it matches.
     expect(sends('42')).toBe(false);
     expect(sends(endpoint, ['Other'])).toBe(false);
