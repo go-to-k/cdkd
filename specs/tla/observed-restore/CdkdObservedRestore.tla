@@ -64,7 +64,7 @@
               is the record at deploy start (provision-node.ts:89, :455).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
-              (deploy-flow.ts:397, observed-capture.ts:397) and drained on
+              (deploy-flow.ts:397, observed-capture.ts:398) and drained on
               success only.
        UPDATE  (update-in-place.ts:430) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
@@ -124,7 +124,7 @@
           unapplied, update-in-place.ts:702; no provider here routes through
           Cloud Control, so that write is modelled in late-apply/.  The
           success drain likewise marks a declared P the update changed when
-          its read still shows the previous snapshot, observed-capture.ts:338,
+          its read still shows the previous snapshot, observed-capture.ts:339,
           #8610; here every update lands (A6), so it never fires: late-apply/.)
        outcomes
           ok        success: the capture is drained into the record

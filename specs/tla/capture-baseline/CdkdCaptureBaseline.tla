@@ -35,7 +35,7 @@
      Report    observed-capture-missed.ts:31 captureMissedOf: drift reports a
                marked record with no baseline as not compared (the drift
                command's compare step), never clean
-     Seed      expected-baseline.ts:96 baselineHoldingExpected: a fresh read
+     Seed      expected-baseline.ts:99 baselineHoldingExpected: a fresh read
                becomes the baseline with the record's claim at each
                difference drift reports (SeedExpected).  Its writers:
      Refresh   observed-capture.ts:317 the deploy-start refresh of a record
@@ -43,11 +43,11 @@
                deploy after a missed or failed capture
      Update    the same install for the read after an in-place update, at
                the keys it left unchanged (UpdateOther)
-     Import    import/observed-capture.ts:491 a migrated row's deployed
+     Import    import/observed-capture.ts:489 a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read
-     Revert    replay-observed-refresh.ts:195 a rollback in-place revert's
-               re-read; replay-revert-unapplied.ts:66 the keys it sent, :83 a
+     Revert    replay-observed-refresh.ts:198 a rollback in-place revert's
+               re-read; replay-revert-unapplied.ts:66 the keys it sent, :86 a
                key AWS is still changing is no evidence
 
    AWS traits (per run):
