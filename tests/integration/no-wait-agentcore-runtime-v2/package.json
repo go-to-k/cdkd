@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-no-wait-agentcore-runtime-v2",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd --no-wait and the default wait for a PlatformVersion V2 Bedrock AgentCore runtime: create, update and a destroy while it is still UPDATING",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.279.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

@@ -1161,7 +1161,8 @@
         "bedrock-agentcore",
         "cc-to-sdk-reroute-common-types-6",
         "local-engine-role-identity",
-        "no-wait-agentcore-runtime-endpoint"
+        "no-wait-agentcore-runtime-endpoint",
+        "no-wait-agentcore-runtime-v2"
       ],
       "signals": {
         "bedrock-agentcore": [
@@ -1174,6 +1175,9 @@
           "literal"
         ],
         "no-wait-agentcore-runtime-endpoint": [
+          "literal"
+        ],
+        "no-wait-agentcore-runtime-v2": [
           "literal"
         ]
       }

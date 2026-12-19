@@ -233,7 +233,7 @@ ec2-instance	2026-12-17T11:17:21Z	PASS	1102	verify.sh	PR8538 a0bcf5efc rc ok, or
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance-volume-attachment-drift	2026-12-18T23:13:12Z	PASS	1724	verify.sh	rc ok, orph clean
 ec2-route-targets	2026-12-13T20:23:32Z	PASS	743	verify.sh	rc ok, orph clean
-ec2-sg-ipv6-default-egress	2026-12-17T12:29:01Z	PASS	165	verify.sh	rc ok, orph clean
+ec2-sg-ipv6-default-egress	2026-12-19T11:13:35Z	PASS	201	verify.sh	rc ok, orph clean; +Empty/Emptied/Cleared #8631
 ec2-sg-source-group-name	2026-12-17T12:26:37Z	PASS	120	verify.sh	rc ok, orph clean; #8485 Phase 2b arm; at e59e7c8
 ec2-subnet-dns64	2026-11-29T10:52:25Z	PASS	287	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-vpc	2026-12-15T16:44:52Z	PASS	320	verify.sh	rc ok, orph clean, us-east-1
@@ -478,6 +478,7 @@ network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-source-nat	2026-11-28T19:04:50Z	PASS	331	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 no-wait-agentcore-runtime-endpoint	2026-11-29T10:21:30Z	PASS	546	verify.sh	rc ok, orph clean; #7208 full sweep
+no-wait-agentcore-runtime-v2	2026-12-19T11:28:49Z	PASS	957	verify.sh	rc ok, orph clean
 no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean; #7208 full sweep
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
