@@ -78,16 +78,13 @@ export function deletedResourceIds(
     'stackName' | 'region' | 'outcomes' | 'state' | 'crossStackWriters'
   >[]
 ): DeletedResourceIds[] {
-  const deletedRows = new Set<string>();
   const live = new Set<string>();
   for (const report of reports) {
     const gone = new Set(
       report.outcomes.filter((o) => o.kind === 'deleted').map((o) => o.logicalId)
     );
     for (const [logicalId, record] of Object.entries(report.state.resources ?? {})) {
-      if (gone.has(logicalId))
-        deletedRows.add(`${report.stackName}\0${report.region}\0${logicalId}`);
-      else for (const id of recordIds(record)) live.add(id);
+      if (!gone.has(logicalId)) for (const id of recordIds(record)) live.add(id);
     }
     for (const record of Object.values(report.crossStackWriters?.siblings ?? {}))
       for (const id of recordIds(record)) live.add(id);
@@ -96,8 +93,9 @@ export function deletedResourceIds(
   for (const report of reports) {
     for (const o of report.outcomes) {
       if (o.kind !== 'deleted') continue;
-      if (!deletedRows.has(`${report.stackName}\0${report.region}\0${o.logicalId}`)) continue;
-      const record = report.state.resources[o.logicalId]!;
+      const resources = report.state.resources ?? {};
+      const record = hasOwnKey(resources, o.logicalId) ? resources[o.logicalId] : undefined;
+      if (record === undefined) continue;
       const given = stringLeaves(record.properties, new Set());
       const own = recordIds(record).filter((id) => !live.has(id) && !given.has(id));
       const physicalId =
