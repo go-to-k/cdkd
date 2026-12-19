@@ -8,7 +8,8 @@ import {
   type HeldInlinePolicyRemoval,
   type RollbackInlinePolicyWriters,
 } from '../inline-policy-claims.js';
-import { maskedFailureText, safe } from './messages.js';
+import { safe } from './messages.js';
+import { maskedFailureText } from './failed-line.js';
 import { addRecordNames, createOpMasker } from './names.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
 

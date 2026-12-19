@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
 import { retryCarriedSupersededResources } from '../../../src/deployment/deploy-engine/superseded-retry.js';
+import { warnUnretriedReplacedDeletes } from '../../../src/deployment/deploy-engine/replacement/deferred-deletes.js';
 import {
   replayRollback,
   replayFailedOperations,
@@ -19,7 +20,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import { provisionResource } from '../../../src/deployment/deploy-engine/provision.js';
 import { ccUpdateUnsupportedRejection } from '../_cc-unsupported-action.js';
-import { maskedFailureText } from '../../../src/deployment/rollback-executor/messages.js';
+import { maskedFailureText } from '../../../src/deployment/rollback-executor/failed-line.js';
 import { protectionRefusalNote } from '../../../src/provisioning/protection-refusal.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
@@ -544,11 +545,56 @@ describe('site 3: a later deploy retries a kept superseded old copy', () => {
     expect(failedLines()[0]).toContain(NOTE_FRAGMENT);
   });
 
+  it('names --remove-protection in the kept remedy, never a plain cdkd destroy (go-to-k/cdkd#8636)', async () => {
+    failure = wrapped('AWS::Logs::LogGroup', 'Group', LOG_GROUP());
+    await carry();
+    expect(failedLines()[0]).toContain('`cdkd destroy --remove-protection` turns the protection off');
+    expect(failedLines()[0]).not.toContain('`cdkd destroy` deletes it');
+  });
+
   it('adds nothing for another refusal', async () => {
     failure = wrapped('AWS::Logs::LogGroup', 'Group', OTHER());
     await carry();
     expect(failedLines().length, printed.warn.join('\n')).toBe(1);
     expect(failedLines()[0]).not.toContain(NOTE_FRAGMENT);
+    expect(failedLines()[0]).toContain('and `cdkd destroy` deletes it');
+  });
+
+  it('a deferred delete a failed deploy never retried names --remove-protection when kept (go-to-k/cdkd#8636)', () => {
+    for (const [error, flagged] of [
+      [wrapped('AWS::Logs::LogGroup', 'Group', LOG_GROUP()), true],
+      [wrapped('AWS::Logs::LogGroup', 'Group', OTHER()), false],
+    ] as const) {
+      printed.warn.length = 0;
+      const engine = new DeployEngine(
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        { getProvider: () => ({}), getProviderFor: () => ({}) } as never,
+        { concurrency: 1 } as never,
+        'us-east-1'
+      );
+      const run = engine.replacementRun;
+      run.supersededEntries.set('Group', {} as never);
+      run.deferredReplacedDeletes = new Map([
+        [
+          'Group',
+          {
+            physicalId: 'group-old',
+            resourceType: 'AWS::Logs::LogGroup',
+            provisionedBy: 'sdk',
+            failureMessage: 'refused',
+            failureError: error,
+          } as never,
+        ],
+      ]);
+      warnUnretriedReplacedDeletes(run, engine.replacementDeps(), 'failed');
+      const line = printed.warn.find((l) => l.includes('Failed to delete old resource Group'));
+      expect(line, printed.warn.join('\n')).toBeDefined();
+      expect(line!.includes('--remove-protection')).toBe(flagged);
+      expect(line!.includes('the next deploy retries the delete)')).toBe(!flagged);
+    }
   });
 });
 
@@ -1162,6 +1208,48 @@ describe('rollback replay sites', () => {
       expect(rollbackFailed()).toHaveLength(1);
       expect(rollbackFailed()[0]).toContain(NOTE_FRAGMENT);
     });
+
+    // go-to-k/cdkd#8636: a replacement's reversal deletes the new copy, first
+    // (delete-first: recreate.ts) or to re-adopt a retained old copy
+    // (replay-revert.ts); that delete's refusal reaches the op's line marked.
+    const REFUSALS_8636 = [
+      ['a deletion-protection refusal', 'new-b', protectionFailure, true],
+      ['another refusal', 'new-b', otherFailure, false],
+      [
+        'the phrase only inside the new copy id',
+        'deletion-protection-demo',
+        () => wrapped(TYPE, 'B', awsError('ResourceInUseException', 'deletion-protection-demo is in use')),
+        false,
+      ],
+    ] as const;
+    const PATHS_8636 = [
+      ['delete-first', { oldResourceRetained: false, oldDeletedBeforeCreate: true }],
+      ['re-adopt', { oldResourceRetained: true }],
+    ] as const;
+    it.each(PATHS_8636.flatMap(([path, shape]) => REFUSALS_8636.map((r) => [path, shape, ...r] as const)))(
+      "a %s reversal's refused delete of the new copy: %s (go-to-k/cdkd#8636)",
+      async (_path, shape, _label, newId, failure, hasNote) => {
+        const ops: CompletedOperation[] = [
+          {
+            logicalId: 'B',
+            changeType: 'UPDATE',
+            resourceType: TYPE,
+            provisionedBy: 'sdk',
+            physicalId: newId,
+            previousState: res('old-b'),
+            ...shape,
+          },
+        ];
+        const ctx = ctxFor({
+          delete: deleteRefusing(newId, failure),
+          create: vi.fn().mockResolvedValue({ physicalId: 'old-b', attributes: {} }),
+        });
+        await replayRollback(ops, { B: res(newId) }, 'S', { ...ctx, removeProtectionCommand: 'rollback' });
+        expect(rollbackFailed(), warnings.join('\n')).toHaveLength(1);
+        expect(rollbackFailed()[0]!.includes(NOTE_FRAGMENT)).toBe(hasNote);
+        expect(rollbackFailed()[0]).not.toContain('--remove-protection');
+      }
+    );
 
     it('an UPDATE whose revert fails with a protection-phrased error carries none', async () => {
       const ops: CompletedOperation[] = [

@@ -21,7 +21,7 @@ import {
   namesSameResource,
   removeSuperseded,
   supersededResourcesOf,
-  SUPERSEDED_KEPT_REMEDY,
+  supersededKeptRemedy,
 } from '../superseded-resources.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import { replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
@@ -248,7 +248,7 @@ export async function runMovedIdCleanups(
           `  Rollback: the physical id ${safe(logicalId)} moved off (${shown}) was not sent its ` +
             `Delete: the rollback was interrupted. ` +
             (superseded !== undefined
-              ? `${SUPERSEDED_KEPT_REMEDY}.`
+              ? `${supersededKeptRemedy('not-sent')}.`
               : `It is no longer tracked by cdkd; delete what the handler made under it manually.`)
         )
       );
@@ -353,7 +353,7 @@ export async function runMovedIdCleanups(
             // go-to-k/cdkd#7635: cdkd's own constant clause.
             `it moved off (${shown}) failed: ${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, sent.physicalId)}. ` +
             (superseded !== undefined
-              ? `${SUPERSEDED_KEPT_REMEDY}.`
+              ? `${supersededKeptRemedy({ error: deleteError, resourceType: sent.resourceType, physicalId: sent.physicalId })}.`
               : `It is no longer tracked by cdkd; delete what the handler made under it manually.`)
         )
       );

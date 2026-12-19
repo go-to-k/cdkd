@@ -213,6 +213,17 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     expect(t.warns[0]).toContain('the delete of fs-1 failed');
   });
 
+  it('a delete AWS refused for deletion protection names the cause (go-to-k/cdkd#8636)', async () => {
+    const efs = provider({ 'tok-Fs': ['fs-1'] });
+    const aws = new Error('The file system cannot be deleted because deletion protection is enabled');
+    aws.name = 'ValidationException';
+    (aws as Error & { $metadata: unknown }).$metadata = { httpStatusCode: 400 };
+    efs.delete.mockRejectedValue(aws);
+    const t = frame({ doc: ledger(['Fs']), resources: { Fs: { Type: EFS } }, providers: { [EFS]: efs } });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
+    expect(t.warns[0]).toContain('deletion protection is on for this resource');
+  });
+
   it('a ledger that cannot be read keeps the record', async () => {
     const t = frame({ doc: 'unreadable' });
     expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);

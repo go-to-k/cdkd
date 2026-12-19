@@ -18,6 +18,8 @@ import {
   replacementDeletePolicy,
 } from '../provisioning/final-snapshot.js';
 import { CdkdError } from '../utils/error-handler.js';
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
+import { protectionRefusalWayOut } from '../provisioning/protection-refusal.js';
 import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
 import {
   type HolderJudgement,
@@ -377,10 +379,45 @@ function ownNotPending(
   return own.filter((entry) => !added.some((a) => namesSameResource(a.state, entry.state)));
 }
 
-/** The remedy a kept entry's warning names. */
-export const SUPERSEDED_KEPT_REMEDY =
-  'cdkd keeps it in state: the next `cdkd deploy` of this stack retries the delete, and ' +
-  '`cdkd destroy` deletes it';
+/**
+ * A kept entry's failed delete, or `'not-sent'` when no delete was sent (an
+ * interrupt, a snapshot or holder check that refused first).
+ */
+export type SupersededKeptFailure =
+  | { readonly error: unknown; readonly resourceType: string; readonly physicalId: string }
+  | 'not-sent';
+
+/**
+ * The remedy a kept entry's warning names. A delete AWS refused for the
+ * entry's deletion protection fails the same way on every retry and under a
+ * plain `cdkd destroy`, so that remedy names `--remove-protection` instead
+ * (go-to-k/cdkd#8636), read through `protectionRefusalWayOut` as every
+ * printer of a delete failure is. No closing period. It never renders
+ * `physicalId`: `scripts/check-secret-physical-id-log.ts` relies on that.
+ */
+export function supersededKeptRemedy(failure: SupersededKeptFailure): string {
+  const way =
+    failure === 'not-sent'
+      ? undefined
+      : protectionRefusalWayOut(failure.error, failure.resourceType, failure.physicalId);
+  if (way === 'flag') {
+    return (
+      'cdkd keeps it in state: once its deletion protection is turned off, the next ' +
+      '`cdkd deploy` of this stack retries the delete; ' +
+      `${proseQuoted(cdkdRemedy('cdkd destroy', '--remove-protection'), '`')} turns the protection off and deletes it`
+    );
+  }
+  if (way === 'manual') {
+    return (
+      'cdkd keeps it in state: once its deletion protection is turned off, the next ' +
+      '`cdkd deploy` of this stack retries the delete, and `cdkd destroy` deletes it'
+    );
+  }
+  return (
+    'cdkd keeps it in state: the next `cdkd deploy` of this stack retries the delete, and ' +
+    '`cdkd destroy` deletes it'
+  );
+}
 
 /** `state` without `supersededResources`, for a writer that writes its own. */
 export function withoutSuperseded<T extends Pick<StackState, 'supersededResources'>>(

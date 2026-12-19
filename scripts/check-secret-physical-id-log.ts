@@ -131,7 +131,11 @@ const MASKER_MODULE = /(^|\/)secret-physical-id\.js$/;
  * Take an id only to REMOVE it from AWS text before matching, and return fixed
  * cdkd text: an id passed to one is not rendered (go-to-k/cdkd#7635).
  */
-const ID_STRIPPERS = new Set(['protectionRefusalNote', 'protectionRefusalHint']);
+const ID_STRIPPERS = new Set([
+  'protectionRefusalNote',
+  'protectionRefusalHint',
+  'supersededDestroyRemedy', // go-to-k/cdkd#8636
+]);
 /** The modules the strippers above must be imported from. */
 const STRIPPER_MODULE = /(^|\/)(protection-refusal|protection-refusal-hint)\.js$/;
 

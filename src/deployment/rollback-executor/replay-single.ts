@@ -29,12 +29,8 @@ import {
   unroutableReplacementError,
 } from './plan.js';
 import { createOpMasker, addRecordNames } from './names.js';
-import {
-  safe,
-  rollbackFailedLine,
-  maskedRollbackEventError,
-  recordRollbackSkip,
-} from './messages.js';
+import { safe, maskedRollbackEventError, recordRollbackSkip } from './messages.js';
+import { rollbackFailedLine } from './failed-line.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { replayDelete, replayOrphanFlag, replayOrphanRetain } from './replay-orphan-delete.js';
 import { replayReadopt, replayRevert } from './replay-revert.js';
@@ -259,7 +255,7 @@ export async function replaySingle(
     // The id is named only when plain, described otherwise: the text after it
     // can name a `cdkd` command on the same line — every refusal this module
     // builds does (go-to-k/cdkd#4214).
-    logger.warn(rollbackFailedLine('', op, rollbackError, mask));
+    logger.warn(rollbackFailedLine('', op, rollbackError, mask, ctx));
     logger.warn('  Continuing with remaining rollback operations...');
     result.failures++;
     const failedRoute = scope.createRollbackRoute ?? op.provisionedBy;

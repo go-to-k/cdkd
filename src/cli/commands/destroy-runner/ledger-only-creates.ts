@@ -39,6 +39,7 @@ import {
   loadProviderClasses,
   registerAllProviders,
 } from '../../../provisioning/register-providers.js';
+import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import type { DeleteContext } from '../../../provisioning/region-check.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import type { SentCreateToken } from '../../../state/create-token-ledger.js';
@@ -390,8 +391,14 @@ async function settle(
       try {
         await provider.delete(logicalId, physicalId, resourceType, undefined, deleteContext);
       } catch (error) {
+        // go-to-k/cdkd#8636: a protection refusal names the flag; cdkd's own clause.
         return unsettledBecause(
-          safeMsg`the delete of ${displayPhysicalId(resourceType, physicalId)} failed: ${describeAwsFailure(error).summary}`
+          safeMsg`the delete of ${displayPhysicalId(resourceType, physicalId)} failed: ${describeAwsFailure(error).summary}` +
+            protectionRefusalNote(error, physicalId, {
+              command: 'destroy',
+              resourceType,
+              removeProtection: ctx.removeProtection,
+            })
         );
       }
       result.deletedCount++;

@@ -529,11 +529,11 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       recordEvent: (e) => eventRecorder.record(maskEventTextWithBoundBags(e)),
       finalSnapshotClients,
       skipFinalSnapshot: options.skipFinalSnapshot === true,
-      // go-to-k/cdkd#4678: only on an explicit flag.
+      // go-to-k/cdkd#4678: only on an explicit flag; #8636: a refusal names it.
       ...(options.removeProtection === true && { removeProtection: true }),
-      // go-to-k/cdkd#4696: a journaled orphan another stack's record holds
-      // now is not deleted, nor stripped of protection. Lazy: read only
-      // when such an orphan reaches its delete.
+      removeProtectionCommand: 'rollback',
+      // go-to-k/cdkd#4696: a journaled orphan another stack's record holds now
+      // is not deleted, nor stripped of protection. Lazy: read at its delete.
       foreignHolder: makeForeignHolderScan(setup.stateBackend)({ stackName, region }),
       // Issue #2057: the producer regions this stack read across. A replayed
       // `{{resolve:...}}` expression that a cross-region read put in this

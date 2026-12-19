@@ -12,6 +12,9 @@
 #   2e/2f. (issue #7635) re-deploy with a protected log group removed ->
 #      expect exit 2 and a warning naming the deletion protection; turn it off
 #      out of band and re-deploy -> expect the log group deleted
+#   2g. (issue #8636) replace the protected table -> its old copy is kept,
+#      and the kept remedy names --remove-protection; 3a checks the
+#      destroy's superseded line, and 6 that step 5 deleted the old copy
 #   3. NEGATIVE: cdkd destroy --force (no --remove-protection)
 #      -> expect non-zero exit; stack state must remain
 #   4. cdkd state list  -> stack still listed (not stripped from state)
@@ -108,6 +111,8 @@ DESTROY_4B_LOG=""
 DESTROY_3_LOG=""
 # Step 2e's captured deploy output (issue #7635), removed by cleanup the same way.
 DEPLOY_2E_LOG=""
+# Step 2g's (issue #8636), the same way.
+DEPLOY_2G_LOG=""
 # Step 4b's go-to-k/cdkd#2319 check: the deployments/*.jsonl keys before the
 # destroy, and the RESOURCE_FAILED events read after it (AWS text: removed by
 # cleanup on every exit).
@@ -186,6 +191,7 @@ cleanup() {
   [ -n "${DESTROY_4B_LOG}" ] && rm -f "${DESTROY_4B_LOG}"
   [ -n "${DESTROY_3_LOG}" ] && rm -f "${DESTROY_3_LOG}"
   [ -n "${DEPLOY_2E_LOG}" ] && rm -f "${DEPLOY_2E_LOG}"
+  [ -n "${DEPLOY_2G_LOG}" ] && rm -f "${DEPLOY_2G_LOG}"
   [ -n "${EVENT_KEYS_4B}" ] && rm -f "${EVENT_KEYS_4B}"
   [ -n "${FAILED_4B}" ] && rm -f "${FAILED_4B}"
   if [ "${rc}" -ne 0 ]; then
@@ -391,6 +397,40 @@ assert_gone "the removed log group after step 2f" \
   aws logs list-tags-log-group --log-group-name "${REMOVED_LOG_GROUP}" --region "${REGION}"
 echo "[verify] step 2f ok: ${REMOVED_LOG_GROUP} deleted"
 
+# Issue #8636: replace the protected table. AWS refuses the old copy's delete,
+# the deploy keeps it as a superseded entry, and the kept remedy must name
+# --remove-protection, not a plain `cdkd destroy`, which fails the same way.
+# Step 3a then checks the destroy's superseded line; step 5 deletes it.
+echo "[verify] step 2g: replace the protected table; its kept old copy names --remove-protection (#8636)"
+TABLE_LOGICAL_ID="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).state?.resources??{};const ids=Object.keys(r).filter(k=>k.startsWith("ProtectedTable")&&r[k].resourceType==="AWS::DynamoDB::Table");if(ids.length!==1)throw new Error("expected one ProtectedTable, got "+ids.join(","));process.stdout.write(ids[0])})')"
+OLD_TABLE_NAME="${TABLE_NAME}"
+DEPLOY_2G_LOG="$(mktemp)"
+set +e
+CDKD_TEST_7635_REMOVE_LOG_GROUP=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --recreate-via-cc-api "${TABLE_LOGICAL_ID}" --force-stateful-recreation -y > "${DEPLOY_2G_LOG}" 2>&1
+rc=$?
+set -e
+cat "${DEPLOY_2G_LOG}"
+kept_old="$(awk -v p="Failed to delete old resource ${TABLE_LOGICAL_ID}" \
+  '{ gsub(/\033\[[0-9;]*m/, "") } index($0, p) { print; exit }' "${DEPLOY_2G_LOG}")"
+rm -f "${DEPLOY_2G_LOG}"
+DEPLOY_2G_LOG=""
+if [ "${rc}" -ne 0 ]; then
+  echo "[verify] FAIL (#8636): the replacing deploy exited ${rc}, expected 0 (old copy kept)"
+  exit 1
+fi
+if [ -z "${kept_old}" ]; then
+  echo "[verify] FAIL (#8636): no kept old-copy line for ${TABLE_LOGICAL_ID} (sentinel missing)"
+  exit 1
+fi
+# The command carries the run's flags (--state-bucket), so match its head only.
+if [[ "${kept_old}" != *'cdkd destroy --remove-protection'* || "${kept_old}" == *'`cdkd destroy` deletes it'* ]]; then
+  echo "[verify] FAIL (#8636): the kept old copy's remedy does not name --remove-protection: ${kept_old}"
+  exit 1
+fi
+echo "[verify] step 2g ok: the kept old copy names --remove-protection"
+
 # ── NEGATIVE TEST ─────────────────────────────────────────────────
 # Without --remove-protection cdkd must NOT silently strip protected
 # resources. Every resource in the stack carries delete-protection in
@@ -444,6 +484,15 @@ for prefix in ProtectedLogGroup ProtectedTable ProtectedUserPool ProtectedInstan
   fi
 done
 echo "[verify] step 3a ok: every protected resource's failure names --remove-protection"
+# Issue #8636: the superseded old table's line names it too, never a plain re-run.
+sup_line="$(awk -v p="${TABLE_LOGICAL_ID}'s superseded AWS::DynamoDB::Table" \
+  '{ gsub(/\033\[[0-9;]*m/, "") } index($0, p) && index($0, "was not deleted") { print; exit }' \
+  "${DESTROY_3_LOG}")"
+if [[ -z "${sup_line}" || "${sup_line}" != *"${PROTECTION_HINT}"* || "${sup_line}" != *"--remove-protection"* ]]; then
+  echo "[verify] FAIL (#8636): the superseded table's line does not name --remove-protection: ${sup_line}"
+  exit 1
+fi
+echo "[verify] step 3a ok: the superseded table's line names --remove-protection"
 rm -f "${DESTROY_3_LOG}"
 DESTROY_3_LOG=""
 
@@ -711,6 +760,8 @@ if ${CLI} state list --state-bucket "${STATE_BUCKET}" | grep -q "${STACK}"; then
   exit 1
 fi
 echo "[verify] step 6 ok: state cleared"
+assert_gone "the superseded old table after step 5 (#8636)" \
+  aws dynamodb describe-table --table-name "${OLD_TABLE_NAME}" --region "${REGION}"
 
 # ── ORPHAN ASSERTION (issue #796) ─────────────────────────────────
 # The ASG-launched, termination-protected instance(s) captured in step

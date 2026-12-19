@@ -406,6 +406,14 @@ export interface RollbackExecutorContext {
    */
   removeProtection?: boolean | undefined;
   /**
+   * go-to-k/cdkd#8636: the command whose `--remove-protection` reaches a failed
+   * CREATE this replay could not delete, which the journal keeps: `destroy`
+   * for the `cdkd destroy` / `cdkd state destroy` journal sweep, `rollback`
+   * for `cdkd rollback`. A protection refusal's line names it. Absent (a
+   * deploy's automatic rollback), the line names the console.
+   */
+  removeProtectionCommand?: 'destroy' | 'rollback' | undefined;
+  /**
    * Who else holds a journaled orphan (`makeForeignHolderScan`, scoped to this
    * stack). Its presence marks a replay of a journal an EARLIER run wrote: the
    * delete of a journaled proven orphan then first asks it, and the live

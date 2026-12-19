@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { retryCarriedSupersededResources } from '../../../src/deployment/deploy-engine/superseded-retry.js';
-import { SUPERSEDED_KEPT_REMEDY, deleteSupersededEntry } from '../../../src/deployment/superseded-resources.js';
+import { deleteSupersededEntry, supersededKeptRemedy } from '../../../src/deployment/superseded-resources.js';
 import { journaledHolderRead } from '../../../src/deployment/journaled-holder.js';
 import type { ResourceProvider, SurvivorIdentityRead } from '../../../src/types/resource.js';
 import type { StackState, SupersededResourceRecord } from '../../../src/types/state.js';
@@ -230,7 +230,7 @@ describe('a superseded entry carrying identity compares the holder first (go-to-
       expect(routed.delete).not.toHaveBeenCalled();
       expect(host.supersededResources).toEqual([e]);
       const text = printed.warn.join('\n');
-      expect(text).toContain(`the deploy replaced. ${SUPERSEDED_KEPT_REMEDY}.`);
+      expect(text).toContain(`the deploy replaced. ${supersededKeptRemedy('not-sent')}.`);
       expect(text).not.toContain('..');
       expect(text).not.toContain(D1);
     });

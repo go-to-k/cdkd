@@ -1079,9 +1079,10 @@ describe('rollback-executor logs cannot forge a line from a planted journal (#30
     // inline-policy put-back's failure line (go-to-k/cdkd#4408) and a deferred
     // new-resource delete's (go-to-k/cdkd#5064).
     expect(
-      (src.match(/rollbackFailedLine\('(?:failed-op )?', op, (?:rollbackError|revertError), mask\)/g) ?? []).length
+      (src.match(/rollbackFailedLine\('(?:failed-op )?', op, (?:rollbackError|revertError), mask, ctx\)/g) ?? []).length
     ).toBe(2);
-    expect((src.match(/(?<!function )maskedFailureText\(\n/g) ?? []).length).toBe(3);
+    // go-to-k/cdkd#8636: plus the UPDATE arm of `rollbackFailedLine` (a marked delete).
+    expect((src.match(/(?<!function )maskedFailureText\(\n/g) ?? []).length).toBe(4);
     expect(src).toContain('const text = rollbackFailureText(error);');
     expect(src).toContain('return displaySafe(describeAwsFailure(error).detail);');
     expect(src).toContain('.map((line) => displaySafe(line))');
