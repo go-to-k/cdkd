@@ -81,6 +81,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from './cc-top-level-removals-batch-7.j
 import { CC_TOP_LEVEL_REMOVALS_BATCH_8 } from './cc-top-level-removals-batch-8.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_10 } from './cc-top-level-removals-batch-10.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
+import type { MeasuredValueShape } from './cc-measured-removal-shape.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
 export type CcRemovalVerdict =
@@ -138,6 +139,8 @@ export interface CcRemovalMeasurement {
   readonly omitRemoval?: string;
   /** Other live spellings of the value (#8643), removed too while none is declared. */
   readonly removeReadBack?: readonly string[];
+  /** Measured only in this desired shape; any other is unmeasured (`cc-measured-removal-shape.ts`, #8672). */
+  readonly onlyWhileValue?: MeasuredValueShape;
   /** For a refusal: only while the desired `property` declares `member` (#8673). */
   readonly onlyWhileMemberDeclared?: { readonly property: string; readonly member: string };
   /**

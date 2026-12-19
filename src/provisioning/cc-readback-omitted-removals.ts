@@ -54,6 +54,7 @@ import { displayIdent } from '../utils/display-safe.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
 import { TOP_LEVEL_DEFAULTS, TOP_LEVEL_PROPERTIES } from './top-level-required.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
+import { measuredShapeHolds } from './cc-measured-removal-shape.js';
 
 /** A measured removal of a property the read model omits. */
 export interface CcReadbackOmittedMeasurement {
@@ -198,18 +199,25 @@ export function readModelOmits(
  * Whether a removal of `property` of `resourceType` is refused (a `'proven'`
  * omission) or warned about (an `'unproven'` one). The words come from
  * {@link ccReadbackOmittedRemovalText}, the one reader of the measured rows.
+ * A measured `CC_TOP_LEVEL_REMOVALS` row decides instead, while its measured
+ * shape holds against `desiredValue` (the desired value of a top-level key,
+ * go-to-k/cdkd#8672). A caller with no desired side (the rollback keep) reads
+ * the record's own value, so the keep and the next deploy decide alike.
  */
 export function decideCcReadbackOmittedRemoval(
   resourceType: string,
   property: string,
-  record: ReadbackRecord
+  record: ReadbackRecord,
+  desiredValue?: (key: string) => unknown
 ): { refused: boolean; warned: boolean } {
   const neither = { refused: false, warned: false };
   const writeOnly = (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).some(
     (path) => path[0] === property
   );
   if (writeOnly) return neither;
-  if (CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property] !== undefined) return neither;
+  const row = CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property];
+  const valueOf = desiredValue ?? ((key: string) => record.properties?.[key]);
+  if (row !== undefined && measuredShapeHolds(row, valueOf)) return neither;
   if (topLevelRequiredDecides(resourceType, property)) return neither;
   // A key outside the type's registry schema (CloudFormation ignores it, and
   // Cloud Control is never sent it, #7594) changes nothing when removed.

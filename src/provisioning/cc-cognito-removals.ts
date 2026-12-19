@@ -86,6 +86,7 @@ export async function withCognitoRemovals(
   read: () => Promise<Bag | undefined>,
   context?: UpdateContext
 ): Promise<JsonPatchOp[]> {
+  patch = withCognitoMfaOff(patch, previous, desired);
   const observed = observedSetting(context?.observedBeforeUpdate, physicalId);
   // A later deploy can introduce a factor after the template dropped the
   // setting. CloudFormation clears even a setting first observed during a
@@ -132,4 +133,36 @@ export async function withCognitoRemovals(
     if (dropNested && has(model[template], field)) result.push({ op: 'remove', path: nested });
   }
   return result;
+}
+
+/**
+ * go-to-k/cdkd#8672: `MfaConfiguration` removed together with `EnabledMfas`.
+ * CloudFormation turns MFA off and clears the software-token factor. Cloud
+ * Control applies `remove /MfaConfiguration` to its read model and the
+ * handler leaves MFA as it was (measured: `OPTIONAL` kept, the deploy
+ * reporting success), and `EnabledMfas` is write-only, so no op names it.
+ * The pair is sent as `MfaConfiguration: OFF` with `EnabledMfas: []`,
+ * measured (us-east-1, 2026-12-20) to leave the pool as CloudFormation does:
+ * MFA `OFF`, no software-token configuration. `OFF` alone left the
+ * software-token factor enabled. Only that shape: the previous side held
+ * both, the desired side holds neither, and the patch removes
+ * `MfaConfiguration` (the write-only guard refuses the `EnabledMfas` removal
+ * otherwise, `cc-write-only-removals.ts`). Measured with `SOFTWARE_TOKEN_MFA`;
+ * an `SMS_MFA` factor takes the same explicit request, unmeasured. A pool
+ * with MFA on and no `EnabledMfas` (SMS by default) still sends the plain
+ * removal: go-to-k/cdkd#8681.
+ */
+export function withCognitoMfaOff(
+  patch: JsonPatchOp[],
+  previous: Bag,
+  desired: Bag
+): JsonPatchOp[] {
+  const removed = patch.some((op) => op.op === 'remove' && op.path === '/MfaConfiguration');
+  if (!removed || has(desired, 'MfaConfiguration') || has(desired, 'EnabledMfas')) return patch;
+  if (!has(previous, 'EnabledMfas')) return patch;
+  return [
+    ...patch.filter((op) => op.path !== '/MfaConfiguration' && op.path !== '/EnabledMfas'),
+    { op: 'add', path: '/MfaConfiguration', value: 'OFF' },
+    { op: 'add', path: '/EnabledMfas', value: [] },
+  ];
 }

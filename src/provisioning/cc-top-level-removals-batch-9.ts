@@ -9,6 +9,7 @@ import {
   APPSYNC_RESOLVER_10,
   KEPT_10,
   RESET_10,
+  neverHeld8672,
   omitted10,
   refusedViaCc10,
 } from './cc-top-level-removals-batch-10.js';
@@ -139,7 +140,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       AuthorizationScopes: RESET_10,
     },
   ],
-  ['AWS::AppSync::DataSource', { Description: RESET_9, MetricsConfig: RESET_9 }],
+  [
+    'AWS::AppSync::DataSource',
+    {
+      Description: RESET_9,
+      MetricsConfig: RESET_9,
+      // AppSync stores no role for an HTTP source; the other types require one.
+      ServiceRoleArn: neverHeld8672({ property: 'Type', values: ['HTTP'] }),
+    },
+  ],
   [
     'AWS::AppSync::Resolver',
     {

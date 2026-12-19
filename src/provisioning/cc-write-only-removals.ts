@@ -97,6 +97,13 @@ export type CcWriteOnlyRemovalMeasurement =
       readonly evidence: string;
       readonly cause: string;
       readonly nextStep: string;
+      /**
+       * Not refused when the same update also REMOVES every one of these
+       * siblings (the record holds it, the template does not): CloudFormation
+       * completes that removal, and so does the Cloud Control update, measured
+       * (go-to-k/cdkd#8672). A caller that cannot tell keeps the refusal.
+       */
+      readonly completesRemovedWith?: readonly string[];
     };
 
 /** #8081: omitting this input leaves the same service state on both paths. */
@@ -339,6 +346,8 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
         cause:
           'CloudFormation rejects the removal when MFA still requires an enabled method, while Cloud Control can leave the old methods enabled',
         nextStep: 'keep EnabledMfas declared with the methods that the pool should support',
+        // Removed together with MfaConfiguration, both engines turn MFA off (#8672).
+        completesRemovedWith: ['MfaConfiguration'],
       },
     },
   ],
@@ -672,6 +681,14 @@ function keyDeclared(key: string, change: ResourceChange, record: ResourceState)
   return !isNoValue(value);
 }
 
+/** The desired value of top-level `key`, read as {@link keyDeclared} reads it (go-to-k/cdkd#8672). */
+function desiredValue(key: string, change: ResourceChange, record: ResourceState): unknown {
+  const desired = change.desiredProperties;
+  if (desired !== undefined) return desired[key];
+  const pc = change.propertyChanges?.find((row) => row.path === key);
+  return pc !== undefined ? pc.newValue : record.properties?.[key];
+}
+
 /** Absent, null, or a literal `Ref: AWS::NoValue`. */
 function isNoValue(value: unknown): boolean {
   if (value === undefined || value === null) return true;
@@ -715,11 +732,18 @@ export function decideCcWriteOnlyRemoval(
     Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
   > = CC_WRITE_ONLY_REMOVALS,
   /** Whether a sibling is declared on this deploy, for a conditional row. */
-  declared: (sibling: string, kind: SiblingKind) => boolean = () => false
+  declared: (sibling: string, kind: SiblingKind) => boolean = () => false,
+  /** Whether this update removes a sibling the record holds (go-to-k/cdkd#8672). */
+  removedTogether: (sibling: string) => boolean = () => false
 ):
   | {
       refused: false;
-      why: 'not-owned' | 'delete-parameter' | 'no-op-cfn-parity' | 'reapply-cfn-parity';
+      why:
+        | 'not-owned'
+        | 'delete-parameter'
+        | 'no-op-cfn-parity'
+        | 'reapply-cfn-parity'
+        | 'completes-without-sibling';
     }
   | { refused: true; measurement?: Extract<CcWriteOnlyRemovalMeasurement, { verdict: 'refuse' }> } {
   if (!ccWriteOnlyRemovalLedgerOwns(resourceType, property)) {
@@ -740,7 +764,13 @@ export function decideCcWriteOnlyRemoval(
   ) {
     return { refused: false, why: row.verdict };
   }
-  if (row?.verdict === 'refuse') return { refused: true, measurement: row };
+  if (row?.verdict === 'refuse') {
+    // go-to-k/cdkd#8672: measured to complete once every listed sibling goes too.
+    if (row.completesRemovedWith?.every(removedTogether) === true) {
+      return { refused: false, why: 'completes-without-sibling' };
+    }
+    return { refused: true, measurement: row };
+  }
   if (isRemovableDeleteParameter(resourceType, property)) {
     return { refused: false, why: 'delete-parameter' };
   }
@@ -802,13 +832,21 @@ export function findCcWriteOnlyRemovalRefusals(input: {
         change.resourceType,
         pc.path,
         input.table,
-        (sibling, kind) => siblingDeclared(sibling, kind, change, record)
+        (sibling, kind) => siblingDeclared(sibling, kind, change, record),
+        (sibling) =>
+          !nothingRecorded(record.properties?.[sibling]) &&
+          !siblingDeclared(sibling, 'present', change, record)
       );
       if (!decision.refused) {
         // go-to-k/cdkd#8171: not schema write-only, but the record's last
         // Cloud Control read-back lacks it; see the module.
         if (decision.why === 'not-owned') {
-          const omitted = decideCcReadbackOmittedRemoval(change.resourceType, pc.path, record);
+          const omitted = decideCcReadbackOmittedRemoval(
+            change.resourceType,
+            pc.path,
+            record,
+            (key) => desiredValue(key, change, record)
+          );
           const row = {
             logicalId,
             resourceType: change.resourceType,
