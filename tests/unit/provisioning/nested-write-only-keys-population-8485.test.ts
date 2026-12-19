@@ -40,8 +40,8 @@ for (const [type, paths] of WRITE_ONLY_PATHS_SNAPSHOT) {
 
 describe('keysCarryingNoWriteOnlyValue over the write-only snapshot (go-to-k/cdkd#8485)', () => {
   it('sees the population the issue counted', () => {
-    expect(nestedOnly.length).toBe(126);
-    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(97);
+    expect(nestedOnly.length).toBe(127);
+    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(98);
     expect(topLevel.length).toBeGreaterThan(500);
   });
 
@@ -65,6 +65,7 @@ describe('keysCarryingNoWriteOnlyValue over the write-only snapshot (go-to-k/cdk
       'AWS::DMS::Endpoint RedisSettings',
       'AWS::DMS::Endpoint RedshiftSettings',
       'AWS::DMS::Endpoint S3Settings',
+      'AWS::DSQL::Cluster MultiRegionProperties',
       'AWS::DataSync::LocationFSxONTAP Protocol',
       'AWS::DynamoDB::GlobalTable GlobalSecondaryIndexes',
       'AWS::DynamoDB::GlobalTable Replicas',
@@ -276,7 +277,7 @@ describe('every residual nested write-only pair has one verdict (go-to-k/cdkd#84
       tally[v] = (tally[v] ?? 0) + 1;
     }
     expect(tally).toEqual({
-      row: 36,
+      row: 37,
       'create-only': 24,
       'cc-update-refused-member': 3,
       'resend-required': 10,

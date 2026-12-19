@@ -113,7 +113,7 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  rm -f destroy-protected.log
+  rm -f destroy-protected.log deploy-update.log
   set -eu
 }
 
@@ -201,7 +201,32 @@ echo "    cluster routed via Cloud Control API (provisionedBy=cc-api)"
 # --- Phase 2: in-place UPDATE (tag flip + protection ON) ---------------
 echo "==> Phase 2: re-deploy flipping tag phase=one -> two and protection ON (in-place CC update)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose > deploy-update.log 2>&1 \
+  || { tail -40 deploy-update.log >&2; echo "FAIL: Phase 2 deploy failed" >&2; exit 1; }
+
+# #8629: the multi-Region cluster's Tags-only patch leaves the unchanged
+# MultiRegionProperties out (its re-send calls UpdateCluster again). Sentinel:
+# the patch line must exist and carry /Tags, so a reworded debug line fails here
+# rather than passing as "no MultiRegionProperties op".
+MR_PATCH="$(grep -E 'patch operations for MultiRegionCluster:' deploy-update.log || true)"
+if [ -z "${MR_PATCH}" ] || ! grep -q '"/Tags"' <<<"${MR_PATCH}"; then
+  echo "FAIL: no Tags patch line for MultiRegionCluster in the Phase 2 verbose log" >&2
+  grep -n 'patch operations' deploy-update.log >&2 || true
+  exit 1
+fi
+if grep -q 'MultiRegionProperties' <<<"${MR_PATCH}"; then
+  echo "FAIL: the Tags-only update re-sent MultiRegionProperties: ${MR_PATCH}" >&2
+  exit 1
+fi
+echo "    multi-Region cluster: Tags-only patch left MultiRegionProperties out"
+MR_ID="$(state_output MultiRegionClusterId)"
+MR_WITNESS="$(aws dsql get-cluster --identifier "${MR_ID}" --region "${REGION}" \
+  --query 'multiRegionProperties.witnessRegion' --output text)"
+if [ "${MR_WITNESS}" = "None" ] || [ -z "${MR_WITNESS}" ]; then
+  echo "FAIL: multi-Region cluster ${MR_ID} lost its witness Region after Phase 2" >&2
+  exit 1
+fi
+echo "    multi-Region cluster kept its witness Region (${MR_WITNESS})"
 
 # The cluster must be the SAME cluster (no replacement): identifier and
 # creationTime unchanged.
