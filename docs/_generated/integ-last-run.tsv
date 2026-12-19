@@ -116,7 +116,7 @@ codebuild-project	2026-12-17T09:40:27Z	PASS	180	verify.sh	rc ok, orph clean
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-12-03T15:38:23Z	PASS	241	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 codedeploy-lambda-deployment-group	2026-12-15T20:25:25Z	PASS	1307	verify.sh	8e474f075 rc ok, 13 destroyed, orph clean, us-east-1
-cognito	2026-12-15T10:13:50Z	PASS	270	verify.sh	rc ok, orph clean
+cognito	2026-12-19T13:41:55Z	PASS	305	verify.sh	rc ok, orph clean (#8656 EMAIL_OTP create 7b/9b)
 cognito-custom-attribute-add	2026-12-18T18:57:25Z	PASS	270	verify.sh	rc ok, orph clean
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-lambda-triggers	2026-12-12T02:52:30Z	PASS	85	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)

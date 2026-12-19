@@ -27,6 +27,7 @@ import {
   clearsRemovedMfaConfig,
   withoutOffFactorEchoes,
   withOffEmailOtpCleared,
+  withoutIgnoredEmailOtpMessage,
 } from './mfa-request.js';
 import {
   ProvisioningError,
@@ -495,7 +496,8 @@ export async function update(
   const removedMfa =
     classifyDeclaredMfaConfiguration(properties['MfaConfiguration']) === 'absent' &&
     !hasMfaConfigProps(properties)
-      ? previousMfaOn(previousProperties)
+      ? // A previous message / subject without EMAIL_OTP left MFA OFF (#8646).
+        previousMfaOn(withoutIgnoredEmailOtpMessage(previousProperties))
       : '';
   // A template that drops every factor under OFF leaves the factor blocks on
   // the pool (issue #7128). Both arms send the same reset; the `else if`
@@ -694,7 +696,7 @@ export async function update(
     // ran before the first write.
     await this.reconcileSchemaCustomAttributes(physicalId, schemaPlan.addedCustom);
 
-    // EnabledMfas / email-OTP message+subject / WebAuthn config are NOT on
+    // EnabledMfas (with its email-OTP message) / WebAuthn config are NOT on
     // UpdateUserPool — apply them via SetUserPoolMfaConfig after the main
     // update (no-op when none are present), unless they already went first.
     if (!mfaFirstPrior) {

@@ -56,8 +56,8 @@ export function canonicalizeDesiredProperties(
  * `SOFTWARE_TOKEN_MFA` in `EnabledMfas` while `properties` declare no factor,
  * and drift compared the leftover against itself: clean.
  *
- * When the recorded `properties` declare no MFA factor nor email-OTP message
- * (WebAuthn properties alone count as none, #7177) and leave
+ * When the recorded `properties` declare no MFA factor (WebAuthn properties
+ * alone count as none, #7177; so does an email-OTP message, #8646) and leave
  * `MfaConfiguration` absent or `OFF`, and the baseline reads `OFF` too,
  * the template asks for no software token, and CloudFormation ends an OFF
  * update without one (#7128's A/B). So the BASELINE's `EnabledMfas` loses
@@ -105,16 +105,11 @@ export function canonicalizeDriftPair(
   if (resourceType !== 'AWS::Cognito::UserPool') return unchanged;
   const declared = properties['MfaConfiguration'];
   if (declared !== undefined && declared !== 'OFF') return unchanged;
-  // A declared factor or email-OTP message is the template's to compare. A
-  // WebAuthn-only declaration is not (#7177): the revert's full-replace call
-  // carries that block and no factor, which clears the leftovers too.
-  if (
-    readEnabledMfas(properties).declaresFactor ||
-    !!properties['EmailAuthenticationMessage'] ||
-    !!properties['EmailAuthenticationSubject']
-  ) {
-    return unchanged;
-  }
+  // A declared factor is the template's to compare. A WebAuthn-only
+  // declaration is not (#7177): the revert's full-replace call carries that
+  // block and no factor, which clears the leftovers too. Nor is an email-OTP
+  // message without EMAIL_OTP, which sends nothing (#8646).
+  if (readEnabledMfas(properties).declaresFactor) return unchanged;
   if (baseline['MfaConfiguration'] !== 'OFF') return unchanged;
   const recorded = baseline['EnabledMfas'];
   if (!Array.isArray(recorded)) return unchanged;

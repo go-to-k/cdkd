@@ -1224,6 +1224,7 @@ describe('CognitoUserPoolProvider', () => {
         mockSend.mockResolvedValueOnce({});
 
         await provider.create('MyUserPool', 'AWS::Cognito::UserPool', {
+          EnabledMfas: ['EMAIL_OTP'],
           EmailAuthenticationMessage: 'Your code is {####}',
           EmailAuthenticationSubject: 'Sign-in code',
         });
@@ -1234,10 +1235,7 @@ describe('CognitoUserPoolProvider', () => {
           Message: 'Your code is {####}',
           Subject: 'Sign-in code',
         });
-        // Deliberately still OPTIONAL: EmailMfaConfiguration IS emitted here, and
-        // whether AWS accepts that block under OFF is unverified (issue #1923),
-        // so this shape keeps its existing default rather than being flipped on
-        // an untested wire assumption.
+        // The declared EMAIL_OTP factor takes the OPTIONAL default.
         expect(mfaCall.input.MfaConfiguration).toBe('OPTIONAL');
       });
     });
@@ -2581,21 +2579,21 @@ describe('CognitoUserPoolProvider', () => {
         expect(warned).toContain('deploys with MFA DISABLED');
       });
 
-      // The second disjunct: a factor SUB-BLOCK with no EnabledMfas at all.
-      // EmailAuthenticationMessage alone emits EmailMfaConfiguration, which is
-      // the one block `declaresFactor` does not already imply, so this is the
-      // arm a `declaresFactor`-keyed pre-flight would miss entirely.
-      it('refuses an emitted factor block with no EnabledMfas', async () => {
-        const error = await rejectionOf(
-          provider.create('MyUserPool', 'AWS::Cognito::UserPool', {
-            EmailAuthenticationMessage: 'Your code is {####}',
-            MfaConfiguration: 'OFF',
-          })
-        );
+      // go-to-k/cdkd#8646 lifted this refusal: a message without EMAIL_OTP
+      // builds no block, so OFF beside it is what CloudFormation deploys (MFA
+      // OFF, message ignored), not a factor pinned OFF.
+      it('creates OFF beside an email-OTP message with no EnabledMfas', async () => {
+        mockSend.mockResolvedValueOnce({ UserPool: { Id: 'us-east-1_abc123', Arn: 'arn:off-msg' } });
 
-        expect(error.message).toContain('MfaConfiguration is OFF');
-        expect(error.message).toContain('EmailMfaConfiguration');
-        expect(mockSend).not.toHaveBeenCalled();
+        await provider.create('MyUserPool', 'AWS::Cognito::UserPool', {
+          EmailAuthenticationMessage: 'Your code is {####}',
+          MfaConfiguration: 'OFF',
+        });
+
+        const names = mockSend.mock.calls.map((c) => c[0].constructor.name);
+        expect(names[0]).toBe('CreateUserPoolCommand');
+        expect(mockSend.mock.calls[0][0].input.MfaConfiguration).toBe('OFF');
+        expect(names).not.toContain('SetUserPoolMfaConfigCommand');
       });
 
       // The UPDATE path is the one the refusal exists for: without it
@@ -3783,30 +3781,51 @@ describe('CognitoUserPoolProvider', () => {
       });
     });
 
-    // Issue #1924: EmailMfaConfiguration has no enable switch, so sending it
-    // for a bare message/subject ENABLES email OTP. Announced, not changed.
-    describe('message-only email OTP block (#1924)', () => {
+    // go-to-k/cdkd#8646: EmailMfaConfiguration has no enable switch, so it is
+    // sent only beside EMAIL_OTP; a bare message/subject is ignored, as
+    // CloudFormation ignores it (measured), and announced.
+    describe('email-OTP message without the EMAIL_OTP factor (#8646)', () => {
       const announced = () =>
         childLogger.warn.mock.calls
           .map((c) => String(c[0]))
-          .filter((m) => m.includes('which has no enable switch'));
+          .filter((m) => m.includes('ignored because EnabledMfas does not list EMAIL_OTP'));
+      const names = () => mockSend.mock.calls.map((c) => c[0].constructor.name);
 
-      it('announces that a bare EmailAuthenticationMessage enables EMAIL_OTP', async () => {
+      it('sends no SetUserPoolMfaConfig for a bare message, leaving MFA OFF, and warns', async () => {
         mockSend.mockResolvedValueOnce({ UserPool: { Id: 'us-east-1_abc123', Arn: 'arn:msg' } });
-        mockSend.mockResolvedValueOnce({}); // SetUserPoolMfaConfig
 
         await provider.create('MyUserPool', 'AWS::Cognito::UserPool', {
           EmailAuthenticationMessage: 'code {####}',
+          EmailAuthenticationSubject: 'Your code',
+          Policies: { SignInPolicy: { AllowedFirstAuthFactors: ['PASSWORD', 'EMAIL_OTP'] } },
         });
 
-        // The wire is unchanged: the block is sent, carrying the message.
-        expect(mockSend.mock.calls[1][0].input.EmailMfaConfiguration).toEqual({
-          Message: 'code {####}',
-        });
+        expect(names()).not.toContain('SetUserPoolMfaConfigCommand');
+        expect(mockSend.mock.calls[0][0].input).not.toHaveProperty('MfaConfiguration');
         const lines = announced();
         expect(lines).toHaveLength(1);
-        expect(lines[0]).toContain('sending it ENABLES the EMAIL_OTP MFA factor although EnabledMfas');
-        expect(lines[0]).toContain('Add EMAIL_OTP to EnabledMfas to declare it');
+        expect(lines[0]).toContain(
+          'EmailAuthenticationMessage and EmailAuthenticationSubject are ignored'
+        );
+        expect(lines[0]).toContain('as CloudFormation ignores it');
+      });
+
+      it('keeps the message out of a request another factor builds', async () => {
+        mockSend.mockResolvedValueOnce({ UserPool: { Id: 'us-east-1_abc123', Arn: 'arn:msg-tok' } });
+        mockSend.mockResolvedValueOnce({});
+
+        await provider.create('MyUserPool', 'AWS::Cognito::UserPool', {
+          MfaConfiguration: 'OPTIONAL',
+          EnabledMfas: ['SOFTWARE_TOKEN_MFA'],
+          EmailAuthenticationSubject: 'Your code',
+        });
+
+        const mfa = mockSend.mock.calls[1][0];
+        expect(mfa.constructor.name).toBe('SetUserPoolMfaConfigCommand');
+        expect(mfa.input).not.toHaveProperty('EmailMfaConfiguration');
+        expect(mfa.input.MfaConfiguration).toBe('OPTIONAL');
+        expect(announced()).toHaveLength(1);
+        expect(announced()[0]).toContain('EmailAuthenticationSubject is ignored');
       });
 
       it('says nothing when EnabledMfas lists EMAIL_OTP', async () => {
@@ -3818,12 +3837,13 @@ describe('CognitoUserPoolProvider', () => {
           EmailAuthenticationSubject: 'Your code',
         });
 
+        expect(mockSend.mock.calls[1][0].input.EmailMfaConfiguration).toEqual({ Subject: 'Your code' });
         expect(announced()).toEqual([]);
       });
 
-      // A malformed EnabledMfas already draws its own warning naming the
-      // entry; this one would be a second, vaguer line about the same bag.
-      it('defers to the malformed-EnabledMfas warning', async () => {
+      // A malformed EnabledMfas lists nothing cdkd can read, so the message is
+      // not sent either; its own warning names the entry, so no second line.
+      it('defers to the malformed-EnabledMfas warning, sending no email block', async () => {
         mockSend.mockResolvedValueOnce({ UserPool: { Id: 'us-east-1_abc123', Arn: 'arn:msg-bad' } });
         mockSend.mockResolvedValueOnce({});
 
@@ -3832,6 +3852,7 @@ describe('CognitoUserPoolProvider', () => {
           EmailAuthenticationMessage: 'code {####}',
         });
 
+        expect(mockSend.mock.calls[1][0].input).not.toHaveProperty('EmailMfaConfiguration');
         expect(announced()).toEqual([]);
         const warned = childLogger.warn.mock.calls.map((c) => String(c[0])).join('\n');
         expect(warned).toContain('(not a list)');

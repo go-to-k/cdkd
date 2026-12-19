@@ -213,7 +213,7 @@ cleanup() {
   if [ -n "${ACCOUNT_ID}" ]; then
     local stray
     for name in "cdkd-test-mfa-transition-${ACCOUNT_ID}" "cdkd-test-mfa-downgrade-${ACCOUNT_ID}" \
-      "cdkd-test-policy-removal-${ACCOUNT_ID}" \
+      "cdkd-test-policy-removal-${ACCOUNT_ID}" "cdkd-test-email-otp-message-${ACCOUNT_ID}" \
       "cdkd-test-key-issuer-${ACCOUNT_ID}" "cdkd-test-key-issuer-add-${ACCOUNT_ID}" \
       "cdkd-test-mfa-preflight-off-${ACCOUNT_ID}" "cdkd-test-mfa-preflight-signin-${ACCOUNT_ID}" \
       "cdkd-test-mfa-preflight-optional-${ACCOUNT_ID}" "cdkd-test-mfa-preflight-webauthn-${ACCOUNT_ID}" \
@@ -448,6 +448,26 @@ if [ "${FACTOR_SOFTWARE}" != "true" ]; then
 fi
 echo "    OK: factor-default MfaConfiguration == OPTIONAL with SOFTWARE_TOKEN_MFA enabled"
 
+# --- Assertion 7b: email-OTP message without the factor (#8646) --------
+# Reaching this line is the first half: before the fix the create sent
+# EmailMfaConfiguration on its own and AWS refused it on this COGNITO_DEFAULT
+# pool, failing Phase 1. CloudFormation creates it with MFA OFF and no block.
+EMAIL_OTP_NAME="cdkd-test-email-otp-message-${ACCOUNT_ID}"
+EMAIL_OTP_POOL_ID="$(pool_id_by_name "${EMAIL_OTP_NAME}")"
+if [ -z "${EMAIL_OTP_POOL_ID}" ]; then
+  echo "FAIL: no user pool named '${EMAIL_OTP_NAME}' after Phase 1 (#8646)" >&2
+  exit 1
+fi
+EMAIL_OTP_MFA=$(aws cognito-idp get-user-pool-mfa-config \
+  --user-pool-id "${EMAIL_OTP_POOL_ID}" --region "${REGION}" --output json)
+if [ "$(echo "${EMAIL_OTP_MFA}" | jq -r '.MfaConfiguration // "null"')" != "OFF" ] \
+  || [ "$(echo "${EMAIL_OTP_MFA}" | jq -r 'has("EmailMfaConfiguration")')" != "false" ]; then
+  echo "FAIL: email-OTP message pool expected MfaConfiguration OFF and no EmailMfaConfiguration, as CloudFormation (#8646)" >&2
+  echo "${EMAIL_OTP_MFA}" | jq . >&2 || true
+  exit 1
+fi
+echo "    OK: email-OTP message without EMAIL_OTP created with MFA OFF and no email block"
+
 # --- Assertion 8: MFA update-arm baselines (issue #1925) --------------
 # Both pools are resolved by their AWS-assigned NAME (see pool_id_by_name), so
 # a provider that wrote cdkd state without reaching AWS cannot satisfy these.
@@ -609,6 +629,24 @@ if [ "${TRANSITION_SOFTWARE}" != "true" ]; then
   exit 1
 fi
 echo "    OK: MFA-transition pool went OFF -> ON with SOFTWARE_TOKEN_MFA enabled"
+
+# --- Assertion 9b: the ignored message stays out on update (#8646) -----
+# OPTIONAL + SOFTWARE_TOKEN_MFA arrive beside the kept message; before the fix
+# the update sent EmailMfaConfiguration too and AWS refused the whole call.
+EMAIL_OTP_MFA=$(aws cognito-idp get-user-pool-mfa-config \
+  --user-pool-id "${EMAIL_OTP_POOL_ID}" --region "${REGION}" --output json)
+if [ "$(echo "${EMAIL_OTP_MFA}" | jq -r '.MfaConfiguration // "null"')" != "OPTIONAL" ] \
+  || [ "$(echo "${EMAIL_OTP_MFA}" | jq -r '.SoftwareTokenMfaConfiguration.Enabled // false')" != "true" ] \
+  || [ "$(echo "${EMAIL_OTP_MFA}" | jq -r 'has("EmailMfaConfiguration")')" != "false" ]; then
+  echo "FAIL: after the update, email-OTP message pool expected OPTIONAL + software token and no EmailMfaConfiguration (#8646)" >&2
+  echo "${EMAIL_OTP_MFA}" | jq . >&2 || true
+  exit 1
+fi
+if ! grep -q "${EMAIL_OTP_POOL_ID}: EmailAuthenticationMessage and EmailAuthenticationSubject are ignored because EnabledMfas does not list EMAIL_OTP" "${UPDATE_LOG}"; then
+  echo "FAIL: the update did not announce the ignored email-OTP message (#8646)" >&2
+  exit 1
+fi
+echo "    OK: email-OTP message pool went OFF -> OPTIONAL + software token, message ignored and announced"
 
 # --- Assertion 10: the downgrade is ANNOUNCED (issue #1925 item 3) ----
 # The load-bearing half. Before the fix there was no message at all, so this
