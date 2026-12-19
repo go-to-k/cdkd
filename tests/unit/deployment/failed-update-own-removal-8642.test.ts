@@ -17,14 +17,17 @@
  *  - a resource that still exists, or a record moved to another id, keeps the
  *    revert's failure.
  *
- * Both entry points that reach the arm are driven: the automatic rollback
- * (`previousFromRecord`, this run's own marks) and `cdkd rollback
- * --revert-failed` (no `previousFromRecord`, the record's marks). The
+ * Every entry point that reaches the arm is driven: the automatic rollback
+ * (`previousFromRecord`, this run's own marks), `cdkd rollback
+ * --revert-failed` over a journal carrying `ownUpdateMarked` (go-to-k/cdkd#8662:
+ * the run's marks, journaled; it decides as the automatic rollback does), and
+ * over an older journal without the field (the record's marks). The
  * settle-side twin, `partitionDeletedOutsideCdkd` with the current records,
  * is driven over the same space.
  *
  * The property twin of `specs/tla/failed-update-revert`'s `RollbackTruthful`
- * ("deleted outside cdkd" only when something else removed it) and
+ * ("deleted outside cdkd" only when something else removed it),
+ * `RevertFailedTruthful` (the same for a later `--revert-failed`) and
  * `RevertsOwnFailure` (a removed resource comes back when its re-create works).
  *
  * CDKD_PBT_SEED explores another seed and CDKD_PBT_RUNS sets the run count.
@@ -66,7 +69,8 @@ const PID = 'api|res|GET';
 const PREVIOUS = { RestApiId: 'api', ResourceId: 'res', HttpMethod: 'GET', AuthorizerId: 'auth1' };
 
 interface Case {
-  entry: 'automatic' | 'revert-failed';
+  /** `revert-failed`: an older journal, without `ownUpdateMarked`. */
+  entry: 'automatic' | 'revert-failed-journaled' | 'revert-failed';
   unsettled: string[];
   gone: boolean;
   moved: boolean;
@@ -79,7 +83,11 @@ interface Case {
 }
 
 const caseArb: fc.Arbitrary<Case> = fc.record({
-  entry: fc.constantFrom('automatic' as const, 'revert-failed' as const),
+  entry: fc.constantFrom(
+    'automatic' as const,
+    'revert-failed-journaled' as const,
+    'revert-failed' as const
+  ),
   unsettled: fc.subarray(['AuthorizerId', 'AuthorizationType', 'ApiKeyRequired']),
   gone: fc.boolean(),
   moved: fc.boolean(),
@@ -106,6 +114,12 @@ const REMARKED_EXAMPLE: Case = {
   earlierUnsettled: true,
 };
 
+/** go-to-k/cdkd#8662: the same, re-created by a later `--revert-failed` that failed automatically. */
+const REMARKED_JOURNALED_EXAMPLE: Case = {
+  ...REMARKED_EXAMPLE,
+  entry: 'revert-failed-journaled',
+};
+
 type Expected = 'recreated' | 'recreate-failed' | 'deleted-outside' | 'destroy-dropped' | 'failed';
 
 /**
@@ -115,8 +129,9 @@ type Expected = 'recreated' | 'recreate-failed' | 'deleted-outside' | 'destroy-d
 function ownUpdate(c: Case): boolean {
   // The automatic rollback knows this run's own marks, a name the earlier
   // deploy left and this update marked again included.
-  if (c.entry === 'automatic') return c.unsettled.length > 0;
-  // A later `--revert-failed` reads the record: only a name the pre-deploy
+  // go-to-k/cdkd#8662: a later `--revert-failed` reads those marks from the journal.
+  if (c.entry !== 'revert-failed') return c.unsettled.length > 0;
+  // Over an older journal it reads the record: only a name the pre-deploy
   // record lacked is evidence (the safe side of a re-marked earlier name).
   return c.unsettled.some((name) => !(c.earlierUnsettled && name === 'ApiKeyRequired'));
 }
@@ -182,6 +197,9 @@ function harness(c: Case) {
     physicalId: PID,
     previousState,
     attemptedProperties: { RestApiId: 'api', ResourceId: 'res', HttpMethod: 'GET' },
+    // What the deploy engine journals from its run's marks (go-to-k/cdkd#8662).
+    ...(c.entry === 'revert-failed-journaled' &&
+      c.unsettled.length > 0 && { ownUpdateMarked: true as const }),
   };
   return { events, warns, infos, update, create, readCurrentState, ctx, current, op };
 }
@@ -206,20 +224,20 @@ async function replay(c: Case) {
 describe('a failed update whose resource is gone after it (go-to-k/cdkd#8642)', () => {
   it('re-creates exactly what its own update removed, over every entry point (generated)', async () => {
     const seen = new Set<Expected>();
-    let remarkedRecreated = 0;
+    const remarkedRecreated = { automatic: 0, 'revert-failed-journaled': 0 };
     await fc.assert(
       fc.asyncProperty(caseArb, async (c) => {
         const expected = expectedOf(c);
         seen.add(expected);
         // This run re-marked only the name the earlier deploy left (#8642 review).
         if (
-          c.entry === 'automatic' &&
+          c.entry !== 'revert-failed' &&
           c.earlierUnsettled &&
           c.unsettled.length === 1 &&
           c.unsettled[0] === 'ApiKeyRequired' &&
           expected === 'recreated'
         ) {
-          remarkedRecreated++;
+          remarkedRecreated[c.entry]++;
         }
         const r = await replay(c);
         const failedEvents = r.events.filter((e) => e.eventType === 'ROLLBACK_RESOURCE_FAILED');
@@ -272,9 +290,10 @@ describe('a failed update whose resource is gone after it (go-to-k/cdkd#8642)', 
             break;
         }
       }),
-      { numRuns, ...(seed !== undefined && { seed }), examples: [[REMARKED_EXAMPLE]] }
+      { numRuns, ...(seed !== undefined && { seed }), examples: [[REMARKED_EXAMPLE], [REMARKED_JOURNALED_EXAMPLE]] }
     );
-    expect(remarkedRecreated).toBeGreaterThan(0);
+    expect(remarkedRecreated.automatic).toBeGreaterThan(0);
+    expect(remarkedRecreated['revert-failed-journaled']).toBeGreaterThan(0);
     expect(seen).toEqual(
       new Set(['recreated', 'recreate-failed', 'deleted-outside', 'destroy-dropped', 'failed'])
     );

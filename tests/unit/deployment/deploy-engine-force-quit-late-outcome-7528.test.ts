@@ -253,6 +253,7 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
   function fakeRun(failedOperations: FailedOperation[], reported: unknown[]): never {
     return {
       engine: {
+        unsettledMarks: new Map(),
         attemptedResolvedProps: new Map(),
         replacementRun: {
           oldDeletedBeforeCreate: new Set(),
@@ -373,6 +374,7 @@ describe('forceQuitFlusher, an op settling during the write, in isolation (go-to
         options: {},
         logger: { warn: vi.fn(), debug: vi.fn() },
         rollbackDeps: () => ({ options: {} }),
+        unsettledMarks: new Map(),
         attemptedResolvedProps: new Map(),
         replacementRun: {
           oldDeletedBeforeCreate: new Set(),

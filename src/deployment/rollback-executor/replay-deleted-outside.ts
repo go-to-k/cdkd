@@ -5,9 +5,10 @@
  *   outside cdkd) fails on every re-run, so the op is skipped with `cdkd
  *   drift`'s remedy and leaves the journal instead of failing.
  * - go-to-k/cdkd#8642: unless a cdkd update of the record reached AWS and did
- *   not settle (`removedByOwnUpdate`): then that update's own handler removed
- *   it, and the replay re-creates it from the pre-deploy record, as
- *   CloudFormation's rollback re-runs the handler with the previous model.
+ *   not settle (`removedByOwnUpdate`; the journaled `ownUpdateMarked` since
+ *   #8662): then that update's own handler removed it, and the replay
+ *   re-creates it from the pre-deploy record, as CloudFormation's rollback
+ *   re-runs the handler with the previous model.
  */
 import {
   DELETED_OUTSIDE_SKIP_CAUSE,
@@ -127,10 +128,9 @@ async function goneUnderRecord(
   if (!(await failedUpdateResourceIsGone({ providerRegistry: s.ctx.providerRegistry }, op))) {
     return undefined;
   }
-  // The automatic rollback knows this run's own marks; a later process reads the record.
+  // The automatic rollback knows this run's own marks; a later process reads the op's (#8662).
   const own = s.options.previousFromRecord?.get(op.logicalId);
-  const ownRemoval =
-    own !== undefined ? own.names.size > 0 : removedByOwnUpdate(current, op.previousState);
+  const ownRemoval = own !== undefined ? own.names.size > 0 : removedByOwnUpdate(op, current);
   if (!ownRemoval) return 'outside';
   return s.options.forDestroy === true ? 'own-update-destroy' : 'own-update';
 }

@@ -173,6 +173,22 @@ async function deploy(opts: {
       }),
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: vi.fn(),
+      // go-to-k/cdkd#8662: in place over the appended segments, as S3's does.
+      rewriteRollbackJournalFailedOperations: vi.fn(
+        async (
+          _s: string,
+          _r: string,
+          rewrite: (op: FailedOperation, segment: never) => FailedOperation | null
+        ) => {
+          for (const segment of segments) {
+            const ops = segment['failedOperations'] as FailedOperation[] | undefined;
+            if (ops === undefined) continue;
+            segment['failedOperations'] = ops
+              .map((op) => rewrite(op, segment as never))
+              .filter((op): op is FailedOperation => op !== null);
+          }
+        }
+      ),
     } as never,
     { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
     {
@@ -804,6 +820,108 @@ describe('a late success over an earlier deploy\'s unsettled key (go-to-k/cdkd#5
     expect(revert.props).not.toHaveProperty(ENC);
     expect(run.saved?.resources['S']?.unsettledProperties).toEqual(['Other']);
     expect(warned('left unsettled by an earlier failed deploy')).toBe(true);
+  });
+});
+
+/** go-to-k/cdkd#8662: `ownUpdateMarked` of S's failed op in each segment, by reason. */
+const ownMarkedBySegment = (run: Run): Array<[unknown, unknown]> =>
+  run.segments.flatMap((segment) =>
+    ((segment['failedOperations'] ?? []) as FailedOperation[])
+      .filter((op) => op.logicalId === 'S')
+      .map((op): [unknown, unknown] => [segment['reason'], op.ownUpdateMarked])
+  );
+
+describe("the journal carries the failed update's own marks (go-to-k/cdkd#8662)", () => {
+  const recorder = { eventRecorder: { runId: 'run-1', record: vi.fn(), finalize: vi.fn() } };
+
+  // The issue's path: this run re-marked only the name an earlier deploy left,
+  // its handler removed the resource, and the automatic re-create failed. The
+  // record cannot tell, so the op itself says its update reached AWS.
+  it('marks the re-marked op in every segment that keeps it', async () => {
+    const run = await deploy({
+      record: { unsettledProperties: [ENC] },
+      template: encrypted,
+      update: failsThen(async () => {
+        throw failure('ResourceNotFoundException');
+      }),
+      moving: () => [],
+      live: () => ({}),
+      read: async () => RESOURCE_NOT_FOUND,
+      create: async () => {
+        throw failure('LimitExceeded');
+      },
+    });
+    expect(keptForRevertFailed(run)).toBe(true);
+    expect(ownMarkedBySegment(run)).toEqual([
+      ['auto-rollback-started', true],
+      ['auto-rollback-clean', true],
+    ]);
+  });
+
+  it('marks it under --no-rollback', async () => {
+    const run = await deploy({
+      record: { unsettledProperties: [ENC] },
+      template: encrypted,
+      update: failsThen(),
+      options: { noRollback: true },
+    });
+    expect(ownMarkedBySegment(run)).toEqual([['no-rollback-failure', true]]);
+  });
+
+  it('does not mark an update that marked nothing (the handler found no resource)', async () => {
+    const run = await deploy({
+      record: { unsettledProperties: [ENC] },
+      template: encrypted,
+      update: async (call) => {
+        if (call === 0) throw failure('NotFound');
+      },
+      options: { noRollback: true },
+    });
+    expect(ownMarkedBySegment(run)).toEqual([['no-rollback-failure', undefined]]);
+  });
+
+  // A call the deadline abandoned marks after its op was journaled: the
+  // segment a rollback that did not finish keeps is rewritten.
+  it("writes a late mark into the kept segment of this run's interrupted rollback", async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: async (call, context) => {
+        if (call === 0) {
+          await new Promise((r) => setTimeout(r, 150));
+          context?.markUnsettled?.(ENC);
+          throw failure('ENABLING_FAILED');
+        }
+      },
+      moving: () => [ENC],
+      interruptAt: () => true,
+      options: {
+        resourceWarnAfterByType: { [TYPE]: 20 },
+        resourceTimeoutByType: { [TYPE]: 60 },
+        ...recorder,
+      },
+    });
+    expect(warned('The automatic rollback was interrupted')).toBe(true);
+    expect(ownMarkedBySegment(run)).toEqual([['auto-rollback-started', true]]);
+  });
+
+  it('rewrites no segment it cannot match to this run (no run id)', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: async (call, context) => {
+        if (call === 0) {
+          await new Promise((r) => setTimeout(r, 150));
+          context?.markUnsettled?.(ENC);
+          throw failure('ENABLING_FAILED');
+        }
+      },
+      moving: () => [ENC],
+      interruptAt: () => true,
+      options: {
+        resourceWarnAfterByType: { [TYPE]: 20 },
+        resourceTimeoutByType: { [TYPE]: 60 },
+      },
+    });
+    expect(ownMarkedBySegment(run)).toEqual([['auto-rollback-started', undefined]]);
   });
 });
 

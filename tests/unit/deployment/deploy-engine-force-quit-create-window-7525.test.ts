@@ -317,6 +317,7 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
         interruptCause: null,
         options: {},
         rollbackDeps: () => ({ options: {} }),
+        unsettledMarks: new Map(),
         attemptedResolvedProps: new Map(),
         replacementRun: {
           oldDeletedBeforeCreate: new Set(),

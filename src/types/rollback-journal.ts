@@ -606,6 +606,16 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
       );
     }
   }
+  // go-to-k/cdkd#8662: COMPUTED by the deploy engine from its run's marks. It
+  // makes `--revert-failed` re-create a gone resource, so it is refused
+  // anywhere but an UPDATE.
+  const ownMarked: unknown = o['ownUpdateMarked'];
+  if (ownMarked !== undefined) {
+    if (ownMarked !== true) fail('ownUpdateMarked', ownMarked, 'true when present');
+    if (o['changeType'] !== 'UPDATE') {
+      refuseMalformed(shownStack, `${where}.ownUpdateMarked is only valid on an UPDATE.`);
+    }
+  }
   if (heldBy !== undefined) {
     if (typeof heldBy !== 'string' || heldBy === '') {
       fail('nameHeldBy', heldBy, 'a non-empty string when present');

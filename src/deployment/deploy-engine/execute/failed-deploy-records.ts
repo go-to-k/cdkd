@@ -6,6 +6,7 @@ import { shownType } from '../../recreate-target-readers.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { withPropertiesMarksOf } from '../record-shape.js';
 import { settleReportedCreates } from './helpers.js';
+import { stampOwnUpdateMarks } from './own-update-marks.js';
 import type { DeployRun } from './run.js';
 
 /**
@@ -198,4 +199,7 @@ export async function settleFailedDeployRecords(run: DeployRun): Promise<void> {
   // report or retraction an abandoned provider call made after its deadline
   // is reflected. One made after this point is not.
   await settleReportedCreates(engine, template, failedOperations, reportedCreatesToSettle);
+  // go-to-k/cdkd#8662: after the catch's `recordUnsettledMarks`, before every
+  // journal write of the failure: a mark the update made after its op was built.
+  stampOwnUpdateMarks(engine, failedOperations);
 }

@@ -17,6 +17,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { DeployRun } from './run.js';
+import { stampOwnUpdateMarks } from './own-update-marks.js';
 import {
   NO_REPLACEMENT_ORPHAN_TYPES,
   type ReportedCreateToSettle,
@@ -257,7 +258,10 @@ export async function journaledFailedOperations(
   const engineIds = new Set([...copies.keys()].map((op) => op.logicalId));
   const caught = inFlight.filter((op) => !engineIds.has(op.logicalId)).map((op) => ({ ...op }));
   await settleInFlightCreates(run, caught, persisted);
-  return [...engineFailed, ...caught];
+  const journaled = [...engineFailed, ...caught];
+  // go-to-k/cdkd#8662: an update that already marked keys reached AWS.
+  stampOwnUpdateMarks(run.engine, journaled);
+  return journaled;
 }
 
 /** Bounds {@link journalLateOutcomes}: each round needs a resource id not yet journaled. */

@@ -323,6 +323,16 @@ export interface FailedOperation {
    */
   nameHeldBy?: string | undefined;
   /**
+   * go-to-k/cdkd#8662, on an UPDATE: the failed update's own call reached AWS
+   * and marked keys unsettled (this run's marks were not empty). A later
+   * `cdkd rollback --revert-failed` that finds the resource gone reads it as
+   * that update's own removal and re-creates it, as the automatic rollback
+   * decides on the run's marks: the record alone cannot tell a re-marked
+   * earlier name from none. ADDITIVE, no `journalVersion` bump: absent (an
+   * older binary's journal) leaves the record's names to decide.
+   */
+  ownUpdateMarked?: true | undefined;
+  /**
    * The intrinsic-RESOLVED desired properties the failed op attempted to
    * apply, if resolution got that far. Load-bearing for the revert: a
    * Cloud-Control-routed revert patches previous-vs-attempted, so without
