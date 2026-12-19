@@ -1961,7 +1961,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::DSQL::Cluster',
-    '{"CreationTime":"s","DeletionProtectionEnabled":"b","EncryptionDetails":{"EncryptionStatus":"s","EncryptionType":"s","KmsKeyArn":"s"},"Endpoint":"s","Identifier":"s","KmsEncryptionKey":"s","MetricGroups":{"[]":{"MetricGroup":"s"}},"MultiRegionProperties":{"Clusters":{"[]":"s"},"WitnessRegion":"s"},"PolicyDocument":"s","PolicyVersion":"s","RecoveryPeriodInDays":"i","ResourceArn":"s","Source":{"PointInTime":{"SourceClusterIdentifier":"s","Target":{"Timespec":{"Nanoseconds":"i","Seconds":"i"},"Timestamp":"s"}}},"Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"VpcEndpoint":"s","VpcEndpointServiceName":"s"}',
+    '{"CreationTime":"s","DeletionProtectionEnabled":"b","EncryptionDetails":{"EncryptionStatus":"s","EncryptionType":"s","KmsKeyArn":"s"},"Endpoint":"s","Identifier":"s","KmsEncryptionKey":"s","MetricGroups":{"[]":{"MetricGroup":"s"}},"MultiRegionProperties":{"Clusters":{"[]":"s"},"MultiRegionEnabled":"b","WitnessRegion":"s"},"PolicyDocument":"s","PolicyVersion":"s","RecoveryPeriodInDays":"i","ResourceArn":"s","Source":{"PointInTime":{"SourceClusterIdentifier":"s","Target":{"Timespec":{"Nanoseconds":"i","Seconds":"i"},"Timestamp":"s"}}},"Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"VpcEndpoint":"s","VpcEndpointServiceName":"s"}',
   ],
   [
     'AWS::DSQL::Stream',
