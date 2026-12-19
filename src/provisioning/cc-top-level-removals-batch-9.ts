@@ -5,6 +5,13 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-9 (dated in scripts/cfn-verdicts.ts)
  */
+import {
+  APPSYNC_RESOLVER_10,
+  KEPT_10,
+  RESET_10,
+  omitted10,
+  refusedViaCc10,
+} from './cc-top-level-removals-batch-10.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_9 = { measuredOn: '2026-12-15', evidence: '#8040' } as const;
@@ -81,6 +88,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       RequestModels: RESET_9,
       RequestParameters: RESET_9,
       RequestValidatorId: RESET_9,
+      AuthorizationScopes: RESET_10,
     },
   ],
   [
@@ -91,6 +99,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       MethodSettings: RESET_9,
       Tags: RESET_9,
       Variables: RESET_9,
+      CacheClusterEnabled: KEPT_10,
+      CacheClusterSize: KEPT_10,
+      CanarySetting: KEPT_10,
+      ClientCertificateId: KEPT_10,
+      DocumentationVersion: KEPT_10,
+      TracingEnabled: KEPT_10,
     },
   ],
   [
@@ -101,6 +115,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       RequestTemplates: KEPT_9,
       TemplateSelectionExpression: KEPT_9,
       TimeoutInMillis: KEPT_9,
+      ConnectionId: KEPT_10,
+      ConnectionType: KEPT_10,
+      ContentHandlingStrategy: KEPT_10,
+      CredentialsArn: KEPT_10,
+      IntegrationMethod: KEPT_10,
+      IntegrationUri: KEPT_10,
+      PayloadFormatVersion: KEPT_10,
+      RequestParameters: KEPT_10,
+      ResponseParameters: KEPT_10,
     },
   ],
   [
@@ -113,10 +136,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       RequestModels: KEPT_9,
       RouteResponseSelectionExpression: KEPT_9,
       Target: KEPT_9,
+      AuthorizationScopes: RESET_10,
     },
   ],
   ['AWS::AppSync::DataSource', { Description: RESET_9, MetricsConfig: RESET_9 }],
-  ['AWS::AppSync::Resolver', { MetricsConfig: RESET_9 }],
+  [
+    'AWS::AppSync::Resolver',
+    {
+      MetricsConfig: RESET_9,
+      ...APPSYNC_RESOLVER_10,
+      CachingConfig: RESET_10,
+      MaxBatchSize: RESET_10,
+      SyncConfig: RESET_10,
+    },
+  ],
   [
     'AWS::B2BI::Transformer',
     {
@@ -156,12 +189,25 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       TableClass: RESET_9,
       Tags: RESET_9,
       TimeToLiveSpecification: RESET_9,
+      AttributeDefinitions: refusedViaCc10(
+        "a table's key schema needs its attribute definitions; both handlers fail the update",
+        'keep AttributeDefinitions in the template'
+      ),
+      ContributorInsightsSpecification: RESET_10,
+      DeletionProtectionEnabled: RESET_10,
+      GlobalSecondaryIndexes: RESET_10,
+      KinesisStreamSpecification: RESET_10,
+      PointInTimeRecoverySpecification: RESET_10,
+      ResourcePolicy: RESET_10,
+      SSESpecification: RESET_10,
+      VectorIndexes: RESET_10,
+      WarmThroughput: KEPT_10,
     },
   ],
   ['AWS::EC2::InternetGateway', { Tags: RESET_9 }],
   ['AWS::EC2::NetworkAcl', { Tags: RESET_9 }],
   ['AWS::EC2::RouteTable', { Tags: RESET_9 }],
-  ['AWS::EC2::SecurityGroup', { Tags: RESET_9 }],
+  ['AWS::EC2::SecurityGroup', { Tags: RESET_9, SecurityGroupEgress: RESET_10 }],
   ['AWS::EC2::SecurityGroupIngress', { Description: RESET_9 }],
   [
     'AWS::EC2::Subnet',
@@ -171,11 +217,33 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       MapPublicIpOnLaunch: KEPT_9,
       PrivateDnsNameOptionsOnLaunch: KEPT_9,
       Tags: RESET_9,
+      Ipv6CidrBlock: RESET_10,
     },
   ],
   ['AWS::EC2::SubnetCidrReservation', { Tags: RESET_9 }],
-  ['AWS::EC2::VPC', { EnableDnsHostnames: RESET_9, EnableDnsSupport: RESET_9, Tags: RESET_9 }],
-  ['AWS::EC2::VPCEndpoint', { RouteTableIds: RESET_9, Tags: RESET_9 }],
+  [
+    'AWS::EC2::VPC',
+    {
+      EnableDnsHostnames: RESET_9,
+      EnableDnsSupport: RESET_9,
+      Tags: RESET_9,
+      InstanceTenancy: RESET_10,
+    },
+  ],
+  [
+    'AWS::EC2::VPCEndpoint',
+    {
+      RouteTableIds: RESET_9,
+      Tags: RESET_9,
+      DnsOptions: omitted10(
+        'the Cloud Control patch removes create-only DnsOptions members, which it refuses'
+      ),
+      IpAddressType: KEPT_10,
+      PolicyDocument: RESET_10,
+      PrivateDnsEnabled: KEPT_10,
+      SubnetIds: RESET_10,
+    },
+  ],
   [
     'AWS::ECR::Repository',
     {
@@ -210,6 +278,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       Tags: RESET_9,
       TargetGroupAttributes: KEPT_9,
       UnhealthyThresholdCount: KEPT_9,
+      HealthCheckEnabled: KEPT_10,
+      TargetControlPort: refusedViaCc10(
+        'Elastic Load Balancing cannot change the target control port',
+        'keep TargetControlPort in the template, or replace the target group'
+      ),
+      Targets: RESET_10,
     },
   ],
   [
@@ -250,6 +324,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       MetricsConfigurations: RESET_9,
       OwnershipControls: RESET_9,
       Tags: RESET_9,
+      AbacStatus: RESET_10,
+      AnalyticsConfigurations: RESET_10,
+      BucketEncryption: RESET_10,
+      DefaultStorageClass: RESET_10,
+      InventoryConfigurations: RESET_10,
+      LoggingConfiguration: RESET_10,
+      NotificationConfiguration: RESET_10,
+      ObjectLockConfiguration: RESET_10,
+      ObjectLockEnabled: omitted10(
+        'Cloud Control fails the update ("Object lock configuration can only be set on Object lock enabled buckets"); S3 cannot turn Object Lock off'
+      ),
+      PublicAccessBlockConfiguration: RESET_10,
+      VersioningConfiguration: RESET_10,
+      WebsiteConfiguration: RESET_10,
     },
   ],
   ['AWS::S3Tables::TableBucket', { StorageClassConfiguration: KEPT_9, Tags: RESET_9 }],

@@ -5,6 +5,15 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts)
  */
+import {
+  ALARM_10,
+  KEPT_10,
+  RESET_10,
+  TRANSIT_GATEWAY_SG_REFERENCING_10,
+  omitted10,
+  refused10,
+  refusedViaCc10,
+} from './cc-top-level-removals-batch-10.js';
 import { KEPT_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -59,6 +68,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       Name: KEPT_9,
       Tags: RESET_9,
       Version: KEPT_9,
+      EndpointConfiguration: RESET_10,
+      Policy: KEPT_10,
+      SecurityPolicy: refusedViaCc10(
+        'API Gateway does not reset the security policy while an endpoint access mode is set',
+        'remove EndpointAccessMode as well, or keep SecurityPolicy',
+        { onlyWhileDeclared: ['EndpointAccessMode'] }
+      ),
     },
   ],
   [
@@ -84,6 +100,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       Tags: RESET,
       AutoDeploy: RESET_9,
       RouteSettings: RESET_9,
+      AccessLogSettings: RESET_10,
+      ClientCertificateId: KEPT_10,
+      DeploymentId: KEPT_10,
     },
   ],
   [
@@ -98,6 +117,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       ResolverCountLimit: RESET_9,
       Tags: RESET_9,
       XrayEnabled: RESET_9,
+      LogConfig: RESET_10,
+      MergedApiExecutionRoleArn: omitted10(
+        'AppSync refuses the Cloud Control update of a merged API ("Merged API resources are read-only")'
+      ),
     },
   ],
   [
@@ -134,6 +157,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       InsufficientDataActions: RESET_9,
       OKActions: RESET_9,
       WarmUpConfiguration: RESET_9,
+      ...ALARM_10,
     },
   ],
   [
@@ -149,6 +173,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       SecondaryArtifacts: KEPT_9,
       Tags: RESET_9,
       TimeoutInMinutes: KEPT_9,
+      BadgeEnabled: KEPT_10,
+      EncryptionKey: RESET_10,
+      FileSystemLocations: KEPT_10,
+      ResourceAccessRole: RESET_10,
+      SecondarySourceVersions: KEPT_10,
+      SecondarySources: KEPT_10,
+      SourceVersion: KEPT_10,
+      Visibility: RESET_10,
+      VpcConfig: KEPT_10,
     },
   ],
   ['AWS::CodeCommit::Repository', { RepositoryDescription: RESET, Tags: RESET, Triggers: RESET }],
@@ -175,6 +208,37 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
         onlyWhileUndeclared: VERIFICATION_COMPANIONS,
         omitRemoval: 'Cloud Control would clear a verification setting that CloudFormation keeps',
       },
+      AcrConfiguration: RESET_10,
+      AliasAttributes: refusedViaCc10(
+        'Cognito cannot change AliasAttributes after the user pool is created',
+        'keep AliasAttributes in the template, or replace the user pool'
+      ),
+      AutoVerifiedAttributes: RESET_10,
+      DcrConfiguration: RESET_10,
+      DeletionProtection: KEPT_10,
+      EmailConfiguration: RESET_10,
+      IssuerConfiguration: KEPT_10,
+      KeyConfiguration: RESET_10,
+      LambdaConfig: RESET_10,
+      MfaConfiguration: refusedViaCc10(
+        'Cognito cannot turn MFA off while EnabledMfas configures a factor',
+        'remove EnabledMfas as well, or keep MfaConfiguration',
+        { onlyWhileDeclared: ['EnabledMfas'] }
+      ),
+      Schema: refusedViaCc10(
+        'Cognito cannot modify or delete existing schema attributes',
+        'keep Schema in the template, or replace the user pool'
+      ),
+      SmsConfiguration: KEPT_10,
+      UserPoolAddOns: RESET_10,
+      UsernameAttributes: refusedViaCc10(
+        'Cognito cannot change UsernameAttributes after the user pool is created',
+        'keep UsernameAttributes in the template, or replace the user pool'
+      ),
+      WebAuthnRelyingPartyID: omitted10(
+        'Cloud Control would clear a relying party id that CloudFormation keeps',
+        ['EnabledMfas', 'WebAuthnFactorConfiguration', 'WebAuthnUserVerification']
+      ),
     },
   ],
   ['AWS::DAX::ParameterGroup', { ParameterNameValues: KEPT }],
@@ -267,6 +331,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
         cause: 'CloudFormation sends an empty transit gateway modification that EC2 rejects',
         nextStep: 'keep DefaultRouteTableAssociation or declare a Description',
       },
+      AssociationDefaultRouteTableId: KEPT_10,
+      AutoAcceptSharedAttachments: KEPT_10,
+      DefaultRouteTablePropagation: KEPT_10,
+      Description: KEPT_10,
+      DnsSupport: KEPT_10,
+      PropagationDefaultRouteTableId: KEPT_10,
+      SecurityGroupReferencingSupport: TRANSIT_GATEWAY_SG_REFERENCING_10,
+      Tags: RESET_10,
+      TransitGatewayCidrBlocks: RESET_10,
+      VpnEcmpSupport: KEPT_10,
     },
   ],
   ['AWS::EC2::VerifiedAccessInstance', { Description: KEPT, FipsEnabled: KEPT, Tags: RESET }],
@@ -279,9 +353,24 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       Description: archiveSetting('Description'),
       EventPattern: archiveSetting('EventPattern'),
       RetentionDays: archiveSetting('RetentionDays'),
+      KmsKeyIdentifier: refusedViaCc10(
+        'CloudFormation cannot update an archive without any mutable settings, and Cloud Control reports success while the archive keeps its key',
+        'keep KmsKeyIdentifier, or keep Description, EventPattern or RetentionDays in the template',
+        { onlyWhileUndeclared: ['Description', 'EventPattern', 'RetentionDays'] }
+      ),
     },
   ],
-  ['AWS::Events::EventBus', { Description: RESET, Tags: RESET }],
+  [
+    'AWS::Events::EventBus',
+    {
+      Description: RESET,
+      Tags: RESET,
+      DeadLetterConfig: RESET_10,
+      KmsKeyIdentifier: RESET_10,
+      LogConfig: RESET_10,
+      Policy: KEPT_10,
+    },
+  ],
   [
     'AWS::Events::Rule',
     {
@@ -291,6 +380,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       ScheduleExpression: RESET_9,
       Tags: RESET_9,
       Targets: RESET_9,
+      RoleArn: RESET_10,
     },
   ],
   ['AWS::FraudDetector::EntityType', { Description: RESET, Tags: RESET }],
@@ -305,7 +395,30 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
     'AWS::ImageBuilder::InfrastructureConfiguration',
     { Description: RESET, InstanceTypes: RESET, ResourceTags: RESET, Tags: RESET },
   ],
-  ['AWS::Lambda::Function', { Architectures: RESET, Description: RESET }],
+  [
+    'AWS::Lambda::Function',
+    {
+      Architectures: RESET,
+      Description: RESET,
+      CodeSigningConfigArn: RESET_10,
+      DeadLetterConfig: RESET_10,
+      Environment: RESET_10,
+      EphemeralStorage: RESET_10,
+      FileSystemConfigs: RESET_10,
+      Handler: KEPT_10,
+      KmsKeyArn: RESET_10,
+      Layers: RESET_10,
+      LoggingConfig: RESET_10,
+      MemorySize: RESET_10,
+      RecursiveLoop: RESET_10,
+      ReservedConcurrentExecutions: RESET_10,
+      RuntimeManagementConfig: RESET_10,
+      Tags: RESET_10,
+      Timeout: RESET_10,
+      TracingConfig: RESET_10,
+      VpcConfig: RESET_10,
+    },
+  ],
   ['AWS::Lex::Bot', { BotTags: RESET, Description: RESET }],
   [
     'AWS::Lex::BotAlias',
@@ -318,6 +431,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       RetentionInDays: RESET,
       Tags: RESET,
       DataProtectionPolicy: RESET_9,
+      BearerTokenAuthenticationEnabled: RESET_10,
+      DeletionProtectionEnabled: RESET_10,
+      KmsKeyId: RESET_10,
+      ResourcePolicyDocument: RESET_10,
     },
   ],
   ['AWS::MediaLive::Network', { Routes: KEPT, Tags: RESET }],
@@ -347,6 +464,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       Tags: RESET,
       MaximumMessageSize: RESET_9,
       TracingConfig: RESET_9,
+      ArchivePolicy: RESET_10,
+      ContentBasedDeduplication: RESET_10,
+      DeliveryStatusLogging: RESET_10,
+      FifoThroughputScope: refusedViaCc10(
+        'SNS rejects a null FIFO throughput scope',
+        'keep FifoThroughputScope in the template'
+      ),
+      KmsMasterKeyId: RESET_10,
+      Subscription: RESET_10,
     },
   ],
   [
@@ -361,6 +487,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       SqsManagedSseEnabled: KEPT_9,
       Tags: RESET_9,
       VisibilityTimeout: RESET_9,
+      ContentBasedDeduplication: RESET_10,
+      DeduplicationScope: KEPT_10,
+      FifoThroughputLimit: KEPT_10,
+      KmsDataKeyReusePeriodSeconds: RESET_10,
+      KmsMasterKeyId: RESET_10,
     },
   ],
   ['AWS::SSM::Document', { Tags: RESET }],
@@ -374,8 +505,27 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::StepFunctions::StateMachine', { Tags: RESET, TracingConfiguration: KEPT }],
-  ['AWS::StepFunctions::StateMachineAlias', { Description: KEPT }],
+  [
+    'AWS::StepFunctions::StateMachine',
+    {
+      Tags: RESET,
+      TracingConfiguration: KEPT,
+      EncryptionConfiguration: KEPT_10,
+      LoggingConfiguration: KEPT_10,
+    },
+  ],
+  [
+    'AWS::StepFunctions::StateMachineAlias',
+    {
+      Description: KEPT,
+      RoutingConfiguration: refused10(
+        'Step Functions requires RoutingConfiguration or DeploymentPreference on an alias',
+        'declare DeploymentPreference in the same deploy, or keep RoutingConfiguration',
+        { onlyWhileUndeclared: ['DeploymentPreference'] }
+      ),
+      StateMachineArn: KEPT_10,
+    },
+  ],
   ['AWS::Transcribe::VocabularyFilter', { Tags: RESET }],
   ['AWS::Transfer::Profile', { Tags: RESET }],
   ['AWS::VerifiedPermissions::PolicyStore', { Description: RESET, Schema: KEPT, Tags: RESET }],

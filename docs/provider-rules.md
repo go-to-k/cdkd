@@ -1703,7 +1703,12 @@ the removal but Cloud Control cannot (its handler sends nothing AWS acts on);
 #8169). For a `kept-cfn-parity` row with `omitRemoval`, cdkd omits the key
 from both sides of the Cloud Control patch so AWS keeps it as CloudFormation
 does. Cloud Control may reject the removal (SSM Association `Name` or an
-EKS nodegroup block sent as an empty call, #8169) or clear the value.
+EKS nodegroup block sent as an empty call, #8169; S3 `ObjectLockEnabled`,
+VPC endpoint `DnsOptions`, an AppSync merged API's
+`MergedApiExecutionRoleArn`, #8040) or clear the value. A Cognito user pool's
+`WebAuthnRelyingPartyID` is kept only while the template omits
+`EnabledMfas`, `WebAuthnFactorConfiguration` and `WebAuthnUserVerification`,
+the shape #8040 measured.
 When removing `WebAuthnUserVerification`, CloudFormation keeps it only if
 the Cognito user pool template omits
 `EnabledMfas`, `WebAuthnFactorConfiguration` and `WebAuthnRelyingPartyID`.

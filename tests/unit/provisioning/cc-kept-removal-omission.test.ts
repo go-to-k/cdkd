@@ -69,6 +69,39 @@ describe('ccKeptRemovalKeysToOmit (#8169)', () => {
     expect([...ccKeptRemovalKeysToOmit(SSM, { MaxErrors: '2' }, previous)]).toEqual(['Name']);
   });
 
+  it('omits the four removals #8040 batch 10 measured kept by CloudFormation, and never refuses them', () => {
+    const cases: ReadonlyArray<readonly [string, string, unknown]> = [
+      ['AWS::S3::Bucket', 'ObjectLockEnabled', true],
+      ['AWS::EC2::VPCEndpoint', 'DnsOptions', { DnsRecordIpType: 'dualstack' }],
+      ['AWS::AppSync::GraphQLApi', 'MergedApiExecutionRoleArn', 'arn:aws:iam::123456789012:role/r'],
+      ['AWS::Cognito::UserPool', 'WebAuthnRelyingPartyID', 'example.com'],
+    ];
+    for (const [type, key, value] of cases) {
+      const previous = { [key]: value, Kept: 'k' };
+      expect([...ccKeptRemovalKeysToOmit(type, { Kept: 'k' }, previous)], `${type} ${key}`).toEqual([key]);
+      expect([...ccKeptRemovalKeysToOmit(type, { Kept: 'k', [key]: value }, previous)]).toEqual([]);
+      const changes = new Map<string, ResourceChange>([
+        [
+          'R',
+          {
+            logicalId: 'R',
+            changeType: 'UPDATE',
+            resourceType: type,
+            propertyChanges: [{ path: key, oldValue: value, newValue: undefined, requiresReplacement: false }],
+          },
+        ],
+      ]);
+      const stateResources = {
+        R: { physicalId: 'p', resourceType: type, properties: previous, attributes: {}, dependencies: [] } as ResourceState,
+      };
+      expect(findCcTopLevelRemovalRefusals({ changes, stateResources, routesToCloudControl: () => true })).toEqual([]);
+    }
+    // The relying party id is kept only while no other WebAuthn or MFA setting is declared.
+    const pool = 'AWS::Cognito::UserPool';
+    const previous = { WebAuthnRelyingPartyID: 'example.com', WebAuthnUserVerification: 'required' };
+    expect([...ccKeptRemovalKeysToOmit(pool, { WebAuthnUserVerification: 'required' }, previous)]).toEqual([]);
+  });
+
   it('omits a flagged key only when the desired side lacks it and the previous side holds it', () => {
     const omit = (desired: Record<string, unknown> | undefined, previous?: Record<string, unknown>) =>
       [...ccKeptRemovalKeysToOmit('AWS::Test::Thing', desired, previous, table)];

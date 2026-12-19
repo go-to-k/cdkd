@@ -40,7 +40,9 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_6 } from '../../../src/provisioning/cc-top-
 import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from '../../../src/provisioning/cc-top-level-removals-batch-7.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_8 } from '../../../src/provisioning/cc-top-level-removals-batch-8.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_9 } from '../../../src/provisioning/cc-top-level-removals-batch-9.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_10 } from '../../../src/provisioning/cc-top-level-removals-batch-10.js';
 import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
+import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import { ccRoutedTypes } from '../../../scripts/cc-update-population.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
@@ -130,17 +132,33 @@ const secret = readJson('tests/fixtures/cfn-registry-secret-paths.json')['types'
 const topLevelOnly = (paths: ReadonlyArray<readonly string[]> | undefined): Set<string> =>
   new Set((paths ?? []).filter((p) => p.length === 1).map((p) => p[0]!));
 
+const replacementRules = new ReplacementRulesRegistry();
+/**
+ * Whether every removal of `key` is planned as a replacement: a measured
+ * removal row (`removal-arm.ts`) that no conditional predicate decides.
+ */
+function alwaysReplacedOnRemoval(type: string, key: string): boolean {
+  // The diff consults the removal arm for an unclassified key or a hand
+  // replacement property (`analyzer/diff-calculator/compare.ts`).
+  const rule = replacementRules.rules.get(type);
+  return (
+    removalMeasuredToReplace(type, [key]) &&
+    (!replacementRules.isClassified(type, key) || rule?.replacementProperties.has(key) === true)
+  );
+}
+
 /** Per Cloud Control type, its updatable top-level properties. */
 const population = new Map<string, Set<string>>();
 for (const type of ccTypes) {
   const keys = TOP_LEVEL_PROPERTIES.get(type) ?? [];
   const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
   // A write-only key the #8081 ledger owns is decided there, never here.
-  // A measured CC-only replacement never sends an update patch. SDK types
-  // can have conditional replacement rules, so keep those in the audit.
+  // A removal measured to replace never sends an update patch, on any route
+  // (#8040 batch 10). A conditional predicate keeps some removals in place,
+  // so those keys stay in the audit.
   const updatable = new Set(
     keys.filter((k) => !fixed.has(k) && !ccWriteOnlyRemovalLedgerOwns(type, k) &&
-      !(ccOnly.has(type) && removalMeasuredToReplace(type, [k])))
+      !alwaysReplacedOnRemoval(type, k))
   );
   if (updatable.size > 0) population.set(type, updatable);
 }
@@ -236,7 +254,17 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(writeOnlyHere.length).toBeGreaterThanOrEqual(17);
   });
 
-  it('limits SDK-backed types to observations, route-specific refusals and the measured Cognito omission (#8040)', () => {
+  // The Cloud Control update alone reads an omission (`ccKeptRemovalKeysToOmit`),
+  // so on an SDK-backed type it is route-specific by construction. Each was
+  // re-deployed with the omission (#8040 batch 10).
+  const SDK_OMISSIONS = new Map<string, readonly string[] | undefined>([
+    ['AWS::AppSync::GraphQLApi.MergedApiExecutionRoleArn', undefined],
+    ['AWS::Cognito::UserPool.WebAuthnRelyingPartyID', ['EnabledMfas', 'WebAuthnFactorConfiguration', 'WebAuthnUserVerification']],
+    ['AWS::EC2::VPCEndpoint.DnsOptions', undefined],
+    ['AWS::S3::Bucket.ObjectLockEnabled', undefined],
+  ]);
+
+  it('limits SDK-backed types to observations, route-specific refusals and the measured omissions (#8040)', () => {
     const shared = rows.filter(({ type }) => !ccOnly.has(type));
     expect(shared.length).toBeGreaterThanOrEqual(15);
     for (const { type, property, measurement } of shared) {
@@ -251,6 +279,10 @@ describe('Cloud Control top-level removal population (#8037)', () => {
           'EnabledMfas', 'WebAuthnRelyingPartyID', 'WebAuthnFactorConfiguration',
         ]);
         expect(Object.keys(measurement).sort()).toEqual(['evidence', 'measuredOn', 'omitRemoval', 'onlyWhileUndeclared', 'verdict']);
+      } else if (SDK_OMISSIONS.has(label)) {
+        expect(measurement.verdict, label).toBe('kept-cfn-parity');
+        expect(measurement.omitRemoval, label).toBeTruthy();
+        expect(measurement.onlyWhileUndeclared, label).toEqual(SDK_OMISSIONS.get(label));
       } else {
         expect(Object.keys(measurement).sort(), label).toEqual(['evidence', 'measuredOn', 'verdict']);
       }
@@ -442,6 +474,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     { number: 7, entries: CC_TOP_LEVEL_REMOVALS_BATCH_7, minTypes: 65, minRefused: 4 },
     { number: 8, entries: CC_TOP_LEVEL_REMOVALS_BATCH_8, minTypes: 67, minRefused: 10 },
     { number: 9, entries: CC_TOP_LEVEL_REMOVALS_BATCH_9, minTypes: 44, minRefused: 3 },
+    { number: 10, entries: CC_TOP_LEVEL_REMOVALS_BATCH_10, minTypes: 43, minRefused: 15 },
   ];
   const laterBatches = batches.flatMap(({ entries }) => entries);
 
@@ -681,7 +714,10 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
           }),
           stateResources: record(type, property, ['x']),
         });
-        if (gone.length !== 0) wrong.push(`${type} ${property}: refused without ${sibling}`);
+        // Removing the sibling may be refused on its own row (AppSync Runtime).
+        if (gone.some((r) => r.property === property)) {
+          wrong.push(`${type} ${property}: refused without ${sibling}`);
+        }
       }
       for (const sibling of measurement.onlyWhileUndeclared ?? []) {
         const beside = findCcTopLevelRemovalRefusals({

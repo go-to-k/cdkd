@@ -13,6 +13,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts, #8006)
  */
+import { APPSYNC_FUNCTION_10, KEPT_10, RESET_10 } from './cc-top-level-removals-batch-10.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -111,6 +112,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       Description: RESET,
       MaxBatchSize: RESET,
       SyncConfig: RESET,
+      ...APPSYNC_FUNCTION_10,
     },
   ],
   [
@@ -123,7 +125,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       ),
     },
   ],
-  ['AWS::Backup::BackupVault', { BackupVaultTags: RESET_8, Notifications: RESET }],
+  [
+    'AWS::Backup::BackupVault',
+    { BackupVaultTags: RESET_8, Notifications: RESET, AccessPolicy: RESET_10 },
+  ],
   [
     'AWS::Batch::ComputeEnvironment',
     {
@@ -287,7 +292,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       Status: KEPT,
     },
   ],
-  ['AWS::Cognito::UserPoolIdentityProvider', { AcrMapping: RESET, IdpIdentifiers: KEPT }],
+  [
+    'AWS::Cognito::UserPoolIdentityProvider',
+    { AcrMapping: RESET, IdpIdentifiers: KEPT, AttributeMapping: KEPT_10 },
+  ],
   [
     'AWS::DSQL::Cluster',
     {

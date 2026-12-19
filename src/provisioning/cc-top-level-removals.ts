@@ -67,6 +67,7 @@
  * `cli/commands/drift/revert-unset-keys.ts`); otherwise its desired side is
  * the AWS readback overlaid with the record.
  */
+import { KEPT_10, RESET_10, refused10 } from './cc-top-level-removals-batch-10.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
 import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
@@ -78,6 +79,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_5 } from './cc-top-level-removals-batch-5.j
 import { CC_TOP_LEVEL_REMOVALS_BATCH_6 } from './cc-top-level-removals-batch-6.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from './cc-top-level-removals-batch-7.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_8 } from './cc-top-level-removals-batch-8.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_10 } from './cc-top-level-removals-batch-10.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
@@ -242,6 +244,7 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::ApiGatewayV2::RouteResponse',
     {
       ModelSelectionExpression: KEPT,
+      ResponseModels: KEPT_10,
     },
   ],
   [
@@ -403,12 +406,17 @@ const BATCH_1_ROWS: ReadonlyArray<
       IdentityPoolTags: RESET,
       OpenIdConnectProviderARNs: RESET,
       SamlProviderARNs: KEPT,
+      SupportedLoginProviders: RESET_10,
     },
   ],
   [
     'AWS::Cognito::IdentityPoolRoleAttachment',
     {
       RoleMappings: RESET,
+      Roles: refused10(
+        "Cognito requires Roles to set an identity pool's roles",
+        'keep Roles in the template'
+      ),
     },
   ],
   [
@@ -627,6 +635,7 @@ const BATCH_1_ROWS: ReadonlyArray<
     {
       PublicAccessBlockConfiguration: KEPT,
       Tags: RESET,
+      Policy: RESET_10,
     },
   ],
   [
@@ -707,7 +716,8 @@ export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   CC_TOP_LEVEL_REMOVALS_BATCH_6,
   CC_TOP_LEVEL_REMOVALS_BATCH_7,
   CC_TOP_LEVEL_REMOVALS_BATCH_8,
-  CC_TOP_LEVEL_REMOVALS_BATCH_9
+  CC_TOP_LEVEL_REMOVALS_BATCH_9,
+  CC_TOP_LEVEL_REMOVALS_BATCH_10
 );
 
 /**

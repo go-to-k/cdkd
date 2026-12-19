@@ -140,12 +140,21 @@ describe('delete a retained reference before its target (#8260)', () => {
       ['AWS::IoTSiteWise::Asset.AssetExternalId', undefined],
       ['AWS::CodeBuild::Fleet.ImageId', undefined],
       ['AWS::WellArchitected::Workload.AccountIds', undefined],
+      ['AWS::Cognito::UserPool.WebAuthnRelyingPartyID', undefined],
       ['AWS::EC2::VPNConnection.TransitGatewayId', ['AWS::EC2::TransitGateway', 'tgw-abcd1234', 'tgw-abcd1234']],
       ['AWS::EC2::VPNConnection.VpnGatewayId', ['AWS::EC2::VPNGateway', 'vgw-abcd1234', 'vgw-abcd1234']],
       ['AWS::NetworkManager::Device.SiteId', ['AWS::NetworkManager::Site', site, `${network}|${site}`]],
       ['AWS::KinesisVideo::Stream.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
       ['AWS::Logs::LogAnomalyDetector.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
       ['AWS::DocDB::DBCluster.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      // #8040 batch 10.
+      ['AWS::ApiGatewayV2::Stage.DeploymentId', ['AWS::ApiGatewayV2::Deployment', 'abc1234', 'abcdefghij|abc1234']],
+      ['AWS::ApiGatewayV2::Stage.ClientCertificateId', ['AWS::ApiGateway::ClientCertificate', 'cert12', 'cert12']],
+      ['AWS::ApiGateway::Stage.ClientCertificateId', ['AWS::ApiGateway::ClientCertificate', 'cert12', 'cert12']],
+      ['AWS::ApiGatewayV2::Integration.ConnectionId', ['AWS::ApiGatewayV2::VpcLink', 'link12', 'link12']],
+      ['AWS::EC2::TransitGateway.AssociationDefaultRouteTableId', ['AWS::EC2::TransitGatewayRouteTable', 'tgw-rtb-abcd1234', 'tgw-rtb-abcd1234']],
+      ['AWS::EC2::TransitGateway.PropagationDefaultRouteTableId', ['AWS::EC2::TransitGatewayRouteTable', 'tgw-rtb-abcd1234', 'tgw-rtb-abcd1234']],
+      ['AWS::SecretsManager::Secret.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
     ]);
     for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
       for (const [key, row] of Object.entries(rows)) {
@@ -181,6 +190,24 @@ describe('delete a retained reference before its target (#8260)', () => {
       }
     }
     expect([...cases.keys()]).toEqual([]);
+  });
+
+  it('orders a kept integration ConnectionId before a REST API VPC link too, for a WebSocket API (#8040)', () => {
+    for (const type of ['AWS::ApiGateway::VpcLink', 'AWS::ApiGatewayV2::VpcLink']) {
+      const target = { resourceType: type, physicalId: 'link12', properties: {} };
+      const state = stack({
+        Holder: {
+          resourceType: 'AWS::ApiGatewayV2::Integration',
+          physicalId: 'holder',
+          properties: { ApiId: 'abcdefghij' },
+          observedProperties: { ConnectionId: 'link12' },
+        },
+        Target: target,
+        WrongType: { ...target, resourceType: 'AWS::SSM::Parameter' },
+        WrongId: { ...target, physicalId: 'link120' },
+      });
+      expect(computeImplicitDeleteEdges(state.resources), type).toEqual([{ before: 'Holder', after: 'Target' }]);
+    }
   });
 
   it('reads every kept DocDB security group of a list, and none while the template declares them (#8543)', () => {
