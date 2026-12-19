@@ -287,6 +287,20 @@ describe('a stack pipe keeping the leaving key as a removed KmsKeyIdentifier is 
     pipesRegion.value = 'eu-west-1';
     await detach(viewOf({ Pipe: pipeRecord('p') }));
     expect(pipesSend).not.toHaveBeenCalled();
+    // go-to-k/cdkd#8649: another region is said, when the stack has pipes.
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('did not switch'));
+  });
+
+  it('compares the regions canonically (#8649)', async () => {
+    servePipes({ p: KEY_ID });
+    await detach(viewOf({ Pipe: pipeRecord('p') }), 'US-EAST-1');
+    expect(calls('UpdatePipeCommand')).toHaveLength(1);
+  });
+
+  it('another region in a stack without pipes says nothing (#8649)', async () => {
+    pipesRegion.value = 'eu-west-1';
+    await detach(viewOf({}));
+    expect(log.warn).not.toHaveBeenCalled();
   });
 });
 

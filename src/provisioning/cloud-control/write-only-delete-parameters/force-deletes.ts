@@ -7,6 +7,7 @@ import {
 import type { DeleteOpenZFSVolumeOption } from '@aws-sdk/client-fsx';
 import type { DirectDelete } from '../write-only-delete-parameters.js';
 import { deleteThenWaitGone, isNamed, statusOrGone } from './direct-delete-wait.js';
+import { declaredKmsPendingWindow } from '../../kms-pending-window.js';
 
 /**
  * go-to-k/cdkd#7515: the force / skip-in-use delete options Cloud Control
@@ -125,18 +126,14 @@ export const appConfigConfigurationProfileProtectionCheck: DirectDelete = {
   },
 };
 
-/** A recorded `PendingWindowInDays` KMS accepts (7-30), or its CFn string. */
-function declaredPendingWindow(value: unknown): number | undefined {
-  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
-  return typeof n === 'number' && Number.isInteger(n) && n >= 7 && n <= 30 ? n : undefined;
-}
-
 /**
  * `PendingWindowInDays`, `ScheduleKeyDeletion`'s waiting period, of a KMS key
  * type. The Cloud Control identifier is the key id. A key already pending
  * deletion (or gone) is this delete's end state, so the gone read treats
  * `PendingDeletion` and `PendingReplicaDeletion` (a primary key waiting on
- * its replicas) as gone, as `KMSProvider.delete` does.
+ * its replicas) as gone, as `KMSProvider.delete` does. An undeclared window
+ * keeps `DeleteResource`, whose handler sends none: KMS then applies 30 days,
+ * `KMS_DEFAULT_PENDING_WINDOW_DAYS` (go-to-k/cdkd#8651).
  */
 function kmsPendingWindow(
   resourceType: 'AWS::KMS::Key' | 'AWS::KMS::ReplicaKey',
@@ -144,9 +141,9 @@ function kmsPendingWindow(
 ): DirectDelete {
   return {
     applies: (properties) =>
-      declaredPendingWindow(properties?.['PendingWindowInDays']) !== undefined,
+      declaredKmsPendingWindow(properties?.['PendingWindowInDays']) !== undefined,
     run: async ({ region, physicalId, properties, logger }) => {
-      const days = declaredPendingWindow(properties?.['PendingWindowInDays'])!;
+      const days = declaredKmsPendingWindow(properties?.['PendingWindowInDays'])!;
       const { KMSClient, ScheduleKeyDeletionCommand, DescribeKeyCommand } =
         await import('@aws-sdk/client-kms');
       const client = new KMSClient({ ...ambientClientDefaults(), region });
