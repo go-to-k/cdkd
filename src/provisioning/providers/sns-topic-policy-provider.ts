@@ -46,6 +46,8 @@ import {
   canonicalJson,
   arnPartition,
   canonicalPolicy,
+  lastTopicPolicySegment,
+  topicPolicyIdAttribute,
 } from './sns-topic-policy/topic-arns.js';
 import {
   defaultTopicPolicy,
@@ -181,9 +183,11 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       // Physical ID is the comma-separated list of topic ARNs
       const physicalId = topics.join(',');
 
+      // go-to-k/cdkd#8625: CloudFormation's `Ref` / `Fn::GetAtt Id` is the
+      // LAST topic ARN listed at create, kept across updates (measured).
       return {
         physicalId,
-        attributes: {},
+        attributes: { Id: lastTopicPolicySegment(physicalId) },
       };
     } catch (error) {
       const thrown = this.wrapOperationError(
@@ -284,10 +288,12 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
 
       const newPhysicalId = topics.join(',');
 
+      // go-to-k/cdkd#8625: the `Id` stays the create-time value, as
+      // CloudFormation's does, though the physical id now names the new set.
       return {
         physicalId: newPhysicalId,
         wasReplaced: false,
-        attributes: {},
+        attributes: { Id: topicPolicyIdAttribute(physicalId, context?.recordedAttributes) },
       };
     } catch (error) {
       // The region refusal is already a complete ProvisioningError.
@@ -941,7 +947,10 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     // 1. knownPhysicalId is a comma-joined list of SNS topic ARNs — use
     //    it as-is (existing `--resource <logicalId>=<topic-arns>` path).
     if (input.knownPhysicalId && isSnsTopicArnList(input.knownPhysicalId)) {
-      return { physicalId: input.knownPhysicalId, attributes: {} };
+      return {
+        physicalId: input.knownPhysicalId,
+        attributes: { Id: lastTopicPolicySegment(input.knownPhysicalId) },
+      };
     }
 
     // 2. Properties.Topics is an array of literal topic ARNs — join and
@@ -952,7 +961,8 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     if (Array.isArray(topics) && topics.length > 0) {
       const allLiteralArns = topics.every((t) => typeof t === 'string' && isSnsTopicArn(t));
       if (allLiteralArns) {
-        return { physicalId: (topics as string[]).join(','), attributes: {} };
+        const physicalId = (topics as string[]).join(',');
+        return { physicalId, attributes: { Id: lastTopicPolicySegment(physicalId) } };
       }
     }
 

@@ -23,7 +23,11 @@ import {
   attributeMovedByChangedProperty,
 } from '../analyzer/diff-calculator/shared.js';
 import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from '../analyzer/diff-calculator/in-place-cc-derived-attrs.generated.js';
-import { REF_ARN_ATTRIBUTE_HEALED } from './intrinsic-resolver/ref-values/type-refs.js';
+import {
+  REF_ARN_ATTRIBUTE_HEALED,
+  snsTopicPolicyRefFromPhysicalId,
+} from './intrinsic-resolver/ref-values/type-refs.js';
+import { refStateLookupFromResource } from './intrinsic-resolver/ref-values.js';
 import {
   ANOMALY_DETECTOR_ID_ATTRIBUTES,
   ANOMALY_DETECTOR_TYPE,
@@ -215,6 +219,12 @@ async function valueMayChange(
       const respelled = respelledRefOf(resources?.[logicalId]);
       if (respelled !== undefined) respelledRefs.push(respelled);
     }
+    // go-to-k/cdkd#8625: a TopicPolicy's `Ref` / `Id` moved from the joined
+    // topic ARNs to the one ARN CloudFormation returns.
+    if ([REF_READ, 'Id'].some((read) => reads.has(read))) {
+      const respelled = topicPolicyRespelling(resources?.[logicalId]);
+      if (respelled !== undefined) respelledRefs.push(respelled);
+    }
     if (
       resources?.[logicalId]?.resourceType === ANOMALY_DETECTOR_TYPE &&
       [REF_READ, ...ANOMALY_DETECTOR_ID_ATTRIBUTES].some((read) => reads.has(read))
@@ -332,6 +342,24 @@ function respelledRefOf(
     return undefined;
   }
   return [arn, record.physicalId];
+}
+
+/**
+ * `[ref, physicalId]` for an `AWS::SNS::TopicPolicy` whose `Ref` and `Id` a
+ * cdkd before go-to-k/cdkd#8625 served as its `,`-joined physical id, and
+ * which now resolve to one topic ARN; `undefined` otherwise (one topic: the
+ * value did not move).
+ */
+function topicPolicyRespelling(
+  record: StackState['resources'][string] | undefined
+): readonly [string, string] | undefined {
+  if (record?.resourceType !== 'AWS::SNS::TopicPolicy') return undefined;
+  if (typeof record.physicalId !== 'string') return undefined;
+  const ref = snsTopicPolicyRefFromPhysicalId(
+    record.physicalId,
+    refStateLookupFromResource(record)
+  );
+  return ref !== record.physicalId ? [ref, record.physicalId] : undefined;
 }
 
 /**

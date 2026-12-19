@@ -278,7 +278,8 @@ export function isOwnArnAttribute(resourceType: string, attributeName: string): 
  * Schema read-only attributes CloudFormation itself rejects in `Fn::GetAtt`.
  * At change-set validation in us-east-1, CloudFormation rejected the handle,
  * IAM and nested stack attributes (#6242, 2026-11-14) and the listener
- * certificate Id (#8329, 2026-12-15). Dotted `Outputs.<Key>` works.
+ * certificate Id (#8329, 2026-12-15), and the wait condition and record set
+ * group Id (#8625, 2026-12-18). Dotted `Outputs.<Key>` works.
  * For DocDB it accepted the change set but rejected the output on execution
  * (#8329, us-east-1, 2026-12-15). Re-measure this case by executing the
  * change set, since successful change-set creation alone cannot prove it.
@@ -286,10 +287,12 @@ export function isOwnArnAttribute(resourceType: string, attributeName: string): 
  * cfn-verdict: getatt-cfn-rejected-attributes (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_REJECTED_GETATT_ATTRIBUTES: ReadonlySet<string> = new Set([
+  'AWS::CloudFormation::WaitCondition.Id',
   'AWS::CloudFormation::WaitConditionHandle.Id',
   'AWS::DocDB::DBCluster.Id',
   'AWS::ElasticLoadBalancingV2::ListenerCertificate.Id',
   'AWS::IAM::UserToGroupAddition.Id',
+  'AWS::Route53::RecordSetGroup.Id',
   'AWS::CloudFormation::Stack.ChangeSetId',
   'AWS::CloudFormation::Stack.CreationTime',
   'AWS::CloudFormation::Stack.LastUpdateTime',
@@ -303,8 +306,9 @@ export const CFN_REJECTED_GETATT_ATTRIBUTES: ReadonlySet<string> = new Set([
 /**
  * Measured in us-east-1 on paired CloudFormation and cdkd deployments:
  * each attribute equals the resource's own `Ref` on each stack (#6242,
- * 2026-11-14 and the four EC2 types in #8329, 2026-12-15). Generated IDs
- * can differ between stacks. See `guardedPhysicalIdFallback` for the
+ * 2026-11-14, the four EC2 types in #8329, 2026-12-15, and `AWS::IAM::Policy`
+ * in #8625, 2026-12-18, whose `Ref` is cdkd's policy name, kept by maintainer
+ * decision). Generated IDs can differ between stacks. See `guardedPhysicalIdFallback` for the
  * separate Cloud Control, identifier and ARN cases. A schema identifier
  * which CloudFormation rejects belongs in the refusal set above even if its
  * value appears to match `Ref` on a cdkd deployment.
@@ -317,6 +321,7 @@ export const PHYSICAL_ID_ATTRIBUTES: ReadonlySet<string> = new Set([
   'AWS::EC2::SubnetRouteTableAssociation.Id',
   'AWS::EC2::VPNGatewayRoutePropagation.Id',
   'AWS::EFS::MountTarget.Id',
+  'AWS::IAM::Policy.Id',
   'AWS::SQS::QueuePolicy.Id',
 ]);
 

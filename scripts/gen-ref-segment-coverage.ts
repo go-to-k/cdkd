@@ -28,6 +28,11 @@
  * - Plus {@link SDK_COMPOUND_ID_TYPES}: SDK providers that pack a `|`-joined
  *   physical id of their OWN (`packCompositeId`) for a type whose schema
  *   identifier is a single field, so the schema alone cannot name them.
+ * - Plus every single-identifier type `SDK_PHYSICAL_ID_CLASSES` classifies
+ *   `composite`, `generated` or `no-create-only` (go-to-k/cdkd#8625): its SDK
+ *   provider builds the physical id itself, so it need not be the value
+ *   CloudFormation's `Ref` returns (#8604: AnomalyDetector, #8625:
+ *   SNS::TopicPolicy).
  *
  * The identifiers come from `tests/fixtures/cfn-primary-identifiers.json`, an
  * ORDERED snapshot (segment order is the whole point) captured from AWS's
@@ -48,6 +53,10 @@
  *                   ARN outside the identifier), so no segment table can fix it.
  * - physical-id   — a single-identifier type whose CloudFormation `Ref` IS
  *                   cdkd's physical id, measured (the spec's claim did not hold).
+ * - cfn-generated — CloudFormation's `Ref` is a value it generates per resource
+ *                   (a `<stack>-<logical>-<random>` name, or a stack ARN path),
+ *                   which no cdkd id can equal; cdkd keeps its own id
+ *                   (maintainer decision, go-to-k/cdkd#8625). Measured or docs.
  * - unverified    — the docs are unclear or wrong-looking and the value was not
  *                   measured (account-closed service, quota, cost). `Ref` keeps
  *                   returning the joined id, which is what measured Cloud
@@ -74,6 +83,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { escapeCell } from './markdown-table.ts';
+import { SDK_PHYSICAL_ID_CLASSES } from '../src/deployment/physical-id-classes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(__filename), '..');
@@ -106,7 +116,23 @@ export const SDK_COMPOUND_ID_TYPES: readonly string[] = [
   'AWS::S3Tables::Table', // `<tableBucketARN>|<namespace>|<name>`
 ];
 
-export type DispositionKind = 'compound' | 'no-ref' | 'not-a-segment' | 'physical-id' | 'unverified';
+export type DispositionKind =
+  | 'compound'
+  | 'no-ref'
+  | 'not-a-segment'
+  | 'physical-id'
+  | 'cfn-generated'
+  | 'unverified';
+
+/** go-to-k/cdkd#8625: the `SDK_PHYSICAL_ID_CLASSES` classes whose physical id the SDK provider builds. */
+export const SDK_DERIVED_ID_CLASSES: readonly string[] = ['composite', 'generated', 'no-create-only'];
+
+/** The types of `rows` in {@link SDK_DERIVED_ID_CLASSES} (go-to-k/cdkd#8625). */
+export function sdkDerivedIdTypes(
+  rows: ReadonlyArray<readonly [string, string, string]> = SDK_PHYSICAL_ID_CLASSES
+): string[] {
+  return rows.filter(([, cls]) => SDK_DERIVED_ID_CLASSES.includes(cls)).map(([type]) => type);
+}
 
 export interface Disposition {
   readonly kind: DispositionKind;
@@ -127,6 +153,7 @@ const noRef = (source: string): Disposition => d('no-ref', source);
 const notASegment = (source: string): Disposition => d('not-a-segment', source);
 const unverified = (source: string): Disposition => d('unverified', source);
 const physicalId = (source: string): Disposition => d('physical-id', source);
+const cfnGenerated = (source: string): Disposition => d('cfn-generated', source);
 const PROBE_7286 =
   'measured, cdkd and CloudFormation stacks CdkdBughuntr230121477Ref / RefCfn (us-east-1, 2026-11-29): both Refs';
 
@@ -457,6 +484,29 @@ export const REF_IDENTIFIER_DISPOSITIONS: ReadonlyMap<string, Disposition> = new
   ['AWS::SageMaker::Device', unverified('SageMaker Edge Manager is discontinued: ListDeviceFleets and CreateDeviceFleet answered ThrottlingException on every call (probed 2026-11-29)')],
 ]);
 
+const PROBE_8625 = 'measured, CloudFormation stacks Cdkd8625* (us-east-1, 2026-12-18)';
+
+/**
+ * go-to-k/cdkd#8625: the recorded `Ref` of every single-identifier type whose
+ * SDK provider builds its physical id (`SDK_PHYSICAL_ID_CLASSES` class
+ * `composite` / `generated` / `no-create-only`) and cdkd does NOT map.
+ */
+export const REF_SDK_DERIVED_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Map<
+  string,
+  Disposition
+>([
+  ['AWS::ApiGateway::Account', cfnGenerated(docs('"the ID of the resource, such as `mysta-accou-01234b567890example`"; cdkd keeps `ApiGatewayAccount`'))],
+  ['AWS::CloudFormation::WaitCondition', cfnGenerated(`${PROBE_8625}: \`arn:aws:cloudformation:<region>:<account>:stack/<stack>/<stackId>/<uuid>/<HandleLogicalId>\`; cdkd keeps \`cdkd-wait-condition-<logicalId>-<uuid>\``)],
+  ['AWS::CloudFormation::WaitConditionHandle', physicalId(`${PROBE_8625}: the pre-signed signal URL; cdkd's is its own pre-signed URL for the same role (#6694)`)],
+  ['AWS::EC2::VPNGatewayRoutePropagation', cfnGenerated(`${PROBE_8625}: a generated id such as \`Cdkd862-Prop-O4qVCrQREIAT\`; cdkd keeps \`<logicalId>-<random>\``)],
+  ['AWS::ElasticLoadBalancingV2::ListenerCertificate', cfnGenerated(`${PROBE_8625}: a generated id such as \`Cdkd8-Liste-WGZJR2DN7VHQ\`; cdkd keeps \`<logicalId>-<random>\``)],
+  ['AWS::IAM::Policy', cfnGenerated(`${PROBE_8625}: a generated id such as \`Cdkd862-Pol-VjlO9Maq72GE\`, not the PolicyName; cdkd keeps the PolicyName`)],
+  ['AWS::IAM::UserToGroupAddition', cfnGenerated(`${PROBE_8625}: a generated id such as \`Cdkd8-Addi-3BB4TEEF1AVR\`; cdkd keeps the logical id`)],
+  ['AWS::Lambda::Url', physicalId(`${PROBE_8625}: the function ARN, qualified for an alias URL (\`...:function:<name>:live\`), the FunctionArn cdkd records`)],
+  ['AWS::Lambda::WebFunctionEndpoint', physicalId(docs('"the Amazon Resource Name (ARN) of the endpoint", the EndpointArn cdkd records'))],
+  ['AWS::SQS::QueuePolicy', cfnGenerated(`${PROBE_8625}: a generated id such as \`Cdkd8625P2-QPol-OnO1ZY07VubD\`, for one queue and for three; cdkd keeps the first queue URL`)],
+]);
+
 // ---------------------------------------------------------------------------
 // Inputs
 // ---------------------------------------------------------------------------
@@ -529,6 +579,8 @@ export interface TypeRow {
   readonly primaryIdentifier: readonly string[];
   /** A single-identifier row: the spec's `cfnRefIdentifier` that brought it in (#7286). */
   readonly specRefIdentifier?: readonly string[];
+  /** A single-identifier row whose SDK provider builds the physical id (#8625). */
+  readonly sdkDerivedId?: true;
   readonly status: Status;
   /** `mapped`: the table or `case`; otherwise the disposition's source. */
   readonly detail?: string;
@@ -552,12 +604,15 @@ export interface BuildInput {
   readonly sdkCompoundIdTypes?: readonly string[];
   /** go-to-k/cdkd#7286: type -> the spec's `cfnRefIdentifier`, where it differs from the `primaryIdentifier`. */
   readonly refDivergentTypes?: ReadonlyMap<string, readonly string[]>;
+  /** go-to-k/cdkd#8625: SDK types whose provider builds the physical id ({@link sdkDerivedIdTypes}). */
+  readonly sdkDerivedIdTypes?: readonly string[];
 }
 
 export function buildReport(input: BuildInput): RefSegmentCoverageReport {
   const dispositions = input.dispositions ?? mergedDispositions();
   const sdkTypes = new Set(input.sdkCompoundIdTypes ?? SDK_COMPOUND_ID_TYPES);
   const divergent = input.refDivergentTypes ?? new Map<string, readonly string[]>();
+  const derived = new Set(input.sdkDerivedIdTypes ?? sdkDerivedIdTypes());
   const tierOf = new Map<string, 1 | 2>();
   for (const t of input.tiers.tier1) tierOf.set(t, 1);
   for (const t of input.tiers.tier2) tierOf.set(t, 2);
@@ -572,7 +627,8 @@ export function buildReport(input: BuildInput): RefSegmentCoverageReport {
     // Compared with the registry identifier cdkd records, not the spec's own.
     const spec = pi.length === 1 ? divergent.get(resourceType) : undefined;
     const specRef = spec !== undefined && JSON.stringify(spec) !== JSON.stringify(pi) ? spec : undefined;
-    if (pi.length < 2 && !sdkTypes.has(resourceType) && specRef === undefined) continue;
+    const sdkDerived = pi.length === 1 && derived.has(resourceType);
+    if (pi.length < 2 && !sdkTypes.has(resourceType) && specRef === undefined && !sdkDerived) continue;
     const mechanism = input.mapped.get(resourceType);
     const disposition = dispositions.get(resourceType);
     const status: Status = mechanism ? 'mapped' : (disposition?.kind ?? 'gap');
@@ -582,6 +638,7 @@ export function buildReport(input: BuildInput): RefSegmentCoverageReport {
       tier,
       primaryIdentifier: pi,
       ...(specRef ? { specRefIdentifier: specRef } : {}),
+      ...(sdkDerived ? { sdkDerivedId: true as const } : {}),
       status,
       ...(detail ? { detail } : {}),
     });
@@ -589,7 +646,9 @@ export function buildReport(input: BuildInput): RefSegmentCoverageReport {
   const universe = new Set(rows.map((r) => r.resourceType));
   // A `physical-id` disposition is a single-identifier claim (#7286): on a
   // compound row it would overwrite a measured segment verdict.
-  const singleRows = new Set(rows.filter((r) => r.specRefIdentifier !== undefined).map((r) => r.resourceType));
+  const singleRows = new Set(
+    rows.filter((r) => r.specRefIdentifier !== undefined || r.sdkDerivedId === true).map((r) => r.resourceType)
+  );
   const staleDispositions = [...dispositions]
     .filter(
       ([t, disposition]) =>
@@ -607,6 +666,7 @@ export function buildReport(input: BuildInput): RefSegmentCoverageReport {
       'no-ref': count('no-ref'),
       'not-a-segment': count('not-a-segment'),
       'physical-id': count('physical-id'),
+      'cfn-generated': count('cfn-generated'),
       unverified: count('unverified'),
       gap: count('gap'),
     },
@@ -647,13 +707,21 @@ interface SpecResource {
  */
 export function mergedDispositions(
   segment: ReadonlyMap<string, Disposition> = REF_SEGMENT_DISPOSITIONS,
-  identifier: ReadonlyMap<string, Disposition> = REF_IDENTIFIER_DISPOSITIONS
+  identifier: ReadonlyMap<string, Disposition> = REF_IDENTIFIER_DISPOSITIONS,
+  derived: ReadonlyMap<string, Disposition> = REF_SDK_DERIVED_DISPOSITIONS
 ): Map<string, Disposition> {
-  const both = [...identifier.keys()].filter((t) => segment.has(t));
-  if (both.length > 0) {
-    throw new Error(`a type has both a segment and an identifier disposition: ${both.join(', ')}`);
+  const seen = new Set<string>();
+  const both: string[] = [];
+  for (const map of [segment, identifier, derived]) {
+    for (const t of map.keys()) {
+      if (seen.has(t)) both.push(t);
+      seen.add(t);
+    }
   }
-  return new Map([...segment, ...identifier]);
+  if (both.length > 0) {
+    throw new Error(`a type has dispositions in more than one map: ${both.join(', ')}`);
+  }
+  return new Map([...segment, ...identifier, ...derived]);
 }
 
 /**
@@ -990,7 +1058,9 @@ function renderMarkdown(report: RefSegmentCoverageReport): string {
       'that pack such an id themselves, and what CloudFormation `Ref` returns for it. A type ' +
       'with no decision would resolve `Ref` to the whole joined id unnoticed (issue #6612). ' +
       'Also every single-identifier type whose `Ref` the CDK service spec gives as another ' +
-      'value (`cfnRefIdentifier`, issue #7286), which would resolve `Ref` to that one field.',
+      'value (`cfnRefIdentifier`, issue #7286), which would resolve `Ref` to that one field. ' +
+      'Also every single-identifier type whose SDK provider builds its own physical id ' +
+      '(`SDK_PHYSICAL_ID_CLASSES` class composite / generated / no-create-only, issue #8625).',
     '',
     '## Summary',
     '',
@@ -1000,6 +1070,7 @@ function renderMarkdown(report: RefSegmentCoverageReport): string {
     `- No \`Ref\` documented: **${s['no-ref']}**`,
     `- \`Ref\` is no segment of the id: **${s['not-a-segment']}**`,
     `- Single identifier, \`Ref\` measured as the physical id: **${s['physical-id']}**`,
+    `- \`Ref\` is a value CloudFormation generates, cdkd keeps its own id: **${s['cfn-generated']}**`,
     `- Unverified (does NOT block CI): **${s.unverified}**`,
     `- **Gaps (blocks CI): ${s.gap}**`,
     '',
@@ -1038,11 +1109,11 @@ async function main(): Promise<void> {
               '(#6612), and a single-identifier type the spec gives another Ref resolves it to\n' +
               'the identifier (#7286). Read its docs page ("Return values"), measure it, then map\n' +
               'it in src/deployment/intrinsic-resolver/ref-values.ts (or ref-values/type-refs.ts)\n' +
-              'OR add a REF_SEGMENT_DISPOSITIONS / REF_IDENTIFIER_DISPOSITIONS entry with its source.\n' +
+              'OR add a REF_SEGMENT_DISPOSITIONS / REF_IDENTIFIER_DISPOSITIONS / REF_SDK_DERIVED_DISPOSITIONS entry with its source.\n' +
               gaps.map((g) => `  gap: ${g}\n`).join('')
             : '') +
           (stale.length > 0
-            ? 'REF_SEGMENT_DISPOSITIONS / REF_IDENTIFIER_DISPOSITIONS entries for a mapped type, one outside\n' +
+            ? 'REF_SEGMENT_DISPOSITIONS / REF_IDENTIFIER_DISPOSITIONS / REF_SDK_DERIVED_DISPOSITIONS entries for a mapped type, one outside\n' +
               'the universe, or a physical-id one on a compound row — delete or move them:\n' +
               stale.map((t) => `  stale: ${t}\n`).join('')
             : '') +

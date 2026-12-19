@@ -73,21 +73,22 @@ describe('SNSTopicPolicyProvider', () => {
     it('returns physicalId when knownPhysicalId is a valid topic ARN', async () => {
       const result = await provider.import(makeInput({ knownPhysicalId: TOPIC_ARN }));
 
-      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: {} });
+      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: { Id: TOPIC_ARN } });
       expect(mockSend).not.toHaveBeenCalled();
     });
 
     it('returns physicalId when knownPhysicalId is a FIFO topic ARN', async () => {
       const result = await provider.import(makeInput({ knownPhysicalId: FIFO_TOPIC_ARN }));
 
-      expect(result).toEqual({ physicalId: FIFO_TOPIC_ARN, attributes: {} });
+      expect(result).toEqual({ physicalId: FIFO_TOPIC_ARN, attributes: { Id: FIFO_TOPIC_ARN } });
     });
 
     it('returns physicalId when knownPhysicalId is a comma-joined list of topic ARNs', async () => {
       const joined = `${TOPIC_ARN},${TOPIC_ARN_2}`;
       const result = await provider.import(makeInput({ knownPhysicalId: joined }));
 
-      expect(result).toEqual({ physicalId: joined, attributes: {} });
+      // go-to-k/cdkd#8625: the Id is the last topic, CloudFormation's `Ref`.
+      expect(result).toEqual({ physicalId: joined, attributes: { Id: TOPIC_ARN_2 } });
       expect(mockSend).not.toHaveBeenCalled();
     });
 
@@ -103,7 +104,7 @@ describe('SNSTopicPolicyProvider', () => {
 
       expect(result).toEqual({
         physicalId: `${TOPIC_ARN},${TOPIC_ARN_2}`,
-        attributes: {},
+        attributes: { Id: TOPIC_ARN_2 },
       });
       expect(mockSend).not.toHaveBeenCalled();
     });
@@ -119,7 +120,7 @@ describe('SNSTopicPolicyProvider', () => {
       const cfnGeneratedName = 'MyStack-MyTopicPolicy-1ABCDEFGHIJKL';
       const result = await provider.import(makeInput({ knownPhysicalId: cfnGeneratedName }));
 
-      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: {} });
+      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: { Id: TOPIC_ARN } });
     });
 
     it('rejects knownPhysicalId where one segment is not an SNS ARN (partial-valid mixture)', async () => {
@@ -130,7 +131,7 @@ describe('SNSTopicPolicyProvider', () => {
       const result = await provider.import(makeInput({ knownPhysicalId: mixed }));
 
       // The fallback uses properties.Topics, which is a valid single ARN.
-      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: {} });
+      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: { Id: TOPIC_ARN } });
     });
 
     it('throws actionable error when knownPhysicalId is a non-ARN AND properties.Topics is missing', async () => {

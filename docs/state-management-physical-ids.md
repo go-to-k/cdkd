@@ -136,6 +136,20 @@ create time:
 | `AWS::AppSync::GraphQLApi` | The API ID | The API ARN |
 | `AWS::S3Vectors::VectorBucket` | The bucket name | The bucket ARN |
 
+An `AWS::SNS::TopicPolicy` stores every topic ARN it writes, joined with `,`.
+Its `Ref` and `Fn::GetAtt Id` return one topic ARN, as CloudFormation's do:
+the last one `Topics` listed when the policy was created, kept when a later
+update changes the list.
+
+For `AWS::IAM::Policy`, `AWS::IAM::UserToGroupAddition`,
+`AWS::SQS::QueuePolicy`, `AWS::ElasticLoadBalancingV2::ListenerCertificate`,
+`AWS::EC2::VPNGatewayRoutePropagation`, `AWS::ApiGateway::Account` and
+`AWS::CloudFormation::WaitCondition`, CloudFormation's `Ref` is a name it
+generates (such as `MyStack-MyPolicy-1ABCDEFGHIJK`) or, for a wait condition,
+a path in the stack's ARN. cdkd cannot produce the same value, so `Ref`
+returns cdkd's stored ID: the policy name for an `AWS::IAM::Policy`, the first
+queue URL for an `AWS::SQS::QueuePolicy`.
+
 ### Records with no recorded ARN
 
 **An AppSync resource.** For the three AppSync types the

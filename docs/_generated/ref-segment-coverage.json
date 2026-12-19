@@ -1,12 +1,13 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 354,
-    "mapped": 64,
+    "types": 368,
+    "mapped": 68,
     "compound": 201,
     "no-ref": 41,
     "not-a-segment": 7,
-    "physical-id": 6,
+    "physical-id": 9,
+    "cfn-generated": 7,
     "unverified": 35,
     "gap": 0
   },
@@ -83,6 +84,16 @@
       ],
       "status": "no-ref",
       "detail": "docs: Return values documents Fn::GetAtt only, no Ref"
+    },
+    {
+      "resourceType": "AWS::ApiGateway::Account",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "sdkDerivedId": true,
+      "status": "cfn-generated",
+      "detail": "docs Return values: Ref returns \"the ID of the resource, such as `mysta-accou-01234b567890example`\"; cdkd keeps `ApiGatewayAccount`"
     },
     {
       "resourceType": "AWS::ApiGateway::Authorizer",
@@ -418,8 +429,19 @@
       "primaryIdentifier": [
         "DataSourceArn"
       ],
+      "sdkDerivedId": true,
       "status": "mapped",
       "detail": "REF_RETURNS_ARN_FROM_STATE"
+    },
+    {
+      "resourceType": "AWS::AppSync::GraphQLSchema",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "sdkDerivedId": true,
+      "status": "mapped",
+      "detail": "case"
     },
     {
       "resourceType": "AWS::AppSync::Resolver",
@@ -427,6 +449,7 @@
       "primaryIdentifier": [
         "ResolverArn"
       ],
+      "sdkDerivedId": true,
       "status": "mapped",
       "detail": "REF_RETURNS_ARN_FROM_STATE"
     },
@@ -727,6 +750,26 @@
       "detail": "measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20)"
     },
     {
+      "resourceType": "AWS::CloudFormation::WaitCondition",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "sdkDerivedId": true,
+      "status": "cfn-generated",
+      "detail": "measured, CloudFormation stacks Cdkd8625* (us-east-1, 2026-12-18): `arn:aws:cloudformation:<region>:<account>:stack/<stack>/<stackId>/<uuid>/<HandleLogicalId>`; cdkd keeps `cdkd-wait-condition-<logicalId>-<uuid>`"
+    },
+    {
+      "resourceType": "AWS::CloudFormation::WaitConditionHandle",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "sdkDerivedId": true,
+      "status": "physical-id",
+      "detail": "measured, CloudFormation stacks Cdkd8625* (us-east-1, 2026-12-18): the pre-signed signal URL; cdkd's is its own pre-signed URL for the same role (#6694)"
+    },
+    {
       "resourceType": "AWS::CloudWatch::AccessProfile",
       "tier": 2,
       "primaryIdentifier": [
@@ -747,6 +790,16 @@
       "detail": "docs Return values: Ref returns \"a unique identifier for this resource\"; the #6628 probe was refused (the access-profile trust grant)"
     },
     {
+      "resourceType": "AWS::CloudWatch::AnomalyDetector",
+      "tier": 1,
+      "primaryIdentifier": [
+        "AnomalyDetectorId"
+      ],
+      "sdkDerivedId": true,
+      "status": "mapped",
+      "detail": "REF_FROM_PHYSICAL_ID_HELPERS"
+    },
+    {
       "resourceType": "AWS::CloudWatch::OmniDashboard",
       "tier": 2,
       "primaryIdentifier": [
@@ -755,6 +808,16 @@
       ],
       "status": "compound",
       "detail": "measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20)"
+    },
+    {
+      "resourceType": "AWS::CodeCommit::Repository",
+      "tier": 1,
+      "primaryIdentifier": [
+        "RepositoryId"
+      ],
+      "sdkDerivedId": true,
+      "status": "mapped",
+      "detail": "case"
     },
     {
       "resourceType": "AWS::CodeDeploy::DeploymentGroup",
@@ -1496,6 +1559,7 @@
       "primaryIdentifier": [
         "Id"
       ],
+      "sdkDerivedId": true,
       "status": "not-a-segment",
       "detail": "measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20): a generated id such as `cdkd-p-AclEn-Ige4PmWgSxQE`"
     },
@@ -1704,6 +1768,16 @@
       "detail": "measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20)"
     },
     {
+      "resourceType": "AWS::EC2::VPNGatewayRoutePropagation",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "sdkDerivedId": true,
+      "status": "cfn-generated",
+      "detail": "measured, CloudFormation stacks Cdkd8625* (us-east-1, 2026-12-18): a generated id such as `Cdkd862-Prop-O4qVCrQREIAT`; cdkd keeps `<logicalId>-<random>`"
+    },
+    {
       "resourceType": "AWS::EC2::VolumeAttachment",
       "tier": 2,
       "primaryIdentifier": [
@@ -1869,6 +1943,16 @@
       "detail": "REF_FROM_PHYSICAL_ID_HELPERS"
     },
     {
+      "resourceType": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "sdkDerivedId": true,
+      "status": "cfn-generated",
+      "detail": "measured, CloudFormation stacks Cdkd8625* (us-east-1, 2026-12-18): a generated id such as `Cdkd8-Liste-WGZJR2DN7VHQ`; cdkd keeps `<logicalId>-<random>`"
+    },
+    {
       "resourceType": "AWS::ElasticLoadBalancingV2::TrustStoreRevocation",
       "tier": 2,
       "primaryIdentifier": [
@@ -1920,6 +2004,7 @@
         "EventBusName",
         "Name"
       ],
+      "sdkDerivedId": true,
       "status": "mapped",
       "detail": "REF_RETURNS_NAME_FROM_ARN"
     },
@@ -2120,6 +2205,16 @@
       "detail": "measured, CloudFormation stack cdkd-probe-6612 (us-east-1, 2026-11-19): `<PolicyName>|<GroupName>`"
     },
     {
+      "resourceType": "AWS::IAM::Policy",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "sdkDerivedId": true,
+      "status": "cfn-generated",
+      "detail": "measured, CloudFormation stacks Cdkd8625* (us-east-1, 2026-12-18): a generated id such as `Cdkd862-Pol-VjlO9Maq72GE`, not the PolicyName; cdkd keeps the PolicyName"
+    },
+    {
       "resourceType": "AWS::IAM::RolePolicy",
       "tier": 2,
       "primaryIdentifier": [
@@ -2138,6 +2233,16 @@
       ],
       "status": "compound",
       "detail": "measured, CloudFormation stack cdkd-probe-6612 (us-east-1, 2026-11-19): `<PolicyName>|<UserName>`"
+    },
+    {
+      "resourceType": "AWS::IAM::UserToGroupAddition",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "sdkDerivedId": true,
+      "status": "cfn-generated",
+      "detail": "measured, CloudFormation stacks Cdkd8625* (us-east-1, 2026-12-18): a generated id such as `Cdkd8-Addi-3BB4TEEF1AVR`; cdkd keeps the logical id"
     },
     {
       "resourceType": "AWS::IdentityStore::Group",
@@ -2322,6 +2427,26 @@
       ],
       "status": "no-ref",
       "detail": "docs: the page has no Return values section"
+    },
+    {
+      "resourceType": "AWS::Lambda::Url",
+      "tier": 1,
+      "primaryIdentifier": [
+        "FunctionArn"
+      ],
+      "sdkDerivedId": true,
+      "status": "physical-id",
+      "detail": "measured, CloudFormation stacks Cdkd8625* (us-east-1, 2026-12-18): the function ARN, qualified for an alias URL (`...:function:<name>:live`), the FunctionArn cdkd records"
+    },
+    {
+      "resourceType": "AWS::Lambda::WebFunctionEndpoint",
+      "tier": 1,
+      "primaryIdentifier": [
+        "EndpointArn"
+      ],
+      "sdkDerivedId": true,
+      "status": "physical-id",
+      "detail": "docs Return values: Ref returns \"the Amazon Resource Name (ARN) of the endpoint\", the EndpointArn cdkd records"
     },
     {
       "resourceType": "AWS::Lex::BotAlias",
@@ -3129,6 +3254,7 @@
       "primaryIdentifier": [
         "Id"
       ],
+      "sdkDerivedId": true,
       "status": "mapped",
       "detail": "REF_RETURNS_SEGMENT_AT_INDEX"
     },
@@ -3159,6 +3285,7 @@
       "primaryIdentifier": [
         "TableARN"
       ],
+      "sdkDerivedId": true,
       "status": "mapped",
       "detail": "case"
     },
@@ -3201,6 +3328,26 @@
       ],
       "status": "compound",
       "detail": "docs Return values: Ref returns `IsoCountryCode|SenderId`"
+    },
+    {
+      "resourceType": "AWS::SNS::TopicPolicy",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "sdkDerivedId": true,
+      "status": "mapped",
+      "detail": "REF_FROM_PHYSICAL_ID_HELPERS"
+    },
+    {
+      "resourceType": "AWS::SQS::QueuePolicy",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "sdkDerivedId": true,
+      "status": "cfn-generated",
+      "detail": "measured, CloudFormation stacks Cdkd8625* (us-east-1, 2026-12-18): a generated id such as `Cdkd8625P2-QPol-OnO1ZY07VubD`, for one queue and for three; cdkd keeps the first queue URL"
     },
     {
       "resourceType": "AWS::SSM::MaintenanceWindowTarget",

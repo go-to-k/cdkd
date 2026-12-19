@@ -1132,10 +1132,10 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     id: 'getatt-cfn-rejected-attributes',
     file: 'src/deployment/intrinsic-resolver/getatt-refusals.ts',
     subject:
-      '`CFN_REJECTED_GETATT_ATTRIBUTES`: an `Fn::GetAtt` of an attribute CloudFormation rejects at template validation (two types\' `Id`, a nested stack\'s attributes other than `Outputs.<Key>`)',
+      '`CFN_REJECTED_GETATT_ATTRIBUTES`: an `Fn::GetAtt` of an attribute CloudFormation rejects at template validation (several types\' `Id`, a nested stack\'s attributes other than `Outputs.<Key>`)',
     kind: 'plan-time',
     measuredOn: '2026-11-14',
-    evidence: '#6242',
+    evidence: '#6242, #8329, #8625 (WaitCondition and RecordSetGroup `Id`, 2026-12-18)',
     remeasure: 'per listed attribute, a change set whose template reads it with `Fn::GetAtt`; expect a validation error "does not support attribute type"',
   },
   {
