@@ -35,7 +35,7 @@
      Report    observed-capture-missed.ts:31 captureMissedOf: drift reports a
                marked record with no baseline as not compared (the drift
                command's compare step), never clean
-     Seed      expected-baseline.ts:100 baselineHoldingExpected: a fresh read
+     Seed      expected-baseline.ts:103 baselineHoldingExpected: a fresh read
                becomes the baseline with the record's claim at each
                difference drift reports (SeedExpected).  Its writers:
      Refresh   observed-capture.ts:317 the deploy-start refresh of a record

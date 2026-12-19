@@ -49,7 +49,10 @@ import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.
 import { revertPathSegments } from '../cli/commands/drift/redaction.js';
 import { withoutDriftLookups } from '../provisioning/drift-lookup-scope.js';
 import { readbackKeysOf } from '../provisioning/cc-unset-at-capture.js';
-import { verbatimEchoDriftKeys } from '../analyzer/drift-verbatim-paths.js';
+import {
+  isOmittedVersionDefault,
+  verbatimEchoDriftKeys,
+} from '../analyzer/drift-verbatim-paths.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../provisioning/read-only-properties.js';
 import { recordedSecrecyOf } from './secret-redaction/recorded-secrecy.js';
 import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
@@ -343,8 +346,20 @@ function seedAt(
   // only AWS holds there is an out-of-band addition, never a default, so the
   // record's document is written whole.
   if (verbatim) {
-    if (isDeepStrictEqual(declared[key], live[key])) return false;
-    setOwn(baseline, key, structuredClone(declared[key]));
+    const document = structuredClone(declared[key]);
+    // The `Version` a service writes into a document submitted without one
+    // (#6624) is no drift: it stays as read.
+    const held = isPlainRecord(live[key]) ? live[key] : undefined;
+    if (
+      isPlainRecord(document) &&
+      !hasOwnKey(document, 'Version') &&
+      held !== undefined &&
+      isOmittedVersionDefault(`${key}.Version`, held['Version'], [key])
+    ) {
+      setOwn(document, 'Version', held['Version']);
+    }
+    if (isDeepStrictEqual(document, live[key])) return false;
+    setOwn(baseline, key, document);
     return true;
   }
   const segments = objectPathIn(path, declared) ?? [key];

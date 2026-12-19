@@ -227,6 +227,20 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     }
   });
 
+  it("a document the template submits without `Version` keeps the service's 2008-10-17", async () => {
+    const declared = { Statement: [{ Effect: 'Allow', Action: 'sqs:SendMessage', Resource: '*' }] };
+    const live = { Version: '2008-10-17', Statement: [{ Effect: 'Allow', Action: 'sqs:*', Resource: '*' }] };
+    const queuePolicy = (extra: Partial<ResourceState> = {}) =>
+      record({ PolicyDocument: declared, Queues: ['q'] }, { resourceType: 'AWS::SQS::QueuePolicy', ...extra });
+    const read = { PolicyDocument: live, Queues: ['q'] };
+    const out = await baselineHoldingExpected({ logicalId: ID, record: queuePolicy(), read, provider: provider(() => read) });
+    expect(out.seeded).toEqual(['PolicyDocument']);
+    const seeded = queuePolicy({ observedProperties: out.baseline });
+    expect(await driftPaths(seeded, read)).not.toEqual([]);
+    // Once AWS holds the template's statements again (with its own Version), clean.
+    expect(await driftPaths(seeded, { PolicyDocument: { ...declared, Version: '2008-10-17' }, Queues: ['q'] })).toEqual([]);
+  });
+
   it('leaves a key it never seeds: unsettled, an accepted create-only drop, a read-model omission', async () => {
     const out = await baselineHoldingExpected({
       logicalId: ID,
