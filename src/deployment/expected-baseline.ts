@@ -60,7 +60,7 @@ import { isDeepStrictEqual } from 'node:util';
 const TAGS = 'Tags';
 
 /** Why a differing key keeps AWS's read. */
-export type UnseededReason = 'secret' | 'tags-shape';
+type UnseededReason = 'secret' | 'tags-shape';
 
 /** What {@link baselineHoldingExpected} answered. */
 export interface ExpectedBaseline {
@@ -72,7 +72,7 @@ export interface ExpectedBaseline {
   unseeded: { key: string; reason: UnseededReason }[];
 }
 
-export interface ExpectedBaselineArgs {
+interface ExpectedBaselineArgs {
   logicalId: string;
   /** The record the read becomes the baseline of, as drift would compare it. */
   record: ResourceState;
@@ -322,7 +322,7 @@ function seedLeaf(
  * list of the same length merges element by element, and a scalar takes
  * AWS's type ({@link inAwsType}); anything else is `expected`.
  */
-export function expectedOverLive(expected: unknown, live: unknown): unknown {
+function expectedOverLive(expected: unknown, live: unknown): unknown {
   if (isPlainRecord(expected) && isPlainRecord(live)) {
     const out = structuredClone(live);
     for (const key of Object.keys(expected)) {
@@ -349,7 +349,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  * spells it otherwise (a `Number` parameter's `"60"` for AWS's `60`); any
  * other value as it is.
  */
-export function inAwsType(expected: unknown, aws: unknown): unknown {
+function inAwsType(expected: unknown, aws: unknown): unknown {
   if (typeof expected === 'string') {
     if (typeof aws === 'number' && expected.trim() !== '' && Number.isFinite(Number(expected))) {
       return Number(expected);
