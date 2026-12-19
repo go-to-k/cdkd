@@ -69,7 +69,7 @@ export async function installExpectedBaseline(
     readContext: buildReadCurrentStateContext({ resources: stateResources }, logicalId),
     ...(prior !== undefined && {
       against: 'template' as const,
-      keys: unchangedKeys(prior.properties, target.properties),
+      keys: unchangedKeys(prior.properties, target.properties, prior.observedProperties, read),
       // No earlier baseline: drift compared `properties`, as for a refresh.
       ...(prior.observedProperties !== undefined && { proof: prior.observedProperties }),
     }),
@@ -81,26 +81,41 @@ export async function installExpectedBaseline(
       safeMsg`${displaySafe(logicalId)}: AWS differs from the record at ${displaySafe(expected.seeded.join(', '))}; the drift baseline keeps the recorded value there, so 'cdkd drift' reports it.`
     );
   }
-  // A seeded bag mixes the record's earlier values into this pass's read, so it
-  // takes no same-generation mark (`secret-redaction/pairs.ts`): the persist
-  // walk scrubs it as a prior generation.
-  target.observedProperties = seeded ? { ...baseline } : markSameGenerationBag({ ...baseline });
+  // A refresh's seeded bag mixes an earlier record's values into this pass's
+  // read, so it takes no same-generation mark (`secret-redaction/pairs.ts`).
+  // An update's seeded leaves are this pass's own record's, and the read is
+  // the update's own, so it keeps the mark: unmarked, the persist walk would
+  // leave a short secret this update embedded in plaintext (#2516).
+  target.observedProperties =
+    seeded && prior === undefined ? { ...baseline } : markSameGenerationBag({ ...baseline });
 }
 
 /** The top-level keys `after` holds with the same value `before` held. */
 function unchangedKeys(
   before: Record<string, unknown> | undefined,
-  after: Record<string, unknown> | undefined
+  after: Record<string, unknown> | undefined,
+  earlier: Record<string, unknown> | undefined,
+  read: Record<string, unknown>
 ): Set<string> {
   const out = new Set<string>();
   if (before === undefined || after === undefined) return out;
   for (const key of Object.keys(after)) {
     if (
-      Object.hasOwn(before, key) &&
-      keyOrderFreeJson(before[key]) === keyOrderFreeJson(after[key])
+      !Object.hasOwn(before, key) ||
+      keyOrderFreeJson(before[key]) !== keyOrderFreeJson(after[key])
     ) {
-      out.add(key);
+      continue;
     }
+    // Read back exactly as the earlier baseline held it: no difference, so an
+    // ordinary update compares nothing.
+    if (
+      earlier !== undefined &&
+      Object.hasOwn(earlier, key) === Object.hasOwn(read, key) &&
+      keyOrderFreeJson(earlier[key]) === keyOrderFreeJson(read[key])
+    ) {
+      continue;
+    }
+    out.add(key);
   }
   return out;
 }

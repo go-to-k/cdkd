@@ -49,6 +49,7 @@ import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.
 import { revertPathSegments } from '../cli/commands/drift/redaction.js';
 import { withoutDriftLookups } from '../provisioning/drift-lookup-scope.js';
 import { readbackKeysOf } from '../provisioning/cc-unset-at-capture.js';
+import { verbatimEchoDriftKeys } from '../analyzer/drift-verbatim-paths.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../provisioning/read-only-properties.js';
 import { recordedSecrecyOf } from './secret-redaction/recorded-secrecy.js';
 import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
@@ -138,7 +139,8 @@ async function seedExpected(
       const against = proofChanges.get(key);
       if (
         against !== undefined &&
-        seedKey(structuredClone(proof), proof, declared, key, against) !== 'same'
+        seedKey(structuredClone(proof), proof, declared, key, against, record.resourceType) !==
+          'same'
       ) {
         byKey.delete(key);
       }
@@ -164,7 +166,7 @@ async function seedExpected(
       // A key the read lacks is AWS's removal only where the route reads it
       // whenever it is set (an SDK route's `getDriftReadbackKeys`).
       if (!hasOwnKey(read, key) && !readsKeyWhenSet(args.provider, record, key, read)) continue;
-      const outcome = seedKey(baseline, read, declared, key, keyChanges);
+      const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
       if (outcome !== 'wrote') continue;
     }
@@ -216,7 +218,8 @@ function seedKey(
   live: Record<string, unknown>,
   declared: Record<string, unknown>,
   key: string,
-  changes: readonly PropertyDrift[]
+  changes: readonly PropertyDrift[],
+  resourceType: string
 ): 'wrote' | 'same' | 'tags-shape' {
   if (key === TAGS) {
     const held = hasOwnKey(live, TAGS) ? live[TAGS] : undefined;
@@ -227,7 +230,10 @@ function seedKey(
     return 'wrote';
   }
   let wrote = false;
-  for (const change of changes) wrote = seedAt(baseline, live, declared, change.path, key) || wrote;
+  const verbatim = verbatimEchoDriftKeys(resourceType).includes(key);
+  for (const change of changes) {
+    wrote = seedAt(baseline, live, declared, change.path, key, verbatim) || wrote;
+  }
   return wrote ? 'wrote' : 'same';
 }
 
@@ -330,8 +336,17 @@ function seedAt(
   live: Record<string, unknown>,
   declared: Record<string, unknown>,
   path: string,
-  key: string
+  key: string,
+  verbatim: boolean
 ): boolean {
+  // A document the read echoes verbatim (`drift-verbatim-paths.ts`): a member
+  // only AWS holds there is an out-of-band addition, never a default, so the
+  // record's document is written whole.
+  if (verbatim) {
+    if (isDeepStrictEqual(declared[key], live[key])) return false;
+    setOwn(baseline, key, structuredClone(declared[key]));
+    return true;
+  }
   const segments = objectPathIn(path, declared) ?? [key];
   if (segments[0] !== key) return writeMerged(baseline, live, declared, [key]);
   return writeMerged(baseline, live, declared, segments);
