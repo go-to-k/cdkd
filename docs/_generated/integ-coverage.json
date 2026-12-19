@@ -8300,7 +8300,8 @@
         "import-attribute-readback-misc",
         "import-auto-mode",
         "propagation-races-2",
-        "remove-protection"
+        "remove-protection",
+        "rollback-deferred-old-gone"
       ],
       "signals": {
         "batch": [
@@ -8359,6 +8360,10 @@
           "l1"
         ],
         "remove-protection": [
+          "literal"
+        ],
+        "rollback-deferred-old-gone": [
+          "l1",
           "literal"
         ]
       }
@@ -8483,6 +8488,7 @@
         "import-migrate-pending-change",
         "migrate-from-cfn",
         "require-approval-broadening",
+        "rollback-deferred-old-gone",
         "ssm-generated-name-grant"
       ],
       "signals": {
@@ -8561,6 +8567,10 @@
         ],
         "require-approval-broadening": [
           "l1",
+          "l2",
+          "literal"
+        ],
+        "rollback-deferred-old-gone": [
           "l2",
           "literal"
         ],
@@ -8725,6 +8735,7 @@
         "require-approval-broadening",
         "resource-policy-fresh-principal",
         "retain-orphan-redeploy",
+        "rollback-deferred-old-gone",
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
         "rollback-lost-copy-settle",
@@ -9244,6 +9255,10 @@
           "l2"
         ],
         "retain-orphan-redeploy": [
+          "l2",
+          "literal"
+        ],
+        "rollback-deferred-old-gone": [
           "l2",
           "literal"
         ],
@@ -10016,6 +10031,7 @@
         "refactor-lambda-version",
         "rename-refactor",
         "replaced-user-of-removed-resource",
+        "rollback-deferred-old-gone",
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
         "rollback-regenerated-secret",
@@ -10525,6 +10541,10 @@
         ],
         "replaced-user-of-removed-resource": [
           "l2"
+        ],
+        "rollback-deferred-old-gone": [
+          "l2",
+          "literal"
         ],
         "rollback-failure-injection": [
           "l2"
@@ -13662,6 +13682,7 @@
         "rollback-attribute-only-revert",
         "rollback-command",
         "rollback-cross-region-secret",
+        "rollback-deferred-old-gone",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-nested-cross-region-secret",
@@ -14109,6 +14130,10 @@
         "rollback-cross-region-secret": [
           "l1",
           "l2"
+        ],
+        "rollback-deferred-old-gone": [
+          "l1",
+          "literal"
         ],
         "rollback-failure-injection": [
           "l2"

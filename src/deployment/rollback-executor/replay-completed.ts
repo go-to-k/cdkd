@@ -381,6 +381,7 @@ export async function replayRollbackUnbound(
     // Decided before the revert, which writes the old record back over the
     // one this compares against.
     const regenerates = revertRegeneratesSecret(op, stateResources);
+    const pendingRegeneration = pendingRegenerating.get(op.logicalId);
     pendingRegenerating.delete(op.logicalId);
     // Only an op whose old record reads the secret's value through a token.
     const oldText = JSON.stringify(op.previousState?.properties ?? {});
@@ -417,6 +418,20 @@ export async function replayRollbackUnbound(
     // reversal recorded: a re-run finds a re-create that was sent them as done
     // (and rebuilds its move), never as a later attempt's record.
     const replayed = withRevisionReaderProperties(op, revisionMoves);
+    // go-to-k/cdkd#8632: a postponed step wrote nothing; none of the moves,
+    // re-points or secret notes below may run for it.
+    let postponed = false;
+    const postpone = deferral?.postpone;
+    const postponable: ReplayDeferral | undefined =
+      deferral === undefined || postpone === undefined
+        ? deferral
+        : {
+            ...deferral,
+            postpone: () => {
+              postponed = true;
+              postpone();
+            },
+          };
     const action =
       op.changeType === 'UPDATE'
         ? classifyRollbackOp(replayed, stateResources, orphanLogicalIds, movedView)
@@ -458,7 +473,7 @@ export async function replayRollbackUnbound(
       options.isInterrupted,
       createdInSegment,
       options.onRolledBackCreate,
-      deferral,
+      postponable,
       movedIdCleanups,
       (peek) => newCopyReaders(op, peek),
       movedView,
@@ -480,6 +495,12 @@ export async function replayRollbackUnbound(
         return settled;
       }
     );
+    if (postponed) {
+      if (pendingRegeneration !== undefined) {
+        pendingRegenerating.set(op.logicalId, pendingRegeneration);
+      }
+      return;
+    }
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
       if (settledLostIds.has(op.logicalId)) {
@@ -715,7 +736,13 @@ export async function replayRollbackUnbound(
       if (!renamedReverseReplacement(op, stateResources, orphanLogicalIds, pendingNewIds)) continue;
       recreatedAhead.add(op);
       const newId = stateResources[op.logicalId]?.physicalId;
+      // go-to-k/cdkd#8632: an old copy that may survive and is not gone is
+      // re-adopted whole at the delete step instead.
+      let postponed = false;
       await runOp(op, {
+        postpone: () => {
+          postponed = true;
+        },
         defer: (finish, keep) => {
           pendingNewDeletes.set(op, {
             finish: async () => {
@@ -730,6 +757,10 @@ export async function replayRollbackUnbound(
         onSuperseded: options.onSuperseded,
         onSupersededSettled: options.onSupersededSettled,
       });
+      if (postponed) {
+        recreatedAhead.delete(op);
+        continue;
+      }
       reversalRan.add(op.logicalId);
       continue;
     }

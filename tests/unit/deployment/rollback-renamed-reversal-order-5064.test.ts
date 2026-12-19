@@ -710,7 +710,8 @@ describe('renamedReverseReplacement / revertReferences', () => {
     expect(renamedReverseReplacement(role!, state, new Set())).toBe(true);
     expect(renamedReverseReplacement(inline!, state, new Set())).toBe(false);
     expect(renamedReverseReplacement({ ...role!, oldDeletedBeforeCreate: true }, state, new Set())).toBe(false);
-    expect(renamedReverseReplacement({ ...role!, oldResourceMaySurvive: 'unconfirmed' } as CompletedOperation, state, new Set())).toBe(false);
+    // go-to-k/cdkd#8632: one whose old copy may survive splits too.
+    expect(renamedReverseReplacement({ ...role!, oldResourceMaySurvive: 'unconfirmed' } as CompletedOperation, state, new Set())).toBe(true);
     expect(renamedReverseReplacement(role!, state, new Set(['Role']))).toBe(false);
     expect(renamedReverseReplacement(role!, { ...state, Role: roleRecord(OLD_ROLE) }, new Set())).toBe(false);
     expect(renamedReverseReplacement(role!, { ...state, Other: roleRecord(OLD_ROLE) }, new Set())).toBe(false);

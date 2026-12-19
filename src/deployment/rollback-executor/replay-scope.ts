@@ -141,11 +141,16 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
  * `keep` is handed only when the new resource IS so recorded: the replay calls
  * it INSTEAD of `finish` when a resource that still uses the new copy did not
  * revert, or on an interrupt, and the entry stays for the next deploy.
+ *
+ * `postpone` (go-to-k/cdkd#8632) is handed to a reversal whose old copy may
+ * survive: unless AWS reports that copy gone, the arm calls it and returns
+ * without any write, and the replay runs the whole reversal at its delete step.
  */
 export interface ReplayDeferral {
   defer(finish: () => Promise<void>, keep?: (reason: string) => void): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   onSupersededSettled?: ((entry: SupersededResourceRecord) => void) | undefined;
+  postpone?: (() => void) | undefined;
 }
 
 /**

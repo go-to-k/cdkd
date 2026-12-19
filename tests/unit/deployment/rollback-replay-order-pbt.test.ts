@@ -202,9 +202,10 @@ describe('the five shapes the rollback-order model found (#7556)', () => {
     expect(h.calls).toEqual(['delete C C', 'create C', 'delete B B-new']);
   });
 
-  it('F1 / F2: a create-first replacement whose old delete was deferred orders as a re-adopt', () => {
+  it('F1 / F2: a create-first replacement whose old delete was deferred deletes its new copy last', () => {
     // The deploy deferred the old copy's delete (`oldResourceMaySurvive`): the
-    // replay reads the old copy and re-adopts it, deleting the new one.
+    // replay reads the old copy at its first step (re-created there only when
+    // gone, #8632) and deletes the new one after what names it.
     const deferred = (id: string): CompletedOperation => ({
       ...keptOld(id, []),
       oldResourceRetained: false,
@@ -217,8 +218,12 @@ describe('the five shapes the rollback-order model found (#7556)', () => {
     };
     const steps = (ops: CompletedOperation[]) =>
       replaySteps(ops, state).map((st) => `${st.op.logicalId}:${st.part}`);
-    expect(steps([deferred('B'), deleteFirst('C', ['B'])])).toEqual(['C:all', 'B:all']);
-    expect(steps([deferred('B'), created('Z')])).toEqual(['Z:all', 'B:all']);
+    expect(steps([deferred('B'), deleteFirst('C', ['B'])])).toEqual([
+      'B:recreate',
+      'C:all',
+      'B:delete-new',
+    ]);
+    expect(steps([deferred('B'), created('Z')])).toEqual(['B:recreate', 'Z:all', 'B:delete-new']);
   });
 
   it("F2: a CREATE naming a create-first replacement's new copy is deleted before that copy", async () => {
@@ -358,15 +363,16 @@ describe('the five shapes the rollback-order model found (#7556)', () => {
 
 // The model's scenario space (specs/tla/rollback-order/CdkdRollbackOrder.tla):
 // resources 1..N, each unchanged / in place / create-first with the old copy
-// kept / create-first with the old copy deleted inline / delete-first /
-// created; Ref and DependsOn edges in either template; grants anywhere its old
+// kept / create-first with the old copy deleted inline / create-first with
+// the old copy's delete deferred and the copy gone by the rollback (#8632) /
+// delete-first / created; Ref and DependsOn edges in either template; grants anywhere its old
 // records reach; any downward-closed completed set in any order the forward
 // DAG allows. Every plan must run without a refusal of the model's AWS trait
 // and end at the pre-deploy state.
 describe('generated: the model trait holds for every plan (#7556)', () => {
-  type Kind = 'none' | 'inplace' | 'cfKeep' | 'cfGone' | 'df' | 'create';
+  type Kind = 'none' | 'inplace' | 'cfKeep' | 'cfGone' | 'cfKeepGone' | 'df' | 'create';
   type Edge = 'none' | 'ref' | 'refOld' | 'refNew' | 'dep' | 'depOld' | 'depNew';
-  const KINDS: Kind[] = ['none', 'inplace', 'cfKeep', 'cfGone', 'df', 'create'];
+  const KINDS: Kind[] = ['none', 'inplace', 'cfKeep', 'cfGone', 'cfKeepGone', 'df', 'create'];
   const EDGES: Edge[] = ['none', 'none', 'none', 'ref', 'refOld', 'refNew', 'dep', 'depOld', 'depNew'];
 
 
@@ -379,7 +385,7 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
       const n = 2 + Math.floor(rand() * 7);
       const ids = Array.from({ length: n }, (_, i) => `R${i}`);
       const kind = ids.map(() => pick(KINDS));
-      const CF = (k: Kind) => k === 'cfKeep' || k === 'cfGone';
+      const CF = (k: Kind) => k === 'cfKeep' || k === 'cfGone' || k === 'cfKeepGone';
       // edge[r][d], d < r, under the model's ValidEdges.
       const edge: Edge[][] = ids.map(() => ids.map(() => 'none' as Edge));
       for (let r = 0; r < n; r++) {
@@ -410,7 +416,7 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
       // Grants: a writer's old configuration needs some of what its old
       // records reach (not a created resource, not one it already Refs).
       const needs = ids.map((_, r) => {
-        if (!['inplace', 'cfGone', 'df'].includes(kind[r]!)) return [] as number[];
+        if (!['inplace', 'cfGone', 'cfKeepGone', 'df'].includes(kind[r]!)) return [] as number[];
         return [...closure(r)].filter(
           (d) => kind[d] !== 'create' && !refOld(r).includes(d) && rand() < 0.4
         );
@@ -468,6 +474,15 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
                 };
           case 'cfGone':
             return { ...keptOld(id, []), previousState: prev, oldResourceRetained: false };
+          case 'cfKeepGone':
+            // #8632: deferred like a cfKeep, but the old copy is gone by the
+            // rollback (deleted out of band), so the replay re-creates it.
+            return {
+              ...keptOld(id, []),
+              previousState: prev,
+              oldResourceRetained: false,
+              oldResourceMaySurvive: 'deferred' as const,
+            };
           default:
             return { ...deleteFirst(id, []), previousState: prev };
         }
@@ -506,9 +521,12 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
             act('revert', writeOk(r), () => (live[r] = new Set(['old'])));
             break;
           case 'cfKeep':
-            act('readopt', !inUse(r), () => (live[r] = new Set(['old'])));
+            // A survivor's first step postpones the whole re-adopt to the
+            // delete step (#8632).
+            if (part !== 'recreate') act('readopt', !inUse(r), () => (live[r] = new Set(['old'])));
             break;
           case 'cfGone':
+          case 'cfKeepGone':
             if (part !== 'delete-new') act('recreateOld', writeOk(r), () => live[r]!.add('old'));
             if (part !== 'recreate') act('delNew', !inUse(r), () => live[r]!.delete('new'));
             break;

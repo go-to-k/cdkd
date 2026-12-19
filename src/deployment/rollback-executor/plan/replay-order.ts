@@ -136,13 +136,17 @@ export function orderReplaySteps(
         : undefined;
       if (op.oldDeletedBeforeCreate === true) {
         nodeOf(op, 'all', { write: true, oldReady: true, leaveNew: true, walled: true });
-      } else if (op.oldResourceMaySurvive !== undefined) {
-        // A deferred or unconfirmed old delete: the old copy is read and
-        // re-adopted, as a retained one is.
-        nodeOf(op, 'all', { leaveNew: true, deletesNew: true, walled: true });
       } else if (renamed(op)) {
+        // go-to-k/cdkd#8632: a deferred or unconfirmed old delete splits too.
+        // Its old copy is read at the replay: one AWS reports gone is
+        // re-created at the first step, before the ops naming it; a survivor
+        // is re-adopted at the delete step, as a retained one is.
         nodeOf(op, 'recreate', { write: true, oldReady: true });
         nodeOf(op, 'delete-new', { leaveNew: true, deletesNew: true, walled: true });
+      } else if (op.oldResourceMaySurvive !== undefined) {
+        // Its old id still held by another record: read and re-adopted at
+        // its own step, as a retained one is.
+        nodeOf(op, 'all', { leaveNew: true, deletesNew: true, walled: true });
       } else {
         nodeOf(op, 'all', {
           write: true,

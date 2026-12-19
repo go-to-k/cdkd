@@ -139,8 +139,10 @@ export function replaySteps(
  * copy deleted afterwards. The replay may run the two apart
  * ({@link orderReplaySteps}): the re-create ahead of the ops that revert to the
  * old id, the delete after the ops naming the new copy have moved off it. A
- * same-id re-create (go-to-k/cdkd#5096), a delete-first reversal and one whose
- * old resource may survive run as one step.
+ * same-id re-create (go-to-k/cdkd#5096) and a delete-first reversal run as one
+ * step. One whose old resource may survive (go-to-k/cdkd#8632) is split too:
+ * its first step re-creates the old copy only when AWS reports it gone, and
+ * otherwise leaves the whole reversal, a re-adopt, to its delete step.
  */
 export function renamedReverseReplacement(
   op: CompletedOperation,
@@ -156,7 +158,7 @@ export function renamedReverseReplacement(
   releasing: ReadonlySet<string> = new Set()
 ): boolean {
   if (op.changeType !== 'UPDATE') return false;
-  if (op.oldDeletedBeforeCreate === true || op.oldResourceMaySurvive !== undefined) return false;
+  if (op.oldDeletedBeforeCreate === true) return false;
   const current = Object.hasOwn(stateResources, op.logicalId)
     ? stateResources[op.logicalId]
     : undefined;
@@ -171,6 +173,11 @@ export function renamedReverseReplacement(
   for (const [logicalId, other] of Object.entries(stateResources)) {
     if (logicalId === op.logicalId || typeof other?.physicalId !== 'string') continue;
     if (releasing.has(logicalId)) continue;
+    // go-to-k/cdkd#8632: an old copy that may survive held its id until after
+    // the deploy, so only a record of its own type can name that resource; a
+    // same-named resource of another type (an instance profile named after its
+    // role) holds nothing it collides with.
+    if (op.oldResourceMaySurvive !== undefined && other.resourceType !== oldType) continue;
     if (
       other.physicalId === oldId ||
       (other.resourceType === oldType && samePhysicalId(oldType, other.physicalId, oldId))
