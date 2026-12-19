@@ -251,6 +251,20 @@ old copy a deploy could not delete keeps its nested stack's row changed (its
 record counts it pending), so the next deploy runs that nested stack, and the
 diff lists it, until the delete succeeds.
 
+```text
+1 old resource(s) an earlier deploy replaced, kept, not deleted: Q63C6E3AB (AWS::SQS::Queue), still used by ConsumerStack
+```
+
+An old copy a [refused consumer](cross-stack-references.md#a-refused-deploy)
+may still use is kept by a deploy while a stack outside that deploy's stack
+selection names it, so the diff of the same selection shows it on this line,
+with the stacks that still use it, instead of on the line above. It is no
+change: `--fail` and `--fail-on=destructive` ignore it, and
+`--require-approval` does not ask about it. A diff that also selects those
+stacks lists it to delete, as a deploy of them all deletes it. The diff reads
+the other stacks' state only while such a copy is kept; one it cannot read
+leaves the copy listed to delete.
+
 ### Names prefixed with the stack name
 
 ```text

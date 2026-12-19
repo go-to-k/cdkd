@@ -7,7 +7,7 @@ import {
   secretSafeKeyDisplay,
   type SecretSafeKeyDisplay,
 } from '../../../deployment/outputs-export-alias.js';
-import type { DestructiveImpact } from '../../../analyzer/destructive-changes.js';
+import type { DestructiveImpact, KeptOldCopy } from '../../../analyzer/destructive-changes.js';
 import type { PlannedEarlyDelete } from '../../../deployment/rollback-executor/early-deleted-old.js';
 import type { DiffTreeNode, UnreadableContainer } from './types.js';
 
@@ -144,6 +144,11 @@ export interface DiffNodeJson {
    * ones allowed by `--allow-change`. Always present, empty when none.
    */
   destructiveChanges: DestructiveChangeJson[];
+  /**
+   * go-to-k/cdkd#8666: the old copies the deploy keeps because a stack outside
+   * the selection still uses them (`heldBy`). Present on a node that has one.
+   */
+  keptOldCopies?: Array<Omit<KeptOldCopy, 'stackName'>>;
   children: DiffNodeJson[];
 }
 
@@ -233,6 +238,10 @@ export function diffTreeToJson(node: DiffTreeNode): DiffNodeJson {
         ...(oldCopy === true && { oldCopy }),
       })
     ),
+    ...(node.keptOldCopies !== undefined &&
+      node.keptOldCopies.length > 0 && {
+        keptOldCopies: node.keptOldCopies.map(({ stackName: _stack, ...copy }) => copy),
+      }),
     children: node.children.map(diffTreeToJson),
   };
 }

@@ -1,4 +1,5 @@
 import { diffLogMasker } from '../masking.js';
+import type { OldCopiesKeptForConsumers } from '../../../analyzer/destructive-changes.js';
 import { subFloorDisplayTainted } from '../sub-floor-display.js';
 import { redactParametersForDiff } from '../masking.js';
 import { securityDiffWithPassedSecretWithheld } from '../../../cli/commands/diff-recursive/passed-secret-display.js';
@@ -99,6 +100,7 @@ export async function prepareChangeExecution(
     resolveStackInstanceId,
     startProvenanceCapture,
     clock,
+    keptForConsumers,
   }: {
     stackName: string;
     currentState: StackState;
@@ -111,6 +113,8 @@ export async function prepareChangeExecution(
     resolveStackInstanceId: () => Promise<void>;
     startProvenanceCapture: () => void;
     clock: PhaseClock;
+    /** go-to-k/cdkd#8666: the old copies the cleanup keeps for a consumer outside the run. */
+    keptForConsumers?: OldCopiesKeptForConsumers;
   }
 ): Promise<void> {
   // go-to-k/cdkd#4043: a stack whose only "changes" are readers of a
@@ -220,6 +224,7 @@ export async function prepareChangeExecution(
     records: currentState.resources,
     orphans: currentState.orphans,
     supersededResources: currentState.supersededResources,
+    ...(keptForConsumers !== undefined && { keptForConsumers }),
     template: effectiveTemplate,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
     // go-to-k/cdkd#4601: the `broadening` table prints resolved values;

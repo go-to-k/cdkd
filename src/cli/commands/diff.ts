@@ -67,6 +67,7 @@ import {
 import { CrossStackPreview, orderProducersFirst } from '../../analyzer/cross-stack-preview.js';
 import { markAppProducerTaint } from './diff-recursive/cross-stack-taint.js';
 import { withReadOnceStateReads } from './diff-recursive/read-once-backend.js';
+import { keptOldCopiesReaders } from './diff-recursive/kept-old-copies.js';
 import { inferCrossStackDepsByStack } from '../../analyzer/cross-stack-deps.js';
 import {
   loadProviderClasses,
@@ -673,6 +674,8 @@ async function runDiff(
     const sharedNames = new Set(
       targetStacks.map((s) => s.stackName).filter((name, i, names) => names.indexOf(name) !== i)
     );
+    // go-to-k/cdkd#8666: what a deploy of this selection keeps for a consumer.
+    const keptFor = keptOldCopiesReaders(diffTreeBackend, targetStacks, regionForStack);
     for (const stackInfo of targetStacks) {
       const shownName = sharedNames.has(stackInfo.stackName)
         ? describeStack(stackInfo)
@@ -751,6 +754,7 @@ async function runDiff(
           // carries the repaired-container refusals (go-to-k/cdkd#3335).
           isNestedChild: false,
           refusalRecovery,
+          keptOldCopiesFor: keptFor(stackInfo.stackName, stackRegion),
         })
       );
       treeEnvs.push(`${stackInfo.account ?? ''}/${stackRegion}`);

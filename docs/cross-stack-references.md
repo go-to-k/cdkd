@@ -171,7 +171,10 @@ stack importing the producer's outputs names it in its records any more: a
 deploy of the producer alone keeps it, and says which stack still uses it,
 while the consumer stays rolled back. The next deploy of both stacks deletes
 it. Checking costs that deploy one read of every stack's state, made only
-while such a copy is kept.
+while such a copy is kept. `cdkd diff` and `--require-approval` of the same
+stack selection count the copy the same way: kept, naming the stack that
+uses it, when that stack is outside the selection, and deleted when it is in
+it.
 
 `cdkd diff ProducerStack ConsumerStack` previews the same run: the consumer
 reads the export as the producer's deploy will publish it, shown as

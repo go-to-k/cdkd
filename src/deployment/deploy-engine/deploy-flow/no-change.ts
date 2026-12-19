@@ -1,6 +1,9 @@
 import { retryCarriedSupersededResources } from '../superseded-retry.js';
 import { owedOldCopies, queueNestedCleanup } from '../nested-cleanup.js';
-import { carriedNotHeldByConsumers } from '../consumer-held-superseded.js';
+import {
+  carriedNotHeldByConsumers,
+  oldCopiesKeptByThisDeploy,
+} from '../consumer-held-superseded.js';
 import { supersededResourcesOf } from '../../superseded-resources.js';
 import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
 import { redactOutputs } from '../masking.js';
@@ -205,10 +208,17 @@ export async function deployWithoutChanges(
     // an Outputs change, never miss one; and that re-check still runs after
     // these deletes' awaits, with none between it and the save.
     const asked = outputsPlan(merge);
+    const level = engine.options.requireApproval;
     const oldCopiesApproved = await requireOldCopiesApproval({
       options: engine.options,
       stackName,
       state: currentState,
+      // go-to-k/cdkd#8666: one a stack outside this run still uses is kept, so
+      // not asked about; read only when the level asks about old copies.
+      ...((level === 'destructive' || level === 'any-change') &&
+        engine.options.approveDeployment !== undefined && {
+          keptForConsumers: await oldCopiesKeptByThisDeploy(engine, stackName, currentState),
+        }),
       outputsChange:
         asked.valuesChanged || (asked.exportSetChanged && currentState.exportNames !== undefined),
     });

@@ -15,8 +15,8 @@ state (#6796).
 `diff-recursive/*.ts` (`computeStackDiff` in `compute-stack-diff.ts`,
 `buildDiffTree` in `build-tree.ts`, `loadStateOrEmpty` in `load-state.ts`).
 `withReadOnceStateReads` (`read-once-backend.ts`, #7409) copies each read
-before repairs. `destructive` and `broadening` (`src/analyzer/security-diff.ts`)
-walk nested stacks. `src/cli/commands/allow-change.ts` loads rules,
+before repairs. `kept-old-copies.ts`: copies a deploy keeps (#8666).
+`destructive` and `broadening` (`src/analyzer/security-diff.ts`) walk nested stacks. `src/cli/commands/allow-change.ts` loads rules,
 `src/cli/commands/diff-recursive/allow-change.ts` applies `src/analyzer/allow-change.ts`
 only to checks. Plain
 `cdkd diff` exits 0, **or 3** when the preview finds a condition
@@ -85,15 +85,15 @@ not fix ([own-keys.md](own-keys.md),
 `computeStackDiff` is the per-stack state-vs-template diff shared by the
 top-level loop and the walker. Its `Outputs` delta is computed HERE, not behind
 a second entry point, because parameter binding and condition evaluation issue
-SSM calls a second pass would pay twice. It mirrors the deploy engine's
-preprocessing best-effort, falling back to the raw template on failure.
+SSM calls a second pass repeats. It mirrors the deploy engine's
+preprocessing best-effort, else the raw template.
 
 - `nodeHasChanges` / `treeHasChanges` power `--fail`, and are true for an
   Outputs-ONLY delta too — else it prints `No changes detected` while the apply
-  persists it and republishes exports.
+  persists it.
 - `renderOutputChangeLines` draws one row per PERSISTED bag key, so an
   `Export.Name` adds an `[export]` row; its counts get their OWN summary line,
-  since an Outputs write drives no resource op.
+  as an Outputs write drives no resource op.
 - A property side whose WHOLE value is an unresolved intrinsic renders as that
   raw intrinsic marked `(known after deploy)`, not `undefined`.
 - A `NoEcho` parameter's value is masked at the VALUE, at the END of

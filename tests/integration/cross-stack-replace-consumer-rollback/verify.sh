@@ -17,8 +17,12 @@
 #      with q2 but kept q1 (it says so, and its state still records q1); the
 #      consumer rolled back, its QURL is q1's URL, that URL resolves, and its
 #      event source mapping reads q1.
-#   2b. deploy the producer alone (go-to-k/cdkd#7017): q1 survives, still
-#      recorded, and a line names the consumer that still uses it.
+#   2a. diff the producer alone (go-to-k/cdkd#8666): q1 is shown kept, naming
+#      the consumer, and `--fail-on destructive` exits 0; a diff of both
+#      stacks lists q1 to delete, as a deploy of both deletes it.
+#   2b. deploy the producer alone (go-to-k/cdkd#7017) under
+#      `--require-approval destructive` with no TTY: not refused (go-to-k/cdkd#8666);
+#      q1 survives, still recorded, and a line names the consumer that still uses it.
 #   3. deploy both, phase 2 without failure: succeeds; QURL is q2's URL, q1 is
 #      gone, and the producer's state records nothing left to delete.
 #   4. destroy both; every resource and state record is gone.
@@ -204,9 +208,38 @@ if ! grep -qxF "arn:aws:sqs:${AWS_REGION}:${ACCOUNT_ID}:${Q1}" <<<"${POLICY}"; t
   exit 1
 fi
 
-echo "==> Step 2b: deploy the producer alone (go-to-k/cdkd#7017)"
+echo "==> Step 2a: diff the producer alone, then both (go-to-k/cdkd#8666)"
+RC=0
+OUT=$(env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true ${CDKD} diff "${PROD}" --fail-on destructive \
+  --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) || RC=$?
+echo "${OUT}"
+if grep -q "an earlier deploy replaced, to delete" <<<"${OUT}"; then
+  echo "FAIL: the diff of the producer alone lists ${Q1} to delete, which a deploy of it keeps (go-to-k/cdkd#8666)" >&2
+  exit 1
+fi
+if ! grep -q "an earlier deploy replaced, kept, not deleted: .*still used by ${CONS}" <<<"${OUT}"; then
+  echo "FAIL: the diff of the producer alone does not show ${Q1} kept for ${CONS}" >&2
+  exit 1
+fi
+expect_eq "exit code of diff ${PROD} --fail-on destructive" "${RC}" "0"
+RC=0
+OUT=$(env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true ${CDKD} diff "${PROD}" "${CONS}" \
+  --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) || RC=$?
+echo "${OUT}"
+expect_eq "exit code of diff ${PROD} ${CONS}" "${RC}" "0"
+if ! grep -q "1 old resource(s) an earlier deploy replaced, to delete:" <<<"${OUT}"; then
+  echo "FAIL: the diff of both stacks does not list ${Q1} to delete, which a deploy of both deletes" >&2
+  exit 1
+fi
+if grep -q "kept, not deleted" <<<"${OUT}"; then
+  echo "FAIL: the diff of both stacks shows ${Q1} kept, which a deploy of both deletes" >&2
+  exit 1
+fi
+
+echo "==> Step 2b: deploy the producer alone (go-to-k/cdkd#7017), gated on destructive changes"
 OUT=$(env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true ${CDKD} deploy "${PROD}" --exclusively \
-  --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1)
+  --require-approval destructive \
+  --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1 </dev/null)
 echo "${OUT}"
 if gone_probe aws sqs get-queue-url --queue-name "${Q1}" --region "${AWS_REGION}"; then
   echo "FAIL: a deploy of the producer alone deleted ${Q1} while the rolled-back consumer still uses it (go-to-k/cdkd#7017)" >&2

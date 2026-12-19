@@ -30,6 +30,7 @@ import {
   importableOutputKeys,
 } from '../../types/state.js';
 import { plannedChangeCounts, plannedChangesLine } from './deploy-flow/change-summary.js';
+import { oldCopiesKeptByThisDeploy } from './consumer-held-superseded.js';
 import { asIsMessage, displayStackName, safeMsg } from '../../utils/display-safe.js';
 import { getLiveRenderer } from '../../utils/live-renderer.js';
 import type { DeployResult } from './options.js';
@@ -664,7 +665,14 @@ export async function doDeployWithPrefetch(
     }
 
     // Log changes summary
-    const planned = plannedChangeCounts(changes.values(), currentState, effectiveTemplate);
+    // go-to-k/cdkd#8666: the old copies the cleanup keeps for a consumer outside this run.
+    const keptForConsumers = await oldCopiesKeptByThisDeploy(engine, stackName, currentState);
+    const planned = plannedChangeCounts(
+      changes.values(),
+      currentState,
+      effectiveTemplate,
+      keptForConsumers
+    );
     engine.logger.info(plannedChangesLine(planned));
 
     if (engine.options.dryRun) {
@@ -695,6 +703,7 @@ export async function doDeployWithPrefetch(
       resolveStackInstanceId,
       startProvenanceCapture,
       clock,
+      keptForConsumers,
     });
 
     // Progress counter for tracking overall deployment progress

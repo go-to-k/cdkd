@@ -4,6 +4,7 @@ import {
   type ResourceChange,
   type ResourceState,
   type StackState,
+  type SupersededResourceRecord,
 } from '../types/state.js';
 import { displayIdent, displaySafe } from '../utils/display-safe.js';
 import { movedToHint, type MovedTo } from './refactor-hints.js';
@@ -130,48 +131,94 @@ export function findDestructiveChanges(
 }
 
 /**
+ * go-to-k/cdkd#8666: the superseded entries a deploy keeps for a stack that
+ * still uses them, each to the stacks holding it
+ * (`oldCopiesKeptForConsumers`). Keyed by the entry object of the state read.
+ */
+export type OldCopiesKeptForConsumers = ReadonlyMap<SupersededResourceRecord, readonly string[]>;
+
+/** go-to-k/cdkd#8666: an old copy the deploy keeps, for the stacks naming it. */
+export interface KeptOldCopy {
+  stackName: string;
+  logicalId: string;
+  resourceType: string;
+  constructPath?: string;
+  /** The display names of the stacks whose records still name it. */
+  heldBy: readonly string[];
+}
+
+type OldCopiesState =
+  | {
+      readonly supersededResources?: StackState['supersededResources'] | undefined;
+      readonly resources?: Readonly<Record<string, ResourceState>> | undefined;
+    }
+  | null
+  | undefined;
+
+/**
  * go-to-k/cdkd#7235: the old copies of replaced resources an earlier deploy
  * could not delete yet (it failed after the replacement, or the delete did),
  * kept in `supersededResources`. Every deploy, an unchanged one included,
  * deletes them, so a preview of that deploy and its destructive gates must
  * count them, though no template change does. One a record holds again is
  * dropped by the deploy, not deleted (`isSupersededHeld`), so it is left out.
- * One held for its consumers (go-to-k/cdkd#7017) is listed: whether the
- * deploy may delete it is read from other stacks, and a gate errs on the
- * side of asking. Reads state only, no AWS call.
+ * One held for its consumers (go-to-k/cdkd#7017) is listed unless `kept`
+ * names it (go-to-k/cdkd#8666): a stack outside the deploy still uses it, so
+ * the deploy keeps it. Reads state only, no AWS call.
  *
  * `state` is the record the diff or deploy reads, rollback-orphan records it
  * adopted included in `resources`.
  */
 export function pendingOldCopyDeletes(
   stackName: string,
-  state:
-    | {
-        readonly supersededResources?: StackState['supersededResources'] | undefined;
-        readonly resources?: Readonly<Record<string, ResourceState>> | undefined;
-      }
-    | null
-    | undefined
+  state: OldCopiesState,
+  kept?: OldCopiesKeptForConsumers
 ): DestructiveChange[] {
+  return oldCopiesOf(state)
+    .filter((entry) => kept?.has(entry) !== true)
+    .map((entry) => ({
+      ...oldCopyIdentity(stackName, entry),
+      impact: 'WILL_DESTROY' as const,
+      oldCopy: true as const,
+    }));
+}
+
+/** go-to-k/cdkd#8666: the old copies {@link pendingOldCopyDeletes} leaves out for `kept`. */
+export function keptOldCopies(
+  stackName: string,
+  state: OldCopiesState,
+  kept: OldCopiesKeptForConsumers | undefined
+): KeptOldCopy[] {
+  if (kept === undefined || kept.size === 0) return [];
+  return oldCopiesOf(state).flatMap((entry) => {
+    const heldBy = kept.get(entry);
+    return heldBy === undefined ? [] : [{ ...oldCopyIdentity(stackName, entry), heldBy }];
+  });
+}
+
+/** The entries a deploy would delete, before any is kept for a consumer. */
+function oldCopiesOf(state: OldCopiesState): SupersededResourceRecord[] {
   const rows = state?.supersededResources;
   if (rows === undefined) return [];
   const resources = state?.resources ?? {};
-  const found: DestructiveChange[] = [];
-  for (const entry of supersededResourcesOf({ supersededResources: rows })) {
-    const { resourceType, constructPath } = entry.state;
-    if (IGNORED_RESOURCE_TYPES.has(resourceType)) continue;
-    if (isSupersededHeld(entry, resources)) continue;
-    found.push({
-      stackName,
-      logicalId: entry.logicalId,
-      resourceType,
-      // state.json is hand-editable: a non-string recorded path is ignored.
-      ...(typeof constructPath === 'string' && { constructPath }),
-      impact: 'WILL_DESTROY',
-      oldCopy: true,
-    });
-  }
-  return found;
+  return supersededResourcesOf({ supersededResources: rows }).filter(
+    (entry) =>
+      !IGNORED_RESOURCE_TYPES.has(entry.state.resourceType) && !isSupersededHeld(entry, resources)
+  );
+}
+
+function oldCopyIdentity(
+  stackName: string,
+  entry: SupersededResourceRecord
+): { stackName: string; logicalId: string; resourceType: string; constructPath?: string } {
+  const { resourceType, constructPath } = entry.state;
+  return {
+    stackName,
+    logicalId: entry.logicalId,
+    resourceType,
+    // state.json is hand-editable: a non-string recorded path is ignored.
+    ...(typeof constructPath === 'string' && { constructPath }),
+  };
 }
 
 function destructiveImpactOf(

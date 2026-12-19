@@ -620,6 +620,25 @@ export function renderDiffTree(
       );
     }
   }
+  // go-to-k/cdkd#8666: the old copies the deploy keeps, as its cleanup says,
+  // with the stacks outside the selection that still use them. Not a change:
+  // printed with or without one, after the summaries.
+  const kept = node.keptOldCopies ?? [];
+  if (kept.length > 0) {
+    if (!hasChanges && node.blocking.length === 0) {
+      logFn(`\nStack ${stripForDisplay(node.stackName)}: no changes`);
+    }
+    logFn(
+      `${kept.length} old resource(s) an earlier deploy replaced, kept, not deleted: ` +
+        kept
+          .map(
+            (copy) =>
+              `${displayLogicalId(copy.logicalId)} (${displaySafe(copy.resourceType)}), ` +
+              `still used by ${copy.heldBy.map((name) => displaySafe(name)).join(', ')}`
+          )
+          .join('; ')
+    );
+  }
   // AFTER the rows and the summaries, for the same reason `cdkd diff` renders
   // at all when a deploy would refuse: the user came here to see what the
   // deploy would do, and the refusal is one more thing it would do rather than
