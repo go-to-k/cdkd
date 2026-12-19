@@ -55,6 +55,7 @@ import { revertPathSegments } from '../drift/redaction.js';
 import { writeOnlyDriftPaths } from '../drift/baseline-keys.js';
 import { natSecondaryReadback } from '../drift/nat-secondary-readback.js';
 import { recordedSecrecyOf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { secretBearingKey, tagMap } from '../../../deployment/expected-baseline.js';
 import { getReadOnlyPropertyPaths } from '../../../provisioning/read-only-properties.js';
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import { tagsHeld } from '../../../deployment/unsettled-convergence.js';
@@ -201,29 +202,6 @@ function topLevelKeyOf(path: string, properties: Record<string, unknown>): strin
 }
 
 /**
- * Whether `key` carries anything secret on either side: a dynamic reference
- * or a mask in the template value, a mask in AWS's redacted value, or a
- * coordinate a secret-tracking field of the record names under it.
- */
-function secretBearingKey(
-  resource: ResourceState,
-  observed: Record<string, unknown>,
-  key: string
-): boolean {
-  if (recordedSecrecyOf(resource, { field: 'properties', key }) !== 'clear') return true;
-  if (recordedSecrecyOf({ properties: observed }, { field: 'properties', key }) !== 'clear') {
-    return true;
-  }
-  const coordinates = [
-    ...(Array.isArray(resource.derivedSecretLeaves) ? resource.derivedSecretLeaves : []),
-    ...(Array.isArray(resource.observedMaskedLeaves) ? resource.observedMaskedLeaves : []),
-  ];
-  if (coordinates.some((c) => Array.isArray(c) && c[0] === key)) return true;
-  const inputs = resource.maskedPropertyInputFingerprints;
-  return inputs !== null && typeof inputs === 'object' && hasOwnKey(inputs, key);
-}
-
-/**
  * The template's tags at AWS's values (a tag AWS lacks left out), `undefined`
  * when AWS holds every template tag as declared, `'shape'` when either side
  * is not a CloudFormation tag list or tag map.
@@ -258,22 +236,6 @@ function mergedTags(declared: unknown, live: unknown): unknown {
   return 'shape';
 }
 
-function tagMap(value: unknown): Map<string, unknown> | undefined {
-  if (value === undefined || value === null) return new Map();
-  if (Array.isArray(value)) {
-    const map = new Map<string, unknown>();
-    for (const entry of value) {
-      if (entry === null || typeof entry !== 'object') return undefined;
-      const { Key, Value } = entry as { Key?: unknown; Value?: unknown };
-      if (typeof Key !== 'string') return undefined;
-      map.set(Key, Value);
-    }
-    return map;
-  }
-  if (typeof value === 'object') return new Map(Object.entries(value as Record<string, unknown>));
-  return undefined;
-}
-
 /**
  * The import's report of {@link reconcileImportedProperties} over a stack:
  * one info line naming the resources whose pending changes were recorded, one
@@ -305,11 +267,14 @@ export function reportImportedPendingChanges(
     const notCompared = o.outcome.unrecorded.filter((u) => u.reason === 'secret-not-compared');
     if (differing.length > 0) {
       const keys = differing.map((u) => `${u.key} (${reasonText(u.reason)})`).join(', ');
+      // go-to-k/cdkd#8661: a key kept for a replacement is in the drift baseline.
+      const reported = differing.filter((u) => u.reason === 'replacement').map((u) => u.key);
       logger.warn(
         safeMsg`${logicalIdShown(id)} (${resourceTypeShown(o.resourceType)}) in ${stackLabel} differs from the ` +
           safeMsg`template in AWS at ${keys}. State records the template's value there, so the next ` +
           `'cdkd diff' does not show the difference and 'cdkd deploy' will not apply it: compare the ` +
-          `resource in AWS with the template, and change one of them to match.`
+          `resource in AWS with the template, and change one of them to match.` +
+          (reported.length > 0 ? safeMsg` 'cdkd drift' reports ${reported.join(', ')}.` : '')
       );
     }
     // No comparison was made here, so nothing is claimed to differ.

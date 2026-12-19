@@ -2236,6 +2236,14 @@
       ]
     },
     {
+      "name": "import-migrate-cfn-drift",
+      "annotated": true,
+      "scenarios": [
+        "drift-revert-roundtrip",
+        "migrate-from-cfn-handover"
+      ]
+    },
+    {
       "name": "import-migrate-custom-resource-stackid",
       "annotated": true,
       "scenarios": [
@@ -4433,6 +4441,7 @@
         "drift-revert",
         "drift-revert-arrays",
         "drift-revert-vpc",
+        "import-migrate-cfn-drift",
         "secrets-array-nested"
       ]
     },
@@ -4699,6 +4708,7 @@
         "import-heal-prefix-record",
         "import-lambda-url-attributes",
         "import-migrate-appsync",
+        "import-migrate-cfn-drift",
         "import-migrate-custom-resource-stackid",
         "import-migrate-pending-change",
         "import-migrate-removed-resource",

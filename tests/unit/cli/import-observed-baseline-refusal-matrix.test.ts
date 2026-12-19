@@ -1906,12 +1906,15 @@ describe('cdkd import records its baseline refusal on the state record (issue #2
         },
       },
       new Set<string>(),
-      { Preserved: { Value: 'live-value' } },
+      { Preserved: { Value: 'live-value', Tier: 'Standard' } },
       new Set<string>()
     );
 
     expect(readFor).toEqual(['Preserved']);
-    expect(resources['Preserved']!.observedProperties).toEqual({ Value: 'live-value' });
+    // The read is installed; AWS's `Value` differs from the record, which has
+    // no earlier baseline, so the record's stays there for drift to report
+    // (go-to-k/cdkd#8661).
+    expect(resources['Preserved']!.observedProperties).toEqual({ Value: 'ordinary', Tier: 'Standard' });
   });
 });
 

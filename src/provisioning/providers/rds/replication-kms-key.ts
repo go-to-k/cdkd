@@ -4,6 +4,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { RDSProvider } from '../rds-provider.js';
 import { kmsKeyText, sameKmsKey } from '../docdb/shared.js';
+import { driftLookupsBarred } from '../../drift-lookup-scope.js';
 
 const KEY = 'AutomaticBackupReplicationKmsKeyId';
 
@@ -35,7 +36,7 @@ export async function withDeclaredReplicationKey(
   const declaredRegion = kmsKeyArnRegion(declared);
   if (declaredRegion !== undefined && declaredRegion !== region) return aws;
   if (sameKmsKey(declared, live)) return { ...aws, [KEY]: declared };
-  if (!kmsKeyText(declared).startsWith('alias/')) return aws;
+  if (!kmsKeyText(declared).startsWith('alias/') || driftLookupsBarred()) return aws;
   const client = new KMSClient({ ...ambientClientDefaults(), region });
   try {
     const { KeyMetadata: meta } = await client.send(new DescribeKeyCommand({ KeyId: declared }));

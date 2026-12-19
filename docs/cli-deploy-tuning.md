@@ -293,12 +293,16 @@ cdkd state refresh-observed MyStack
 
 - **Resources recorded by cdkd before v0.47.** Those records have no baseline.
   The first deploy that loads such a record fills the baseline in, with the
-  same background reads, and later deploys are unaffected.
+  same background reads, and later deploys are unaffected. A property the
+  template sets that AWS holds differently keeps the recorded value there, so
+  `cdkd drift` reports it.
   `--no-capture-observed-state` skips this as well.
 - **A rollback that restores a resource.** When a failed deploy's rollback
   puts an updated resource back as it was, cdkd reads that resource back and
   records it as the new baseline, so `cdkd drift` compares against what the
-  restore left in AWS. `--no-capture-observed-state` skips this read too.
+  restore left in AWS. A property the restore sent that AWS did not take keeps
+  the restored value in the baseline, so `cdkd drift` reports it.
+  `--no-capture-observed-state` skips this read too.
   `cdkd rollback` has no such flag and always takes it.
 - **One read that the flag does not skip.** When a
   [`NoEcho` custom resource](state-management-secrets.md#custom-resource-responses-marked-noecho)

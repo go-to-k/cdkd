@@ -48,6 +48,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
     'a revert proof copying one restored snapshot member for a removal it kept unsettled; never on a Cloud Control record, which the proof skips (go-to-k/cdkd#8464)',
   'src/deployment/stack-records-scope.ts':
     'drops sibling-owned members from the drift baseline; the own-write key list is separate',
+  'src/deployment/deploy-engine/observed-capture-expected.ts':
+    "the deploy-start refresh's install (go-to-k/cdkd#8661): no own write, so no key list",
   'src/deployment/rollback-executor/revision-readers.ts':
     'restores an older revision whole: its key list belongs to its own properties',
   'src/deployment/rollback-executor/replay-observed-refresh.ts':

@@ -20,6 +20,7 @@ import {
   asRecord,
 } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { driftLookupsBarred } from '../../drift-lookup-scope.js';
 
 /**
  * State property paths cdkd's GlobalTable readCurrentState cannot (yet)
@@ -325,7 +326,7 @@ export async function canonicalizeDriftPair(
   // go-to-k/cdkd#5790: a template on the AWS managed key declares no replica
   // key, but the read-back names the key's ARN on each replica.
   const keyed = await completeAwsManagedReplicaKeys(defaulted, aws, (arn) =>
-    this.kmsKeyManager(arn)
+    driftLookupsBarred() ? Promise.resolve(undefined) : this.kmsKeyManager(arn)
   );
   // go-to-k/cdkd#7462: a baseline captured before a provisioned table's
   // capacity was read takes the declared capacity — see the helper.

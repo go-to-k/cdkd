@@ -58,13 +58,13 @@
 
    CODE MAP (main):
      CREATE   Init.  The create's capture (create.ts:482) is drained on the
-              success path (deploy-flow.ts:777, observed-capture.ts:256-318),
+              success path (deploy-flow.ts:777, observed-capture.ts:252-320),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
               is the record at deploy start (provision-node.ts:89, :455).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
-              (deploy-flow.ts:398, observed-capture.ts:395) and drained on
+              (deploy-flow.ts:398, observed-capture.ts:398) and drained on
               success only.
        UPDATE  (update-in-place.ts:430) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
@@ -124,7 +124,7 @@
           unapplied, update-in-place.ts:702; no provider here routes through
           Cloud Control, so that write is modelled in late-apply/.  The
           success drain likewise marks a declared P the update changed when
-          its read still shows the previous snapshot, observed-capture.ts:336,
+          its read still shows the previous snapshot, observed-capture.ts:339,
           #8610; here every update lands (A6), so it never fires: late-apply/.)
        outcomes
           ok        success: the capture is drained into the record
@@ -228,7 +228,7 @@
           the declared config (FwdSends), so the next update turns the kept
           level off.
           The restored record's snapshot is re-read after the revert, only
-          when it has one (replay-observed-refresh.ts:114-121); P stays
+          when it has one (replay-observed-refresh.ts:115-122); P stays
           unsettled only if declared and not shown, or undeclared while the
           read still shows the forward value, not the snapshot
           (replay-revert.ts:864, #8464).
@@ -398,7 +398,7 @@ Revert(prev, failedDecl, u, cur) ==
              ELSE prev.obs # None /\ failedDecl # None /\ after = failedDecl
                   /\ after # prev.obs
   IN <<after, x[2],
-       \* replay-observed-refresh.ts:121: re-read only a record that has a snapshot;
+       \* replay-observed-refresh.ts:122: re-read only a record that has a snapshot;
        \* an undeclared P kept unsettled keeps the restored snapshot's value
        \* (withUnprovenUnsettled, unsettled-convergence.ts, #8464).
        Rec(prev.decl,

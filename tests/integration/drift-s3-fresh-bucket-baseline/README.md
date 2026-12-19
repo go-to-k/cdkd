@@ -20,11 +20,20 @@ versioning and a static website on the bucket out of band, and requires
 It destroys the stack and checks that the bucket and the state are gone.
 
 Then (Refs #8575) it deploys `CdkdDriftS3NoRollbackBaseline` with
-`--no-rollback`: a bare bucket, then an `AWS::SQS::Queue` SQS refuses
-(`MessageRetentionPeriod: 1`, below its 60-second floor) that depends on it.
+`--no-rollback`: a bare bucket and a `KeptQueue` declaring
+`VisibilityTimeout: 60`, then an `AWS::SQS::Queue` SQS refuses
+(`MessageRetentionPeriod: 1`, below its 60-second floor) that depends on both.
 The deploy must fail at the queue with the bucket created. The bucket's record
 must hold no `observedProperties` and carry `observedCaptureMissed`, since the
 failed deploy never drained its capture. With versioning enabled out of band,
 `cdkd drift --json` must exit 2 and report the bucket as not compared with
-cause `captureMissed`, not clean. It then destroys that stack and checks that
-the bucket and the state are gone.
+cause `captureMissed`, not clean.
+
+Then (Refs #8661) it sets `KeptQueue`'s `VisibilityTimeout` to 61 out of band
+and redeploys with `CDKD_TEST_FIXED=true`, which drops the refused queue: the
+bucket and `KeptQueue` are unchanged, so the deploy refreshes their missing
+baselines at its start. `KeptQueue`'s baseline must hold the recorded 60, not
+AWS's 61, and `cdkd drift --json` must exit 1 reporting `KeptQueue`
+`VisibilityTimeout`; `cdkd drift --revert --yes` must set it back to 60 and
+drift must then be clean. It then destroys that stack and checks that the
+bucket, the queue and the state are gone.

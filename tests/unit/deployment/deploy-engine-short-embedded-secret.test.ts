@@ -708,7 +708,15 @@ describe('DeployEngine - an embedded 1-3 character secret persists as its token 
     const state = priorState(previous);
     delete state.resources['Fn']!.observedProperties;
     mockStateBackend.getState!.mockResolvedValue({ state, etag: 'etag-1' });
-    mockProvider.readCurrentState!.mockResolvedValue(structuredClone(REDACTED_AS_LIVE));
+    // AWS holds the record's own values at its leaves (so the refresh seeds
+    // nothing, go-to-k/cdkd#8661) and today's plaintext at members only AWS
+    // holds, which the read installs as read.
+    mockProvider.readCurrentState!.mockResolvedValue({
+      Environment: {
+        Variables: { ...previous.Environment.Variables, LIVE_PORT: PORT_LITERAL_PLAINTEXT, LIVE_PIN: PIN },
+      },
+      Handler: 'index.handler',
+    });
     // No CREATE and no UPDATE: nothing populates `perResourceSecrets`.
     mockDiffCalculator.calculateDiff!.mockResolvedValue(new Map<string, ResourceChange>());
     mockDiffCalculator.hasChanges!.mockReturnValue(false);
@@ -721,12 +729,52 @@ describe('DeployEngine - an embedded 1-3 character secret persists as its token 
     expect(mockProvider.readCurrentState).toHaveBeenCalled();
     const record = savedState().resources['Fn']!;
     expect(record.observedProperties).toBeDefined();
-    expect(envOf(record.observedProperties)['PORT_LITERAL']).toBe(PORT_LITERAL_PLAINTEXT);
-    expect(envOf(record.observedProperties)['PIN_WHOLE']).toBe(PIN);
+    expect(envOf(record.observedProperties)['LIVE_PORT']).toBe(PORT_LITERAL_PLAINTEXT);
+    expect(envOf(record.observedProperties)['LIVE_PIN']).toBe(PIN);
     // The decisive negative: no expression this pass never resolved reaches a
     // bag it never produced, at either offset.
     expect(JSON.stringify(record.observedProperties)).not.toContain(PIN_EXPR);
     expect(JSON.stringify(record.observedProperties)).not.toContain(PIN_EXPR_STAGED);
+  });
+
+  it('an in-place UPDATE whose untouched key AWS changed out of band seeds that key and still records the token (go-to-k/cdkd#8661)', async () => {
+    // The seeded update read stays marked: its seeded leaves are this pass's
+    // own record's, and unmarked the persist walk would leave the short secret
+    // the update embedded in plaintext (security review of #8671).
+    const desired = { ...DESIRED, Handler: 'new.handler', MemorySize: 128 };
+    const previous = { ...REDACTED, Handler: 'index.handler', MemorySize: 128 };
+    const state = priorState(previous);
+    mockStateBackend.getState!.mockResolvedValue({ state, etag: 'etag-1' });
+    mockProvider.update!.mockResolvedValue({ physicalId: 'fn-phys', attributes: {} });
+    mockProvider.readCurrentState!.mockResolvedValue({
+      ...structuredClone(REDACTED_AS_LIVE),
+      Handler: 'new.handler',
+      MemorySize: 256,
+    });
+    mockDiffCalculator.calculateDiff!.mockResolvedValue(
+      new Map<string, ResourceChange>([
+        [
+          'Fn',
+          {
+            logicalId: 'Fn',
+            changeType: 'UPDATE',
+            resourceType: RESOURCE_TYPE,
+            desiredProperties: desired,
+            currentProperties: previous,
+          },
+        ],
+      ])
+    );
+
+    await makeEngine().deploy(stackName, {
+      Resources: { Fn: { Type: RESOURCE_TYPE, Properties: desired } },
+    });
+
+    expect(mockProvider.update).toHaveBeenCalled();
+    const record = savedState().resources['Fn']!;
+    expect(record.observedProperties?.['MemorySize'], 'the untouched key keeps the recorded value').toBe(128);
+    expect(envOf(record.observedProperties)['PORT_LITERAL']).toBe(PORT_LITERAL_SOURCE);
+    expect(JSON.stringify(record.observedProperties)).not.toContain(PORT_LITERAL_PLAINTEXT);
   });
 
   it('an engine-directed REPLACEMENT records the token: the re-create call site marks through the same helper', async () => {

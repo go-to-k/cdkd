@@ -22,6 +22,11 @@ import {
   reportImportedPendingChanges,
   type PendingChangeOutcome,
 } from './pending-changes.js';
+import { reportDeployedDifferences } from './deployed-drift-baseline.js';
+import {
+  baselineHoldingExpected,
+  type ExpectedBaseline,
+} from '../../../deployment/expected-baseline.js';
 
 /**
  * The empty secrets map the observed-capture redaction below passes. Shared
@@ -91,7 +96,10 @@ export async function captureObservedForImportedResources(
    * applied (CloudFormation leaves an out-of-band change alone on its next
    * update); the set names the rows that kept the template's (one the
    * deployed template does not hold, or whose deployed properties are
-   * blocked). Required, so every caller decides.
+   * blocked). Required, so every caller decides. A rebuilt id OUTSIDE the
+   * set keeps CloudFormation's deployed properties, and its drift baseline
+   * takes the deployed value at each leaf AWS holds differently
+   * (go-to-k/cdkd#8654, `deployed-drift-baseline.ts`).
    */
   reconcile: 'reconcile-with-aws' | ReadonlySet<string>
 ): Promise<void> {
@@ -100,6 +108,13 @@ export async function captureObservedForImportedResources(
   const reconciles = (logicalId: string): boolean =>
     rebuiltLogicalIds.has(logicalId) &&
     (reconcile === 'reconcile-with-aws' || reconcile.has(logicalId));
+  // go-to-k/cdkd#8654: a migration's rebuilt record holding the DEPLOYED
+  // properties is compared too, and the difference goes to its baseline.
+  const seedsDeployed = (logicalId: string): boolean =>
+    rebuiltLogicalIds.has(logicalId) &&
+    reconcile !== 'reconcile-with-aws' &&
+    !reconcile.has(logicalId);
+  const deployedOutcomes = new Map<string, { resourceType: string; outcome: ExpectedBaseline }>();
   // go-to-k/cdkd#8212: per rebuilt record, what the reconciliation did, and
   // the rebuilt records it could not compare (logical id -> type).
   const pendingOutcomes = new Map<
@@ -434,29 +449,30 @@ export async function captureObservedForImportedResources(
             });
             // Redacted again over the masked bag: the walk is idempotent on its own
             // output, and the write keeps the redaction at the site.
-            resource.observedProperties = redactForState(echoes.bag, {
+            const read = redactForState(echoes.bag, {
               provenance: 'state-baseline',
               secrets: NO_RECORDED_SECRETS,
               source: resource.properties ?? {},
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
-            // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it.
-            stampCcUnsetKeysAtCapture(resource, provider, routedTo);
+            const readContext = buildReadCurrentStateContext(stackState, logicalId);
+            // go-to-k/cdkd#8212: against the REDACTED read, never the raw
+            // readback, so nothing reaches `properties` that
+            // `observedProperties` does not already persist. Its own catch: the
+            // baseline below stands whatever the comparison does.
+            let claimed = resource.properties ?? {};
             if (reconciles(logicalId)) {
-              // go-to-k/cdkd#8212: against the REDACTED baseline just written,
-              // never the raw readback, so nothing reaches `properties` that
-              // `observedProperties` does not already persist. Its own catch:
-              // the baseline above stands whatever the comparison does.
               try {
                 const outcome = await reconcileImportedProperties({
                   logicalId,
                   resource,
                   provider,
-                  observed: resource.observedProperties,
-                  readContext: buildReadCurrentStateContext(stackState, logicalId),
+                  observed: read,
+                  readContext,
                 });
                 pendingOutcomes.set(logicalId, { resourceType: resource.resourceType, outcome });
+                claimed = outcome.properties;
               } catch (err) {
                 logger.debug(
                   safeMsg`Comparing imported ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}) with AWS failed: ${err instanceof Error ? err.name : typeof err} — its template properties are recorded as they are.`
@@ -464,6 +480,40 @@ export async function captureObservedForImportedResources(
                 noteUncompared(logicalId, resource.resourceType);
               }
             }
+            // go-to-k/cdkd#8654 / #8661: the read becomes the baseline holding,
+            // at each difference drift reports, what the record claims: the
+            // properties a rebuilt record ends with (a migrated row's deployed
+            // ones, a plain row's with each key a replacement kept), or a kept
+            // record's earlier baseline. Its own catch: AWS's read, as before.
+            // A comparison that fails answers the read itself (no evidence).
+            const expected = await baselineHoldingExpected({
+              logicalId,
+              record: resource,
+              claimed,
+              read,
+              provider,
+              readContext,
+              against: rebuiltLogicalIds.has(logicalId) ? 'template' : 'drift-baseline',
+            });
+            // The seeded values come from the record's own redacted bags; the
+            // bag goes back through the state redaction as the read did.
+            resource.observedProperties = redactForState(expected.baseline, {
+              provenance: 'state-baseline',
+              secrets: NO_RECORDED_SECRETS,
+              source: resource.properties ?? {},
+            });
+            if (seedsDeployed(logicalId) && !expected.compared) {
+              logger.warn(
+                safeMsg`Migrated ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}) in ${displayStackName(stackState.stackName)} could not be compared with the template CloudFormation last deployed, so 'cdkd drift' does not report a property AWS holds differently from it.`
+              );
+            } else if (seedsDeployed(logicalId)) {
+              deployedOutcomes.set(logicalId, {
+                resourceType: resource.resourceType,
+                outcome: expected,
+              });
+            }
+            // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it.
+            stampCcUnsetKeysAtCapture(resource, provider, routedTo);
           } else {
             noteUncompared(logicalId, resource.resourceType);
           }
@@ -492,6 +542,9 @@ export async function captureObservedForImportedResources(
   for (const [logicalId, { outcome }] of pendingOutcomes) {
     const record = stackState.resources[logicalId];
     if (record !== undefined && outcome.recorded.length > 0) record.properties = outcome.properties;
+  }
+  if (deployedOutcomes.size > 0) {
+    reportDeployedDifferences(logger, displayStackName(stackState.stackName), deployedOutcomes);
   }
   if (pendingOutcomes.size > 0 || uncompared.size > 0) {
     reportImportedPendingChanges(

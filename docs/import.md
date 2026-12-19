@@ -184,6 +184,15 @@ deployed template, not from your current code. A change you made after the last
 `cdk deploy` then shows in the next `cdkd diff`, and `cdkd deploy` applies it,
 as the next `cdk deploy` would have.
 
+A change made in AWS outside CloudFormation before the migration (in the
+console, say) is left alone by the next `cdkd deploy`, as CloudFormation's
+next update leaves it. `cdkd drift` reports it, as CloudFormation's drift
+detection does: for each property where AWS differs from the deployed
+template, the drift baseline holds the deployed value, so `--revert` restores
+it and `--accept` keeps AWS's. The migration names those resources and
+properties in an info line, and warns instead where the property holds a
+secret, which drift cannot compare.
+
 cdkd keeps the properties from your current code instead, and warns naming the
 resource, when the deployed ones cannot be resolved against your current
 template:

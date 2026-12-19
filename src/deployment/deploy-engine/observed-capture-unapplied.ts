@@ -197,7 +197,7 @@ export async function markUnappliedSentKeys(
  * Asked only for named keys, so an ordinary deploy makes no call; a hook that
  * throws names nothing (no evidence is no claim).
  */
-async function notInTransition(
+export async function notInTransition(
   provider: ResourceProvider,
   logicalId: string,
   record: ResourceState,

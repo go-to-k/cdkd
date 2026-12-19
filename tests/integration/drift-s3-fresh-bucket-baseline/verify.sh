@@ -3,7 +3,9 @@
 # create, so `cdkd drift` reports versioning and a website enabled out of band
 # (go-to-k/cdkd#8569). A `--no-rollback` deploy that fails after creating a
 # bare bucket keeps it marked, so `cdkd drift` reports it as not compared
-# rather than clean (go-to-k/cdkd#8575).
+# rather than clean (go-to-k/cdkd#8575). The fixed redeploy that refreshes the
+# missing baselines keeps a declared value AWS lost out of band reported, and
+# `drift --revert` restores it (go-to-k/cdkd#8661).
 set -euo pipefail
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
 # A destroy/leak assertion must distinguish "not found" from any other probe
@@ -48,7 +50,13 @@ STATE_KEY2="cdkd/${STACK2}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 BUCKET=""
 BUCKET2=""
+QUEUE2=""
 CLEANED_UP=0
+# The queue URL STACK2's state records for KeptQueue, empty when none.
+recorded_queue() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY2}" - --region "${REGION}" --only-show-errors 2>/dev/null |
+    jq -r '.resources.KeptQueue.physicalId // empty' 2>/dev/null
+}
 # The bucket name a stack's state records, empty when none.
 recorded_bucket() { # state key
   aws s3 cp "s3://${STATE_BUCKET}/$1" - --region "${REGION}" --only-show-errors 2>/dev/null |
@@ -62,6 +70,7 @@ cleanup() {
     if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
       [ -n "${BUCKET}" ] || BUCKET=$(recorded_bucket "${STATE_KEY}")
       [ -n "${BUCKET2}" ] || BUCKET2=$(recorded_bucket "${STATE_KEY2}")
+      [ -n "${QUEUE2}" ] || QUEUE2=$(recorded_queue)
       for s in "${STACK}" "${STACK2}"; do
         node "${LOCAL_DIST}" state destroy "${s}" \
           --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
@@ -76,6 +85,11 @@ cleanup() {
           ;;
       esac
     done
+    case "${QUEUE2}" in
+      https://sqs.*/CdkdDriftS3NoRollbackBaseline* | https://sqs.*/cdkddrifts3norollbackbaseline*)
+        aws sqs delete-queue --queue-url "${QUEUE2}" --region "${REGION}" >/dev/null 2>&1
+        ;;
+    esac
     :
   )
 }
@@ -180,9 +194,51 @@ drift_json "${STACK2}"
 [ "$(jq -r --arg stack "${STACK2}" --arg id "${BUCKET2_ID}" '[.[] | select(.stack == $stack)][0].notCompared[] | select(.logicalId == $id) | .cause' <<<"${DRIFT_OUT}")" = captureMissed ] ||
   { echo "FAIL: drift did not report ${BUCKET2_ID} as not compared (captureMissed): ${DRIFT_OUT}" >&2; exit 1; }
 echo "    OK: drift reported the failed deploy's bucket as not compared (captureMissed), exit 2"
-node "${LOCAL_DIST}" destroy "${STACK2}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
+
+echo "==> A declared value changed out of band, then the fixed redeploy refreshes the baselines: drift reports it (#8661)"
+QUEUE2=$(jq -r '.resources.KeptQueue.physicalId // empty' <<<"${STATE2}")
+case "${QUEUE2}" in
+  https://sqs.*/CdkdDriftS3NoRollbackBaseline* | https://sqs.*/cdkddrifts3norollbackbaseline*) ;;
+  *) echo "FAIL: unexpected KeptQueue URL '${QUEUE2}' (cleanup deletes by this prefix): ${STATE2}" >&2; exit 1 ;;
+esac
+jq -e '.resources.KeptQueue.observedProperties == null and .resources.KeptQueue.observedCaptureMissed == true' \
+  <<<"${STATE2}" >/dev/null ||
+  { echo "FAIL: KeptQueue has a baseline before the fixed redeploy, so the refresh is not exercised: $(jq -c '.resources.KeptQueue' <<<"${STATE2}")" >&2; exit 1; }
+aws sqs set-queue-attributes --queue-url "${QUEUE2}" --region "${REGION}" --attributes VisibilityTimeout=61
+[ "$(aws sqs get-queue-attributes --queue-url "${QUEUE2}" --region "${REGION}" --attribute-names VisibilityTimeout --query Attributes.VisibilityTimeout --output text)" = 61 ] ||
+  { echo "FAIL: the out-of-band VisibilityTimeout did not land" >&2; exit 1; }
+CDKD_TEST_FIXED=true node "${LOCAL_DIST}" deploy "${STACK2}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+STATE2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY2}" - --region "${REGION}" --only-show-errors)
+# The refresh ran: a baseline landed, holding the record's value, not AWS's.
+jq -e '.resources.KeptQueue.observedProperties | type == "object"' <<<"${STATE2}" >/dev/null ||
+  { echo "FAIL: the fixed redeploy did not refresh KeptQueue's baseline: $(jq -c '.resources.KeptQueue' <<<"${STATE2}")" >&2; exit 1; }
+[ "$(jq -r '.resources.KeptQueue.observedProperties.VisibilityTimeout | tostring' <<<"${STATE2}")" = 60 ] ||
+  { echo "FAIL: KeptQueue's refreshed baseline holds AWS's VisibilityTimeout, not the record's 60 (#8661): $(jq -c '.resources.KeptQueue.observedProperties' <<<"${STATE2}")" >&2; exit 1; }
+drift_json "${STACK2}"
+[ "${DRIFT_RC}" = 1 ] || { echo "FAIL: drift exit ${DRIFT_RC}, expected 1 (#8661): ${DRIFT_OUT}" >&2; exit 1; }
+[ "$(report '[.drifted[] | select(.logicalId == "KeptQueue") | .changes[].path] | join(",")')" = VisibilityTimeout ] ||
+  { echo "FAIL: drift did not report KeptQueue VisibilityTimeout alone (#8661): ${DRIFT_OUT}" >&2; exit 1; }
+echo "    OK: drift reported KeptQueue VisibilityTimeout after the refresh"
+node "${LOCAL_DIST}" drift "${STACK2}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+[ "$(aws sqs get-queue-attributes --queue-url "${QUEUE2}" --region "${REGION}" --attribute-names VisibilityTimeout --query Attributes.VisibilityTimeout --output text)" = 60 ] ||
+  { echo "FAIL: drift --revert did not restore VisibilityTimeout 60" >&2; exit 1; }
+drift_json "${STACK2}"
+[ "${DRIFT_RC}" = 0 ] && [ "$(report '.drifted | length')" = 0 ] ||
+  { echo "FAIL: drift after --revert is not clean (rc ${DRIFT_RC}): ${DRIFT_OUT}" >&2; exit 1; }
+echo "    OK: drift --revert restored it, drift clean"
+CDKD_TEST_FIXED=true node "${LOCAL_DIST}" destroy "${STACK2}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
 assert_gone "bucket ${BUCKET2} still exists" aws s3api head-bucket --bucket "${BUCKET2}" --region "${REGION}"
+# SQS takes up to 60 s to delete a queue; a read in that window still answers.
+QUEUE_GONE=0
+for _ in $(seq 1 18); do
+  if gone_probe aws sqs get-queue-attributes --queue-url "${QUEUE2}" --region "${REGION}"; then
+    QUEUE_GONE=1
+    break
+  fi
+  sleep 5
+done
+[ "${QUEUE_GONE}" = 1 ] || { echo "FAIL: queue ${QUEUE2} still exists 90 s after destroy" >&2; exit 1; }
 assert_gone "state ${STATE_KEY2} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY2}"
 CLEANED_UP=1
 trap - EXIT INT TERM
-echo "[verify] PASS: a fresh bare bucket got its drift baseline and out-of-band versioning and website were reported (#8569); a failed --no-rollback deploy's bucket was reported not compared (#8575); clean destroy"
+echo "[verify] PASS: a fresh bare bucket got its drift baseline and out-of-band versioning and website were reported (#8569); a failed --no-rollback deploy's bucket was reported not compared (#8575); the fixed redeploy's refresh kept a declared out-of-band change reported and --revert restored it (#8661); clean destroy"

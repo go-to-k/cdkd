@@ -356,15 +356,16 @@ describe('cdkd import records AWS value for a property the template changes (#82
     expect(log.text()).not.toContain('Kept');
   });
 
-  it("a migration's id set: an id outside it (deployed properties) is left alone and reports nothing", async () => {
+  it("a migration's id set: an id outside it (deployed properties) keeps them; its baseline takes the deployed value (#8654)", async () => {
     const { state, log } = await capture({
       resources: { Queue: record({ VisibilityTimeout: 45 }) },
       read: () => ({ VisibilityTimeout: 30 }),
       mode: new Set(),
     });
     expect(state.resources['Queue']!.properties).toEqual({ VisibilityTimeout: 45 });
-    expect(state.resources['Queue']!.observedProperties).toEqual({ VisibilityTimeout: 30 });
-    expect(log.info).not.toHaveBeenCalled();
+    expect(state.resources['Queue']!.observedProperties).toEqual({ VisibilityTimeout: 45 });
+    expect(log.info).toHaveBeenCalledTimes(1);
+    expect(String(log.info.mock.calls[0]![0])).toContain('Queue (VisibilityTimeout)');
     expect(log.warn).not.toHaveBeenCalled();
   });
 

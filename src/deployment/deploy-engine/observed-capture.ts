@@ -6,6 +6,7 @@ import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
 import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
+import { installExpectedBaseline } from './observed-capture-expected.js'; // #8661
 import {
   stampCcUnsetKeysAtCapture,
   stampProviderOf,
@@ -107,20 +108,15 @@ export interface ObservedCaptureDeps {
  */
 export class ObservedCapture {
   /**
-   * In-flight `provider.readCurrentState` promises kicked off after a
-   * successful CREATE / UPDATE. The deploy critical path does NOT
-   * `await` these; instead they're drained at the end of `doDeploy`
-   * (success path only) and the resolved values are merged into
-   * `ResourceState.observedProperties` before the final state save.
-   *
-   * Each Promise resolves to the AWS-current snapshot, or `undefined`
-   * if the provider does not implement `readCurrentState` or the call
-   * threw — never rejects, so an unhandled-rejection cannot escape.
-   *
+   * In-flight `provider.readCurrentState` promises, drained at the end of
+   * `doDeploy` (success path only) into `observedProperties` before the
+   * final save. Each resolves to the read or `undefined`; never rejects.
    * @internal
    */
   readonly observedCaptureTasks: Map<string, Promise<Record<string, unknown> | undefined>> =
     new Map();
+  /** go-to-k/cdkd#8661: the deploy-start refresh's task per id with no baseline. */
+  readonly refreshTasks = new Map<string, Promise<unknown>>();
 
   /**
    * go-to-k/cdkd#8171: per logical id whose pending capture is the read right
@@ -267,6 +263,8 @@ export class ObservedCapture {
     this.ownWriteCaptures.clear();
     const ownReads = new Map(this.ownWriteReads);
     this.ownWriteReads.clear();
+    const refreshes = new Map(this.refreshTasks);
+    this.refreshTasks.clear();
     const resolved = await Promise.all(entries.map(([, p]) => p));
     let installed = 0;
     for (let i = 0; i < entries.length; i++) {
@@ -314,8 +312,13 @@ export class ObservedCapture {
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         const prior = sent?.inPlace === true ? previous[logicalId] : undefined; // #8255
         const read = withCarriedKeys(this.deps, target, observed, !recapturedFrom && prior);
-        target.observedProperties =
-          recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });
+        const refresh = refreshes.get(logicalId) === entries[i]![1];
+        if ((refresh || prior !== undefined) && recapturedFrom === undefined) {
+          await installExpectedBaseline(this.deps, logicalId, target, read, stateResources, prior);
+        } else {
+          target.observedProperties =
+            recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });
+        }
         // go-to-k/cdkd#8171: the keys cdkd sent that Cloud Control's model,
         // read right after, lacked: the proof a read model omits a key; no
         // other capture writes it (see `ResourceState.ccReadModelOmittedKeys`).
@@ -473,22 +476,12 @@ export class ObservedCapture {
       //     WROTE the resource, and this deploy has not flipped it yet.
       // Either way the re-derivation lands on the right provider.
       //
-      // One more consequence, audited rather than accidental: the sticky arm
-      // returns BEFORE `isSupportedResourceType`, so a `cc-api`-stamped record
-      // of a type Cloud Control no longer supports now resolves to the CC
-      // provider instead of falling into the `catch { continue }` below. It
-      // gets a fire-and-forget read that fails and is swallowed, which is the
-      // same no-baseline outcome skipping produced -- one wasted call on a
-      // record that has no observed bag either way. The legacy
-      // `getProvider` entry point passes no recorded layer, so a record
-      // stamped `provisionedBy: 'cc-api'` — because an SDK-unwired property
-      // auto-routed it (issue #614) — had its baseline read back through the
-      // SDK provider instead. The bag then describes a layer state does not
-      // name, and this bag IS the drift baseline, so the very next
-      // `cdkd drift` reports the shape difference as drift (the phantom-drift
-      // class of issue #1591). Absent on a pre-v7 record, which reads as
-      // "no recorded layer" and lands on the same type-only decision as
-      // before.
+      // Audited: the sticky arm returns BEFORE `isSupportedResourceType`, so a
+      // `cc-api` record of a type CC no longer supports reads through CC and
+      // fails, swallowed (no baseline either way). The legacy `getProvider`
+      // passes no recorded layer, so an auto-routed `cc-api` record (#614) was
+      // read through the SDK provider: a layer state does not name, phantom
+      // drift (#1591). A pre-v7 record (no layer) takes the type-only route.
       let provider: ResourceProvider;
       try {
         provider = this.deps.providerRegistry.getProviderFor({
@@ -525,6 +518,8 @@ export class ObservedCapture {
           ? { properties: recordProperties, coordinates: maskCoordinates }
           : undefined
       );
+      const task = this.observedCaptureTasks.get(logicalId);
+      if (task !== undefined) this.refreshTasks.set(logicalId, task);
       toRefresh++;
     }
 

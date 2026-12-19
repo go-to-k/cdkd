@@ -425,7 +425,8 @@ describe('DeployEngine - auto-refresh observed-properties on v2 state load', () 
     // drift (the phantom-drift class of issue #1591).
     const ccProvider = {
       ...mockProvider,
-      readCurrentState: vi.fn().mockResolvedValue({ readBy: 'cc-api' }),
+      // A Cloud Control model holds the record's own QueueName.
+      readCurrentState: vi.fn().mockResolvedValue({ readBy: 'cc-api', QueueName: 'routed' }),
     };
     mockProviderRegistry.getProviderFor.mockImplementation(
       (input: { provisionedBy?: 'sdk' | 'cc-api' }) =>
@@ -480,6 +481,7 @@ describe('DeployEngine - auto-refresh observed-properties on v2 state load', () 
     const savedState = mockStateBackend.saveState.mock.calls.at(-1)![2] as StackState;
     expect(savedState.resources['RoutedResource']!.observedProperties).toEqual({
       readBy: 'cc-api',
+      QueueName: 'routed',
     });
   });
 

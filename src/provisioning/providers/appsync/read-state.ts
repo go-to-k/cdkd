@@ -14,6 +14,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import { type ResourceNotFound, RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { graphQLSchemaApiId } from './shared.js';
+import { driftLookupsBarred } from '../../drift-lookup-scope.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
 /**
@@ -264,7 +265,8 @@ export async function canonicalizeDriftPair(
     typeof recorded !== 'string' ||
     typeof live !== 'string' ||
     live === '' ||
-    recorded === live
+    recorded === live ||
+    driftLookupsBarred()
   ) {
     return unchanged;
   }
