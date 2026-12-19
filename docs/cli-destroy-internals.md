@@ -201,7 +201,12 @@ CloudFormation does; a resource that does not keeps the Cloud Control delete.
 
 An `AWS::KMS::Key` or `AWS::ECR::Repository` reaches this table only when its
 record is on Cloud Control (`--recreate-via-cc-api`, `--pin-cc-api`): a delete
-never returns it to its SDK provider, which sends the value itself.
+never returns it to its SDK provider, which sends the value itself. A key
+declaring no `PendingWindowInDays` is scheduled for 30 days on either route,
+CloudFormation's default. Such a Cloud Control record of a KMS key, a target
+group or a Cloud Map service first gets the step its SDK provider runs before
+the delete: a pipe or ECS service of the stack that kept it as a removed
+reference is switched off it.
 
 An `AWS::GameLift::GameServerGroup` is always deleted by cdkd's own GameLift
 call, which sends a declared `DeleteOption`: `RETAIN` keeps the group's Auto

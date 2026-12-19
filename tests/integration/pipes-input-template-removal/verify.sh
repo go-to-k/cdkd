@@ -28,6 +28,9 @@
 # the AWS owned key on the key's delete path, before the key's deletion
 # (CloudFormation keeps the reference and the pipe stops delivering), so the
 # pipe reads no key, was not updated, and still delivers a message.
+# go-to-k/cdkd#8649: phase 4 recreates the key through Cloud Control
+# (`--recreate-via-cc-api`), so phase 6 deletes a cc-api key record on the
+# Cloud Control route, which must run the same detach.
 #
 # Run via: /run-integ pipes-input-template-removal
 #         or: bash tests/integration/pipes-input-template-removal/verify.sh
@@ -251,8 +254,27 @@ fi
 echo "    drift exit 0 (✓)"
 
 echo ""
-echo "==> Phase 4: re-deploy the baseline (both InputTemplates added back)"
-${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+echo "==> Phase 4: re-deploy the baseline (both InputTemplates added back); move the key onto Cloud Control"
+# go-to-k/cdkd#8649: the key is recreated through Cloud Control, so its record
+# is cc-api: its 'sdk-coverage' exemption never returns a delete to
+# KMSProvider, and phase 6 deletes it on the Cloud Control route.
+KEY_LOGICAL=$(echo "${STATE_BODY}" | python3 -c '
+import sys, json, re
+hit = [k for k in json.load(sys.stdin)["resources"] if re.fullmatch("PipeKey[0-9A-F]{8}", k)]
+print(hit[0] if len(hit) == 1 else "")
+')
+[[ -n "${KEY_LOGICAL}" ]] || { echo "FAIL: could not resolve the PipeKey logical id from cdkd state"; exit 1; }
+${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" \
+  --recreate-via-cc-api "${KEY_LOGICAL}" --force-stateful-recreation -y
+OLD_KEY_ID="${KEY_ID}"
+STATE_BODY=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+KEY_ID=$(physical_id "${STATE_BODY}" PipeKey)
+key_route() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "${KEY_LOGICAL}" '.resources[$id].provisionedBy // "<absent>"'; }
+[[ -n "${KEY_ID}" && "${KEY_ID}" != "${OLD_KEY_ID}" ]] \
+  || { echo "FAIL: premise: --recreate-via-cc-api did not replace key ${OLD_KEY_ID} (now '${KEY_ID}')"; exit 1; }
+[[ "$(key_route)" == "cc-api" ]] \
+  || { echo "FAIL: premise: key ${KEY_LOGICAL} is provisioned by '$(key_route)' after --recreate-via-cc-api, not Cloud Control (the #8649 route)"; exit 1; }
+echo "    key ${KEY_LOGICAL} recreated through Cloud Control as ${KEY_ID} (✓)"
 expect_field "${PIPE}" TargetParameters.InputTemplate "${TARGET_TEMPLATE}" "after re-adding"
 expect_field "${PIPE}" EnrichmentParameters.InputTemplate "${ENRICHMENT_TEMPLATE}" "after re-adding"
 expect_kept_key_and_logging "after re-adding"
@@ -263,15 +285,18 @@ echo "==> Phase 5: remove Enrichment TOGETHER with EnrichmentParameters; remove 
 # { InputTemplate: '' }`; AWS must accept the pair and hold neither.
 # go-to-k/cdkd#7603 step 1: the key stays in the stack, so the pipe keeps it.
 CDKD_TEST_REMOVE_ENRICHMENT=true CDKD_TEST_DROP_KEY_PROP=true CDKD_TEST_RUNNING=true \
-  ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+  ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --pin-cc-api "${KEY_LOGICAL}"
 expect_field "${PIPE}" Enrichment None "after removing the enrichment"
 expect_field "${PIPE}" EnrichmentParameters.InputTemplate None "after removing the enrichment"
 expect_field "${PIPE}" TargetParameters.InputTemplate "${TARGET_TEMPLATE}" "after removing the enrichment"
 expect_field "${PIPE}" CurrentState RUNNING "after starting the pipe"
 expect_field "${PIPE}" KmsKeyIdentifier "${KEY_ID}" "after removing only the pipe's KmsKeyIdentifier"
 
+[[ "$(key_route)" == "cc-api" ]] \
+  || { echo "FAIL: premise: key ${KEY_LOGICAL} left Cloud Control before its delete ('$(key_route)'), so phase 6 would not test the #8649 route"; exit 1; }
+
 echo ""
-echo "==> Phase 6: delete the key resource; the pipe's template is unchanged (go-to-k/cdkd#7603 step 2)"
+echo "==> Phase 6: delete the cc-api key resource; the pipe's template is unchanged (go-to-k/cdkd#7603 step 2, #8649 Cloud Control route)"
 CDKD_TEST_REMOVE_ENRICHMENT=true CDKD_TEST_REMOVE_KEY=true CDKD_TEST_RUNNING=true \
   ${CDKD} synth --region "${AWS_REGION}" >/dev/null
 KEYS_LEFT=$(jq -r '[.Resources[] | select(.Type == "AWS::KMS::Key")] | length' "cdk.out/${STACK}.template.json")
@@ -286,7 +311,7 @@ if grep -qE 'Pipe \(AWS::Pipes::Pipe\)[[:space:]]+updated' <<<"${PHASE6_PLAIN}";
   exit 1
 fi
 grep -q 'switched to the AWS owned key so KMS key' <<<"${PHASE6_PLAIN}" \
-  || { echo "FAIL: phase 6 printed no delete-path detach line for the pipe (go-to-k/cdkd#7603)"; exit 1; }
+  || { echo "FAIL: phase 6 printed no delete-path detach line for the pipe on the Cloud Control route (go-to-k/cdkd#7603, #8649)"; exit 1; }
 LIVE_KEY=$(pipe_field "${PIPE}" KmsKeyIdentifier)
 if [[ "${LIVE_KEY}" != "None" && -n "${LIVE_KEY}" ]]; then
   echo "FAIL: after deleting the key, the pipe still names key '${LIVE_KEY}' (go-to-k/cdkd#7603)"
@@ -334,4 +359,4 @@ echo "    pipe, function, both queues, log group gone, state removed (✓)"
 
 trap - EXIT INT TERM
 echo ""
-echo "PASS: pipes-input-template-removal (#6233 removed InputTemplates cleared; siblings kept; #7538 removed key + logging kept; #7603 pipe detached on the key's delete and still delivering; no-op + drift clean; enrichment + parameters removed together)"
+echo "PASS: pipes-input-template-removal (#6233 removed InputTemplates cleared; siblings kept; #7538 removed key + logging kept; #7603/#8649 pipe detached on the cc-api key's Cloud Control delete and still delivering; no-op + drift clean; enrichment + parameters removed together)"

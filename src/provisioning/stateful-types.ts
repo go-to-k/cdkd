@@ -250,7 +250,7 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   // other stacks, that merely reference the key. `always` rather than a
   // conditional, and deliberately NOT conditional on the deletion window: the
   // recorded bag CAN see one (`KMSProvider.delete` reads `PendingWindowInDays`
-  // from the properties, defaulting to 7), so the ground for `always` is not
+  // from the properties, defaulting to 30, #8651), so the ground for `always` is not
   // that the bag is blind to it. It is that a window only DELAYS the loss —
   // cdkd never calls `CancelKeyDeletion` (grep says so; the string appears
   // nowhere else in this repo), so nothing here will stop the schedule, and the

@@ -758,9 +758,10 @@ export const INSTANCE_DRAIN_POLL_MS = 5000;
 /**
  * Wait until `serviceId` holds no registered instance, after its ECS service
  * was detached (go-to-k/cdkd#7538); past {@link INSTANCE_DRAIN_BUDGET_MS} the
- * retried delete reports the refusal. Ctrl-C ends the wait.
+ * retried delete reports the refusal. Ctrl-C ends the wait. The Cloud Control
+ * delete route waits with it too (go-to-k/cdkd#8649).
  */
-async function waitForInstancesDrained(
+export async function waitForInstancesDrained(
   client: { send(command: ListInstancesCommand): Promise<{ Instances?: unknown[] }> },
   serviceId: string,
   logicalId: string,

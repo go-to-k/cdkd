@@ -783,6 +783,7 @@
         "nested-stack-3level",
         "nested-stack-replace-guard",
         "noecho-parameter-masking",
+        "pipes-input-template-removal",
         "rds-aurora",
         "rds-dbinstance-backfill",
         "rds-dbinstance-charset-timezone",
@@ -1620,7 +1621,8 @@
         "ec2-sg-source-group-name",
         "ecs-service-gateway-connectors",
         "efs-replication",
-        "eventbridge-archive"
+        "eventbridge-archive",
+        "pipes-input-template-removal"
       ]
     },
     {
@@ -1703,6 +1705,7 @@
         "loggroup-never-expire-guard",
         "lost-child-after-failed-deploy",
         "noecho-parameter-masking",
+        "pipes-input-template-removal",
         "rds-dbinstance-backfill",
         "recreate-mixed-direction",
         "recreate-nested-logical-id-collision",

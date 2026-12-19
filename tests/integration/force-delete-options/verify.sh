@@ -11,7 +11,9 @@
 # (--recreate-via-cc-api) -> run a build into the report group, use the API
 # key and push an image into the repository, proving the premises (a plain
 # DeleteReportGroup and DeleteRepository are refused) -> destroy -> everything
-# gone, both keys pending deletion within their declared 7 days.
+# gone, both keys pending deletion within their declared 7 days. Issue #8651:
+# SdkKey, on the SDK route and declaring no window, is scheduled for
+# CloudFormation's 30-day default (cdkd used to send 7).
 
 set -euo pipefail
 
@@ -59,7 +61,8 @@ P="cdkd-fdo"
 GROUP_ARN=""
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 PRIMARY_KEY_ARN=""
-# Every AWS::KMS::Key id this run created (the SDK one the recreate replaces, then the Cloud Control one).
+# Every AWS::KMS::Key id this run created (the SDK one the recreate replaces,
+# the Cloud Control one, and SdkKey).
 CC_KEY_IDS=""
 SCRATCH=""
 
@@ -171,6 +174,11 @@ done
 [ "$(record_field CcKey '.properties.PendingWindowInDays')" = "7" ] || { echo "FAIL: premise: CcKey PendingWindowInDays not recorded" >&2; exit 1; }
 [ "$(record_field Repo '.properties.EmptyOnDelete')" = "true" ] || { echo "FAIL: premise: Repo EmptyOnDelete not recorded" >&2; exit 1; }
 echo "    OK: CcKey (${CC_KEY_ID}) and Repo are recorded cc-api with their delete parameters"
+SDK_KEY_ID=$(record_field SdkKey '.physicalId')
+CC_KEY_IDS="${CC_KEY_IDS} ${SDK_KEY_ID}"
+[ "$(record_field SdkKey '.provisionedBy')" = "sdk" ] || { echo "FAIL: premise: SdkKey is provisioned by '$(record_field SdkKey '.provisionedBy')', not the SDK provider (the #8651 route)" >&2; exit 1; }
+[ "$(record_field SdkKey '.properties.PendingWindowInDays')" = "<absent>" ] || { echo "FAIL: premise: SdkKey records a PendingWindowInDays" >&2; exit 1; }
+echo "    OK: SdkKey (${SDK_KEY_ID}) is recorded sdk with no PendingWindowInDays"
 
 echo "==> Phase 2: Use the report group and the API key"
 STATUS=""
@@ -269,12 +277,25 @@ else
     FAILS=$((FAILS + 1))
   fi
 fi
+# go-to-k/cdkd#8651: CloudFormation's default window for an undeclared one.
+STATE=$(aws kms describe-key --key-id "${SDK_KEY_ID}" --region "${REGION}" --query 'KeyMetadata.KeyState' --output text)
+if [ "${STATE}" != "PendingDeletion" ]; then
+  echo "FAIL: SdkKey ${SDK_KEY_ID} is '${STATE}' after destroy" >&2
+  FAILS=$((FAILS + 1))
+else
+  DUE=$(aws kms describe-key --key-id "${SDK_KEY_ID}" --region "${REGION}" --query 'KeyMetadata.DeletionDate' --output text)
+  SDK_DAYS=$(node -e 'console.log(Math.round((Date.parse(process.argv[1]) - Date.now()) / 86400000))' "${DUE}")
+  if [ "${SDK_DAYS}" -lt 29 ]; then
+    echo "FAIL: SdkKey (no PendingWindowInDays) is due in ${SDK_DAYS} days, not CloudFormation's 30-day default (#8651)" >&2
+    FAILS=$((FAILS + 1))
+  fi
+fi
 [ "${FAILS}" -eq 0 ] || exit 1
 [ "${DESTROY_RC}" -eq 0 ] || { echo "FAIL: destroy exited ${DESTROY_RC}" >&2; exit 1; }
-echo "    OK: cc-api repository gone; cc-api key pending deletion in ${DAYS} days"
+echo "    OK: cc-api repository gone; cc-api key pending deletion in ${DAYS} days; SdkKey in ${SDK_DAYS} days"
 APPS=$(aws appconfig list-applications --region "${REGION}" --query "Items[?Name=='${P}-app'].Id" --output text)
 [ -z "${APPS}" ] || { echo "FAIL: AppConfig application ${APPS} still exists after destroy" >&2; exit 1; }
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: AppConfig application and state gone"
 
-echo "[verify] PASS -- used report group, API key and image-holding repository destroyed; replica and cc-api key scheduled for their declared window"
+echo "[verify] PASS -- used report group, API key and image-holding repository destroyed; replica and cc-api key scheduled for their declared window, an undeclared one for 30 days"

@@ -60,6 +60,7 @@ import {
   waitUnlessInterrupted,
 } from './handler-settle.js';
 import { clientCertificateRefusal } from './apigw-stage-referent.js';
+import { runCcPreDeleteStep } from './sdk-pre-delete-parity.js';
 import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
 import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snapshot.js';
 import { ipamPoolCidrReleaseBudgetMs, MAX_IPAM_RECHECKS } from '../ipam-pool-cidr-release.js';
@@ -492,6 +493,8 @@ export async function deleteInIdLogScope(
   const protectionEntry =
     context?.removeProtection === true ? ccProtectionProperty(resourceType) : undefined;
 
+  // go-to-k/cdkd#8649: the SDK delete's pre-delete step a cc-api record skips.
+  await runCcPreDeleteStep(this, resourceType, logicalId, physicalId);
   const swept = await this.unsubscribeBeforeCcTopicDelete(resourceType, logicalId, physicalId, properties, context); // prettier-ignore
   if (!isProtectedEc2Instance && protectionEntry === undefined) {
     return swept(

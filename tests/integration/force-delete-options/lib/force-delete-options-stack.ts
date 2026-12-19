@@ -36,6 +36,9 @@ import * as location from 'aws-cdk-lib/aws-location';
  *   exemption never returns a delete to the SDK provider, so the Cloud
  *   Control delete must carry each value (go-to-k/cdkd#8640): without them
  *   the key is scheduled for 30 days and the repository delete is refused.
+ * - `SdkKey` declares no `PendingWindowInDays` and stays on the SDK route:
+ *   CloudFormation schedules such a key for 30 days, its documented default,
+ *   so cdkd must too (go-to-k/cdkd#8651; it used to send 7).
  *
  * Every other type here has no SDK provider, so each goes through Cloud
  * Control; verify.sh asserts that premise from the state records.
@@ -96,6 +99,20 @@ export class ForceDeleteOptionsStack extends cdk.Stack {
     new kms.CfnKey(this, 'CcKey', {
       description: `${prefix} cc-api key (go-to-k/cdkd#8640)`,
       pendingWindowInDays: 7,
+      keyPolicy: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { AWS: `arn:aws:iam::${this.account}:root` },
+            Action: 'kms:*',
+            Resource: '*',
+          },
+        ],
+      },
+    });
+    new kms.CfnKey(this, 'SdkKey', {
+      description: `${prefix} SDK key, no pending window (go-to-k/cdkd#8651)`,
       keyPolicy: {
         Version: '2012-10-17',
         Statement: [

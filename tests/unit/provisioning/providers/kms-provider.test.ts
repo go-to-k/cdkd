@@ -223,7 +223,7 @@ describe('KMSProvider', () => {
     });
 
     describe('delete', () => {
-      it('should schedule key deletion with PendingWindowInDays 7', async () => {
+      it("should schedule key deletion with CloudFormation's 30-day default when no window is declared (#8651)", async () => {
         mockSend.mockResolvedValue({});
 
         await provider.delete('MyKey', 'key-123', 'AWS::KMS::Key');
@@ -233,7 +233,7 @@ describe('KMSProvider', () => {
         expect(command).toBeInstanceOf(ScheduleKeyDeletionCommand);
         expect(command.input).toEqual({
           KeyId: 'key-123',
-          PendingWindowInDays: 7,
+          PendingWindowInDays: 30,
         });
       });
 

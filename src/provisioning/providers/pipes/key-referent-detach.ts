@@ -12,6 +12,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { isUnusableKeyRefusal, keyIdOf } from './removal-restore.js';
 import { shouldRetainResource } from '../../../types/state.js';
+import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 
 /**
  * go-to-k/cdkd#7603 (a follow-up of #7538): a pipe keeps a customer managed key
@@ -94,12 +95,28 @@ export async function detachPipesFromLeavingKey(
 ): Promise<void> {
   const view = getStackRecords();
   if (view === undefined) return;
-  if (region !== undefined && (await provider.getClient().config.region()) !== region) return;
-  const { all: stackAliases, ofKey: aliases } = stackAliasesOf(keyId);
   const stackPipeNames = new Set<string>();
   for (const [, record] of [...view.live(), ...view.survivors(), ...(view.removing?.() ?? [])]) {
     if (record.resourceType === 'AWS::Pipes::Pipe') stackPipeNames.add(record.physicalId);
   }
+  // Compared canonically (`--region US-EAST-1` is the same region). A pipes
+  // client elsewhere reads nothing, and says so when the stack has pipes
+  // (go-to-k/cdkd#8649): skipping silently would let a kept pipe stop
+  // delivering unannounced.
+  if (region !== undefined) {
+    const pipesRegion = canonicalizeRegion((await provider.getClient().config.region())?.trim());
+    if (pipesRegion !== canonicalizeRegion(region.trim())) {
+      if (stackPipeNames.size > 0) {
+        log.warn(
+          safeMsg`KMS key ${keyLogicalId}: cdkd's Pipes client is in ${String(pipesRegion)}, not the ` +
+            `key's ${region}, so it did not switch this stack's pipes off key ${keyId} before its ` +
+            `deletion; a pipe still using it stops delivering once the key is disabled.`
+        );
+      }
+      return;
+    }
+  }
+  const { all: stackAliases, ofKey: aliases } = stackAliasesOf(keyId);
 
   for (const [logicalId, record] of view.survivors()) {
     if (record.resourceType !== 'AWS::Pipes::Pipe') continue;
