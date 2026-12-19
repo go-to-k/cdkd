@@ -205,6 +205,25 @@ assert_webauthn '["preferred","SINGLE_FACTOR"]'
 update_pool factor
 assert_factor_only
 
+echo "==> #8672: turn MFA on with a software-token factor, then remove both"
+update_pool mfa
+assert_pool
+aws cognito-idp get-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" --output json |
+  jq -e '.MfaConfiguration == "OPTIONAL" and .SoftwareTokenMfaConfiguration.Enabled == true' >/dev/null ||
+  fail "MFA was not turned on"
+# Dropping only the factor while MFA stays on is refused before any AWS call.
+if out="$(update_pool mfa-kept 2>&1)"; then fail "EnabledMfas removal beside MfaConfiguration deployed: ${out}"; fi
+grep -qF 'EnabledMfas is removed' <<<"${out}" || fail "expected the EnabledMfas refusal: ${out}"
+# Removing both deploys and turns MFA off with no factor, as CloudFormation does.
+update_pool factor
+assert_pool
+aws cognito-idp get-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" --output json |
+  jq -e '.MfaConfiguration == "OFF" and (has("SoftwareTokenMfaConfiguration") | not)' >/dev/null ||
+  fail "#8672: MFA is still on, or the software-token factor stayed, after removing both"
+assert_factor_only
+state | jq -e '.properties | (has("MfaConfiguration") or has("EnabledMfas")) | not' >/dev/null ||
+  fail "removed MFA settings still declared"
+
 echo "==> Revert an out-of-band subject to the captured unset baseline"
 aws cognito-idp update-user-pool --user-pool-id "${POOL}" --region "${REGION}" --user-pool-tier ESSENTIALS \
   --admin-create-user-config AllowAdminCreateUserOnly=true --email-verification-subject 'Drift subject'

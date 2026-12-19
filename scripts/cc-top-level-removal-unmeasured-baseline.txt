@@ -73,7 +73,7 @@ AWS::AppStream::Entitlement Description
 AWS::AppStream::Fleet ComputeCapacity Description DisableIMDSV1 DisconnectTimeoutInSeconds DisplayName DomainJoinInfo EnableDefaultInternetAccess IamRoleArn IdleDisconnectTimeoutInSeconds ImageArn ImageName MaxConcurrentSessions MaxSessionsPerInstance MaxUserDurationInSeconds Platform RootVolumeConfig SessionScriptS3Location StreamView Tags UsbDeviceFilterStrings VpcConfig
 AWS::AppStream::ImageBuilder AgentAccessConfig Description DisplayName Tags
 AWS::AppStream::Stack AccessEndpoints ApplicationSettings StorageConnectors
-AWS::AppSync::DataSource DynamoDBConfig ElasticsearchConfig EventBridgeConfig HttpConfig LambdaConfig OpenSearchServiceConfig RelationalDatabaseConfig ServiceRoleArn
+AWS::AppSync::DataSource DynamoDBConfig ElasticsearchConfig EventBridgeConfig HttpConfig LambdaConfig OpenSearchServiceConfig RelationalDatabaseConfig
 AWS::AppSync::DomainName Description Tags
 AWS::AppSync::GraphQLApi ApiType LambdaAuthorizerConfig OpenIDConnectConfig UserPoolConfig Visibility
 AWS::AppSync::Resolver DataSourceName PipelineConfig RequestMappingTemplate ResponseMappingTemplate
@@ -83,7 +83,7 @@ AWS::ApplicationInsights::Application AutoConfigurationEnabled CWEMonitorEnabled
 AWS::ApplicationSignals::InstrumentationConfig Tags
 AWS::ApplicationSignals::ServiceLevelObjective ExclusionWindows
 AWS::Assurance::Environment Description EnvironmentScope IdentityStore KmsKeyArn OperatorRole OrganizationalUnitIds Regions Tags
-AWS::Athena::DataCatalog ConnectionType Error Parameters Status
+AWS::Athena::DataCatalog Parameters Status
 AWS::Athena::SystemTables Tags
 AWS::AuditManager::Assessment AssessmentReportsDestination Roles Status Tags
 AWS::AuditManager::AssessmentFramework ComplianceType Description Tags
@@ -525,7 +525,6 @@ AWS::Glue::Integration DataFilter Description Tags
 AWS::Glue::IntegrationResourceProperty SourceProcessingProperties
 AWS::Glue::Schema CheckpointVersion Description
 AWS::Glue::Trigger Predicate Schedule
-AWS::Glue::UserDefinedFunction ArtifactLocation
 AWS::Grafana::Workspace DataSources Description GrafanaVersion Name NetworkAccessControl NotificationDestinations OrganizationRoleName OrganizationalUnits PluginAdminEnabled RoleArn SamlConfiguration StackSetName Tags VpcConfiguration
 AWS::GreengrassV2::Deployment Tags
 AWS::GroundStation::Config ConfigData Name Tags

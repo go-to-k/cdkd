@@ -226,6 +226,8 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     for (const { type, property } of population) {
       const by = owner(type, property);
       if (by === 'provenance') continue;
+      // A shape-conditioned row owns only its measured shape (cc-removal-guards-defer-8672.test.ts).
+      if (CC_TOP_LEVEL_REMOVALS.get(type)?.[property]?.onlyWhileValue !== undefined) continue;
       counts[by]++;
       const hit = refusals(type, property, {
         provisionedBy: 'cc-api',

@@ -193,7 +193,14 @@ export function unsetRevertVerdictOf(
   if (measured !== undefined) return measured;
   if (route === 'cc-api') {
     const row = CC_TOP_LEVEL_REMOVALS.get(resourceType);
-    if (row !== undefined && hasOwnKey(row, key) && row[key]!.verdict === 'reset') {
+    // #8672: a shaped row records that AWS held nothing in that shape, not
+    // that sending the key absent clears a value AWS holds: never a reset here.
+    if (
+      row !== undefined &&
+      hasOwnKey(row, key) &&
+      row[key]!.verdict === 'reset' &&
+      row[key]!.onlyWhileValue === undefined
+    ) {
       return {
         verdict: 'reset-by-operation',
         measuredOn: row[key]!.measuredOn,

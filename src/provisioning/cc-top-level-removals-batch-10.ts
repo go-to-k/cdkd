@@ -19,6 +19,18 @@ const BATCH_10 = { measuredOn: '2026-12-19', evidence: '#8040' } as const;
 export const RESET_10: CcRemovalMeasurement = { ...BATCH_10, verdict: 'reset' };
 export const KEPT_10: CcRemovalMeasurement = { ...BATCH_10, verdict: 'kept-cfn-parity' };
 
+/**
+ * #8672: AWS stores no value in the measured shape, and CloudFormation
+ * completed the removal (#8040 batch 10). Re-measured through Cloud Control
+ * with the removal sent: the update completed and AWS still held nothing.
+ */
+export function neverHeld8672(
+  onlyWhileValue: NonNullable<CcRemovalMeasurement['onlyWhileValue']>
+): CcRemovalMeasurement {
+  return { measuredOn: '2026-12-20', evidence: '#8672', verdict: 'reset', onlyWhileValue };
+}
+const GLUE_CATALOG = neverHeld8672({ property: 'Type', values: ['GLUE'] });
+
 type Condition = Pick<
   CcRemovalMeasurement,
   'onlyWhileDeclared' | 'onlyWhileUndeclared' | 'onlyWhileMemberDeclared'
@@ -286,7 +298,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
     'AWS::Athena::CapacityReservation',
     { CapacityAssignmentConfiguration: RESET_10, Tags: RESET_10 },
   ],
-  ['AWS::Athena::DataCatalog', { Description: RESET_10, Tags: RESET_10 }],
+  [
+    'AWS::Athena::DataCatalog',
+    {
+      Description: RESET_10,
+      Tags: RESET_10,
+      ConnectionType: GLUE_CATALOG,
+      Error: GLUE_CATALOG,
+    },
+  ],
   [
     'AWS::EC2::EIP',
     // The instance association is released, as under CloudFormation.

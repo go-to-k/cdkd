@@ -4,6 +4,7 @@ import type { Construct } from 'constructs';
 /**
  * Cloud Control reads the same verification text under two sets of keys.
  * WebAuthn settings live on the separate MFA configuration (#8325, #8326).
+ * Removing MfaConfiguration with EnabledMfas turns MFA off (#8672).
  *
  * covers: AWS::Cognito::UserPool
  */
@@ -14,7 +15,9 @@ export class CcCognitoRemovalsStack extends cdk.Stack {
     const phase = process.env.CDKD_TEST_UPDATE ?? 'nested';
     const nested = phase === 'nested' && process.env.CDKD_TEST_REMOVAL !== 'true';
     const legacy = phase === 'legacy' || phase === 'siblings';
-    const factor = phase === 'factor' || phase === 'rollback' || phase === 'rollback-factor';
+    const mfa = phase === 'mfa' || phase === 'mfa-kept';
+    const factor =
+      phase === 'factor' || phase === 'rollback' || phase === 'rollback-factor' || mfa;
     const preferred = phase === 'preferred' || phase === 'rollback-preferred';
     const pool = new cdk.CfnResource(this, 'Pool', {
       type: 'AWS::Cognito::UserPool',
@@ -36,6 +39,9 @@ export class CcCognitoRemovalsStack extends cdk.Stack {
         SmsVerificationMessage: legacy ? 'SMS code {####}' : undefined,
         WebAuthnUserVerification: nested ? 'required' : preferred ? 'preferred' : undefined,
         WebAuthnFactorConfiguration: factor ? 'SINGLE_FACTOR' : undefined,
+        // #8672: MFA on with a software-token factor; `mfa-kept` drops only the factor.
+        MfaConfiguration: mfa ? 'OPTIONAL' : undefined,
+        EnabledMfas: phase === 'mfa' ? ['SOFTWARE_TOKEN_MFA'] : undefined,
       },
     });
     pool.overrideLogicalId('Pool');

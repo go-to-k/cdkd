@@ -17,6 +17,7 @@ import {
   MAINTENANCE_TASK_10,
   MANAGED_LOGIN_SETTINGS_10,
   RESET_10,
+  neverHeld8672,
 } from './cc-top-level-removals-batch-10.js';
 import { KEPT_9 } from './cc-top-level-removals-batch-9.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -697,6 +698,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::Glue::UserDefinedFunction',
     {
+      // Measured under the default governance mode only (IAM_ONLY, undeclared).
+      ArtifactLocation: neverHeld8672({
+        property: 'GovernanceMode',
+        values: [],
+        orUndeclared: true,
+      }),
       ClassName: RESET,
       OwnerName: RESET,
       OwnerType: refused(

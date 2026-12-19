@@ -288,8 +288,10 @@ describe('Cloud Control top-level removal population (#8037)', () => {
         expect(measurement.onlyWhileUndeclared, label).toEqual(SDK_OMISSIONS.get(label));
       } else {
         // A read-back group only shapes the Cloud Control patch (#8643).
-        const { removeReadBack, ...rest } = measurement;
+        const { removeReadBack, onlyWhileValue, ...rest } = measurement;
         if (removeReadBack !== undefined) expect(measurement.verdict, label).toBe('reset');
+        // A shape-conditioned completing row (#8672) is a reset only.
+        if (onlyWhileValue !== undefined) expect(measurement.verdict, label).toBe('reset');
         expect(Object.keys(rest).sort(), label).toEqual(['evidence', 'measuredOn', 'verdict']);
       }
       expect(secret[type]?.writeOnly?.some(([key]) => key === property), label).not.toBe(true);

@@ -213,8 +213,13 @@ export function classifyCcRemovals(
     if (holdsNothing(removedFrom[property])) continue;
     if (superseded(property)) continue;
     // Judge swaps and bundle sources against the restored record, the revert's desired side.
-    const decision = decideCcWriteOnlyRemoval(resourceType, property, undefined, (sibling, kind) =>
-      swapKeyDeclared(restored, sibling, kind)
+    const decision = decideCcWriteOnlyRemoval(
+      resourceType,
+      property,
+      undefined,
+      (sibling, kind) => swapKeyDeclared(restored, sibling, kind),
+      // #8672: a sibling the revert removes with it (the Cognito MFA pair) completes it.
+      (sibling) => !holdsNothing(removedFrom[sibling]) && !restoredHolds(sibling)
     );
     if (!decision.refused) continue;
     sort(property);

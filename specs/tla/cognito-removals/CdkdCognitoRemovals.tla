@@ -22,11 +22,11 @@
      TextPatch    Before #8325, removes only the paths the previous side
                   names. ClearAliases adds both paths for a removed text
                   field when neither is declared on the desired side
-                  (cc-cognito-removals.ts:128).
+                  (cc-cognito-removals.ts:129).
      VerificationPatch  Before #8326, removes the verification setting
                   when omitted. KeepLastVerification keeps it if the
                   desired side has no remaining MFA factor setting
-                  (cc-top-level-removals.ts:792,
+                  (cc-top-level-removals.ts:795,
                   cc-top-level-removals-batch-8.ts:204).
      CaptureTags  A tag update observes the live verification setting,
                   including a value set outside the stack.
@@ -34,7 +34,7 @@
                   WebAuthnFactorConfiguration: SINGLE_FACTOR clears the
                   omitted setting when the live value still agrees with
                   the earlier confirmed observation
-                  (cc-cognito-removals.ts:93).
+                  (cc-cognito-removals.ts:94).
      Replay       Restore the saved setting when the live value still
                   matches the effect of the failed update: unset after
                   adding the factor, or the explicitly written value
