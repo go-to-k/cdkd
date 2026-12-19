@@ -105,6 +105,15 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       region
     );
     const properties = substituteOverrideRefs(pseudoResolved, overrides) as Record<string, unknown>;
+    // go-to-k/cdkd#8625: the deployed properties get the same pre-pass, so a
+    // provider reads a deployed `{Ref: <Topic>}` as the topic's id.
+    const deployedResolved =
+      cloudFormationDeployedProperties === undefined
+        ? undefined
+        : (substituteOverrideRefs(
+            await resolvePseudoParameterIntrinsics(cloudFormationDeployedProperties, region),
+            overrides
+          ) as Record<string, unknown>);
     // The routing decision carries the layer it chose, which the row records
     // (go-to-k/cdkd#4706): a type with no SDK provider is read through Cloud
     // Control, and a record saying `sdk` for it let `--recreate-via-cc-api`
@@ -132,7 +141,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       ...(override !== undefined && { knownPhysicalId: override }),
       ...(override !== undefined &&
         overrideFromCloudFormation === true && { knownPhysicalIdFromCloudFormation: true }),
-      ...(cloudFormationDeployedProperties !== undefined && { cloudFormationDeployedProperties }),
+      ...(deployedResolved !== undefined && { cloudFormationDeployedProperties: deployedResolved }),
     };
     // go-to-k/cdkd#8468: Cloud Control finds a resource only by a known id, so
     // a resource whose deploy takes Cloud Control on a type with an SDK

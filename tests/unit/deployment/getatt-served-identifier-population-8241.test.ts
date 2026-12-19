@@ -30,7 +30,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/getatt-served-identifier-unmeasured-baseline.txt';
-const BASELINE_CEILING = 2;
+const BASELINE_CEILING = 0;
 
 interface Served {
   readonly resourceType: string;

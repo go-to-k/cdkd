@@ -14,22 +14,7 @@
       ]
     }
   ],
-  "servedIdentifierAttributes": [
-    {
-      "resourceType": "AWS::CloudFormation::WaitCondition",
-      "attribute": "Id",
-      "primaryIdentifier": [
-        "Id"
-      ]
-    },
-    {
-      "resourceType": "AWS::IAM::Policy",
-      "attribute": "Id",
-      "primaryIdentifier": [
-        "Id"
-      ]
-    }
-  ],
+  "servedIdentifierAttributes": [],
   "summary": {
     "classifiedCount": 153,
     "covered": 79,
@@ -37,7 +22,7 @@
     "gap": 0,
     "knownGap": 0,
     "refused": 2,
-    "servedIdentifiers": 2
+    "servedIdentifiers": 0
   },
   "types": [
     {

@@ -73,21 +73,22 @@ describe('SNSTopicPolicyProvider', () => {
     it('returns physicalId when knownPhysicalId is a valid topic ARN', async () => {
       const result = await provider.import(makeInput({ knownPhysicalId: TOPIC_ARN }));
 
-      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: {} });
+      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: { Id: TOPIC_ARN } });
       expect(mockSend).not.toHaveBeenCalled();
     });
 
     it('returns physicalId when knownPhysicalId is a FIFO topic ARN', async () => {
       const result = await provider.import(makeInput({ knownPhysicalId: FIFO_TOPIC_ARN }));
 
-      expect(result).toEqual({ physicalId: FIFO_TOPIC_ARN, attributes: {} });
+      expect(result).toEqual({ physicalId: FIFO_TOPIC_ARN, attributes: { Id: FIFO_TOPIC_ARN } });
     });
 
     it('returns physicalId when knownPhysicalId is a comma-joined list of topic ARNs', async () => {
       const joined = `${TOPIC_ARN},${TOPIC_ARN_2}`;
       const result = await provider.import(makeInput({ knownPhysicalId: joined }));
 
-      expect(result).toEqual({ physicalId: joined, attributes: {} });
+      // go-to-k/cdkd#8625: the Id is the last topic, CloudFormation's `Ref`.
+      expect(result).toEqual({ physicalId: joined, attributes: { Id: TOPIC_ARN_2 } });
       expect(mockSend).not.toHaveBeenCalled();
     });
 
@@ -103,23 +104,99 @@ describe('SNSTopicPolicyProvider', () => {
 
       expect(result).toEqual({
         physicalId: `${TOPIC_ARN},${TOPIC_ARN_2}`,
-        attributes: {},
+        attributes: { Id: TOPIC_ARN_2 },
       });
       expect(mockSend).not.toHaveBeenCalled();
     });
 
-    it('falls back to properties.Topics when knownPhysicalId is the CFn-generated policy NAME (canonical #356 bug repro)', async () => {
+    it('falls back to properties.Topics when knownPhysicalId is a CFn-generated policy NAME (canonical #356 bug repro)', async () => {
       // --migrate-from-cloudformation pre-populates knownPhysicalId from
-      // CloudFormation's `DescribeStackResources`. For AWS::SNS::TopicPolicy,
-      // CFn returns the policy resource NAME (e.g. `MyStack-MyTopicPolicy-XXX`),
-      // which the SNS SDK rejects as an invalid topic ARN. Pre-fix this was
-      // returned verbatim and baked an unusable name into cdkd state.
-      // Post-fix we ignore the unusable knownPhysicalId and derive the
-      // topic-ARN list from `properties.Topics`.
+      // CloudFormation's `DescribeStackResources`. #356 observed a generated
+      // policy NAME there (e.g. `MyStack-MyTopicPolicy-XXX`), which the SNS SDK
+      // rejects as an invalid topic ARN; a stack created today records the
+      // last topic ARN instead (measured, go-to-k/cdkd#8625, next describe).
+      // A name is ignored and the topic-ARN list comes from `properties.Topics`.
       const cfnGeneratedName = 'MyStack-MyTopicPolicy-1ABCDEFGHIJKL';
       const result = await provider.import(makeInput({ knownPhysicalId: cfnGeneratedName }));
 
-      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: {} });
+      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: { Id: TOPIC_ARN } });
+    });
+
+    describe('CloudFormation physical id (--migrate-from-cloudformation, go-to-k/cdkd#8625)', () => {
+      // Measured 2026-12-18: CloudFormation's physical id (and `Ref`) for a
+      // TopicPolicy is ONE topic ARN, the last one `Topics` listed at create.
+      // The topics recorded are the ones CloudFormation DEPLOYED to.
+      const T3 = 'arn:aws:sns:us-east-1:123456789012:third-topic';
+      const DOC = { Version: '2012-10-17', Statement: [] };
+      const migrate = (knownPhysicalId: string, synth: unknown[], deployed?: unknown[]) =>
+        provider.import({
+          ...makeInput({ knownPhysicalId, properties: { Topics: synth, PolicyDocument: DOC } }),
+          knownPhysicalIdFromCloudFormation: true,
+          ...(deployed !== undefined && {
+            cloudFormationDeployedProperties: { Topics: deployed, PolicyDocument: DOC },
+          }),
+        });
+
+      it('single topic: records that topic, Id the CloudFormation id', async () => {
+        await expect(migrate(TOPIC_ARN, [TOPIC_ARN], [TOPIC_ARN])).resolves.toEqual({
+          physicalId: TOPIC_ARN,
+          attributes: { Id: TOPIC_ARN },
+        });
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it('multi topic: records every deployed topic, Id the CloudFormation id', async () => {
+        await expect(
+          migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2], [TOPIC_ARN, TOPIC_ARN_2])
+        ).resolves.toEqual({
+          physicalId: `${TOPIC_ARN},${TOPIC_ARN_2}`,
+          attributes: { Id: TOPIC_ARN_2 },
+        });
+      });
+
+      it('a topic only the synthesized template lists is never recorded', async () => {
+        await expect(
+          migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2, T3], [TOPIC_ARN, TOPIC_ARN_2])
+        ).resolves.toEqual({
+          physicalId: `${TOPIC_ARN},${TOPIC_ARN_2}`,
+          attributes: { Id: TOPIC_ARN_2 },
+        });
+      });
+
+      it('a deployed list without the CloudFormation id topic keeps that topic as the Id only', async () => {
+        await expect(migrate(TOPIC_ARN_2, [TOPIC_ARN], [TOPIC_ARN])).resolves.toEqual({
+          physicalId: TOPIC_ARN,
+          attributes: { Id: TOPIC_ARN_2 },
+        });
+      });
+
+      it('skips an unresolved deployed entry and keeps the literal ones', async () => {
+        await expect(
+          migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2], [{ Ref: 'Other' }, TOPIC_ARN])
+        ).resolves.toEqual({ physicalId: TOPIC_ARN, attributes: { Id: TOPIC_ARN_2 } });
+      });
+
+      it('with no deployed list, or no topic ARN in it, records the CloudFormation id topic alone', async () => {
+        await expect(migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2])).resolves.toEqual({
+          physicalId: TOPIC_ARN_2,
+          attributes: { Id: TOPIC_ARN_2 },
+        });
+        await expect(
+          migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2], [{ Ref: 'Other' }])
+        ).resolves.toEqual({ physicalId: TOPIC_ARN_2, attributes: { Id: TOPIC_ARN_2 } });
+      });
+
+      it('an operator id (--resource) is used as is, whatever the lists name', async () => {
+        await expect(
+          provider.import({
+            ...makeInput({
+              knownPhysicalId: TOPIC_ARN_2,
+              properties: { Topics: [TOPIC_ARN, TOPIC_ARN_2], PolicyDocument: DOC },
+            }),
+            cloudFormationDeployedProperties: { Topics: [TOPIC_ARN, TOPIC_ARN_2], PolicyDocument: DOC },
+          })
+        ).resolves.toEqual({ physicalId: TOPIC_ARN_2, attributes: { Id: TOPIC_ARN_2 } });
+      });
     });
 
     it('rejects knownPhysicalId where one segment is not an SNS ARN (partial-valid mixture)', async () => {
@@ -130,7 +207,7 @@ describe('SNSTopicPolicyProvider', () => {
       const result = await provider.import(makeInput({ knownPhysicalId: mixed }));
 
       // The fallback uses properties.Topics, which is a valid single ARN.
-      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: {} });
+      expect(result).toEqual({ physicalId: TOPIC_ARN, attributes: { Id: TOPIC_ARN } });
     });
 
     it('throws actionable error when knownPhysicalId is a non-ARN AND properties.Topics is missing', async () => {

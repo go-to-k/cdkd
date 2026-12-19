@@ -6,5 +6,3 @@
 # CFN_REJECTED_GETATT_ATTRIBUTES, or IDENTIFIER_NOT_PHYSICAL_ID_TYPES (getatt-refusals.ts), and removes its line;
 # the file only shrinks (BASELINE_CEILING there). An entry a schema refresh or provider change adds is classified
 # there, never added here.
-AWS::CloudFormation::WaitCondition.Id
-AWS::IAM::Policy.Id

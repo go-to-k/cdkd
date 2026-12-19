@@ -173,7 +173,9 @@ describe('SNSTopicPolicyProvider.update resets a dropped topic (go-to-k/cdkd#461
     ]);
     // Never the empty Policy SNS rejects.
     expect(sets().map(([, v]) => v)).not.toContain('');
-    expect(result).toEqual({ physicalId: T1, wasReplaced: false, attributes: {} });
+    // go-to-k/cdkd#8625: a record with no Id keeps its create-time value, the
+    // last topic its id held, as CloudFormation keeps it across updates.
+    expect(result).toEqual({ physicalId: T1, wasReplaced: false, attributes: { Id: T2 } });
   });
 
   it('resets nothing when the list keeps every recorded topic (negative control)', async () => {

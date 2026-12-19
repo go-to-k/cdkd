@@ -9,8 +9,11 @@ import {
   MAPPING_TABLES,
   MIN_REF_DIVERGENT_TYPES,
   REF_IDENTIFIER_DISPOSITIONS,
+  REF_SDK_DERIVED_DISPOSITIONS,
   REF_SEGMENT_DISPOSITIONS,
   SDK_COMPOUND_ID_TYPES,
+  SDK_DERIVED_ID_CLASSES,
+  sdkDerivedIdTypes,
   buildReport,
   buildCreateActionSnapshot,
   buildCreateVerbSnapshot,
@@ -107,6 +110,84 @@ describe('gen-ref-segment-coverage: classification (issue #6612)', () => {
   });
 });
 
+describe('gen-ref-segment-coverage: SDK types whose provider builds the physical id (issue #8625)', () => {
+  const tiers = { tier1: ['AWS::C::Generated', 'AWS::C::Measured', 'AWS::C::Minted', 'AWS::C::Pair'], tier2: [] };
+  const snapshot = snapshotOf({
+    'AWS::C::Generated': ['Id'],
+    'AWS::C::Measured': ['Id'],
+    'AWS::C::Minted': ['Id'],
+    'AWS::C::Pair': ['P', 'C'],
+  });
+
+  it('brings a derived-id single-identifier type in, and a minted one stays out', () => {
+    const report = buildReport({
+      tiers,
+      snapshot,
+      mapped: new Map(),
+      dispositions: new Map([['AWS::C::Measured', { kind: 'cfn-generated', source: 'measured' }]]),
+      sdkCompoundIdTypes: [],
+      sdkDerivedIdTypes: ['AWS::C::Generated', 'AWS::C::Measured', 'AWS::C::Pair'],
+    });
+    const status = Object.fromEntries(report.types.map((r) => [r.resourceType, r.status]));
+    expect(status).toEqual({
+      'AWS::C::Generated': 'gap',
+      'AWS::C::Measured': 'cfn-generated',
+      'AWS::C::Pair': 'gap',
+    });
+    expect(report.types.find((r) => r.resourceType === 'AWS::C::Pair')?.sdkDerivedId).toBeUndefined();
+    expect(report.summary).toMatchObject({ types: 3, 'cfn-generated': 1, gap: 2 });
+  });
+
+  it('keeps a physical-id disposition for a derived-id row, and reports it stale once the type leaves', () => {
+    const dispositions = new Map([['AWS::C::Measured', { kind: 'physical-id' as const, source: 'measured' }]]);
+    const inside = buildReport({
+      tiers,
+      snapshot,
+      mapped: new Map(),
+      dispositions,
+      sdkCompoundIdTypes: [],
+      sdkDerivedIdTypes: ['AWS::C::Measured'],
+    });
+    expect(inside.staleDispositions).toEqual([]);
+    const outside = buildReport({
+      tiers,
+      snapshot,
+      mapped: new Map(),
+      dispositions,
+      sdkCompoundIdTypes: [],
+      sdkDerivedIdTypes: [],
+    });
+    expect(outside.staleDispositions).toEqual(['AWS::C::Measured']);
+  });
+
+  it('reads the derived classes from SDK_PHYSICAL_ID_CLASSES', () => {
+    expect(
+      sdkDerivedIdTypes([
+        ['AWS::C::A', 'composite', ''],
+        ['AWS::C::B', 'generated', ''],
+        ['AWS::C::C', 'no-create-only', ''],
+        ['AWS::C::D', 'minted', ''],
+        ['AWS::C::E', 'name', ''],
+        ['AWS::C::F', 'hook', ''],
+      ])
+    ).toEqual(['AWS::C::A', 'AWS::C::B', 'AWS::C::C']);
+    expect([...SDK_DERIVED_ID_CLASSES].sort()).toEqual(['composite', 'generated', 'no-create-only']);
+    // The real population: every derived-id single-identifier row is decided.
+    const real = loadReport();
+    expect(real.types.filter((r) => r.sdkDerivedId === true && r.status === 'gap')).toEqual([]);
+    for (const t of REF_SDK_DERIVED_DISPOSITIONS.keys()) {
+      expect(real.types.find((r) => r.resourceType === t)?.sdkDerivedId, t).toBe(true);
+    }
+  });
+
+  it('refuses a type with dispositions in two maps', () => {
+    const disposition = { kind: 'cfn-generated' as const, source: 'x' };
+    expect(() =>
+      mergedDispositions(new Map(), new Map([['AWS::C::T', disposition]]), new Map([['AWS::C::T', disposition]]))
+    ).toThrow(/dispositions in more than one map: AWS::C::T/);
+  });
+});
+
 describe('gen-ref-segment-coverage: single-identifier types whose Ref differs (issue #7286)', () => {
   const tiers = { tier1: [], tier2: ['AWS::B::Arn', 'AWS::B::Same', 'AWS::B::Gap', 'AWS::B::Plain', 'AWS::B::Pair'] };
   const snapshot = snapshotOf({
@@ -177,7 +258,7 @@ describe('gen-ref-segment-coverage: single-identifier types whose Ref differs (i
     const disposition = { kind: 'physical-id' as const, source: 'x' };
     expect(() =>
       mergedDispositions(new Map([['AWS::E::T', disposition]]), new Map([['AWS::E::T', disposition]]))
-    ).toThrow(/both a segment and an identifier disposition: AWS::E::T/);
+    ).toThrow(/dispositions in more than one map: AWS::E::T/);
     const report = buildReport({
       tiers: { tier1: [], tier2: ['AWS::E::Pair'] },
       snapshot: snapshotOf({ 'AWS::E::Pair': ['P', 'C'] }),
@@ -290,7 +371,11 @@ describe('gen-ref-segment-coverage: the committed tree', () => {
   });
 
   it('gives every disposition a source', () => {
-    for (const [t, disposition] of [...REF_SEGMENT_DISPOSITIONS, ...REF_IDENTIFIER_DISPOSITIONS]) {
+    for (const [t, disposition] of [
+      ...REF_SEGMENT_DISPOSITIONS,
+      ...REF_IDENTIFIER_DISPOSITIONS,
+      ...REF_SDK_DERIVED_DISPOSITIONS,
+    ]) {
       expect(disposition.source.length, t).toBeGreaterThan(5);
     }
   });

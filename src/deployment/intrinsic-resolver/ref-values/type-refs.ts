@@ -4,6 +4,7 @@
  */
 import { carriesSecretMask } from '../../secret-redaction.js';
 import { COMPOSITE_ID_SEPARATOR, segmentAfterAnchor } from '../../../provisioning/composite-id.js';
+import { lastTopicPolicySegment } from '../../../provisioning/providers/sns-topic-policy/topic-arns.js';
 import type { RefStateLookup } from '../ref-values.js';
 
 /**
@@ -217,6 +218,23 @@ export function anomalyDetectorRefFromPhysicalId(
 }
 
 /**
+ * CloudFormation's `Ref` (and `Fn::GetAtt Id`) for an `AWS::SNS::TopicPolicy`:
+ * ONE topic ARN, the last one `Topics` listed at create, kept across updates
+ * (measured, go-to-k/cdkd#8625), while cdkd's physical id joins every topic it
+ * wrote with `,`. The provider records that value as the `Id` attribute; a
+ * record holding none (written before #8625) serves the last segment of its
+ * physical id, which is the create-time value unless an update re-wrote it.
+ */
+export function snsTopicPolicyRefFromPhysicalId(
+  physicalId: string,
+  stateLookup?: RefStateLookup
+): string {
+  const recorded = stateLookup?.(['Id']);
+  if (recorded !== undefined && recorded !== '' && !carriesSecretMask(recorded)) return recorded;
+  return lastTopicPolicySegment(physicalId);
+}
+
+/**
  * The issue #6612 types whose `Ref` a per-type helper derives from the physical
  * id (and, for an ambiguous id, a recorded anchor). `cfnRefValueFromPhysicalId`
  * consults it; `scripts/gen-ref-segment-coverage.ts` reads it as a mapping table.
@@ -232,6 +250,7 @@ export const REF_FROM_PHYSICAL_ID_HELPERS: ReadonlyMap<
   ['AWS::ElasticBeanstalk::ConfigurationTemplate', elasticBeanstalkChildRefFromPhysicalId],
   ['AWS::ElasticBeanstalk::ApplicationVersion', elasticBeanstalkChildRefFromPhysicalId],
   ['AWS::CloudWatch::AnomalyDetector', anomalyDetectorRefFromPhysicalId],
+  ['AWS::SNS::TopicPolicy', snsTopicPolicyRefFromPhysicalId],
 ]);
 
 /**

@@ -22,6 +22,61 @@ export function splitTopicArns(physicalId: string): string[] {
   return physicalId.split(',').filter((arn) => arn.length > 0);
 }
 
+/**
+ * The last segment of a physical id (the id itself when it has none):
+ * CloudFormation's `Ref` / `Fn::GetAtt Id` is the LAST topic ARN `Topics`
+ * listed at create (measured, go-to-k/cdkd#8625), so for an id `create()`
+ * joined it is that value.
+ */
+export function lastTopicPolicySegment(physicalId: string): string {
+  const segments = splitTopicArns(physicalId);
+  return segments[segments.length - 1] ?? physicalId;
+}
+
+/** A create / import result: the physical id and the `Id` CloudFormation returns for it. */
+export function topicPolicyResult(physicalId: string): {
+  physicalId: string;
+  attributes: { Id: string };
+} {
+  return { physicalId, attributes: { Id: lastTopicPolicySegment(physicalId) } };
+}
+
+/**
+ * The import of a TopicPolicy by CloudFormation's physical id
+ * (`--migrate-from-cloudformation`, go-to-k/cdkd#8625). That id is ONE topic
+ * ARN, the last `Topics` listed at create, so it is the `Id`. The physical id
+ * names the topics CloudFormation DEPLOYED the policy to: the literal topic
+ * ARNs of `deployed.Topics` (its `Ref`s to imported topics are substituted
+ * before `import()`; an entry still unresolved is skipped). Never the
+ * synthesized template's list, which can name a topic CloudFormation never
+ * wrote, and never the id's topic when the deployed list omits it (an update
+ * removed it, and it may now carry another policy). With no deployed list, or
+ * none of its entries a topic ARN, the id's topic is all there is.
+ */
+export function cfnTopicPolicyImport(
+  cfnPhysicalId: string,
+  deployed: Record<string, unknown> | undefined
+): { physicalId: string; attributes: { Id: string } } {
+  const written = deployed === undefined ? [] : listedTopics(deployed);
+  return {
+    physicalId: written.length > 0 ? written.join(',') : cfnPhysicalId,
+    attributes: { Id: lastTopicPolicySegment(cfnPhysicalId) },
+  };
+}
+
+/**
+ * The `Id` attribute an update or import records: the recorded one when it is
+ * a non-empty string (CloudFormation keeps the create-time value), else the
+ * last segment of the physical id (a record written before go-to-k/cdkd#8625).
+ */
+export function topicPolicyIdAttribute(
+  physicalId: string,
+  recorded: Readonly<Record<string, unknown>> | undefined
+): string {
+  const id = recorded !== undefined && Object.hasOwn(recorded, 'Id') ? recorded['Id'] : undefined;
+  return typeof id === 'string' && id !== '' ? id : lastTopicPolicySegment(physicalId);
+}
+
 /** A bag's `Topics` entries that are single literal topic ARNs, deduplicated. */
 export function listedTopics(bag: Record<string, unknown>): string[] {
   const listed = bag['Topics'];

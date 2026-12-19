@@ -12,6 +12,7 @@ import {
 import { healBeforeConstructing } from './getatt-heal.js';
 import { noteAttributeSecrecy } from './getatt.js';
 import { graphQLSchemaCfnId } from './ref-values.js';
+import { snsTopicPolicyRefFromPhysicalId } from './ref-values/type-refs.js';
 import { DescribeAvailabilityZonesCommand } from '@aws-sdk/client-ec2';
 import { secretPhysicalIdSegment } from '../../provisioning/secret-physical-id.js';
 import { startInterruptWatch } from '../../provisioning/interrupt-watch.js';
@@ -866,6 +867,13 @@ export async function constructAttributeForAppTypes(
           context
         );
     }
+  }
+
+  // go-to-k/cdkd#8625: a TopicPolicy's `Id` is its CloudFormation `Ref`, one
+  // topic ARN. Reached only for a record with no recorded `Id` (written
+  // before #8625), whose physical id joins every topic ARN with `,`.
+  if (resourceType === 'AWS::SNS::TopicPolicy' && attributeName === 'Id') {
+    return snsTopicPolicyRefFromPhysicalId(physicalId);
   }
 
   // SNS Topic
