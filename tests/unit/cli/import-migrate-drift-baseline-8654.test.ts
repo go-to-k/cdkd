@@ -60,6 +60,16 @@ function logger() {
 function providerFor(read: (logicalId: string) => unknown): Partial<ResourceProvider> {
   return {
     readCurrentState: async (_id: string, logicalId: string) => structuredClone(read(logicalId)),
+    // A route reading these whenever set: a key its read lacks is a removal.
+    getDriftReadbackKeys: () => [
+      'VisibilityTimeout',
+      'MessageRetentionPeriod',
+      'DelaySeconds',
+      'QueueName',
+      'RedrivePolicy',
+      'Cfg',
+      'Tags',
+    ],
   } as Partial<ResourceProvider>;
 }
 

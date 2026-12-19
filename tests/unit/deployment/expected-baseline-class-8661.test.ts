@@ -94,9 +94,13 @@ const SHAPES: readonly Shape[] = [
   },
 ];
 
+/** A route that reads every property of these shapes whenever it is set. */
+const READ_KEYS = ['VisibilityTimeout', 'DelaySeconds', 'Cfg', 'Rules', 'Tags', 'QueueArn'];
+
 function provider(read: () => Record<string, unknown>): ResourceProvider {
   return {
     readCurrentState: async () => structuredClone(read()),
+    getDriftReadbackKeys: () => READ_KEYS,
   } as unknown as ResourceProvider;
 }
 

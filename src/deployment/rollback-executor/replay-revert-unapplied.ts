@@ -26,6 +26,7 @@ import { baselineHoldingExpected } from '../expected-baseline.js';
 import { notInTransition } from '../deploy-engine/observed-capture-unapplied.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 
 /** The top-level keys whose restored value differs from every reverted bag given. */
 export function revertSentKeys(
@@ -83,7 +84,7 @@ export async function withUnappliedRevertKeys(args: {
     if (settled.length < expected.seeded.length) expected = await seed(new Set(settled));
     (args.logger.warn ?? args.logger.debug).call(
       args.logger,
-      safeMsg`Rollback: ${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the revert reported success, but the read right after it does not hold the restored ${displaySafe(expected.seeded.join(', '))}; 'cdkd drift' reports ${expected.seeded.length === 1 ? 'it' : 'them'}, and 'cdkd drift --revert' sends ${expected.seeded.length === 1 ? 'it' : 'them'} again (go-to-k/cdkd#8661).`
+      safeMsg`Rollback: ${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the revert reported success, but the read right after it does not hold the restored ${displaySafe(expected.seeded.join(', '))}; 'cdkd drift' reports ${expected.seeded.length === 1 ? 'it' : 'them'}, and ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} sends ${expected.seeded.length === 1 ? 'it' : 'them'} again (go-to-k/cdkd#8661).`
     );
     return expected.baseline;
   } catch {

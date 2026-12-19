@@ -35,7 +35,8 @@
  * `unseeded`; a key the record keeps unsettled (drift compares it against
  * `properties` already, `unsettled-changes.ts`); a key a Cloud Control read
  * model is recorded to omit, which the read lacks; an accepted create-only
- * drop. WHAT IS WRITTEN comes from the record itself, which state already
+ * drop; a key the read lacks that an SDK route does not declare it reads
+ * whenever set (`getDriftReadbackKeys`), so its absence is no removal. WHAT IS WRITTEN comes from the record itself, which state already
  * persists; the caller keeps its write going through the state redaction.
  *
  * NO AWS CALL: the comparison runs inside `withoutDriftLookups` (a
@@ -47,6 +48,7 @@ import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
 import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.js';
 import { revertPathSegments } from '../cli/commands/drift/redaction.js';
 import { withoutDriftLookups } from '../provisioning/drift-lookup-scope.js';
+import { readbackKeysOf } from '../provisioning/cc-unset-at-capture.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../provisioning/read-only-properties.js';
 import { recordedSecrecyOf } from './secret-redaction/recorded-secrecy.js';
 import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
@@ -137,6 +139,9 @@ export async function baselineHoldingExpected(
       if (hasOwnKey(prior, key)) setOwn(baseline, key, structuredClone(prior[key]));
       else delete baseline[key];
     } else {
+      // A key the read lacks is AWS's removal only where the route reads it
+      // whenever it is set (`getDriftReadbackKeys`; a Cloud Control model).
+      if (!hasOwnKey(read, key) && !readsKeyWhenSet(args.provider, record, key, read)) continue;
       const outcome = seedKey(baseline, read, declared, key, keyChanges);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
       if (outcome !== 'wrote') continue;
@@ -148,6 +153,17 @@ export async function baselineHoldingExpected(
     seeded: [...seeded].sort(),
     unseeded,
   };
+}
+
+/** Whether `record`'s route reads `key` back whenever AWS holds it (go-to-k/cdkd#8234). */
+function readsKeyWhenSet(
+  provider: ResourceProvider,
+  record: ResourceState,
+  key: string,
+  read: Record<string, unknown>
+): boolean {
+  if (record.provisionedBy === 'cc-api') return true;
+  return readbackKeysOf(provider, record.resourceType, read)?.includes(key) === true;
 }
 
 /** The comparison's changes per top-level key, `keys` only when given. */
@@ -356,8 +372,9 @@ function inAwsType(expected: unknown, aws: unknown): unknown {
     if (typeof aws === 'number' && expected.trim() !== '' && Number.isFinite(Number(expected))) {
       return Number(expected);
     }
-    if (typeof aws === 'boolean' && (expected === 'true' || expected === 'false')) {
-      return expected === 'true';
+    // CloudFormation's boolean text, any case.
+    if (typeof aws === 'boolean' && /^(?:true|false)$/i.test(expected)) {
+      return /^true$/i.test(expected);
     }
   }
   if (typeof aws === 'string' && (typeof expected === 'number' || typeof expected === 'boolean')) {

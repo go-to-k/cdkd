@@ -122,6 +122,27 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     expect(out.baseline['RedrivePolicy']).toBe('plain');
   });
 
+  it('a key the read lacks is seeded only where the route reads it whenever set', async () => {
+    const seed = (keys: string[] | undefined) =>
+      baselineHoldingExpected({
+        logicalId: ID,
+        record: record({ DelaySeconds: 5, VisibilityTimeout: 60 }),
+        read: { VisibilityTimeout: 60 },
+        provider: provider(() => ({}), keys === undefined ? {} : ({ getDriftReadbackKeys: () => keys } as Partial<ResourceProvider>)),
+      });
+    expect((await seed(['DelaySeconds', 'VisibilityTimeout'])).seeded).toEqual(['DelaySeconds']);
+    expect((await seed(['VisibilityTimeout'])).seeded).toEqual([]);
+    expect((await seed(undefined)).seeded).toEqual([]);
+    // A Cloud Control model holds every readable key.
+    const cc = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ DelaySeconds: 5 }, { provisionedBy: 'cc-api' }),
+      read: {},
+      provider: provider(() => ({})),
+    });
+    expect(cc.seeded).toEqual(['DelaySeconds']);
+  });
+
   it('leaves a key it never seeds: unsettled, an accepted create-only drop, a read-model omission', async () => {
     const out = await baselineHoldingExpected({
       logicalId: ID,

@@ -721,8 +721,11 @@ describe('DeployEngine - an embedded 1-3 character secret persists as its token 
     expect(mockProvider.readCurrentState).toHaveBeenCalled();
     const record = savedState().resources['Fn']!;
     expect(record.observedProperties).toBeDefined();
-    expect(envOf(record.observedProperties)['PORT_LITERAL']).toBe(PORT_LITERAL_PLAINTEXT);
-    expect(envOf(record.observedProperties)['PIN_WHOLE']).toBe(PIN);
+    // go-to-k/cdkd#8661: the record had no baseline and AWS differs from it at
+    // both leaves, so the refreshed baseline keeps the record's values there
+    // (drift reports them); the read reached the bag at its other members.
+    expect(envOf(record.observedProperties)['PORT_LITERAL']).toBe('port:ZZ');
+    expect(envOf(record.observedProperties)['PIN_WHOLE']).toBe('ZZ');
     // The decisive negative: no expression this pass never resolved reaches a
     // bag it never produced, at either offset.
     expect(JSON.stringify(record.observedProperties)).not.toContain(PIN_EXPR);
