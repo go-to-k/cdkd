@@ -2042,7 +2042,7 @@
       "result": "excluded",
       "issue": 8601,
       "measured": "",
-      "note": "The type is unavailable in us-east-1. In eu-central-1, Cloud Control creates with an aws:fis:wait action (duration PT1M, PT10M) failed: \"The actions run for 0 minutes\", so no template existed to update."
+      "note": "In us-east-1 (2026-12-19, #8630), every Cloud Control create was refused by CreateTestTemplate (400, \"one or more fields that are not valid\") for aws:fis:wait, aws:ec2:stop-instances and aws:network:disrupt-connectivity actions under both REGION and AVAILABILITY_ZONE boundaries. In eu-central-1, Cloud Control creates with an aws:fis:wait action (duration PT1M, PT10M) failed: \"The actions run for 0 minutes\", so no template existed to update."
     },
     {
       "type": "AWS::ResourceGroups::Group",

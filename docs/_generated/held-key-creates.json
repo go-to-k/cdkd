@@ -5773,14 +5773,6 @@
       ]
     },
     {
-      "type": "AWS::ResilienceHubV2::TestTemplate",
-      "verdict": "own-object",
-      "evidence": "eu-central-1's live create handler sends CreateTestTemplate and TagResource, which tags the template its own create makes; Name is unique per account (documented); us-east-1 has no create-handler capture",
-      "writes": [
-        "(no create-handler capture)"
-      ]
-    },
-    {
       "type": "AWS::ResourceExplorer2::Index",
       "verdict": "own-object",
       "evidence": "DeleteIndex, UpdateIndexType act on the Index its own create makes (inferred)",
