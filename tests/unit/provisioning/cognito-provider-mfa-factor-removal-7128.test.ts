@@ -305,8 +305,31 @@ describe('CognitoUserPoolProvider.update — MFA factor removal under OFF (#7128
     });
   });
 
-  it('an email-OTP message alone (resolved OPTIONAL) removed with MfaConfiguration is the #1160 arm, with its warning', async () => {
+  // go-to-k/cdkd#8646: a message without EMAIL_OTP leaves MFA OFF, so its
+  // removal is no #1160 MFA removal (no "it was OPTIONAL"). The reset still
+  // goes out once, silently, for a pool an earlier release gave the email block.
+  it('an email-OTP message alone removed sends one silent reset, not the #1160 warning', async () => {
     await update({}, { EmailAuthenticationMessage: 'Your code is {####}' });
+
+    expect(sent('SetUserPoolMfaConfigCommand').map((c) => c.input)).toEqual([BARE_OFF]);
+    expect(childLogger.warn.mock.calls.map((c) => String(c[0])).filter((w) => w.includes('cdkd turned MFA OFF'))).toEqual([]);
+  });
+
+  it('an email-OTP message alone that stays sends no MFA call at all', async () => {
+    const bag = { EmailAuthenticationMessage: 'Your code is {####}', UserPoolTier: 'ESSENTIALS' };
+    await update({ ...bag, AutoVerifiedAttributes: ['email'] }, bag);
+
+    expect(sent('SetUserPoolMfaConfigCommand')).toEqual([]);
+    expect(sent('GetUserPoolMfaConfigCommand')).toEqual([]);
+    expect(sent('UpdateUserPoolCommand')[0]!.input).not.toHaveProperty('MfaConfiguration');
+    expect(childLogger.warn.mock.calls.map((c) => String(c[0])).filter((w) => w.includes('cdkd turned MFA OFF'))).toEqual([]);
+  });
+
+  it('EMAIL_OTP removed while its message stays is the #1160 arm, with its warning', async () => {
+    await update(
+      { EmailAuthenticationMessage: 'Your code is {####}' },
+      { EnabledMfas: ['EMAIL_OTP'], EmailAuthenticationMessage: 'Your code is {####}' }
+    );
 
     expect(sent('SetUserPoolMfaConfigCommand').map((c) => c.input)).toEqual([BARE_OFF]);
     const hit = childLogger.warn.mock.calls.map((c) => String(c[0])).filter((w) => w.includes('cdkd turned MFA OFF'));
@@ -353,6 +376,10 @@ describe('clearsRemovedMfaConfig', () => {
     ['factor removed under OFF', { MfaConfiguration: 'OFF' }, 'OFF', TOTP_OPTIONAL, true],
     ['factor removed, MfaConfiguration absent', {}, '', TOTP_OPTIONAL, true],
     ['email-OTP message removed under OFF', { MfaConfiguration: 'OFF' }, 'OFF', { EmailAuthenticationSubject: 's' }, true],
+    ['email-OTP message kept, OFF kept (#8646)', { MfaConfiguration: 'OFF', EmailAuthenticationSubject: 's' }, 'OFF', { MfaConfiguration: 'OFF', EmailAuthenticationSubject: 's' }, false],
+    ['email-OTP message kept, OFF newly declared (#8646)', { MfaConfiguration: 'OFF', EmailAuthenticationSubject: 's' }, 'OFF', { EmailAuthenticationSubject: 's' }, true],
+    ['email-OTP message kept, MfaConfiguration absent (#8646)', { EmailAuthenticationSubject: 's' }, '', { EmailAuthenticationSubject: 's' }, false],
+    ['EMAIL_OTP removed, message kept (#8646)', { EmailAuthenticationSubject: 's' }, '', { EnabledMfas: ['EMAIL_OTP'], EmailAuthenticationSubject: 's' }, true],
     ['an MFA-routed property kept', { MfaConfiguration: 'OFF', WebAuthnRelyingPartyID: 'example.com' }, 'OFF', TOTP_OPTIONAL, false],
     ['WebAuthn-only previous', { MfaConfiguration: 'OFF' }, 'OFF', { WebAuthnRelyingPartyID: 'example.com' }, false],
     ['declared OPTIONAL', { MfaConfiguration: 'OPTIONAL' }, 'OPTIONAL', TOTP_OPTIONAL, false],

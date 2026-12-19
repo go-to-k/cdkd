@@ -428,8 +428,8 @@ export async function create(
     const providerName = `cognito-idp.${region}.${urlSuffix}/${userPoolId}`;
     const providerUrl = `https://cognito-idp.${region}.${urlSuffix}/${userPoolId}`;
 
-    // EnabledMfas / Email-OTP message+subject / WebAuthn config do NOT ride
-    // on CreateUserPool — they go through the SetUserPoolMfaConfig
+    // EnabledMfas (with its email-OTP message+subject) / WebAuthn config do
+    // NOT ride on CreateUserPool — they go through the SetUserPoolMfaConfig
     // post-create control-plane API. Skip the extra call when none of them
     // are present.
     await this.applyMfaConfig(userPoolId, properties, mfaConfiguration, {

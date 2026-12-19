@@ -393,6 +393,15 @@ describe('CognitoUserPoolProvider.canonicalizeDriftPair (#7134)', () => {
     expect(out.baseline['EnabledMfas']).toEqual([]);
   });
 
+  // go-to-k/cdkd#8646: a message without EMAIL_OTP sends nothing, so it
+  // declares no factor here either.
+  it('applies when the record declares an email-OTP message without EMAIL_OTP', async () => {
+    const out = await provider.canonicalizeDriftPair(RESOURCE_TYPE, legacy, live, {
+      EmailAuthenticationMessage: 'code {####}',
+    });
+    expect(out.baseline['EnabledMfas']).toEqual([]);
+  });
+
   it('leaves an empty list by identity', async () => {
     const baseline = { MfaConfiguration: 'OFF', EnabledMfas: [] };
     const out = await provider.canonicalizeDriftPair(RESOURCE_TYPE, baseline, live, {});
@@ -402,7 +411,10 @@ describe('CognitoUserPoolProvider.canonicalizeDriftPair (#7134)', () => {
   it.each([
     ['the record declares the factor', { MfaConfiguration: 'OPTIONAL', EnabledMfas: [TOTP] }],
     ['the record declares MFA ON', { MfaConfiguration: 'ON' }],
-    ['the record declares an email-OTP message', { EmailAuthenticationMessage: 'code {####}' }],
+    [
+      'the record declares an email-OTP message beside EMAIL_OTP',
+      { EnabledMfas: ['EMAIL_OTP'], EmailAuthenticationMessage: 'code {####}' },
+    ],
   ])('returns both bags by identity when %s', async (_label, properties) => {
     const out = await provider.canonicalizeDriftPair(RESOURCE_TYPE, legacy, live, properties);
     expect(out.baseline).toBe(legacy);

@@ -32,9 +32,10 @@ import { maskDeep } from '../../masked-retry-logger.js';
  * enabling email OTP, nor to report one. That is read off the API's TYPE, not
  * measured: a live probe needs a DEVELOPER email sender (a COGNITO_DEFAULT pool
  * refuses the block outright), which the maintainer's account does not have.
- * Both sides honor that: `buildMfaConfigRequest` sends the block for `EMAIL_OTP` OR a bare
- * message/subject (announcing the second, since the template did not list the
- * factor), and `readCurrentState` reads a present block back as `EMAIL_OTP`.
+ * Both sides honor that: `buildMfaConfigRequest` sends the block only when
+ * `EnabledMfas` lists `EMAIL_OTP`, and `readCurrentState` reads a present block
+ * back as `EMAIL_OTP`. A message / subject WITHOUT the factor is ignored, as
+ * CloudFormation ignores it (go-to-k/cdkd#8646, {@link declaresEmailOtpFactor}).
  */
 export const MFA_FACTOR_SMS = 'SMS_MFA';
 
@@ -172,11 +173,11 @@ export function readEnabledMfas(properties: Record<string, unknown>): {
 export function hasMfaConfigProps(properties: Record<string, unknown>): boolean {
   // `declaresFactor` (not just a non-empty array) so a mis-shaped declaration
   // still routes through SetUserPoolMfaConfig and fails loudly, rather than
-  // skipping the call and dropping the factor in silence.
+  // skipping the call and dropping the factor in silence. The email-OTP
+  // message / subject is no MFA-routed property of its own (#8646): it rides
+  // only with `EMAIL_OTP`, which `declaresFactor` already covers.
   return (
     readEnabledMfas(properties).declaresFactor ||
-    !!(properties['EmailAuthenticationMessage'] as string | undefined) ||
-    !!(properties['EmailAuthenticationSubject'] as string | undefined) ||
     !!(properties['WebAuthnRelyingPartyID'] as string | undefined) ||
     !!(properties['WebAuthnUserVerification'] as string | undefined) ||
     !!(properties['WebAuthnFactorConfiguration'] as string | undefined)
@@ -185,6 +186,50 @@ export function hasMfaConfigProps(properties: Record<string, unknown>): boolean 
 
 /** The email-OTP keys `buildMfaConfigRequest` sends in `EmailMfaConfiguration`. */
 const EMAIL_OTP_MESSAGE_KEYS = ['EmailAuthenticationMessage', 'EmailAuthenticationSubject'];
+
+/**
+ * Does the bag enable the email-OTP MFA factor, i.e. does `EnabledMfas` list
+ * `EMAIL_OTP`? THE predicate for sending `EmailMfaConfiguration`
+ * (go-to-k/cdkd#8646): the message / subject ride in that block only beside
+ * the factor. CloudFormation measured (us-east-1 2026-12-19, COGNITO_DEFAULT
+ * pools): the message and subject with `MfaConfiguration` absent, with `OFF`,
+ * and with `OPTIONAL` + `[SOFTWARE_TOKEN_MFA]` all created, the email block
+ * absent from `GetUserPoolMfaConfig` and MFA as declared (OFF, OFF, OPTIONAL);
+ * sending the block there is refused ("Cannot set EmailMfaConfiguration when
+ * user pool EmailConfiguration contains an EmailSendingAccount of
+ * COGNITO_DEFAULT"). A DEVELOPER (SES) sender is unmeasured, no verified
+ * identity being available; the handler's choice does not depend on it there.
+ */
+export function declaresEmailOtpFactor(properties: Record<string, unknown>): boolean {
+  return readEnabledMfas(properties).factors?.includes(MFA_FACTOR_EMAIL_OTP) === true;
+}
+
+/** True when the bag carries a non-empty email-OTP message or subject. */
+function declaresEmailOtpMessage(properties: Record<string, unknown>): boolean {
+  return EMAIL_OTP_MESSAGE_KEYS.some((key) => !!properties[key]);
+}
+
+/**
+ * The message / subject keys this bag declares that nothing sends, because
+ * `EnabledMfas` does not list `EMAIL_OTP` ({@link declaresEmailOtpFactor}).
+ */
+export function ignoredEmailOtpMessageKeys(properties: Record<string, unknown>): string[] {
+  if (declaresEmailOtpFactor(properties)) return [];
+  return EMAIL_OTP_MESSAGE_KEYS.filter((key) => !!properties[key]);
+}
+
+/**
+ * `properties` without the message / subject {@link ignoredEmailOtpMessageKeys}
+ * names, for a PREVIOUS bag read to decide what the pool holds: such a key
+ * enabled nothing. Copy-on-write: returned by identity when nothing is dropped.
+ */
+export function withoutIgnoredEmailOtpMessage(
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  const ignored = ignoredEmailOtpMessageKeys(properties);
+  if (ignored.length === 0) return properties;
+  return Object.fromEntries(Object.entries(properties).filter(([key]) => !ignored.includes(key)));
+}
 
 /**
  * `properties` without the factor echoes a readback reports under
@@ -300,10 +345,19 @@ export function clearsRemovedMfaConfig(
   const resolvesOff =
     declaredMfaConfiguration === 'OFF' ||
     classifyDeclaredMfaConfiguration(properties['MfaConfiguration']) === 'absent';
+  // A previous message / subject without `EMAIL_OTP` enabled nothing since
+  // #8646, but a pool an earlier release deployed from it holds the email
+  // factor (that release sent the block). So its REMOVAL still resets, once,
+  // and so does the first deploy that declares `OFF` beside a kept message
+  // (`UpdateUserPool` OFF alone leaves the block, #7177); a desired bag
+  // keeping both sends nothing, as on every other deploy.
+  const previousMessage = declaresEmailOtpMessage(previousProperties);
   const previousDeclaresFactor =
     readEnabledMfas(previousProperties).declaresFactor ||
-    !!(previousProperties['EmailAuthenticationMessage'] as string | undefined) ||
-    !!(previousProperties['EmailAuthenticationSubject'] as string | undefined);
+    (previousMessage && !declaresEmailOtpMessage(properties)) ||
+    (previousMessage &&
+      declaredMfaConfiguration === 'OFF' &&
+      previousProperties['MfaConfiguration'] !== 'OFF');
   return resolvesOff && !hasMfaConfigProps(properties) && previousDeclaresFactor;
 }
 
@@ -315,7 +369,8 @@ export function clearsRemovedMfaConfig(
  * The properties that route through `SetUserPoolMfaConfig` (NOT CreateUserPool):
  * - `EnabledMfas`               -> per-factor sub-blocks (see constants above)
  * - `EmailAuthenticationMessage`/`EmailAuthenticationSubject` -> the
- *   `EmailMfaConfiguration` message/subject (email-OTP template)
+ *   `EmailMfaConfiguration` message/subject (email-OTP template), only beside
+ *   `EMAIL_OTP` (#8646)
  * - `WebAuthnRelyingPartyID`/`WebAuthnUserVerification` -> `WebAuthnConfiguration`
  *
  * `MfaConfiguration` (ON/OFF/OPTIONAL) MUST be threaded into this request:
@@ -415,6 +470,23 @@ export function buildMfaConfigRequest(
     (properties['WebAuthnFactorConfiguration'] as WebAuthnFactorConfigurationType | undefined) ||
     undefined;
 
+  // go-to-k/cdkd#8646: before the early return, so a bag whose only MFA-ish
+  // property is the message still hears it is ignored.
+  const ignoredEmailKeys = ignoredEmailOtpMessageKeys(properties);
+  // Not beside a MALFORMED `EnabledMfas`, whose own warning below names it.
+  if (ignoredEmailKeys.length > 0 && !enabledMfasMalformed) {
+    warn(
+      `UserPool ${physicalId}: ${ignoredEmailKeys.join(' and ')} ${
+        ignoredEmailKeys.length > 1 ? 'are' : 'is'
+      } ignored because EnabledMfas does not list ${MFA_FACTOR_EMAIL_OTP}, as CloudFormation ` +
+        `ignores it: it is not sent and enables no email-OTP MFA factor (a pool an earlier cdkd ` +
+        `release deployed with it keeps that factor until the message is removed or ` +
+        `MfaConfiguration is set to OFF). Add ` +
+        `${MFA_FACTOR_EMAIL_OTP} to EnabledMfas (it needs a DEVELOPER EmailConfiguration) to ` +
+        `use it, or remove it.`
+    );
+  }
+
   if (!hasMfaConfigProps(properties)) return undefined;
 
   const request: SetUserPoolMfaConfigCommandInput = { UserPoolId: physicalId };
@@ -443,15 +515,9 @@ export function buildMfaConfigRequest(
   }
   // The email-OTP factor and the email message/subject share one sub-block,
   // and the block IS the factor (the model at `MFA_FACTOR_EMAIL_OTP`). Emit it
-  // when EMAIL_OTP is enabled OR a custom message/subject is supplied; the
-  // second enables email OTP whether or not `EnabledMfas` lists it, which is
-  // announced below rather than changed (not sending the block would drop the
-  // declared message, and would flip the OPTIONAL default this block keeps).
-  if (
-    factors.has(MFA_FACTOR_EMAIL_OTP) ||
-    emailMessage !== undefined ||
-    emailSubject !== undefined
-  ) {
+  // only when EMAIL_OTP is enabled (`declaresEmailOtpFactor`, #8646); a
+  // message/subject without it is ignored, warned above.
+  if (declaresEmailOtpFactor(properties)) {
     request.EmailMfaConfiguration = {
       ...(emailMessage !== undefined ? { Message: emailMessage } : {}),
       ...(emailSubject !== undefined ? { Subject: emailSubject } : {}),
@@ -500,41 +566,21 @@ export function buildMfaConfigRequest(
   // list licenses a claim about the other.
   //
   // So thread the template's value, and when the template omitted it, default by
-  // whether this call enables an MFA FACTOR at all. OFF is CloudFormation's own
-  // default, and it is REQUIRED for a passkey-only pool: WebAuthn is not an MFA
-  // factor, so AWS rejects OPTIONAL there with "Invalid MFA Configuration given.
-  // SMS MFA, Email MFA, or Software Token MFA must be enabled." (issue #1920).
+  // whether the template DECLARES an MFA factor at all. OFF is CloudFormation's
+  // own default, and it is REQUIRED for a passkey-only pool: WebAuthn is not an
+  // MFA factor, so AWS rejects OPTIONAL there with "Invalid MFA Configuration
+  // given. SMS MFA, Email MFA, or Software Token MFA must be enabled." (#1920).
   //
-  // BOTH halves of the condition are load-bearing; neither alone is safe, and
-  // the unsafe versions are exactly the ones this is natural to "simplify" to:
-  //
-  //  - The DECLARED-factor half is what keeps a bad factor declaration loud. It
-  //    is true for any non-empty `EnabledMfas` AND for a mis-shaped one (a YAML
-  //    scalar / String-param ref), neither of which emits a factor block. A
-  //    sub-block-only condition would send OFF for both, AWS would ACCEPT it,
-  //    and the pool would ship with MFA silently disabled and the declared
-  //    factor dropped. Keeping OPTIONAL makes AWS refuse loudly and name the
-  //    problem — the pre-existing behavior, preserved deliberately.
-  //  - The EmailMfaConfiguration half keeps the email-OTP message/subject shape
-  //    on its existing OPTIONAL default: that block is emitted for a bare
-  //    EmailAuthenticationMessage/Subject customization with NO EnabledMfas, so
-  //    it is the one sub-block the first half does not already imply. Keeping
-  //    it on OPTIONAL is now MEASURED-correct rather than merely untested:
-  //    `{MfaConfiguration: OFF, EmailMfaConfiguration: {...}}` is REJECTED by
-  //    AWS (2026-08-19, issue #1968 — the same exclusion message every other
-  //    factor block draws under OFF), so flipping this shape to OFF would turn
-  //    a deploy that works into one that fails. Issue #1920 proposed keying on
-  //    EnabledMfas alone, which WOULD have flipped it. Only the under-OFF
-  //    ACCEPTANCE question is settled; what issue #1923 still tracks is the
-  //    SES-account verification the INTEG needs to exercise email-OTP end to
-  //    end, which is unchanged.
-  //
-  // Note SmsMfaConfiguration / SoftwareTokenMfaConfiguration are deliberately
-  // NOT tested here: both are only ever set inside a `factors.has(...)` guard,
-  // so each is strictly implied by the first half. Including them would read as
-  // defensive but no input could make them decisive, and no test could fail on
-  // their removal.
-  const enablesMfaFactor = declaresFactor || request.EmailMfaConfiguration !== undefined;
+  // The DECLARED-factor test (not "a factor block is sent") is what keeps a bad
+  // factor declaration loud. It is true for any non-empty `EnabledMfas` AND for
+  // a mis-shaped one (a YAML scalar / String-param ref), neither of which emits
+  // a factor block. A sub-block-only condition would send OFF for both, AWS
+  // would ACCEPT it, and the pool would ship with MFA silently disabled and the
+  // declared factor dropped; OPTIONAL makes AWS refuse loudly instead. Every
+  // factor block, `EmailMfaConfiguration` included since #8646, is built only
+  // from an `EnabledMfas` member, so the test covers them all: a bare email-OTP
+  // message no longer turns the default to OPTIONAL (CloudFormation keeps OFF).
+  const enablesMfaFactor = declaresFactor;
   // `||` rather than `??`: the caller's guarded read reports BOTH an absent
   // template value and a refused one as `''`, and both must take the default.
   // Before issue #1925 this was a `??` over the raw property, so a declared
@@ -557,26 +603,6 @@ export function buildMfaConfigRequest(
         `this shape. Nothing is enabled from it and MfaConfiguration is ` +
         `${request.MfaConfiguration}; declare the factor names as a list (e.g. ` +
         `["${MFA_FACTOR_SOFTWARE_TOKEN}"]) if a factor was intended.`
-    );
-  }
-
-  // Issue #1924: a bare message/subject sends the block, and the block IS the
-  // email-OTP factor, so this call enables EMAIL_OTP although `EnabledMfas`
-  // does not list it -- and `readCurrentState` will report it there. Say so,
-  // naming the edit that makes the template describe what AWS holds. Skipped
-  // for a MALFORMED `EnabledMfas`, whose own warning below already names it.
-  if (
-    request.EmailMfaConfiguration !== undefined &&
-    !factors.has(MFA_FACTOR_EMAIL_OTP) &&
-    !enabledMfasMalformed
-  ) {
-    warn(
-      `UserPool ${physicalId}: EmailAuthenticationMessage / EmailAuthenticationSubject is sent ` +
-        `in SetUserPoolMfaConfig's EmailMfaConfiguration block, which has no enable switch of ` +
-        `its own -- sending it ENABLES the ${MFA_FACTOR_EMAIL_OTP} MFA factor although EnabledMfas ` +
-        `does not list it, and a read-back reports EnabledMfas with ${MFA_FACTOR_EMAIL_OTP}. Add ` +
-        `${MFA_FACTOR_EMAIL_OTP} to EnabledMfas to declare it, or remove the message and subject ` +
-        `if email OTP is not wanted.`
     );
   }
 

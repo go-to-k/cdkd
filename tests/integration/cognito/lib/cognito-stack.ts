@@ -205,6 +205,23 @@ export class CognitoStack extends cdk.Stack {
     });
     mfaDowngradePool.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
+    // go-to-k/cdkd#8646 -- an email-OTP message / subject WITHOUT the EMAIL_OTP
+    // factor is ignored, as CloudFormation ignores it (measured: CREATE_COMPLETE,
+    // MFA as declared, no EmailMfaConfiguration). cdkd used to send the block
+    // on its own, which AWS refuses on this COGNITO_DEFAULT sender, failing the
+    // create. EMAIL_OTP as a first auth factor is the sign-in shape the issue
+    // was found with. Base arm: no MFA (stays OFF). Update arm: OPTIONAL +
+    // software token, the message kept (still no email block).
+    const emailOtpMessagePool = new cognito.CfnUserPool(this, 'EmailOtpMessageUserPool', {
+      userPoolName: `cdkd-test-email-otp-message-${cdk.Aws.ACCOUNT_ID}`,
+      userPoolTier: 'ESSENTIALS',
+      policies: { signInPolicy: { allowedFirstAuthFactors: ['PASSWORD', 'EMAIL_OTP'] } },
+      emailAuthenticationMessage: 'Your cdkd code is {####}',
+      emailAuthenticationSubject: 'cdkd code',
+      ...(isUpdate ? { mfaConfiguration: 'OPTIONAL', enabledMfas: ['SOFTWARE_TOKEN_MFA'] } : {}),
+    });
+    emailOtpMessagePool.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
     // Issue #1979 -- a removed Policies sub-key is an ANNOUNCED no-op, not a
     // silent one and not a reset.
     //

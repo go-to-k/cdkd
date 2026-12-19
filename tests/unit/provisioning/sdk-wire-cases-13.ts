@@ -1014,12 +1014,12 @@ const USER_POOL_CASE: TypeCase = {
       },
     },
     {
-      // The EmailMfaConfiguration block IS the email-OTP factor: a bare
-      // message / subject sends it without EMAIL_OTP listed (`buildMfaConfigRequest`, cognito/mfa-request.ts).
+      // The EmailMfaConfiguration block IS the email-OTP factor: the message /
+      // subject ride in it only beside EMAIL_OTP (#8646, `declaresEmailOtpFactor`).
       name: 'email-OTP message and subject beside a software token',
       bag: {
         MfaConfiguration: 'ON',
-        EnabledMfas: ['SOFTWARE_TOKEN_MFA'],
+        EnabledMfas: ['SOFTWARE_TOKEN_MFA', 'EMAIL_OTP'],
         EmailAuthenticationMessage: 'code {####}',
         EmailAuthenticationSubject: 'your code',
       },

@@ -150,8 +150,7 @@ export const POLICIES_SUB_KEY_ANNOUNCEMENT: Record<
  *
  * SCOPE LIMIT, deliberate and load-bearing: rule 2 fires only when a
  * `SetUserPoolMfaConfig` request is actually BUILT (`hasMfaConfigProps`), i.e.
- * the template declares `EnabledMfas` / an email-OTP message or subject /
- * WebAuthn. With NONE of those, `MfaConfiguration` rides on the SINGLE
+ * the template declares `EnabledMfas` / WebAuthn. With NONE of those, `MfaConfiguration` rides on the SINGLE
  * `CreateUserPool` / `UpdateUserPool` call and no second call follows -- so
  * there is no two-call window and structurally NOTHING to partly apply, which
  * is the entire harm this pre-flight exists to prevent. Refusing there would
@@ -248,13 +247,12 @@ export function describeUnsupportedMfaCombination(
     ];
     return (
       `${MFA_CONFIGURATION_PATH} is OFF while an MFA factor is configured ` +
-      `(SetUserPoolMfaConfig would carry ${blocks.join(', ')}, built from EnabledMfas / ` +
-      `EmailAuthenticationMessage / EmailAuthenticationSubject). AWS rejects that combination ` +
-      `("Invalid MFA configuration given, can't turn off MFA and configure an MFA together"), ` +
-      `so cdkd refuses it before sending anything rather than leaving a partly-applied update ` +
-      `behind. Set MfaConfiguration to ON or OPTIONAL (or remove it) to enable the declared ` +
-      `factor. (If MFA is genuinely not wanted, remove EnabledMfas / ` +
-      `EmailAuthenticationMessage / EmailAuthenticationSubject instead.)`
+      `(SetUserPoolMfaConfig would carry ${blocks.join(', ')}, built from EnabledMfas). AWS ` +
+      `rejects that combination ("Invalid MFA configuration given, can't turn off MFA and ` +
+      `configure an MFA together"), so cdkd refuses it before sending anything rather than ` +
+      `leaving a partly-applied update behind. Set MfaConfiguration to ON or OPTIONAL (or ` +
+      `remove it) to enable the declared factor. (If MFA is genuinely not wanted, remove ` +
+      `EnabledMfas instead.)`
     );
   }
 
