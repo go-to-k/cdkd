@@ -526,6 +526,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`rollback-regenerated-secret`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-regenerated-secret/)
 - [`rollback-replay-cc-generated-name`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-replay-cc-generated-name/)
 - [`rollback-skip-delete-first`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-skip-delete-first/)
+- [`rollback-type-change-same-id`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-type-change-same-id/)
 - [`route53resolver-rule`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/route53resolver-rule/)
 - [`s3-analytics-inventory`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/s3-analytics-inventory/)
 - [`s3-bucket-policy-existing`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/s3-bucket-policy-existing/)

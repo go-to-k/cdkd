@@ -3554,6 +3554,11 @@
       ]
     },
     {
+      "name": "rollback-type-change-same-id",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "route53",
       "annotated": true,
       "scenarios": []
@@ -5378,6 +5383,7 @@
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
     "rollback-skip-delete-first",
+    "rollback-type-change-same-id",
     "route53resolver-rule",
     "s3-analytics-inventory",
     "s3-bucket-policy-existing",
