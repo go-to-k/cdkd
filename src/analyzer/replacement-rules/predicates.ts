@@ -305,6 +305,22 @@ export function dynamoDbLocalSecondaryIndexesRemoved(
 }
 
 /**
+ * Conditional-replacement predicate for `AWS::Logs::LogGroup.LogGroupClass`
+ * (go-to-k/cdkd#8058, #8648).
+ *
+ * No CloudWatch Logs API changes a log group's class, and the registry
+ * schema leaves the property mutable. CloudFormation A/Bs replaced the log
+ * group (new physical id) on every class change, a removal from
+ * `INFREQUENT_ACCESS` included, and kept it on a removal from `STANDARD`.
+ * An absent class is `STANDARD`, so only an effective class change replaces.
+ */
+export function logGroupClassChanged(oldValue: unknown, newValue: unknown): boolean {
+  const effective = (value: unknown): unknown =>
+    value === undefined || value === null || value === '' ? 'STANDARD' : value;
+  return JSON.stringify(effective(oldValue)) !== JSON.stringify(effective(newValue));
+}
+
+/**
  * Conditional-replacement predicate for `AWS::Budgets::Budget.Budget`.
  *
  * The budget name (`Budget.BudgetName`, nested) is the physical id and is

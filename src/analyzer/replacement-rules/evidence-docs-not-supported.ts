@@ -6,7 +6,7 @@
  * through cdkd, in us-east-1, and read AWS back; a replacement reads as a new
  * physical id. A candidate no probe can reach says why.
  */
-import { type ReplacementEvidence, cannotProbe, update } from './evidence-rows.ts';
+import { type ReplacementEvidence, cannotProbe, conditional, update } from './evidence-rows.ts';
 
 const CODESTAR = cannotProbe(
   'Cloud Control refuses the type (NON_PROVISIONABLE), and a create needs a GitHub personal access token for an external GitHub account, which pushes a repository there',
@@ -111,11 +111,11 @@ export const DOCS_NOT_SUPPORTED_EVIDENCE: ReadonlyArray<readonly [string, Replac
   ['AWS::Lightsail::Instance#Hardware.Disks.*.SizeInGb', update('cfn-measured', 8058, 8073)],
   // CloudFormation replaced the log group (a new generated name) on every
   // class change, a removal from INFREQUENT_ACCESS included, while the change
-  // set read Replacement False; a removal from STANDARD kept it. cdkd's
-  // update() refuses each class change before any AWS call, naming
-  // `--replace --force-stateful-recreation` (which then replaced it), so the
-  // stored log events are never dropped without the flag.
-  ['AWS::Logs::LogGroup#LogGroupClass', update('refused', 8058)],
+  // set read Replacement False; a removal from STANDARD kept it. The removal
+  // was re-measured on the Cloud Control route (#8648), where no provider
+  // refusal runs: the diff now plans each class change as a replacement, and
+  // the stateful guard still asks for --force-stateful-recreation.
+  ['AWS::Logs::LogGroup#LogGroupClass', conditional('cfn-measured', 8058, 8648)],
   // Adding, changing and removing a tag: UPDATE_COMPLETE under the same id
   // with the tags read back as written, and cdkd the same.
   ...[

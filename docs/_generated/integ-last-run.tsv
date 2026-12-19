@@ -443,7 +443,7 @@ local-start-service-watch-fast	2026-11-12T13:54:58Z	PASS	50	verify.sh	cdk-local 
 local-start-web-function	2026-12-16T08:13:59Z	PASS	15	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
 local-start-web-function-from-state	2026-11-29T12:44:43Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 log-pipeline	2026-11-29T11:42:17Z	PASS	132	standard	rc ok, orph clean; #7208 full sweep
-loggroup-class-guard	2026-12-12T09:52:05Z	PASS	120	verify.sh	rc ok, orph clean; #8125 plan-replace hint, sha d01c9b2e2
+loggroup-class-guard	2026-12-19T15:10:43Z	PASS	160	verify.sh	rc ok, orph clean, #8648 removal replaced (3c CC AlreadyExists collision path)
 loggroup-kms-associate	2026-11-29T13:00:29Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 loggroup-never-expire-guard	2026-12-09T00:57:14Z	PASS	141	verify.sh	rc ok, orph clean; #7896 string retention recorded as number
 logs-delivery	2026-12-15T09:15:18Z	PASS	110	verify.sh	us-east-1: rc ok, destroy 0 errors, 0 orphans

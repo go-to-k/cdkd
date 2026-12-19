@@ -11126,6 +11126,7 @@
           "l2"
         ],
         "loggroup-class-guard": [
+          "l1",
           "l2"
         ],
         "loggroup-kms-associate": [

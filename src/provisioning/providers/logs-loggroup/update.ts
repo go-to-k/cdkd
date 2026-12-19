@@ -43,7 +43,10 @@ import { isAbsentRetention, assertUsableRetention } from './shared.js';
  * supported" — there is no CloudWatch Logs API to change a log group's
  * class after creation), so a class change throws
  * {@link ResourceUpdateNotSupportedError} instead of being silently
- * dropped; `--replace` recreates the log group under the new class.
+ * dropped; `--replace` recreates the log group under the new class. The
+ * diff plans a class change as a replacement since go-to-k/cdkd#8648, as
+ * CloudFormation does, so a planned update reaches this refusal only when
+ * that verdict is bypassed.
  *
  * Thin wrapper that maps any AWS SDK failure onto {@link ProvisioningError}
  * the same way {@link create} and {@link delete} do, so an update failure
