@@ -369,7 +369,7 @@ kinesisvideo-empty-tags-update	2026-12-13T13:32:46Z	PASS	191	verify.sh	rc ok, or
 kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 kvs-import-source-replace	2026-12-15T07:58:30Z	PASS	75	verify.sh	us-east-1; ImportSource removal refused as replacement; destroy 0 errors, 0 orphans; bucket purged
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-12-19T11:50:53Z	PASS	120	verify.sh	#8632 sha 166575593; rc ok, orph clean
+lambda	2026-12-19T17:19:32Z	PASS	125	verify.sh	#8674 sha 3a8b5c5f3; rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -559,7 +559,7 @@ role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
 rollback-command	2026-12-02T02:44:27Z	PASS	872	verify.sh	rc ok, orph clean, own bucket, us-east-2 (#7558 @81c01060a)
 rollback-cross-region-secret	2026-11-30T18:48:08Z	PASS	290	verify.sh	rc ok, orph clean, own bucket (#7441)
-rollback-deferred-old-gone	2026-12-19T11:50:53Z	PASS	150	verify.sh	#8632 sha 166575593; rc ok, orph clean
+rollback-deferred-old-gone	2026-12-19T17:19:32Z	PASS	150	verify.sh	#8674 sha 3a8b5c5f3; rc ok, orph clean
 rollback-deletion-policy-snapshot	2026-11-29T12:44:39Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-explicit-name-rewrite	2026-11-29T18:56:20Z	PASS	201	verify.sh	PR7326 de840d42b; own state bucket, rc 0, orph clean
 rollback-failure-injection	2026-12-02T02:44:27Z	PASS	391	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
@@ -577,6 +577,7 @@ rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, o
 rollback-same-id-recreate	2026-12-02T02:44:27Z	PASS	170	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-skip-delete-first	2026-12-02T05:04:25Z	PASS	240	verify.sh	#7570 plan row shows the kept-copy skip, no recreate; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-sqs-cooldown	2026-12-12T08:19:48Z	PASS	165	verify.sh	rc ok, destroy clean, orph clean, own state bucket
+rollback-type-change-same-id	2026-12-19T17:19:32Z	PASS	100	verify.sh	#8674 sha 3a8b5c5f3; rc ok, orph clean
 route53	2026-12-14T00:18:28Z	PASS	921	verify.sh	PR 8277 sha 25c19ba6f: rc ok, orph clean
 route53-drift-import	2026-12-13T19:59:21Z	PASS	100	verify.sh	rc ok, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep

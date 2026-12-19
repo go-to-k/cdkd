@@ -8462,6 +8462,7 @@
         "import-auto-mode",
         "import-migrate-pending-change",
         "replaced-delete-failed-rollback",
+        "rollback-type-change-same-id",
         "secret-derived-immutable-names",
         "unrecognized-key-autoroute"
       ],
@@ -8523,6 +8524,9 @@
         ],
         "replaced-delete-failed-rollback": [
           "l1",
+          "literal"
+        ],
+        "rollback-type-change-same-id": [
           "literal"
         ],
         "secret-derived-immutable-names": [
@@ -8816,6 +8820,7 @@
         "rollback-lost-copy-settle",
         "rollback-orphan-reader-keep",
         "rollback-replay-cc-generated-name",
+        "rollback-type-change-same-id",
         "s3-cloudfront",
         "s3-replication-and-filter",
         "s3-subconfig-removal",
@@ -9361,6 +9366,10 @@
           "l1",
           "literal"
         ],
+        "rollback-type-change-same-id": [
+          "l2",
+          "literal"
+        ],
         "s3-cloudfront": [
           "l1"
         ],
@@ -9454,7 +9463,8 @@
         "iam-user-group-fix-forward-orphan",
         "import-attribute-readback-misc",
         "import-heal-prefix-record",
-        "infra-security"
+        "infra-security",
+        "rollback-type-change-same-id"
       ],
       "signals": {
         "access-key-cloudmap-fix-forward-orphan": [
@@ -9519,6 +9529,10 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "rollback-type-change-same-id": [
+          "l2",
+          "literal"
         ]
       }
     },
@@ -13801,6 +13815,7 @@
         "rollback-nested-cross-region-secret",
         "rollback-regenerated-secret",
         "rollback-replacement-retain",
+        "rollback-type-change-same-id",
         "s3-directory-bucket",
         "s3-tables",
         "schema-v10-to-v11-migration",
@@ -14263,6 +14278,10 @@
           "l2"
         ],
         "rollback-replacement-retain": [
+          "l1",
+          "literal"
+        ],
+        "rollback-type-change-same-id": [
           "l1",
           "literal"
         ],

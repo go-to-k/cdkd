@@ -141,7 +141,8 @@ export function isSupersededResourceRecord(row: unknown): row is SupersededResou
  * delete-first replacement that re-created the resource under the same id:
  * deleting the entry would delete that live resource. An equal id under
  * another type may name a different resource (#2668), but the safe answer
- * is still "held": cdkd never deletes an id one of its records names.
+ * is still "held": cdkd never deletes an id one of its records names,
+ * except the entry's own row under another type ({@link supersededHolderOf}).
  */
 export function isSupersededHeld(
   entry: SupersededResourceRecord,
@@ -188,7 +189,9 @@ const isRecord = (record: unknown): record is ResourceState =>
  * The record naming the entry's physical id, if any. A holder of ANOTHER
  * type may be a different resource that happens to share the string (an IAM
  * role and a function both called `foo`): the entry is still never deleted,
- * but its caller warns that the superseded copy may be left in AWS. A record
+ * but its caller warns that the superseded copy may be left in AWS. The
+ * entry's own logical id under another type is no holder: it is the other
+ * copy of a type-changing replacement that kept the id (go-to-k/cdkd#8674). A record
  * of the SAME type holds it only when it names the same resource
  * ({@link namesSameResource}): the new stage on another API does not hold
  * the old one (go-to-k/cdkd#7088).
@@ -197,12 +200,20 @@ export function supersededHolderOf(
   entry: SupersededResourceRecord,
   resources: Record<string, ResourceState>
 ): ResourceState | undefined {
-  const holders = Object.values(resources).filter(
-    (record) =>
-      isRecord(record) &&
-      record.physicalId === entry.state.physicalId &&
-      (record.resourceType !== entry.state.resourceType || namesSameResource(entry.state, record))
-  );
+  const holders = Object.entries(resources)
+    .filter(
+      ([logicalId, record]) =>
+        isRecord(record) &&
+        record.physicalId === entry.state.physicalId &&
+        (record.resourceType === entry.state.resourceType
+          ? namesSameResource(entry.state, record)
+          : // go-to-k/cdkd#8674: the entry's own row under its other type is
+            // the other copy of a replacement that changed type and kept the
+            // id; the replacement created one beside the other, so two
+            // resources.
+            logicalId !== entry.logicalId)
+    )
+    .map(([, record]) => record);
   // A same-type holder first: it is the one that took the copy back.
   return holders.find((record) => record.resourceType === entry.state.resourceType) ?? holders[0];
 }

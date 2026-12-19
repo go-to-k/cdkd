@@ -616,7 +616,8 @@ export async function finishReverseReplacement(
         try {
           // A record took the new resource's id while its delete waited (a
           // reversal that re-created that id, or a name-idempotent create that
-          // returned it): cdkd never deletes an id a record names.
+          // returned it): cdkd never deletes an id a record names (this op's
+          // own row under its old type is the other copy, #8674).
           const holder = supersededHolderOf(superseded, stateResources);
           if (holder !== undefined) {
             logger.warn(

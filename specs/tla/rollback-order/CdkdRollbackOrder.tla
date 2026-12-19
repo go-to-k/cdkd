@@ -26,7 +26,7 @@
    may depend only on lower-numbered ones, so every graph is acyclic.
      kind[r]   what the deploy does to r:
        "none"     unchanged
-       "inplace"  in-place UPDATE; reverted in place (classify.ts:573)
+       "inplace"  in-place UPDATE; reverted in place (classify.ts:590)
        "cfKeep"   create-first replacement, new physical id, the old copy's
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:117 'deferred'); reversed by
@@ -47,6 +47,17 @@
                   naming it and postpones a survivor's re-adopt to its delete
                   step (replay-completed.ts:732); without it, one step with
                   no write ordered after it
+       "tcGone", "tcKeepGone"  as "cfGone" and "cfKeepGone", for a
+                  replacement that kept its physical id: a TYPE change (two
+                  name spaces) or an id another property places (#3892: a
+                  permission on another function).  With Fix8674 the plan
+                  tells its copies apart as classify.ts's replacement check
+                  does (plan.ts:147, `recordNamesOldCopy`)
+                  and orders them as their "cf" twins;
+                  without it, by id alone: "tcGone" is one step re-creating
+                  the old copy and deleting the new one with no delete
+                  ordering ("recreateDel"), "tcKeepGone" one step with no
+                  write ordered after it, as "cfKeepGone" before Fix8632
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
@@ -60,7 +71,7 @@
                   called by update-in-place.ts) and the op is journaled and
                   reversed as "df" (replay-order.ts:137); without it, as
                   "cfGone" (re-create the old copy, then delete the new one)
-       "create"   CREATE; the rollback deletes it (plan.ts:230)
+       "create"   CREATE; the rollback deletes it (plan.ts:232)
      edge[<<r, d>>] (d < r), the edge KINDS:
        "ref"     Ref / Fn::GetAtt in the old and the new template: recorded
                  in the record's `dependencies`, carries d's physical id (r at
@@ -151,6 +162,12 @@
    delete was deferred was ordered as a re-adopt, which writes nothing, so the
    reverts of the ops naming its old copy ran before the re-create a gone old
    copy needs, and AWS refused them (recurrence of #7556).
+   FOUND, FIXED by #8674 (Fix8674; O3-8674.cfg lets "tcGone" and
+   "tcKeepGone" in, with a fix-off copy O3-8674-prefix.cfg): the plan told a
+   replacement's copies apart by physical id alone, so a type change that
+   kept the id deleted its new copy before the readers moved off it, or
+   re-created a gone deferred old copy after the readers naming it (found by
+   the generated arm-order check closing #8632's class).
    FOUND, FIXED by #8001 (Fix8001; O3-8001.cfg lets "pdf" in, with a fix-off
    copy O3-8001-prefix.cfg): a provider's in-place update() that replaced the
    resource delete-first returned only `wasReplaced`, so the op was journaled
@@ -178,7 +195,7 @@
          nested stack, no interrupt: their reorders are identities here.
      A3  A failed deploy journals no DELETE op: template removals run only in
          the post-success cleanup pass (execute.ts:286), and a journaled one
-         classifies 'unrecoverable-delete' (classify.ts:373).
+         classifies 'unrecoverable-delete' (classify.ts:410).
      A4  `revertReferences` is walked in ascending id order (the code walks
          the old record's dependency list order).
      A5  A delete-first reversal's delete of the new resource is never refused
@@ -190,14 +207,14 @@
          none, record-shape.ts:97). *)
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS N, Kinds, EdgeKinds, Implicit, InUseRefusal, Fix6423, Fix7377, Fix7537, Fix7556, Fix8001, Fix8632, Skip
+CONSTANTS N, Kinds, EdgeKinds, Implicit, InUseRefusal, Fix6423, Fix7377, Fix7537, Fix7556, Fix8001, Fix8632, Fix8674, Skip
 
 Res == 1..N
 Pairs == {p \in Res \X Res : p[2] < p[1]}
-CF == {"cfKeep", "cfGone", "cfKeepGone"}
+CF == {"cfKeep", "cfGone", "cfKeepGone", "tcGone", "tcKeepGone"}
 \* Replaced under a new physical id: a Ref to it changes value.
 NewId == CF \cup {"pdf"}
-Writes == {"inplace", "cfGone", "cfKeepGone", "df", "pdf"}
+Writes == {"inplace", "cfGone", "cfKeepGone", "tcGone", "tcKeepGone", "df", "pdf"}
 
 VARIABLES kind, edge, needs, phase, done, live, acts, pc, refused
 vars == <<kind, edge, needs, phase, done, live, acts, pc, refused>>
@@ -260,7 +277,7 @@ FwdDeps(r) == Nearest(r, FwdDepsF, Changed)
 CurDeps(r) == IF r \in SetOf(done) THEN NewDeps(r)
               ELSE IF kind[r] = "create" THEN {} ELSE OldDeps(r)
 PrevDeps(r) == OldDeps(r)                         \* op.previousState.dependencies
-RevRefs(r) == PrevDeps(r) \cup CurDeps(r)        \* revertReferences, plan.ts:197
+RevRefs(r) == PrevDeps(r) \cup CurDeps(r)        \* revertReferences, plan.ts:199
 \* opReach (op-reach@f51e8739d:25): an op's deps are its old and current records', a
 \* non-op's its current record's.
 OpReach(S, r) ==
@@ -271,7 +288,7 @@ WallReach(S, r) == IF Fix7377 THEN OpReach(S, r) ELSE RevRefs(r)
 JournaledDF(r) == kind[r] = "df" \/ (kind[r] = "pdf" /\ Fix8001)
 \* renamedReverseReplacement (plan.ts:147): no oldDeletedBeforeCreate, a
 \* different old id (read by the plan before #7556, which ran a deferred op as one step).
-Renamed == {r \in Res : kind[r] = "cfGone" \/ (kind[r] = "pdf" /\ ~Fix8001)}
+Renamed == {r \in Res : kind[r] \in {"cfGone", "tcGone"} \/ (kind[r] = "pdf" /\ ~Fix8001)}
 
 \* ------------------------------------- orderDeleteFirstAfterDependencies
 \* plan.ts:188-236: latest-first, each delete-first reversal to just after its
@@ -397,8 +414,8 @@ NoAct == Act("none", 0)
 RunActs(r) ==
   CASE kind[r] = "inplace" -> <<Act("revert", r)>>
     [] kind[r] = "cfKeep"  -> <<Act("readopt", r)>>
-    [] kind[r] = "cfKeepGone" -> <<Act("survivor", r)>>
-    [] kind[r] = "cfGone"  -> <<Act("recreateOld", r), Act("delNew", r)>>
+    [] kind[r] \in {"cfKeepGone", "tcKeepGone"} -> <<Act("survivor", r)>>
+    [] kind[r] \in {"cfGone", "tcGone"} -> <<Act("recreateOld", r), Act("delNew", r)>>
     [] kind[r] = "df"      -> <<Act("dfReverse", r)>>
     [] kind[r] = "pdf"     -> IF Fix8001 THEN <<Act("dfReverse", r)>>
                               ELSE <<Act("recreateOld", r), Act("delNew", r)>>
@@ -429,7 +446,7 @@ Exec(k, st, as, so) ==
           THEN Exec(k + 1, pre[1], Append(pre[2], Act("delNew", op)), so)
           ELSE Exec(k + 1, pre[1] \cup {op}, pre[2] \o RunActs(op), so)
 
-\* sortRollbackCreates (plan.ts:256-318 at f51e8739d; :230-305 at head):
+\* sortRollbackCreates (plan.ts:256-318 at f51e8739d; :232-307 at head):
 \* levels of ops no remaining created op depends on (through other records),
 \* each level in completion order.
 \* The per-resource implicit delete edges it also reads (#8608) order types
@@ -453,13 +470,14 @@ PlanBefore7556 ==
 \* A deferred old delete (`oldResourceMaySurvive`): with Fix8632 a first
 \* step re-creating a gone old copy ("survivorAhead") and a delete step
 \* re-adopting a survivor or deleting the new copy ("survivorDel").
-Deferred(r) == kind[r] \in {"cfKeep", "cfKeepGone"}
+Deferred(r) == kind[r] \in {"cfKeep", "cfKeepGone"} \cup (IF Fix8674 THEN {"tcKeepGone"} ELSE {})
 UParts(r) ==
   CASE kind[r] = "inplace" -> <<"revert">>
     [] Deferred(r) /\ Fix8632 -> <<"survivorAhead", "survivorDel">>
     [] kind[r] = "cfKeep"  -> <<"readopt">>
-    [] kind[r] = "cfKeepGone" -> <<"survivor">>
+    [] kind[r] \in {"cfKeepGone", "tcKeepGone"} -> <<"survivor">>
     [] kind[r] = "cfGone"  -> <<"recreateOld", "delNew">>
+    [] kind[r] = "tcGone"  -> IF Fix8674 THEN <<"recreateOld", "delNew">> ELSE <<"recreateDel">>
     [] kind[r] = "df"      -> <<"dfReverse">>
     [] kind[r] = "pdf"     -> IF Fix8001 THEN <<"dfReverse">> ELSE <<"recreateOld", "delNew">>
     [] kind[r] = "create"  -> <<"delete">>
@@ -468,8 +486,8 @@ UNodesOf(s) ==
   IF s = <<>> THEN <<>>
   ELSE [i \in 1..Len(UParts(Head(s))) |-> Act(UParts(Head(s))[i], Head(s))] \o UNodesOf(Tail(s))
 UNodes == UNodesOf(Rev(OtherOps) \o Levels(CreateOps))
-IsWrite(a) == a.a \in {"revert", "recreateOld", "dfReverse", "survivorAhead"}  \* also restores old
-IsLeaveNew(a) == a.a \in {"revert", "readopt", "delNew", "dfReverse", "delete", "survivor", "survivorDel"}
+IsWrite(a) == a.a \in {"revert", "recreateOld", "dfReverse", "survivorAhead", "recreateDel"}  \* also restores old
+IsLeaveNew(a) == a.a \in {"revert", "readopt", "delNew", "dfReverse", "delete", "survivor", "survivorDel", "recreateDel"}
 IsDelete(a) == a.a \in {"readopt", "delNew", "delete", "survivor", "survivorDel"}
 \* The old-record walk: an op's old record, a non-op's current one; members
 \* are the ops with a restoring node (replay-order.ts step 3).
@@ -612,6 +630,10 @@ Step ==
                [] a.a = "survivor" ->
                     IF "old" \in live[r] THEN <<~InUse(r, live), [live EXCEPT ![r] = {"old"}]>>
                     ELSE <<WriteOk(r, live) /\ ~InUse(r, live), [live EXCEPT ![r] = {"old"}]>>
+               \* #8674 pre-fix: re-creates the old copy and deletes the new one
+               \* in one step no delete edge orders.
+               [] a.a = "recreateDel" ->
+                    <<WriteOk(r, live) /\ ~InUse(r, live), [live EXCEPT ![r] = {"old"}]>>
                [] a.a = "survivorAhead" ->
                     IF "old" \in live[r] THEN <<TRUE, live>>
                     ELSE <<WriteOk(r, live), [live EXCEPT ![r] = @ \cup {"old"}]>>

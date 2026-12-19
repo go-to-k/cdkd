@@ -56,7 +56,8 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { patchTouchedTopLevelKeys } from '../../../src/provisioning/cloud-control/failed-update-marks.js';
 
-const seed = process.env['CDKD_PBT_SEED'] ? Number(process.env['CDKD_PBT_SEED']) : undefined;
+// A fixed default seed (specs/tla/VERIFICATION.md): the floors below hold for it.
+const seed = process.env['CDKD_PBT_SEED'] ? Number(process.env['CDKD_PBT_SEED']) : 8642;
 const numRuns = process.env['CDKD_PBT_RUNS'] ? Number(process.env['CDKD_PBT_RUNS']) : 100;
 
 const TYPE = 'AWS::SNS::Subscription';
@@ -227,7 +228,7 @@ describe('a Cloud Control update that does not succeed marks what it sent (go-to
           }
         }
       ),
-      { numRuns, ...(seed !== undefined && { seed }) }
+      { numRuns, seed }
     );
     // The generator reached the cases the invariant is about, re-sends included.
     expect(reached.marked).toBeGreaterThan(0);

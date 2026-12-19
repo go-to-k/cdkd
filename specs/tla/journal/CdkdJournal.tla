@@ -51,7 +51,7 @@
                     NOT by completed-op replay)                 -> constant DeleteMayFail
      RbStart       cli/commands/rollback/replay.ts:216 load journal; :372 set aside a
                    superseded segment's completed ops; :670 newest-first loop
-     RbAct         rollback-executor/plan/classify.ts:377-399 (CREATE: delete iff state record
+     RbAct         rollback-executor/plan/classify.ts:414-436 (CREATE: delete iff state record
                    has the op's physical id), :400-499 (in-place UPDATE: revert iff same id)
      RbSave        replay.ts:604-630 per-op state save
      RbPop         replay.ts:900 -> deferred-readers.ts:272 popCarryingMoves -> rollback-journal.ts:257 popRollbackJournalSegment;
@@ -259,7 +259,7 @@ RbStart ==        \* replay.ts:216, 669
   /\ UNCHANGED <<dsNamed, rbLetGo, rec, isInit, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, Ghost, sup, atStart>>
 
-RbAct(op) ==      \* classify.ts:377-399 (CREATE), :471-499 (in-place UPDATE)
+RbAct(op) ==      \* classify.ts:414-436 (CREATE), :488-516 (in-place UPDATE)
   /\ pc = "rb" /\ rbPend = NoOp /\ rbLetGo = {} /\ op \in rbOps
   /\ IF st[op.r] = op.pid
      THEN /\ IF op.kind = "C" THEN aws' = aws \ {op.pid} ELSE aws' = aws

@@ -255,6 +255,16 @@ describe('namesSameResource and the holder checks (#7088)', () => {
     expect(isSupersededHeldBySameType(entry, { Param: other })).toBe(false);
   });
 
+  it("the entry's own row under another type is the other copy of a type change, no holder (#8674)", () => {
+    // A role swapped for a user of the same name: the replacement created one
+    // beside the other, so the row and the entry are two resources.
+    const user = record('app-principal-01', 'AWS::IAM::User', { UserName: 'app-principal-01' });
+    const role = record('app-principal-01', 'AWS::IAM::Role', { RoleName: 'app-principal-01' });
+    expect(supersededHolderOf(kept('P', user), { P: role })).toBeUndefined();
+    // Another row of that type still holds it, as before.
+    expect(supersededHolderOf(kept('P', user), { P: role, Q: role })).toBe(role);
+  });
+
   it('keeps two kept stages of one id on different APIs as two entries', () => {
     const host: Pick<StackState, 'supersededResources'> = {};
     addSuperseded(host, kept('Stage', stageOn('api-a')));
