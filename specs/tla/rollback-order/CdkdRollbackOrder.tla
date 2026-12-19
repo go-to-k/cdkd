@@ -31,7 +31,7 @@
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:117 'deferred'); reversed by
                   re-adopting the old copy and deleting the new one
-                  (replay-reverse-replacement.ts:283, replay-revert.ts:85;
+                  (replay-reverse-replacement.ts:284, replay-revert.ts:85;
                   every revert here succeeds, so the #7724 guard that keeps
                   the new copy for a reader whose revert failed never fires)
        "cfGone"   create-first replacement whose old copy was deleted inline;
@@ -40,7 +40,7 @@
                   may split into two steps (replay-completed.ts:732)
        "cfKeepGone"  as "cfKeep", but the old copy is gone by the rollback
                   (deleted out of band): the replay reads AWS
-                  (replay-reverse-replacement.ts:201) and re-creates it
+                  (replay-reverse-replacement.ts:202) and re-creates it
                   instead of re-adopting it.  With Fix8632 the op splits
                   like a renamed reversal (plan.ts:147, replay-order.ts:137):
                   its first step re-creates a gone old copy ahead of the ops

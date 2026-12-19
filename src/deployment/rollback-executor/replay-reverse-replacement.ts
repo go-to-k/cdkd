@@ -59,6 +59,7 @@ import {
   type ReplacedSurvivorVerdict,
 } from './replaced-survivor.js';
 import { stateOrphanRecordRemedy } from '../../provisioning/state-orphan-remedy.js';
+import { injectiveKey } from '../../state/record-keys.js';
 import type { MarkedRecreateScope } from './replay-reverse-replacement/failures.js';
 import { recreateOldResource } from './replay-reverse-replacement/recreate.js';
 import { finishReverseReplacement } from './replay-reverse-replacement/finish.js';
@@ -199,7 +200,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   // duplicates it (auto-named) or collides with it (named).
   let unconfirmedFoundGone = false;
   if (op.oldResourceMaySurvive !== undefined) {
-    const verdictKey = `${op.logicalId}\u0000${String(prev.physicalId)}`;
+    const verdictKey = injectiveKey(op.logicalId, String(prev.physicalId));
     const held = postponedVerdicts.get(stateResources)?.get(verdictKey);
     postponedVerdicts.get(stateResources)?.delete(verdictKey);
     let survivor =
