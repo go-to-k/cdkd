@@ -63,6 +63,14 @@ const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
     count: 1,
     why: 'the stack-records scope a provider update consults for this stack\'s own live records',
   },
+  'src/cli/commands/drift/revert-deleted-refs.ts#deletedResourceIds#report.state.resources': {
+    count: 1,
+    why: 'reads a deleted row\'s own record by id for the ids a revert may name (go-to-k/cdkd#8655)',
+  },
+  'src/cli/commands/drift/revert-deleted-refs.ts#deletedResourcesNamedByRevert#report.state.resources': {
+    count: 1,
+    why: 'reads the reverted resource\'s own record by id for the values its revert sends',
+  },
   'src/cli/commands/drift/accept.ts#runAccept#report.state.resources': { count: 2, why: NOT_A_WRITER_QUESTION },
   'src/cli/commands/drift/revert.ts#runRevert#report.state.resources': { count: 3, why: NOT_A_WRITER_QUESTION },
   'src/cli/commands/drift/revert-attestation.ts#writeAheadRevertAttestations#report.state.resources': {

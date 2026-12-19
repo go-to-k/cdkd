@@ -25,6 +25,7 @@
  * not counted: the revert adds no reference AWS does not already hold there.
  */
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
 
@@ -71,11 +72,11 @@ export function deletedResourceIds(
 
 const ID_CHAR = /[A-Za-z0-9_.-]/;
 
-/** Whether `text` holds `arn` delimited by a non-identifier character (or an end) on each side. */
-function containsArn(text: string, arn: string): boolean {
-  for (let at = text.indexOf(arn); at !== -1; at = text.indexOf(arn, at + 1)) {
+/** Whether `text` holds `needle` delimited by a non-identifier character (or an end) on each side. */
+function containsToken(text: string, needle: string): boolean {
+  for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
     const before = at === 0 ? '' : text[at - 1]!;
-    const after = text[at + arn.length] ?? '';
+    const after = text[at + needle.length] ?? '';
     if (!ID_CHAR.test(before) && !ID_CHAR.test(after)) return true;
   }
   return false;
@@ -89,7 +90,7 @@ export function namesDeletedResource(
 ): boolean {
   if (typeof value === 'string') {
     if (region === deleted.region && value === deleted.physicalId) return true;
-    return deleted.arns.some((arn) => containsArn(value, arn));
+    return deleted.arns.some((id) => containsToken(value, id));
   }
   if (Array.isArray(value)) return value.some((v) => namesDeletedResource(v, deleted, region));
   if (typeof value === 'object' && value !== null) {
@@ -136,7 +137,8 @@ export function deletedReferenceRevertRefusal(named: readonly DeletedResourceIds
   return (
     `its revert would send the id of ${list}, which this run found deleted outside cdkd, so AWS ` +
     `would refuse the update, and re-running --revert cannot succeed while it is gone. Follow ` +
-    `the remedy the deleted resource's own line names first, then run 'cdkd drift' again.`
+    `the remedy the deleted resource's own line names first, then run ` +
+    `${proseQuoted(cdkdRemedy('cdkd drift'))} again.`
   );
 }
 
