@@ -17,9 +17,14 @@ export class DriftS3FreshBucketBaselineStack extends cdk.Stack {
 }
 
 /**
- * go-to-k/cdkd#8575: a bare bucket, then a queue SQS refuses
- * (`MessageRetentionPeriod` below its 60-second floor) created after it, so a
- * `--no-rollback` deploy fails with the bucket created and kept in state.
+ * go-to-k/cdkd#8575: a bare bucket and a queue declaring `VisibilityTimeout`,
+ * then a queue SQS refuses (`MessageRetentionPeriod` below its 60-second
+ * floor) created after them, so a `--no-rollback` deploy fails with both
+ * created and kept in state with no baseline.
+ *
+ * go-to-k/cdkd#8661: with `CDKD_TEST_FIXED=true` the refused queue is gone
+ * (the template fixed), so the redeploy leaves the other two unchanged and
+ * refreshes their missing baselines at its start.
  *
  * covers: AWS::S3::Bucket, AWS::SQS::Queue
  */
@@ -28,8 +33,13 @@ export class DriftS3NoRollbackBaselineStack extends cdk.Stack {
     super(scope, id, props);
     const bucket = new s3.CfnBucket(this, 'Bucket', {});
     bucket.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
-    const queue = new sqs.CfnQueue(this, 'RefusedQueue', { messageRetentionPeriod: 1 });
-    queue.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
-    queue.addDependency(bucket);
+    const kept = new sqs.CfnQueue(this, 'KeptQueue', { visibilityTimeout: 60 });
+    kept.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    if (process.env.CDKD_TEST_FIXED !== 'true') {
+      const queue = new sqs.CfnQueue(this, 'RefusedQueue', { messageRetentionPeriod: 1 });
+      queue.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      queue.addDependency(bucket);
+      queue.addDependency(kept);
+    }
   }
 }

@@ -132,8 +132,10 @@ template sets: a change made outside cdkd to any other property is not seen.
 When the read itself missed, `cdkd deploy` prints a warning naming the
 resource; a failed or interrupted deploy prints none beyond its own error.
 
-Run `cdkd state refresh-observed` for the stack, or deploy it again, to record
-the baseline.
+Deploy the stack again to record the baseline: for a property the template
+sets that AWS now holds differently, the baseline keeps the recorded value,
+so the next `cdkd drift` reports the change. `cdkd state refresh-observed`
+records the baseline too, but takes what AWS holds now as correct.
 
 ### `baselineRefused`: an import recorded no snapshot
 

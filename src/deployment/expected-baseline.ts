@@ -102,10 +102,18 @@ export async function baselineHoldingExpected(
     // A key is proven when the proof bag holds the record's value there: the
     // same seeding over it would change nothing.
     const proof = args.proof;
-    const proofChanges = groupByKey(await compare(args, declared, true, proof), args.keys, declared, proof);
+    const proofChanges = groupByKey(
+      await compare(args, declared, true, proof),
+      args.keys,
+      declared,
+      proof
+    );
     for (const key of [...byKey.keys()]) {
       const against = proofChanges.get(key);
-      if (against !== undefined && seedKey(structuredClone(proof), proof, declared, key, against) !== 'same') {
+      if (
+        against !== undefined &&
+        seedKey(structuredClone(proof), proof, declared, key, against) !== 'same'
+      ) {
         byKey.delete(key);
       }
     }

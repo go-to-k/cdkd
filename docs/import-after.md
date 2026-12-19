@@ -37,12 +37,18 @@ property, where it cannot record AWS's value:
 - The property holds a secret, a dynamic reference or a `NoEcho` value. A
   secret property is not compared at all.
 - Recording AWS's value would make the next deploy replace the resource.
+  `cdkd drift` reports that property instead.
 - The `Tags` property has a shape cdkd cannot merge.
 - The resource could not be compared, because cdkd cannot read it back or
   declined to record a drift baseline for it.
 
 The diff does not show those differences and the next deploy does not apply
 them. Change the template or the resource so they match.
+
+A resource already in state that a selective import keeps gets a new drift
+baseline from the same read. A property where AWS differs from that
+resource's previous baseline keeps the previous value, so a difference
+`cdkd drift` reported before the import is still reported after it.
 
 A property the template declares and AWS does not report counts as a
 difference, so the next deploy sets it. A property cdkd cannot read back

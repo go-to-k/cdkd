@@ -629,7 +629,7 @@ export async function f(rec: any, provider: any) {
     });
 
     it('an adopts-aws writer names a docs anchor that resolves', () => {
-      expect(docsAnchorResolves('docs/cli-drift.md#resolving-drift---accept-and---revert', REPO_ROOT)).toBe(true);
+      expect(docsAnchorResolves('docs/cli-drift.md#resolving-drift-accept-and-revert', REPO_ROOT)).toBe(true);
       expect(docsAnchorResolves('docs/cli-drift.md#no-such-heading', REPO_ROOT)).toBe(false);
       const adopts = writer({ kind: 'adopts-aws', docs: 'docs/cli-drift.md#no-such-heading' });
       expect(judgeBaselineWriters([site(['fresh-read'])], [adopts], REPO_ROOT)).toEqual([

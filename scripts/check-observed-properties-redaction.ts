@@ -390,7 +390,7 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'adopts-aws',
     reason: 'cdkd drift --accept records AWS\'s value as the baseline',
-    docs: 'docs/cli-drift.md#resolving-drift---accept-and---revert',
+    docs: 'docs/cli-drift.md#resolving-drift-accept-and-revert',
   },
   {
     file: 'src/cli/commands/drift/revert.ts',
@@ -415,13 +415,12 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
   },
 ];
 
-/** A heading's GitHub anchor. */
+/** A heading's anchor on the docs site: lowercased, each run of other characters one `-`, trimmed. */
 function headingAnchor(heading: string): string {
   return heading
-    .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9 _-]/g, '')
-    .replace(/ /g, '-');
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
 
 /** Whether `docs/<page>.md#<anchor>` resolves under `root`. */
