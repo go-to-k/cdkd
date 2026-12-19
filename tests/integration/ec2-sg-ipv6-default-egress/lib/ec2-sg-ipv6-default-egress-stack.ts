@@ -22,6 +22,7 @@ import type { Construct } from 'constructs';
  *   declare a rule: the update replaces both defaults with it.
  * - `CDKD_TEST_UPDATE=declare,dual` adds `Dual`
  *   (`allowAllIpv6Outbound: true`), whose `::/0` rule duplicates the default.
+ * - `Empty`, `Emptied`, `Cleared`: `SecurityGroupEgress: []` (go-to-k/cdkd#8631).
  *
  * No instance, subnet or gateway: a VPC, its Amazon-provided IPv6 block and
  * the groups cost nothing.
@@ -75,7 +76,31 @@ export class Ec2SgIpv6DefaultEgressStack extends cdk.Stack {
         ],
       }),
     });
-    for (const group of [open, closed, plain, late]) group.node.addDependency(ipv6);
+    // go-to-k/cdkd#8631: `SecurityGroupEgress: []` declares no rule, as
+    // CloudFormation reads it (measured): `Empty` keeps both defaults until
+    // `dual` gives it a rule, `Emptied` (omitted -> `[]`) keeps them, and
+    // `Cleared` (a rule -> `[]`) is left with none.
+    const rule443 = (description: string) => [
+      { ipProtocol: 'tcp', fromPort: 443, toPort: 443, cidrIp: '10.53.0.0/16', description },
+    ];
+    const empty = new ec2.CfnSecurityGroup(this, 'Empty', {
+      groupDescription: 'cdkd 8631 empty egress list',
+      vpcId: cfnVpc.ref,
+      securityGroupEgress: modes.includes('dual') ? rule443('cdkd 8631 empty then rule') : [],
+    });
+    const emptied = new ec2.CfnSecurityGroup(this, 'Emptied', {
+      groupDescription: 'cdkd 8631 omitted then empty',
+      vpcId: cfnVpc.ref,
+      ...(modes.includes('declare') && { securityGroupEgress: [] }),
+    });
+    const cleared = new ec2.CfnSecurityGroup(this, 'Cleared', {
+      groupDescription: 'cdkd 8631 rule then empty',
+      vpcId: cfnVpc.ref,
+      securityGroupEgress: modes.includes('declare') ? [] : rule443('cdkd 8631 cleared rule'),
+    });
+    for (const group of [open, closed, plain, late, empty, emptied, cleared]) {
+      group.node.addDependency(ipv6);
+    }
 
     if (modes.includes('dual')) {
       const dual = new ec2.SecurityGroup(this, 'Dual', {

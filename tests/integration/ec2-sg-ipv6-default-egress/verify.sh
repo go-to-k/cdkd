@@ -16,6 +16,9 @@
 #   3. CDKD_TEST_UPDATE=declare,dual: adds Dual (allowAllIpv6Outbound: true),
 #      whose declared `::/0` rule duplicates the default. It holds exactly its
 #      two declared rules; drift exits 0.
+#   go-to-k/cdkd#8631: Empty declares `[]` (both defaults kept; phase 3 gives it
+#      a rule, which replaces both), Emptied goes omitted -> `[]` in phase 2
+#      (defaults kept) and Cleared a rule -> `[]` (no egress left).
 #   4. Destroy + gone-probes.
 #
 # Required env vars:
@@ -164,6 +167,8 @@ OPEN_RULE='-1|-1|-1|0.0.0.0/0|Allow all outbound traffic by default'
 CLOSED_RULE='icmp|252|86|255.255.255.255/32|Disallow all traffic'
 LATE_RULE='tcp|443|443|10.53.0.0/16|cdkd 8533 late egress'
 DUAL_V6_RULE='-1|-1|-1|::/0|Allow all outbound ipv6 traffic by default'
+EMPTY_RULE='tcp|443|443|10.53.0.0/16|cdkd 8631 empty then rule'
+CLEARED_RULE='tcp|443|443|10.53.0.0/16|cdkd 8631 cleared rule'
 
 echo "==> Phase 1: deploy (Open, Closed, Plain, Late)"
 deploy "phase 1"
@@ -176,6 +181,9 @@ OPEN="$(group_of "phase 1" Open)"
 CLOSED="$(group_of "phase 1" Closed)"
 PLAIN="$(group_of "phase 1" Plain)"
 LATE="$(group_of "phase 1" Late)"
+EMPTY="$(group_of "phase 1" Empty)"
+EMPTIED="$(group_of "phase 1" Emptied)"
+CLEARED="$(group_of "phase 1" Cleared)"
 # Premise: AWS gave groups in this VPC the ::/0 default (Plain declares none).
 expect_egress "phase 1" Plain "${PLAIN}" "${V4_DEFAULT}
 ${V6_DEFAULT}"
@@ -183,6 +191,11 @@ expect_egress "phase 1" Late "${LATE}" "${V4_DEFAULT}
 ${V6_DEFAULT}"
 expect_egress "phase 1" Open "${OPEN}" "${OPEN_RULE}"
 expect_egress "phase 1" Closed "${CLOSED}" "${CLOSED_RULE}"
+expect_egress "phase 1" Empty "${EMPTY}" "${V4_DEFAULT}
+${V6_DEFAULT}"
+expect_egress "phase 1" Emptied "${EMPTIED}" "${V4_DEFAULT}
+${V6_DEFAULT}"
+expect_egress "phase 1" Cleared "${CLEARED}" "${CLEARED_RULE}"
 expect_drift_clean "phase 1"
 
 echo "==> Phase 2: Late declares SecurityGroupEgress (an update)"
@@ -192,6 +205,9 @@ deploy "phase 2"
 expect_egress "phase 2" Late "${LATE}" "${LATE_RULE}"
 expect_egress "phase 2" Plain "${PLAIN}" "${V4_DEFAULT}
 ${V6_DEFAULT}"
+expect_egress "phase 2" Emptied "${EMPTIED}" "${V4_DEFAULT}
+${V6_DEFAULT}"
+expect_egress "phase 2" Cleared "${CLEARED}" ""
 expect_drift_clean "phase 2"
 
 echo "==> Phase 3: add Dual (allowAllIpv6Outbound: true)"
@@ -200,11 +216,12 @@ deploy "phase 3"
 DUAL="$(group_of "phase 3" Dual)"
 expect_egress "phase 3" Dual "${DUAL}" "${OPEN_RULE}
 ${DUAL_V6_RULE}"
+expect_egress "phase 3" Empty "${EMPTY}" "${EMPTY_RULE}"
 expect_drift_clean "phase 3"
 
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-for g in "${OPEN}" "${CLOSED}" "${PLAIN}" "${LATE}" "${DUAL}"; do
+for g in "${OPEN}" "${CLOSED}" "${PLAIN}" "${LATE}" "${DUAL}" "${EMPTY}" "${EMPTIED}" "${CLEARED}"; do
   assert_gone "group ${g} still exists after destroy" \
     aws ec2 describe-security-groups --group-ids "${g}" --region "${REGION}"
 done

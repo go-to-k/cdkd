@@ -300,16 +300,29 @@ describe("the allow-all egress AWS creates stays compared (docs: 'A group whose 
     expect(withoutLostUndeclaredSgRules(T, baseline, { SecurityGroupEgress: [] }, {})).toBe(baseline);
   });
 
-  it('dropped like any undeclared rule once the template declares an egress list', () => {
-    const rule = { IpProtocol: '-1', CidrIp: '0.0.0.0/0' };
+  it('kept while the template declares an EMPTY egress list (go-to-k/cdkd#8631)', () => {
+    const baseline = { SecurityGroupEgress: [{ IpProtocol: '-1', CidrIp: '0.0.0.0/0' }] };
     expect(
       withoutLostUndeclaredSgRules(
         T,
-        { SecurityGroupEgress: [rule] },
+        baseline,
         { SecurityGroupEgress: [] },
         { SecurityGroupEgress: [] }
       )
-    ).toEqual({ SecurityGroupEgress: [] });
+    ).toBe(baseline);
+  });
+
+  it('dropped like any undeclared rule once the template declares an egress rule', () => {
+    const rule = { IpProtocol: '-1', CidrIp: '0.0.0.0/0' };
+    const declared = { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' };
+    expect(
+      withoutLostUndeclaredSgRules(
+        T,
+        { SecurityGroupEgress: [rule, declared] },
+        { SecurityGroupEgress: [declared] },
+        { SecurityGroupEgress: [declared] }
+      )
+    ).toEqual({ SecurityGroupEgress: [declared] });
   });
 });
 

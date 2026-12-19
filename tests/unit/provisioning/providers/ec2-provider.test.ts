@@ -314,20 +314,20 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
       );
     });
 
-    it('should still revoke (and not authorize) for an EMPTY SecurityGroupEgress array — deny all outbound', async () => {
-      // `SecurityGroupEgress: []` is a deliberate "no egress at all"; the
-      // AWS-default allow-all must still be revoked.
-      mockSend.mockResolvedValueOnce({ GroupId: 'sg-no-outbound' }); // Create
+    it('should neither revoke nor authorize for an EMPTY SecurityGroupEgress array, as CloudFormation (go-to-k/cdkd#8631)', async () => {
+      // CloudFormation reads `SecurityGroupEgress: []` as an omitted key: the
+      // AWS-default allow-all stays (measured).
+      mockSend.mockResolvedValueOnce({ GroupId: 'sg-empty-egress' }); // Create
       answerDescribeWithoutIpv6();
 
-      await provider.create('NoOutboundSg', 'AWS::EC2::SecurityGroup', {
-        GroupDescription: 'Deny all outbound',
+      await provider.create('EmptyEgressSg', 'AWS::EC2::SecurityGroup', {
+        GroupDescription: 'Empty egress list',
         SecurityGroupEgress: [],
       });
 
       const commands = mockSend.mock.calls.map((c) => c[0]);
       expect(commands.filter((c) => c instanceof RevokeSecurityGroupEgressCommand)).toHaveLength(
-        1
+        0
       );
       expect(commands.filter((c) => c instanceof AuthorizeSecurityGroupEgressCommand)).toHaveLength(
         0

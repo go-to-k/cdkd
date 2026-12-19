@@ -41,6 +41,7 @@ import { scalarText } from './comparable-scalars.js';
 import {
   SG_RULE_ID_PATTERN,
   cfnIngressPortValue,
+  declaresEgressRules,
   recordedSgRuleId,
   sgCidrKey,
   sgProtocolKey,
@@ -487,9 +488,9 @@ export function withoutLostUndeclaredSgRules(
     // so this direction drops nothing (fails closed).
     if (unidentified) continue;
     // The allow-all egress AWS creates with a group whose template declares no
-    // egress list stays compared: drift reports its removal and `--revert`
-    // puts it back.
-    if (direction === 'egress' && !Array.isArray(properties?.[key])) {
+    // egress rule (no list, or `[]`, go-to-k/cdkd#8631) stays compared: drift
+    // reports its removal and `--revert` puts it back.
+    if (direction === 'egress' && !declaresEgressRules(properties?.[key])) {
       for (const cidr of ['0.0.0.0/0', '::/0']) {
         const identity = sgRuleOwnershipIdentity(
           {

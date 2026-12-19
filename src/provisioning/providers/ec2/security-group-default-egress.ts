@@ -7,16 +7,16 @@
  * all-traffic `0.0.0.0/0` rule (the default, or one authorized again with a
  * description) also gains the `::/0` one when its VPC is given an IPv6 block
  * later; a group holding none does not (measured us-east-1).
- * CloudFormation removes both when the template declares egress, at create
- * and on the update that first declares it, and leaves both on a group that
- * declares none (measured). A `RevokeSecurityGroupEgress` naming both fails
+ * CloudFormation removes both when the template declares egress rules, at
+ * create and on the update that first declares them, and leaves both on a
+ * group that declares none, `[]` included (measured, go-to-k/cdkd#8631). A `RevokeSecurityGroupEgress` naming both fails
  * whole (`InvalidPermission.NotFound`) in a VPC without an IPv6 block, so each
  * rule is revoked by its own call.
  */
 import { RevokeSecurityGroupEgressCommand, type SecurityGroup } from '@aws-sdk/client-ec2';
 import { recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
-import { sgCidrKey, sgProtocolKey } from '../../sg-rule-identity.js';
+import { declaresEgressRules, sgCidrKey, sgProtocolKey } from '../../sg-rule-identity.js';
 import { isDefaultEgressRule } from './sg-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
@@ -96,7 +96,7 @@ export function baselineHoldsLegacyIpv6DefaultEgress(
   const declared = properties?.['SecurityGroupEgress'];
   const recorded = baseline?.['SecurityGroupEgress'];
   return (
-    Array.isArray(declared) &&
+    declaresEgressRules(declared) &&
     !declared.some(
       (rule) =>
         rule !== null &&
