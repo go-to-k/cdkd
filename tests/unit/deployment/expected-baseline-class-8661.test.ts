@@ -1,0 +1,214 @@
+/**
+ * go-to-k/cdkd#8661 (recurrence of #8212 / #8654): the class invariant over
+ * every writer that installs a fresh AWS read as a drift baseline while the
+ * record claims a value of its own.
+ *
+ * For each writer kind (the import of a migrated row, the import's re-capture
+ * of a record it kept, the deploy-start refresh of a record with no baseline,
+ * a rollback's in-place revert) and each value shape (a flat number, a string
+ * scalar AWS reads as a number, a struct AWS fills a default into, a key AWS
+ * lost, a list of objects AWS adds a generated member to, list and map tags
+ * with a tag only AWS holds):
+ *  - AWS differing from what the record claims leaves `cdkd drift` reporting
+ *    a difference after the write;
+ *  - AWS holding the claimed value, in its own spelling and with its own
+ *    defaults, leaves drift clean (no phantom).
+ * The writer population itself is fenced by the observedProperties critic's
+ * BASELINE_WRITERS table (`scripts/check-observed-properties-redaction.ts`).
+ */
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+vi.mock('../../../src/provisioning/create-only-properties.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/provisioning/create-only-properties.js')>()),
+  getCreateOnlyPropertyPaths: vi.fn(async () => []),
+}));
+
+import {
+  captureObservedForImportedResources,
+  ObservedBaselineRefusals,
+} from '../../../src/cli/commands/import.js';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
+import { STATE_SCHEMA_VERSION_CURRENT, type ResourceState } from '../../../src/types/state.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+
+const TYPE = 'AWS::SQS::Queue';
+const ID = 'Queue';
+
+interface Shape {
+  name: string;
+  /** What the record claims applied. */
+  declared: Record<string, unknown>;
+  /** AWS holding the claimed value, in AWS's spelling and with its defaults. */
+  held: Record<string, unknown>;
+  /** AWS changed out of band. */
+  drifted: Record<string, unknown>;
+}
+
+const SHAPES: readonly Shape[] = [
+  {
+    name: 'flat number',
+    declared: { VisibilityTimeout: 60 },
+    held: { VisibilityTimeout: 60, QueueArn: 'arn' },
+    drifted: { VisibilityTimeout: 61, QueueArn: 'arn' },
+  },
+  {
+    name: 'string scalar read as a number',
+    declared: { VisibilityTimeout: '60' },
+    held: { VisibilityTimeout: 60 },
+    drifted: { VisibilityTimeout: 61 },
+  },
+  {
+    name: 'struct with an AWS default member',
+    declared: { Cfg: { A: 1 } },
+    held: { Cfg: { A: 1, B: 'default' } },
+    drifted: { Cfg: { A: 2, B: 'default' } },
+  },
+  {
+    name: 'a key AWS lost',
+    declared: { DelaySeconds: 5, VisibilityTimeout: 30 },
+    held: { DelaySeconds: 5, VisibilityTimeout: 30 },
+    drifted: { VisibilityTimeout: 30 },
+  },
+  {
+    name: 'list of objects with a generated member',
+    declared: { Rules: [{ Prefix: 'a', Days: 1 }] },
+    held: { Rules: [{ Id: 'gen-1', Prefix: 'a', Days: 1 }] },
+    drifted: { Rules: [{ Id: 'gen-1', Prefix: 'a', Days: 2 }] },
+  },
+  {
+    name: 'list tags beside a tag only AWS holds',
+    declared: { Tags: [{ Key: 'team', Value: 'core' }] },
+    held: { Tags: [{ Key: 'other', Value: 'y' }, { Key: 'team', Value: 'core' }] },
+    drifted: { Tags: [{ Key: 'other', Value: 'y' }, { Key: 'team', Value: 'x' }] },
+  },
+  {
+    name: 'map tags beside a tag only AWS holds',
+    declared: { Tags: { team: 'core' } },
+    held: { Tags: { team: 'core', other: 'y' } },
+    drifted: { Tags: { team: 'x', other: 'y' } },
+  },
+];
+
+function provider(read: () => Record<string, unknown>): ResourceProvider {
+  return {
+    readCurrentState: async () => structuredClone(read()),
+  } as unknown as ResourceProvider;
+}
+
+function record(properties: Record<string, unknown>, extra: Partial<ResourceState> = {}): ResourceState {
+  return {
+    physicalId: 'https://sqs.us-east-1.amazonaws.com/123456789012/q',
+    resourceType: TYPE,
+    properties: structuredClone(properties),
+    attributes: {},
+    dependencies: [],
+    ...extra,
+  };
+}
+
+const quietLogger = { debug: () => {}, info: () => {}, warn: () => {} };
+
+/** A writer: the record after it installs `live` as the baseline. */
+type Writer = (shape: Shape, live: Record<string, unknown>) => Promise<ResourceState>;
+
+async function importCapture(
+  rec: ResourceState,
+  live: Record<string, unknown>,
+  rebuilt: boolean
+): Promise<ResourceState> {
+  const p = provider(() => live);
+  const state = {
+    version: STATE_SCHEMA_VERSION_CURRENT,
+    stackName: 'App',
+    region: 'us-east-1',
+    resources: { [ID]: rec },
+    outputs: {},
+    lastModified: 0,
+  };
+  await captureObservedForImportedResources(
+    state,
+    { getProviderFor: () => ({ provider: p, provisionedBy: 'sdk' }) } as never,
+    quietLogger as never,
+    new ObservedBaselineRefusals(new Set()),
+    new Set(rebuilt ? [ID] : []),
+    new Set()
+  );
+  return state.resources[ID]!;
+}
+
+const WRITERS: Record<string, Writer> = {
+  // A migrated row keeps the deployed properties (#8654).
+  'import, migrated row': (shape, live) => importCapture(record(shape.declared), live, true),
+  // A record the import kept compares against its earlier baseline.
+  'import, kept record': (shape, live) =>
+    importCapture(record(shape.declared, { observedProperties: structuredClone(shape.held) }), live, false),
+  // The deploy-start refresh of a record whose capture was missed.
+  'deploy-start refresh': async (shape, live) => {
+    const p = provider(() => live);
+    const capture = new ObservedCapture({
+      logger: quietLogger,
+      options: { captureObservedState: true, dryRun: false },
+      resolver: {} as never,
+      providerRegistry: { getProviderFor: () => ({ provider: p, provisionedBy: 'sdk' }) } as never,
+      printingSecretsFor: () => undefined,
+      fingerprintNoEchoValues: () => undefined,
+      provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+    });
+    const rec = record(shape.declared, { observedCaptureMissed: true });
+    const resources = { [ID]: rec };
+    capture.kickOffAutoRefreshObservedProperties(resources, { imports: [], outputReads: [] } as never);
+    await capture.drainObservedCaptures(resources, { [ID]: rec });
+    return resources[ID]!;
+  },
+  // A rollback's in-place revert from a forward value at every key.
+  'rollback in-place revert': (shape, live) => {
+    const restored = record(shape.declared, { observedProperties: structuredClone(shape.held) });
+    const forward = Object.fromEntries(Object.keys(shape.declared).map((k) => [k, 'forward']));
+    return withRefreshedObservedBaseline(structuredClone(restored), {
+      provider: provider(() => live),
+      op: { logicalId: ID, resourceType: TYPE, properties: forward },
+      desiredProps: structuredClone(shape.declared),
+      restored,
+      stateResources: { [ID]: record(forward) },
+      secrets: new Map(),
+      noEcho: { substituted: [] },
+      mask: (t) => t,
+      logger: quietLogger,
+      inScope: (fn) => fn(),
+      capture: true,
+      publicTokens: new Set(),
+    });
+  },
+};
+
+/** What `cdkd drift` reports for `rec` against `live`. */
+async function driftPaths(rec: ResourceState, live: Record<string, unknown>): Promise<string[]> {
+  const changes = await computeDriftChanges({
+    resource: rec,
+    logicalId: ID,
+    provider: provider(() => live),
+    comparisonBaseline: rec.observedProperties ?? rec.properties ?? {},
+    aws: live,
+    resolvePrincipalUniqueId: async () => undefined,
+  });
+  return changes.map((c) => c.path).sort();
+}
+
+describe('a fresh read installed as a baseline keeps every difference drift reports (#8661)', () => {
+  const cases = Object.keys(WRITERS).flatMap((writer) => SHAPES.map((shape) => [writer, shape.name, shape] as const));
+
+  it.each(cases)('%s, %s: AWS differing is reported', async (writer, _name, shape) => {
+    const rec = await WRITERS[writer]!(shape, shape.drifted);
+    expect(rec.observedProperties, 'a baseline was installed').toBeDefined();
+    expect(await driftPaths(rec, shape.drifted)).not.toEqual([]);
+  });
+
+  it.each(cases)('%s, %s: AWS holding the claim is clean, and stays clean once restored', async (writer, _name, shape) => {
+    const rec = await WRITERS[writer]!(shape, shape.held);
+    expect(await driftPaths(rec, shape.held)).toEqual([]);
+    const drifted = await WRITERS[writer]!(shape, shape.drifted);
+    expect(await driftPaths(drifted, shape.held), 'restoring the claim clears the report').toEqual([]);
+  });
+});

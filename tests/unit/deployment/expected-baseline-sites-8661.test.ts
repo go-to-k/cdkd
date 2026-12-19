@@ -1,0 +1,269 @@
+/**
+ * go-to-k/cdkd#8661: each writer site's own arms around
+ * `baselineHoldingExpected` (the class invariant over every writer and value
+ * shape is `expected-baseline-class-8661.test.ts`).
+ */
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+
+const createOnly = vi.hoisted(() => ({ paths: [] as string[][] }));
+vi.mock('../../../src/provisioning/create-only-properties.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/provisioning/create-only-properties.js')>()),
+  getCreateOnlyPropertyPaths: vi.fn(async () => createOnly.paths),
+}));
+
+import {
+  captureObservedForImportedResources,
+  ObservedBaselineRefusals,
+} from '../../../src/cli/commands/import.js';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
+import { revertSentKeys } from '../../../src/deployment/rollback-executor/replay-revert-unapplied.js';
+import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
+import { driftLookupsBarred } from '../../../src/provisioning/drift-lookup-scope.js';
+import { STATE_SCHEMA_VERSION_CURRENT, type ResourceState } from '../../../src/types/state.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+
+const TYPE = 'AWS::SQS::Queue';
+const ID = 'Queue';
+const SECRET_REF = '{{resolve:secretsmanager:s8661:SecretString}}';
+
+function record(properties: Record<string, unknown>, extra: Partial<ResourceState> = {}): ResourceState {
+  return {
+    physicalId: 'https://sqs.us-east-1.amazonaws.com/123456789012/q',
+    resourceType: TYPE,
+    properties,
+    attributes: {},
+    dependencies: [],
+    ...extra,
+  };
+}
+
+function provider(read: () => Record<string, unknown>, extra: Partial<ResourceProvider> = {}): ResourceProvider {
+  return {
+    readCurrentState: async () => structuredClone(read()),
+    ...extra,
+  } as unknown as ResourceProvider;
+}
+
+async function driftPaths(rec: ResourceState, live: Record<string, unknown>): Promise<string[]> {
+  const changes = await computeDriftChanges({
+    resource: rec,
+    logicalId: ID,
+    provider: provider(() => live),
+    comparisonBaseline: rec.observedProperties ?? rec.properties ?? {},
+    aws: live,
+    resolvePrincipalUniqueId: async () => undefined,
+  });
+  return changes.map((c) => c.path).sort();
+}
+
+function captureWith(p: ResourceProvider): ObservedCapture {
+  return new ObservedCapture({
+    logger: { debug: () => {}, warn: () => {} },
+    options: { captureObservedState: true, dryRun: false },
+    resolver: {} as never,
+    providerRegistry: { getProviderFor: () => ({ provider: p, provisionedBy: 'sdk' }) } as never,
+    printingSecretsFor: () => undefined,
+    fingerprintNoEchoValues: () => undefined,
+    provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+  });
+}
+
+afterEach(() => {
+  delete process.env['CDKD_NO_WAIT'];
+  createOnly.paths = [];
+});
+
+describe('A: the deploy-start refresh of a record with no baseline', () => {
+  it('a missed capture, a change out of band, a NO_CHANGE deploy: drift reports it, then a restore clears it', async () => {
+    const live = { VisibilityTimeout: 61, QueueArn: 'arn' };
+    const rec = record({ VisibilityTimeout: 60 }, { observedCaptureMissed: true });
+    const resources = { [ID]: rec };
+    const capture = captureWith(provider(() => live));
+    capture.kickOffAutoRefreshObservedProperties(resources, { imports: [], outputReads: [] } as never);
+    await capture.drainObservedCaptures(resources, { [ID]: rec });
+    expect(rec.observedProperties).toEqual({ VisibilityTimeout: 60, QueueArn: 'arn' });
+    expect(rec.observedCaptureMissed).toBeUndefined();
+    expect(await driftPaths(rec, live)).toEqual(['VisibilityTimeout']);
+    expect(await driftPaths(rec, { ...live, VisibilityTimeout: 60 })).toEqual([]);
+  });
+
+  it("an own write's capture supersedes the refresh: its read is installed as read", async () => {
+    const live = { VisibilityTimeout: 61 };
+    const p = provider(() => live);
+    const rec = record({ VisibilityTimeout: 60 });
+    const resources = { [ID]: rec };
+    const capture = captureWith(p);
+    capture.kickOffAutoRefreshObservedProperties(resources, { imports: [], outputReads: [] } as never);
+    capture.kickOffObservedCapture(p, ID, rec.physicalId, TYPE, {}, { afterOwnWrite: true });
+    await capture.drainObservedCaptures(resources, {});
+    expect(rec.observedProperties).toEqual(live);
+  });
+
+  it('compares with every canonicalizer lookup barred, and a secret-bearing key keeps the read', async () => {
+    const barred: boolean[] = [];
+    const live = { VisibilityTimeout: 61, RedrivePolicy: 'plain' };
+    const p = provider(() => live, {
+      canonicalizeDriftPair: async (_t: string, baseline: Record<string, unknown>, aws: Record<string, unknown>) => {
+        barred.push(driftLookupsBarred());
+        return { baseline, aws };
+      },
+    } as Partial<ResourceProvider>);
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ VisibilityTimeout: 60, RedrivePolicy: SECRET_REF }),
+      read: live,
+      provider: p,
+    });
+    expect(barred).toEqual([true]);
+    expect(driftLookupsBarred()).toBe(false);
+    expect(out.seeded).toEqual(['VisibilityTimeout']);
+    expect(out.baseline['RedrivePolicy']).toBe('plain');
+  });
+
+  it('leaves a key it never seeds: unsettled, an accepted create-only drop, a read-model omission', async () => {
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record(
+        { A: 1, B: 1, C: 1, D: 1 },
+        {
+          unsettledProperties: ['A'],
+          acceptedCreateOnlyDrops: ['B'],
+          ccReadModelOmittedKeys: ['C'],
+        }
+      ),
+      read: { A: 2, B: 2, D: 2 },
+      provider: provider(() => ({})),
+    });
+    expect(out.seeded).toEqual(['D']);
+    expect(out.baseline).toEqual({ A: 2, B: 2, D: 1 });
+  });
+});
+
+describe('B: a rollback in-place revert AWS reported applied but did not take', () => {
+  const restored = record({ VisibilityTimeout: 60 }, { observedProperties: { VisibilityTimeout: 60, QueueArn: 'arn' } });
+  const notTaken = { VisibilityTimeout: 90, QueueArn: 'arn' };
+  const refresh = (p: ResourceProvider, warn = vi.fn(), extra: Record<string, unknown> = {}) =>
+    withRefreshedObservedBaseline(structuredClone(restored), {
+      provider: p,
+      op: { logicalId: ID, resourceType: TYPE, properties: { VisibilityTimeout: 90 } },
+      desiredProps: { VisibilityTimeout: 60 },
+      restored,
+      stateResources: { [ID]: record({ VisibilityTimeout: 90 }) },
+      secrets: new Map(),
+      noEcho: { substituted: [] },
+      mask: (t) => t,
+      logger: { debug: () => {}, warn },
+      inScope: (fn) => fn(),
+      capture: true,
+      publicTokens: new Set(),
+      ...extra,
+    });
+
+  it('keeps the restored value at the key, warns by name, and drift reports it', async () => {
+    const warn = vi.fn();
+    const out = await refresh(provider(() => notTaken), warn);
+    expect(out.observedProperties).toEqual({ VisibilityTimeout: 60, QueueArn: 'arn' });
+    expect(await driftPaths(out, notTaken)).toEqual(['VisibilityTimeout']);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toContain('VisibilityTimeout');
+    expect(String(warn.mock.calls[0]![0])).not.toMatch(/\b90\b/);
+  });
+
+  it('a revert AWS took installs the read and warns nothing', async () => {
+    const warn = vi.fn();
+    const taken = { VisibilityTimeout: 60, QueueArn: 'arn-new' };
+    const out = await refresh(provider(() => taken), warn);
+    expect(out.observedProperties).toEqual(taken);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('no evidence is no claim: a key AWS is still changing, a --no-wait replay, a re-created record', async () => {
+    const moving = provider(() => notTaken, {
+      unsettledInTransition: async () => new Set(['VisibilityTimeout']),
+    } as Partial<ResourceProvider>);
+    expect((await refresh(moving)).observedProperties).toEqual(notTaken);
+    process.env['CDKD_NO_WAIT'] = 'true';
+    expect((await refresh(provider(() => notTaken))).observedProperties).toEqual(notTaken);
+    delete process.env['CDKD_NO_WAIT'];
+    expect((await refresh(provider(() => notTaken), vi.fn(), { recreated: true })).observedProperties).toEqual(
+      notTaken
+    );
+  });
+
+  it('a key the earlier baseline never held as recorded is unproven, and a key the revert did not send is left', async () => {
+    const unprovable = record({ VisibilityTimeout: 60 }, { observedProperties: { VisibilityTimeout: 45 } });
+    const out = await withRefreshedObservedBaseline(structuredClone(unprovable), {
+      provider: provider(() => notTaken),
+      op: { logicalId: ID, resourceType: TYPE, properties: { VisibilityTimeout: 90 } },
+      desiredProps: { VisibilityTimeout: 60 },
+      restored: unprovable,
+      stateResources: {},
+      secrets: new Map(),
+      noEcho: { substituted: [] },
+      mask: (t) => t,
+      logger: { debug: () => {} },
+      inScope: (fn) => fn(),
+      capture: true,
+      publicTokens: new Set(),
+    });
+    expect(out.observedProperties).toEqual(notTaken);
+    expect([...revertSentKeys({ A: 1, B: 2 }, [{ A: 1, B: 3 }, undefined])]).toEqual(['B']);
+    expect([...revertSentKeys({ A: 1 }, [undefined])]).toEqual([]);
+  });
+});
+
+describe('C / D: cdkd import', () => {
+  async function importOne(rec: ResourceState, live: Record<string, unknown>, rebuilt: boolean, mode: 'reconcile-with-aws' | ReadonlySet<string>) {
+    const warn = vi.fn();
+    const state = {
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      stackName: 'App',
+      region: 'us-east-1',
+      resources: { [ID]: rec },
+      outputs: {},
+      lastModified: 0,
+    };
+    const p = provider(() => live);
+    await captureObservedForImportedResources(
+      state,
+      { getProviderFor: () => ({ provider: p, provisionedBy: 'sdk' }) } as never,
+      { debug: () => {}, info: () => {}, warn } as never,
+      new ObservedBaselineRefusals(new Set()),
+      new Set(rebuilt ? [ID] : []),
+      mode
+    );
+    return { rec: state.resources[ID]!, warn };
+  }
+
+  it('C: a plain import keeps a create-only difference at the template, and drift reports it', async () => {
+    createOnly.paths = [['QueueName']];
+    const live = { QueueName: 'renamed', VisibilityTimeout: 61 };
+    const { rec, warn } = await importOne(record({ QueueName: 'q1', VisibilityTimeout: 60 }), live, true, 'reconcile-with-aws');
+    // A mutable difference goes to `properties` (diff shows it), the create-only one to the baseline.
+    expect(rec.properties).toEqual({ QueueName: 'q1', VisibilityTimeout: 61 });
+    expect(rec.observedProperties).toEqual({ QueueName: 'q1', VisibilityTimeout: 61 });
+    expect(await driftPaths(rec, live)).toEqual(['QueueName']);
+    expect(String(warn.mock.calls.flat().join('\n'))).toContain("'cdkd drift' reports QueueName.");
+  });
+
+  it('D: a kept record keeps its earlier verdict: an unaccepted change stays reported, an accepted one clean', async () => {
+    const live = { VisibilityTimeout: 61 };
+    const unaccepted = await importOne(
+      record({ VisibilityTimeout: 60 }, { observedProperties: { VisibilityTimeout: 60 } }),
+      live,
+      false,
+      'reconcile-with-aws'
+    );
+    expect(await driftPaths(unaccepted.rec, live)).toEqual(['VisibilityTimeout']);
+    const accepted = await importOne(
+      record({ VisibilityTimeout: 60 }, { observedProperties: { VisibilityTimeout: 61 } }),
+      live,
+      false,
+      'reconcile-with-aws'
+    );
+    expect(accepted.rec.observedProperties).toEqual({ VisibilityTimeout: 61 });
+    expect(await driftPaths(accepted.rec, live)).toEqual([]);
+  });
+});

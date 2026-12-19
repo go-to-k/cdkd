@@ -97,19 +97,18 @@ export async function baselineHoldingExpected(
   const declared = record.properties ?? {};
   const expected = prior ?? declared;
   const changes = await compare(args, expected, prior === undefined);
-  const byKey = new Map<string, PropertyDrift[]>();
-  for (const change of changes) {
-    const key = topLevelKeyOf(change.path, expected, read);
-    if (key === undefined || (args.keys !== undefined && !args.keys.has(key))) continue;
-    byKey.set(key, [...(byKey.get(key) ?? []), change]);
-  }
+  const byKey = groupByKey(changes, args.keys, expected, read);
   if (byKey.size > 0 && args.proof !== undefined && prior === undefined) {
-    const unproven = new Set<string>();
-    for (const change of await compare(args, declared, true, args.proof)) {
-      const key = topLevelKeyOf(change.path, declared, args.proof);
-      if (key !== undefined) unproven.add(key);
+    // A key is proven when the proof bag holds the record's value there: the
+    // same seeding over it would change nothing.
+    const proof = args.proof;
+    const proofChanges = groupByKey(await compare(args, declared, true, proof), args.keys, declared, proof);
+    for (const key of [...byKey.keys()]) {
+      const against = proofChanges.get(key);
+      if (against !== undefined && seedKey(structuredClone(proof), proof, declared, key, against) !== 'same') {
+        byKey.delete(key);
+      }
     }
-    for (const key of unproven) byKey.delete(key);
   }
   const skipped = keysNeverSeeded(record, read);
   const baseline = structuredClone(read);
@@ -127,21 +126,10 @@ export async function baselineHoldingExpected(
     if (prior !== undefined) {
       if (hasOwnKey(prior, key)) setOwn(baseline, key, structuredClone(prior[key]));
       else delete baseline[key];
-    } else if (key === TAGS) {
-      const tags = expectedTagsOverLive(
-        declared[TAGS],
-        hasOwnKey(read, TAGS) ? read[TAGS] : undefined
-      );
-      if (tags === undefined) {
-        unseeded.push({ key, reason: 'tags-shape' });
-        continue;
-      }
-      setOwn(baseline, TAGS, tags);
     } else {
-      let wrote = false;
-      for (const change of keyChanges)
-        wrote = seedLeaf(baseline, read, declared, change, key) || wrote;
-      if (!wrote) continue;
+      const outcome = seedKey(baseline, read, declared, key, keyChanges);
+      if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
+      if (outcome !== 'wrote') continue;
     }
     seeded.add(key);
   }
@@ -150,6 +138,46 @@ export async function baselineHoldingExpected(
     seeded: [...seeded].sort(),
     unseeded,
   };
+}
+
+/** The comparison's changes per top-level key, `keys` only when given. */
+function groupByKey(
+  changes: readonly PropertyDrift[],
+  keys: ReadonlySet<string> | undefined,
+  ...bags: Record<string, unknown>[]
+): Map<string, PropertyDrift[]> {
+  const out = new Map<string, PropertyDrift[]>();
+  for (const change of changes) {
+    const key = topLevelKeyOf(change.path, ...bags);
+    if (key === undefined || (keys !== undefined && !keys.has(key))) continue;
+    out.set(key, [...(out.get(key) ?? []), change]);
+  }
+  return out;
+}
+
+/**
+ * Seed `declared`'s value at `key` into `baseline` (a copy of `live`):
+ * `'wrote'`, `'same'` when every difference is made of members only AWS holds
+ * (nothing to seed), `'tags-shape'` for tags cdkd cannot merge.
+ */
+function seedKey(
+  baseline: Record<string, unknown>,
+  live: Record<string, unknown>,
+  declared: Record<string, unknown>,
+  key: string,
+  changes: readonly PropertyDrift[]
+): 'wrote' | 'same' | 'tags-shape' {
+  if (key === TAGS) {
+    const held = hasOwnKey(live, TAGS) ? live[TAGS] : undefined;
+    const tags = expectedTagsOverLive(declared[TAGS], held);
+    if (tags === undefined) return 'tags-shape';
+    if (isDeepStrictEqual(tags, held)) return 'same';
+    setOwn(baseline, TAGS, tags);
+    return 'wrote';
+  }
+  let wrote = false;
+  for (const change of changes) wrote = seedLeaf(baseline, live, declared, change, key) || wrote;
+  return wrote ? 'wrote' : 'same';
 }
 
 /** Drift's comparison of `baseline` against `aws` (the read unless given), with no AWS call. */
