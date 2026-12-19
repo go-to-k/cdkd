@@ -75,6 +75,11 @@ export class ServiceDiscoveryStack extends cdk.Stack {
       vpc: vpc.ref,
     });
 
+    // go-to-k/cdkd#8667 (verify.sh Phase 4b / 5): an HTTP namespace moved onto
+    // Cloud Control; at destroy it still holds a service from outside the
+    // stack that drains a minute later, as ECS Service Connect's do.
+    new servicediscovery.CfnHttpNamespace(this, 'DrainNamespace', { name: 'cdkd-svcdisc-drain-8667' });
+
     // Cloud Map service with ServiceAttributes (the #609 backfill prop).
     // namespaceId references the namespace's attrId -> DAG edge so the
     // namespace is created first. serviceAttributes uses custom (non-AWS_-

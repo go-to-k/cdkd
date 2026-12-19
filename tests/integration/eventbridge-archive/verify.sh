@@ -17,7 +17,13 @@
 #      SDK update succeeds, both values stay live and the archive was not recreated.
 #   4. Recreate the empty test archive on Cloud Control. Check rollback,
 #      one remaining setting and the refusal when none remain.
+#   4b. go-to-k/cdkd#8667: a second bus (CcBus) is moved onto Cloud Control
+#      while nothing holds it, then given an archive, which keeps a rule
+#      EventBridge manages on it.
 #   5. Destroy + assert archives + bus are gone and the cdkd state is removed.
+#      CcBus's Cloud Control delete must wait out its archive's managed
+#      rule, which AWS removes after the archive (#6479 on the SDK route);
+#      before #8667 its handler failed on the first refusal.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -64,7 +70,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 BUS_NAME="cdkd-integ-archive-bus"
 ARCHIVE_NAME="cdkd-integ-archive"
 REMOVAL_ARCHIVE_NAME="cdkd-integ-archive-removal"
-unset CDKD_ARCHIVE_CC
+unset CDKD_ARCHIVE_CC CDKD_CC_BUS_8667
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -80,6 +86,8 @@ cleanup() {
   aws events delete-archive --archive-name "${ARCHIVE_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws events delete-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws events delete-event-bus --name "${BUS_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws events delete-archive --archive-name cdkd-integ-archive-cc-bus --region "${REGION}" >/dev/null 2>&1 || true
+  aws events delete-event-bus --name cdkd-integ-archive-cc-bus --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -233,15 +241,30 @@ for phase in empty null; do
 done
 [ "$(archive_state)" = "${BEFORE}" ] || { echo "FAIL: refusal changed the archive record"; exit 1; }
 
+echo "==> Phase 4b: a second bus onto Cloud Control, then given an archive (#8667)"
+# The fixture's own bus cannot be re-created: its archives hold it, and a
+# named bus is deleted first (AWS refuses while their managed rules remain).
+CC_BUS_NAME="cdkd-integ-archive-cc-bus"
+CDKD_CC_BUS_8667=bus archive_deploy one --pin-cc-api RemovalArchive
+CDKD_CC_BUS_8667=bus archive_deploy one --pin-cc-api RemovalArchive --recreate-via-cc-api CcBus --force-stateful-recreation
+CDKD_CC_BUS_8667=archive archive_deploy one --pin-cc-api RemovalArchive --pin-cc-api CcBus
+CC_BUS_BY=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -r '.resources.CcBus.provisionedBy // "sdk"')
+[ "${CC_BUS_BY}" = "cc-api" ] || { echo "FAIL: premise: CcBus is provisioned by '${CC_BUS_BY}', not Cloud Control (the #8667 route)" >&2; exit 1; }
+MANAGED=$(aws events list-rules --event-bus-name "${CC_BUS_NAME}" --region "${REGION}" --query 'length(Rules[?ManagedBy])' --output text)
+[ "${MANAGED}" -ge 1 ] || { echo "FAIL: premise: no rule EventBridge manages on ${CC_BUS_NAME} (read '${MANAGED}')" >&2; exit 1; }
+echo "    CcBus recorded cc-api, ${MANAGED} managed rule(s) on it"
+export CDKD_CC_BUS_8667=archive
+
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "archive ${ARCHIVE_NAME} still exists after destroy" aws events describe-archive --archive-name "${ARCHIVE_NAME}" --region "${REGION}"
 assert_gone "archive ${REMOVAL_ARCHIVE_NAME} still exists after destroy" aws events describe-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}"
 assert_gone "event bus ${BUS_NAME} still exists after destroy" aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}"
+assert_gone "event bus cdkd-integ-archive-cc-bus still exists after destroy (#8667)" aws events describe-event-bus --name cdkd-integ-archive-cc-bus --region "${REGION}"
 echo "    archive + bus deleted"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — EventBridge Archive deploy/update/rollback/destroy, all 5 phases passed"
+echo "[verify] PASS — EventBridge Archive deploy/update/rollback/destroy, all 5 phases passed (#8667: Cloud Control bus waited out its managed rules)"

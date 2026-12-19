@@ -1,10 +1,8 @@
 import {
   EventBridgeClient,
   CreateEventBusCommand,
-  DeleteEventBusCommand,
   UpdateEventBusCommand,
   DescribeEventBusCommand,
-  ListRulesCommand,
   ListTagsForResourceCommand,
   PutPermissionCommand,
   TagResourceCommand,
@@ -13,6 +11,11 @@ import {
   type Tag,
 } from '@aws-sdk/client-eventbridge';
 import { busReadbackKeys } from './eventbridge-bus/readback-keys.js';
+import {
+  deleteBusOnceManagedRulesClear,
+  MANAGED_RULE_WAIT,
+  type ManagedRuleWait,
+} from './eventbridge-bus-delete.js';
 import { readEventBusAbsence } from './eventbridge-bus/orphan-absence.js';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -29,7 +32,6 @@ import {
 } from '../auxiliary-failure.js';
 import { reportCreatedResource } from '../created-resource-sink.js';
 import {
-  markNonRetryable,
   markRedactedCause,
   relayedNameCollision,
   wrapMaskedAwsError,
@@ -587,7 +589,14 @@ export class EventBridgeBusProvider implements ResourceProvider {
     const mask = maskerOrIdentity(context?.maskSecrets);
 
     try {
-      await this.deleteBusOnceManagedRulesClear(logicalId, physicalId, resourceType, mask);
+      await deleteBusOnceManagedRulesClear({
+        client: this.eventBridgeClient,
+        logicalId,
+        busName: physicalId,
+        resourceType,
+        mask,
+        wait: this.managedRuleWait,
+      });
       this.logger.debug(`Successfully deleted EventBus ${logicalId}`);
     } catch (error) {
       // The rule refusal and an interrupted wait are already in their final
@@ -645,133 +654,14 @@ export class EventBridgeBusProvider implements ResourceProvider {
   }
 
   /**
-   * How long {@link deleteBusOnceManagedRulesClear} waits out rules an AWS
-   * service manages. A field rather than constants so a suite can shorten it.
+   * How long `deleteBusOnceManagedRulesClear` (`eventbridge-bus-delete.ts`)
+   * waits out rules an AWS service manages. A field rather than constants so
+   * a suite can shorten it.
    */
-  managedRuleWait = {
-    pollIntervalMs: 5_000,
-    timeoutMs: 120_000,
+  managedRuleWait: ManagedRuleWait = {
+    ...MANAGED_RULE_WAIT,
     sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
   };
-
-  /**
-   * `DeleteEventBus`, leaving every rule on the bus alone (go-to-k/cdkd#6479).
-   *
-   * AWS refuses to delete a bus that still has rules, and so does
-   * CloudFormation, so a rule this stack does not own keeps the bus: cdkd
-   * refuses, naming the rules, rather than deleting another owner's rules. The
-   * stack's own rules reference the bus and are deleted before it.
-   *
-   * The one wait is for rules an AWS service MANAGES (`ManagedBy`), such as an
-   * archive's or a schema discoverer's: their owner is deleted first and AWS
-   * removes the rule after it, so the bus is retried until they are gone, up
-   * to {@link managedRuleWait}. A refusal that ListRules cannot explain (an
-   * empty listing, more than once) waits the same way, then refuses.
-   */
-  private async deleteBusOnceManagedRulesClear(
-    logicalId: string,
-    busName: string,
-    resourceType: string,
-    mask: MaskerFn
-  ): Promise<void> {
-    const { pollIntervalMs, timeoutMs, sleep } = this.managedRuleWait;
-    const deadline = Date.now() + timeoutMs;
-    const watch = startInterruptWatch(`EventBus ${logicalId} managed-rule wait`);
-    // An empty listing right after a has-rules refusal is retried at once ONCE
-    // (the last rule went between the two calls); a listing that keeps coming
-    // back empty while AWS keeps refusing waits like a managed rule does.
-    let retriedEmptyListing = false;
-    try {
-      for (;;) {
-        try {
-          await this.eventBridgeClient.send(new DeleteEventBusCommand({ Name: busName }));
-          return;
-        } catch (error) {
-          if (!isBusHasRulesRefusal(error)) throw error;
-        }
-        const rules = await this.listRulesOnBus(busName);
-        const unmanaged = rules.filter((rule) => !rule.managedBy);
-        if (unmanaged.length > 0) {
-          throw this.busHasRulesError(
-            logicalId,
-            busName,
-            resourceType,
-            mask,
-            `${unmanaged.length} rule(s) this stack does not delete: ` +
-              `${unmanaged.map((rule) => rule.name).join(', ')}. Delete or move them, then re-run`
-          );
-        }
-        if (Date.now() >= deadline) {
-          const seconds = Math.round(timeoutMs / 1000);
-          throw this.busHasRulesError(
-            logicalId,
-            busName,
-            resourceType,
-            mask,
-            rules.length === 0
-              ? `rules ListRules does not report, ${seconds}s after the first refusal. ` +
-                  'Check the bus for rules, then re-run'
-              : `rule(s) an AWS service manages, still there ${seconds}s later: ` +
-                  `${rules.map((rule) => `${rule.name} (${rule.managedBy})`).join(', ')}. ` +
-                  'AWS removes each when the resource that owns it (an archive, a schema ' +
-                  'discoverer) is deleted; delete that resource if this stack does not own it, ' +
-                  'then re-run'
-          );
-        }
-        if (watch.isInterrupted()) throw watch.onInterrupted();
-        if (rules.length === 0 && !retriedEmptyListing) {
-          retriedEmptyListing = true;
-          continue;
-        }
-        await sleep(pollIntervalMs);
-      }
-    } finally {
-      watch.dispose();
-    }
-  }
-
-  /** Every rule on the bus, with the service that manages it, if any. */
-  private async listRulesOnBus(busName: string): Promise<{ name: string; managedBy?: string }[]> {
-    const rules: { name: string; managedBy?: string }[] = [];
-    let nextToken: string | undefined;
-    do {
-      const page = await this.eventBridgeClient.send(
-        new ListRulesCommand({ EventBusName: busName, NextToken: nextToken })
-      );
-      for (const rule of page.Rules ?? []) {
-        if (rule.Name)
-          rules.push({ name: rule.Name, ...(rule.ManagedBy && { managedBy: rule.ManagedBy }) });
-      }
-      nextToken = page.NextToken;
-    } while (nextToken);
-    return rules;
-  }
-
-  /**
-   * The refusal for a bus that still has rules. Rule names are the user's, so
-   * the already-deleted classifiers must not read one as a not-found
-   * (`markNotGone`), and nothing a retry does removes them (`markNonRetryable`).
-   */
-  private busHasRulesError(
-    logicalId: string,
-    busName: string,
-    resourceType: string,
-    mask: MaskerFn,
-    remaining: string
-  ): ProvisioningError {
-    return markNonRetryable(
-      markNotGone(
-        new ProvisioningError(
-          mask(
-            safeMsg`Failed to delete EventBus ${logicalId}: AWS refuses to delete an event bus that has rules, and ${busName} still has ${remaining}.`
-          ),
-          resourceType,
-          logicalId,
-          busName
-        )
-      )
-    );
-  }
 
   /** go-to-k/cdkd#7977: whether no bus is named `physicalId`. */
   readResourceAbsence(id: string, type: string, ctx: { expectedRegion: string }) {
@@ -949,20 +839,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
     // bus reaching here needs an explicit `--resource` override.
     return null;
   }
-}
-
-/**
- * AWS's refusal of a `DeleteEventBus` while rules remain (measured us-east-1:
- * `ValidationException: EventBus can't be deleted since it has rules.`). Keyed
- * on the wording, so a reworded refusal falls through to the plain failure,
- * which still refuses the delete.
- */
-function isBusHasRulesRefusal(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    error.name === 'ValidationException' &&
-    /has rules/i.test(error.message)
-  );
 }
 
 /** A `DescribeEventBus` `Policy`, JSON-parsed when it parses. */

@@ -7,6 +7,7 @@ import {
   DescribeVpcsCommand,
   DescribeSecurityGroupsCommand,
   DescribeNetworkAclsCommand,
+  type EC2Client,
   type Tenancy,
   type CreateVpcCommandOutput,
   type VpcEncryptionControlConfiguration,
@@ -714,6 +715,16 @@ export async function deleteVpc(
   }
 }
 
+/** What the IPAM release waits read: the EC2 client and the logger. */
+export interface IpamReleaseWaiter {
+  readonly ec2Client: EC2Client;
+  readonly logger: {
+    debug(message: string): void;
+    info(message: string): void;
+    warn(message: string): void;
+  };
+}
+
 /**
  * go-to-k/cdkd#5633: an IPAM-allocated VPC's pool allocation outlives
  * `DeleteVpc`, and until it is released the pool refuses to deprovision its
@@ -741,7 +752,22 @@ export async function waitForVpcIpamRelease(
   properties: Record<string, unknown> | undefined,
   context: DeleteContext | undefined
 ): Promise<void> {
-  await this.waitForIpamAllocationRelease(
+  await vpcIpamReleaseWaitWith(this, vpcId, resourceType, properties, context);
+}
+
+/**
+ * {@link waitForVpcIpamRelease} on a given EC2 client and logger: the Cloud
+ * Control delete of a VPC passes its region-pinned client (go-to-k/cdkd#8667).
+ */
+export async function vpcIpamReleaseWaitWith(
+  waiter: IpamReleaseWaiter,
+  vpcId: string,
+  resourceType: string,
+  properties: Record<string, unknown> | undefined,
+  context: DeleteContext | undefined
+): Promise<void> {
+  await ipamAllocationReleaseWaitWith(
+    waiter,
     [properties?.['Ipv4IpamPoolId']],
     vpcId,
     'VPC',
@@ -770,6 +796,27 @@ export async function waitForIpamAllocationRelease(
   resourceType: string,
   context: DeleteContext | undefined
 ): Promise<void> {
+  await ipamAllocationReleaseWaitWith(
+    this,
+    poolIds,
+    resourceId,
+    noun,
+    expectedDuration,
+    resourceType,
+    context
+  );
+}
+
+/** {@link waitForIpamAllocationRelease} on a given EC2 client and logger. */
+async function ipamAllocationReleaseWaitWith(
+  waiter: IpamReleaseWaiter,
+  poolIds: readonly unknown[],
+  resourceId: string,
+  noun: string,
+  expectedDuration: string,
+  resourceType: string,
+  context: DeleteContext | undefined
+): Promise<void> {
   const pending = new Set(
     poolIds.filter(
       (poolId): poolId is string => typeof poolId === 'string' && IPAM_POOL_ID_PATTERN.test(poolId)
@@ -781,7 +828,7 @@ export async function waitForIpamAllocationRelease(
   const plural = pending.size > 1;
   // Said up front: the release takes minutes, and a silent wait reads as a
   // hang. The per-resource warn-after timer repeats the reminder later.
-  this.logger.info(
+  waiter.logger.info(
     mask(
       plural
         ? safeMsg`  Waiting for IPAM pools ${pools} to release the allocations of deleted ${noun} ${resourceId}; ${expectedDuration}, and the pool CIDRs cannot be deprovisioned before then`
@@ -795,7 +842,7 @@ export async function waitForIpamAllocationRelease(
       let token: string | undefined;
       let pages = 0;
       do {
-        const page = await this.ec2Client.send(
+        const page = await waiter.ec2Client.send(
           new GetIpamPoolAllocationsCommand({ IpamPoolId: poolId, NextToken: token })
         );
         if ((page.IpamPoolAllocations ?? []).some((a) => a.ResourceId === resourceId)) {
@@ -830,7 +877,7 @@ export async function waitForIpamAllocationRelease(
       }
       return truncated ? 'unknown (allocation listing truncated)' : undefined;
     },
-    logger: this.logger,
+    logger: waiter.logger,
     pollIntervalMs: vpcIpamReleaseWait.pollIntervalMs,
     maxWaitMs: vpcIpamReleaseWait.maxWaitMs,
   });

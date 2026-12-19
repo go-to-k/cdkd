@@ -206,7 +206,20 @@ declaring no `PendingWindowInDays` is scheduled for 30 days on either route,
 CloudFormation's default. Such a Cloud Control record of a KMS key, a target
 group or a Cloud Map service first gets the step its SDK provider runs before
 the delete: a pipe or ECS service of the stack that kept it as a removed
-reference is switched off it.
+reference is switched off it. The other types whose SDK delete does more than
+send the delete get the same steps on Cloud Control: an IAM role waits for the
+VPC interfaces of an event source mapping the run deleted (the mapping's
+delete registers itself for that wait), a security group in a stack with VPC Lambda functions
+or mappings has their stranded interfaces deleted first (and again on the
+handler's dependent-object refusal, before one more delete), a VPC with a recorded
+IPAM pool waits for the allocation release, a Cloud Map namespace is re-sent
+while ECS Service Connect services drain, an event bus is re-sent while only
+AWS-managed rules remain, and a table bucket, vector bucket or ECR repository
+is emptied under `--force-stateful-recreation` (a repository also under CDK's
+`autoDeleteImages` tag, after its recorded creation time is compared with the
+live repository). A role or group deleted ahead of its same-name
+re-create, which removes the stack's own instance profiles or members first,
+is deleted by its SDK provider.
 
 An `AWS::GameLift::GameServerGroup` is always deleted by cdkd's own GameLift
 call, which sends a declared `DeleteOption`: `RETAIN` keeps the group's Auto

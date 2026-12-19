@@ -22,6 +22,14 @@
    role, until no interface Lambda's provisioning session made under the role
    is left (RoleWaitsEni).
 
+   go-to-k/cdkd#8667: a Cloud Control-recorded mapping, role or group (its
+   type's sticky exemption keeps it on Cloud Control at delete) was deleted
+   by Cloud Control `DeleteResource` with none of the steps above: the
+   mapping registered nothing, so no role waited, and the group's handler
+   waits on the interface instead of refusing (measured, us-east-1: in
+   progress for 922 s, then FAILED), so no cleanup ran.  Fixed (CcRunsSteps): the
+   Cloud Control delete runs them (sdk-pre-delete-steps.ts).
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/lambda-eventsource/delete.ts
      src/provisioning/esm-role-interface-wait.ts
@@ -29,6 +37,7 @@
      src/analyzer/implicit-delete-deps.ts
      src/provisioning/providers/ec2/lambda-eni-cleanup.ts
      src/provisioning/providers/ec2/security-group.ts
+     src/provisioning/cloud-control/sdk-pre-delete-steps.ts
 
    Code map:
      DelEsm   delete.ts:206 noteMappingDeleteForRoles (registers the mapping
@@ -59,7 +68,7 @@
               past it the role's delete warns and goes on (RoleWaitsEni = FALSE
               behaviour); a Ctrl-C throws, the role kept.
      DelSg    security-group.ts:509 on "dependent object",
-              cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:82
+              cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:84
               (CleanStranded: also an `available`, unattached interface made
               by Lambda's provisioning session, lambda-eni-cleanup.ts:38),
               then sleep and retry, SgBudget attempts (security-group.ts:466,
@@ -74,16 +83,35 @@
      foreign  the interface sits in a security group the stack does not own
               (an MSK cluster's, a broker's): no DelSg; what is left there is
               the user's.
+     ccEsm, ccRole, ccSg  each record Cloud Control-recorded (CcRoute):
+              its delete is Cloud Control's.  The mapping's handler waits
+              until it reads not-found (WaitGone).  With CcRunsSteps, the
+              mapping registers (sdk-pre-delete-steps.ts:157), the role waits
+              (sdk-pre-delete-steps.ts:124) and the group's Lambda interfaces
+              are cleaned before the delete, on the SDK delete's schedule
+              until none is left (sdk-pre-delete-steps.ts:221): one DelSg
+              attempt stands for one cleanup round, SgBudget for the
+              schedule.  The re-clean on the handler's refusal (922 s, past
+              cdkd's wait) is not modelled.
 
    Time: one Tick is one retry sleep of the security group's delete, or an
    environment step; every AWS window is Bound ticks. *)
 EXTENDS Naturals
 
-CONSTANTS Bound, SgBudget, WaitGone, CleanStranded, RoleWaitsEni
+CONSTANTS Bound, SgBudget, WaitGone, CleanStranded, RoleWaitsEni, CcRoute, CcRunsSteps
 
-VARIABLES esm, etm, role, eni, ltm, late, foreign, sg, order, pc, tries, result
+VARIABLES esm, etm, role, eni, ltm, late, foreign, sg, order, pc, tries, result,
+          ccEsm, ccRole, ccSg
 
-vars == <<esm, etm, role, eni, ltm, late, foreign, sg, order, pc, tries, result>>
+vars == <<esm, etm, role, eni, ltm, late, foreign, sg, order, pc, tries, result,
+          ccEsm, ccRole, ccSg>>
+
+Routes == IF CcRoute THEN BOOLEAN ELSE {FALSE}
+
+\* The mapping's delete registered it for the role deletes that follow.
+Noted == ~ccEsm \/ CcRunsSteps
+\* The role's delete waits for the interfaces made under it.
+RoleWaits == RoleWaitsEni /\ Noted /\ (~ccRole \/ CcRunsSteps)
 
 Init ==
   /\ esm = "active" /\ etm = 0
@@ -94,6 +122,7 @@ Init ==
   /\ sg = IF foreign THEN "none" ELSE "live"
   /\ order \in {"roleFirst", "sgFirst"}
   /\ pc = "esm" /\ tries = 0 /\ result = "none"
+  /\ ccEsm \in Routes /\ ccRole \in Routes /\ ccSg \in Routes
 
 \* Lambda's side of the interface once the mapping is gone: removed while the
 \* role exists, left `available` (stranded) once it does not.
@@ -111,33 +140,34 @@ Tick ==
             ELSE IF ltm = 1 /\ eni = "in-use" THEN Released
             ELSE IF eni = "available" /\ role = "live" THEN "none"
             ELSE eni
-  /\ UNCHANGED <<role, late, foreign, sg, order, pc, tries, result>>
+  /\ UNCHANGED <<role, late, foreign, sg, order, pc, tries, result, ccEsm, ccRole, ccSg>>
 
 DelEsm ==
   /\ pc = "esm"
   /\ esm' = "deleting" /\ etm' = Bound
-  /\ pc' = IF WaitGone THEN "waitEsm" ELSE "rest"
-  /\ UNCHANGED <<role, eni, ltm, late, foreign, sg, order, tries, result>>
+  /\ pc' = IF WaitGone \/ ccEsm THEN "waitEsm" ELSE "rest"
+  /\ UNCHANGED <<role, eni, ltm, late, foreign, sg, order, tries, result, ccEsm, ccRole, ccSg>>
 
 \* waitForGoneAfterDelete returns on the not-found read.
 WaitEsm ==
   /\ pc = "waitEsm" /\ esm = "none"
   /\ pc' = "rest"
-  /\ UNCHANGED <<esm, etm, role, eni, ltm, late, foreign, sg, order, tries, result>>
+  /\ UNCHANGED <<esm, etm, role, eni, ltm, late, foreign, sg, order, tries, result, ccEsm, ccRole, ccSg>>
 
 RoleNext == order = "roleFirst" \/ sg # "live"
 
 DelRole ==
   /\ pc = "rest" /\ role = "live" /\ RoleNext
-  /\ (RoleWaitsEni => eni = "none")
+  /\ (RoleWaits => eni = "none")
   /\ role' = "none"
-  /\ UNCHANGED <<esm, etm, eni, ltm, late, foreign, sg, order, pc, tries, result>>
+  /\ UNCHANGED <<esm, etm, eni, ltm, late, foreign, sg, order, pc, tries, result, ccEsm, ccRole, ccSg>>
 
 \* One attempt of the security group's delete: the cleanup runs first (it is
 \* what the retry loop does between attempts), then DeleteSecurityGroup.
 DelSg ==
   /\ pc = "rest" /\ sg = "live" /\ (order = "sgFirst" \/ role = "none")
-  /\ LET cleaned == IF CleanStranded /\ eni = "available" THEN "none" ELSE eni IN
+  /\ LET clean == IF ccSg THEN CcRunsSteps ELSE CleanStranded
+         cleaned == IF clean /\ eni = "available" THEN "none" ELSE eni IN
      IF cleaned = "none"
        THEN /\ eni' = cleaned /\ sg' = "none" /\ tries' = 0
             /\ UNCHANGED <<esm, etm, ltm, result>>
@@ -155,12 +185,12 @@ DelSg ==
               /\ UNCHANGED <<sg, result>>
          ELSE /\ result' = "fail" /\ sg' = "failed"
               /\ UNCHANGED <<esm, etm, eni, ltm, tries>>
-  /\ UNCHANGED <<role, late, foreign, order, pc>>
+  /\ UNCHANGED <<role, late, foreign, order, pc, ccEsm, ccRole, ccSg>>
 
 Finish ==
   /\ pc = "rest" /\ role = "none" /\ sg \in {"none", "failed"}
   /\ pc' = "done" /\ result' = IF result = "none" THEN "ok" ELSE result
-  /\ UNCHANGED <<esm, etm, role, eni, ltm, late, foreign, sg, order, tries>>
+  /\ UNCHANGED <<esm, etm, role, eni, ltm, late, foreign, sg, order, tries, ccEsm, ccRole, ccSg>>
 
 \* The command has ended; AWS may still tick (Tick stays enabled).
 Done == pc = "done" /\ UNCHANGED vars

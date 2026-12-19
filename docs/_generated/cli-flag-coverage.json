@@ -765,6 +765,7 @@
         "dynamodb-streams",
         "ec2-instance-volume-attachment-drift",
         "ec2-vpc",
+        "ec2-vpc-ipam",
         "ecs-service-gateway-connectors",
         "efs-immutable-replacement",
         "efs-replication",
@@ -784,6 +785,7 @@
         "healthimaging-stateful-update-fallback",
         "iam-recreate-reattach",
         "lambda-esm-self-managed-kafka",
+        "lambda-esm-vpc-destroy",
         "loggroup-class-guard",
         "loggroup-never-expire-guard",
         "lost-child-after-failed-deploy",
@@ -816,10 +818,12 @@
         "rollback-sqs-cooldown",
         "s3-bucket-policy-existing",
         "s3-lifecycle",
+        "s3-vectors",
         "sagemaker-domain-vpc",
         "schedule-group-rename-rollback",
         "sdk-to-cc-autoroute",
         "sdk-unmodelled-nested-route",
+        "servicediscovery",
         "ssm-document-replace",
         "type-change-replacement",
         "update-replace"
@@ -1640,6 +1644,7 @@
         "ecs-service-gateway-connectors",
         "efs-replication",
         "eventbridge-archive",
+        "force-delete-options",
         "pipes-input-template-removal"
       ]
     },
@@ -1715,6 +1720,7 @@
         "drift-cc-unset-keys",
         "ec2-instance-volume-attachment-drift",
         "ec2-sg-source-group-name",
+        "ec2-vpc-ipam",
         "ecs-service-gateway-connectors",
         "efs-replication",
         "eventbridge-archive",
@@ -1723,6 +1729,7 @@
         "generated-name-lifecycle",
         "iam-recreate-reattach",
         "iam-role-prefixed-name-update",
+        "lambda-esm-vpc-destroy",
         "loggroup-never-expire-guard",
         "lost-child-after-failed-deploy",
         "noecho-parameter-masking",
@@ -1741,11 +1748,13 @@
         "rollback-replay-cc-generated-name",
         "s3-bucket-policy-existing",
         "s3-tables",
+        "s3-vectors",
         "scheduler-custom-group",
         "schema-v10-to-v11-migration",
         "sdk-ccapi-crossref",
         "sdk-to-cc-autoroute",
         "sdk-unmodelled-nested-route",
+        "servicediscovery",
         "sns-sqs-policy-rename",
         "ssm-document-replace"
       ]
@@ -1755,11 +1764,13 @@
       "integs": [
         "alb",
         "codebuild-project",
+        "force-delete-options",
         "foreign-holder-creates",
         "iam-recreate-reattach",
         "recreate-mixed-direction",
         "recreate-sns-topic-subscriptions",
         "recreate-via-sdk-provider",
+        "s3-vectors",
         "sdk-to-cc-autoroute"
       ]
     },
@@ -4490,6 +4501,7 @@
     "--name-query",
     "--names",
     "--namespace",
+    "--namespace-id",
     "--namespace-name",
     "--nat-gateway-id",
     "--nat-gateway-ids",

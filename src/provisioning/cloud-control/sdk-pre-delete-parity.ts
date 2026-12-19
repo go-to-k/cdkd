@@ -1,5 +1,20 @@
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { getStackRecords } from '../../deployment/stack-records-scope.js';
+import type { DeleteContext } from '../region-check.js';
+import {
+  ecrRepositorySteps,
+  eventBusSteps,
+  eventSourceMappingSteps,
+  iamGroupSteps,
+  iamRoleSteps,
+  namespaceSteps,
+  securityGroupSteps,
+  tableBucketSteps,
+  vectorBucketSteps,
+  vpcSteps,
+  type CcDeleteAround,
+  type CcDeleteResult,
+} from './sdk-pre-delete-steps.js';
 
 /**
  * go-to-k/cdkd#8649: a step an SDK provider's `delete` runs before its delete
@@ -111,21 +126,24 @@ const cloudMapServiceDetachServices: CcPreDeleteStep = async (provider, logicalI
  *
  * - `none`: the SDK delete touches nothing but the resource (a wait on, or a
  *   flag of, its own delete call included).
- * - `cc-runs`: the Cloud Control delete runs the step: `step` here, or the
- *   named code path (`where`).
+ * - `cc-runs`: the Cloud Control delete runs the step: `step` here (before
+ *   the delete), `around` (wrapping it: a step before, a wait after, a
+ *   retry of its refusal, or a hand-off to the SDK provider;
+ *   `sdk-pre-delete-steps.ts`, go-to-k/cdkd#8667), or the named code path
+ *   (`where`).
  * - `handler`: the registry handler does it (`note` cites its permissions).
  * - `gap`: skipped on the Cloud Control route, tracked in `issue`.
  */
 export type SdkPreDeleteParity =
   | { readonly kind: 'none' }
   | { readonly kind: 'cc-runs'; readonly step: CcPreDeleteStep }
+  | { readonly kind: 'cc-runs'; readonly around: CcDeleteAround }
   | { readonly kind: 'cc-runs'; readonly where: string }
   | { readonly kind: 'handler'; readonly note: string }
   | { readonly kind: 'gap'; readonly issue: number; readonly note: string };
 
 const NONE: SdkPreDeleteParity = { kind: 'none' };
-/** go-to-k/cdkd#8667: the steps still skipped on the Cloud Control route. */
-const gap = (note: string): SdkPreDeleteParity => ({ kind: 'gap', issue: 8667, note });
+const around = (wrap: CcDeleteAround): SdkPreDeleteParity => ({ kind: 'cc-runs', around: wrap });
 const handler = (note: string): SdkPreDeleteParity => ({ kind: 'handler', note });
 const HOLDER = 'the surviving-holder skip in cloud-control/delete.ts (deleteInIdLogScope)';
 
@@ -152,15 +170,13 @@ export const SDK_PRE_DELETE_PARITY: ReadonlyMap<string, SdkPreDeleteParity> = ne
   ['AWS::EC2::InternetGateway', NONE],
   ['AWS::EC2::NetworkAcl', NONE],
   ['AWS::EC2::RouteTable', NONE],
-  ['AWS::EC2::SecurityGroup', gap('deletes Lambda-managed ENIs on a dependent-object refusal')],
-  ['AWS::EC2::VPC', gap("waits for the IPAM pool to release the VPC's allocation")],
+  ['AWS::EC2::SecurityGroup', around(securityGroupSteps)],
+  ['AWS::EC2::VPC', around(vpcSteps)],
   ['AWS::EC2::VPCEndpoint', NONE],
-  [
-    'AWS::ECR::Repository',
-    gap(
-      'empties it under forceDataDelete or the CDK autoDeleteImages tag; a declared EmptyOnDelete is forwarded (#8640)'
-    ),
-  ],
+  // EmptyOnDelete, the CDK autoDeleteImages tag and forceDataDelete each send
+  // the forced delete (ecrRepositoryEmptyOnDelete, #8640, #8667); the step
+  // compares a recorded CreatedAt first.
+  ['AWS::ECR::Repository', around(ecrRepositorySteps)],
   // Scale-to-zero and the INACTIVE wait act on the service itself.
   ['AWS::ECS::Service', { kind: 'cc-runs', where: HOLDER }],
   ['AWS::EFS::MountTarget', NONE],
@@ -171,13 +187,13 @@ export const SDK_PRE_DELETE_PARITY: ReadonlyMap<string, SdkPreDeleteParity> = ne
     { kind: 'cc-runs', step: targetGroupDetachServices },
   ],
   ['AWS::Events::Archive', NONE],
-  ['AWS::Events::EventBus', gap('waits for service-managed rules to clear')],
+  ['AWS::Events::EventBus', around(eventBusSteps)],
   // Stops a running crawler: its own resource.
   ['AWS::Glue::Crawler', NONE],
   ['AWS::Glue::Database', NONE],
   ['AWS::Glue::Job', NONE],
   ['AWS::Glue::Workflow', NONE],
-  ['AWS::IAM::Group', gap("removes the stack's own users from the group")],
+  ['AWS::IAM::Group', around(iamGroupSteps)],
   [
     'AWS::IAM::InstanceProfile',
     handler('iam:RemoveRoleFromInstanceProfile (delete-blocker-rows-storage.ts)'),
@@ -186,10 +202,7 @@ export const SDK_PRE_DELETE_PARITY: ReadonlyMap<string, SdkPreDeleteParity> = ne
     'AWS::IAM::ManagedPolicy',
     handler('detaches the declared principals, deletes versions (delete-blocker-rows-storage.ts)'),
   ],
-  [
-    'AWS::IAM::Role',
-    gap("removes the role from the stack's own instance profiles; waits for mapping ENIs"),
-  ],
+  ['AWS::IAM::Role', around(iamRoleSteps)],
   [
     'AWS::IAM::User',
     handler(
@@ -198,7 +211,7 @@ export const SDK_PRE_DELETE_PARITY: ReadonlyMap<string, SdkPreDeleteParity> = ne
   ],
   ['AWS::KMS::Alias', NONE],
   ['AWS::KMS::Key', { kind: 'cc-runs', step: kmsKeyDetachPipes }],
-  ['AWS::Lambda::EventSourceMapping', gap("records the delete the role's ENI wait reads")],
+  ['AWS::Lambda::EventSourceMapping', around(eventSourceMappingSteps)],
   ['AWS::Lambda::NetworkConnector', NONE],
   ['AWS::Lambda::Url', NONE],
   ['AWS::Lambda::WebFunctionEndpoint', NONE],
@@ -214,14 +227,14 @@ export const SDK_PRE_DELETE_PARITY: ReadonlyMap<string, SdkPreDeleteParity> = ne
       'route53:DeleteQueryLoggingConfig, UpdateHostedZoneFeatures (delete-blocker-rows-services.ts)'
     ),
   ],
-  ['AWS::S3Tables::TableBucket', gap('empties it under forceDataDelete (replacement consent)')],
-  ['AWS::S3Vectors::VectorBucket', gap('empties it under forceDataDelete (replacement consent)')],
+  ['AWS::S3Tables::TableBucket', around(tableBucketSteps)],
+  ['AWS::S3Vectors::VectorBucket', around(vectorBucketSteps)],
   [
     'AWS::SecretsManager::Secret',
     handler('secretsmanager:RemoveRegionsFromReplication (delete-blocker-rows-storage.ts)'),
   ],
-  ['AWS::ServiceDiscovery::HttpNamespace', gap('retries while ECS-managed services drain')],
-  ['AWS::ServiceDiscovery::PrivateDnsNamespace', gap('retries while ECS-managed services drain')],
+  ['AWS::ServiceDiscovery::HttpNamespace', around(namespaceSteps)],
+  ['AWS::ServiceDiscovery::PrivateDnsNamespace', around(namespaceSteps)],
   ['AWS::ServiceDiscovery::Service', { kind: 'cc-runs', step: cloudMapServiceDetachServices }],
   ['AWS::SNS::Topic', { kind: 'cc-runs', where: 'cloud-control/sns-topic-subscriptions.ts' }],
   ['AWS::SQS::Queue', NONE],
@@ -244,4 +257,26 @@ export async function runCcPreDeleteStep(
 ): Promise<void> {
   const row = SDK_PRE_DELETE_PARITY.get(resourceType);
   if (row?.kind === 'cc-runs' && 'step' in row) await row.step(provider, logicalId, physicalId);
+}
+
+/**
+ * The Cloud Control delete `deleteViaCc`, wrapped in the SDK route's steps
+ * around it for a type whose row has them (go-to-k/cdkd#8667); every other
+ * type sends it as it is.
+ */
+export function runCcDeleteAround(
+  provider: CloudControlProvider,
+  resourceType: string,
+  logicalId: string,
+  physicalId: string,
+  properties: Record<string, unknown> | undefined,
+  context: DeleteContext | undefined,
+  deleteViaCc: () => Promise<CcDeleteResult>
+): Promise<CcDeleteResult> {
+  const row = SDK_PRE_DELETE_PARITY.get(resourceType);
+  if (row?.kind !== 'cc-runs' || !('around' in row)) return deleteViaCc();
+  return row.around(
+    { provider, resourceType, logicalId, physicalId, properties, context },
+    deleteViaCc
+  );
 }

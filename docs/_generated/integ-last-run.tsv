@@ -241,7 +241,7 @@ ec2-sg-source-group-name	2026-12-17T12:26:37Z	PASS	120	verify.sh	rc ok, orph cle
 ec2-subnet-dns64	2026-11-29T10:52:25Z	PASS	287	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-vpc	2026-12-15T16:44:52Z	PASS	320	verify.sh	rc ok, orph clean, us-east-1
 ec2-vpc-endpoint	2026-12-08T13:12:46Z	PASS	486	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
-ec2-vpc-ipam	2026-11-29T07:19:10Z	PASS	2874	verify.sh	rc ok, orph clean; #7208 full sweep
+ec2-vpc-ipam	2026-12-19T18:20:36Z	PASS	3507	verify.sh	rc ok, orph clean (#8675 94988b5b5)
 ecr	2026-12-03T10:42:06Z	PASS	80	standard	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 ecr-replication-destroy	2026-12-17T17:32:44Z	PASS	60	verify.sh	rc ok, orph clean, e95918b49
 ecr-scanning	2026-12-09T03:23:13Z	PASS	176	verify.sh	rc ok, orph clean
@@ -273,7 +273,7 @@ esm-replacement-rollback	2026-12-15T16:47:02Z	PASS	125	verify.sh	us-east-1; ESM 
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 eventbridge	2026-12-16T17:16:05Z	PASS	325	verify.sh	rc ok, orph clean; Phase 1.1 #8454 ok
 eventbridge-api-destination	2026-11-29T12:54:20Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbridge-archive	2026-12-13T20:00:08Z	PASS	147	verify.sh	rc ok, orph clean
+eventbridge-archive	2026-12-19T18:37:32Z	PASS	160	verify.sh	rc ok, orph clean (#8675 5679dd72a)
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-pipes	2026-12-18T18:26:02Z	PASS	416	verify.sh	rc ok, orph clean
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -289,7 +289,7 @@ final-snapshot-delete-parameters	2026-12-09T05:52:32Z	FAIL	7321	verify.sh	rc=143
 firehose-iceberg-destination	2026-12-09T19:12:28Z	PASS	193	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
 firehose-kinesis-source-replace	2026-12-18T12:22:06Z	PASS	170	verify.sh	rc ok, orph clean
 firehose-msk-source	2026-11-28T22:30:29Z	PASS	511	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
-force-delete-options	2026-12-19T15:52:59Z	PASS	281	verify.sh	rc ok, orph clean; #8649/#8651 PR #8669 SdkKey undeclared window 30d at 0ffe49bc2
+force-delete-options	2026-12-19T18:34:26Z	PASS	295	verify.sh	rc ok, orph clean (#8675 5679dd72a)
 foreign-holder-creates	2026-12-13T14:49:59Z	PASS	315	verify.sh	us-west-2; #8236 PR #8239
 fsx-lustre	2026-11-29T08:31:30Z	PASS	2644	verify.sh	rc ok, orph clean; #7208 full sweep
 fsx-ontap	2026-11-28T23:09:48Z	PASS	1444	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
@@ -327,7 +327,7 @@ iam-oidc-provider	2026-11-28T20:12:42Z	PASS	127	verify.sh	lane B #7208 destroy-d
 iam-policy-foreign-holder	2026-12-13T14:46:05Z	PASS	65	verify.sh	us-east-1; #8236 PR #8239
 iam-profile-policy-fix-forward-orphan	2026-11-29T11:45:43Z	PASS	203	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-propagation-stress	2026-11-29T12:43:29Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-iam-recreate-reattach	2026-12-15T16:08:22Z	PASS	461	verify.sh	rc ok, orph clean, us-east-1
+iam-recreate-reattach	2026-12-19T18:34:36Z	PASS	551	verify.sh	rc ok, orph clean (#8675 5679dd72a)
 iam-role-fix-forward-orphan	2026-11-29T12:39:17Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-role-policies-drift-clean	2026-11-29T10:08:15Z	PASS	684	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-role-prefixed-name-update	2026-12-15T03:39:09Z	PASS	457	verify.sh	rc ok, orph clean; MaxSigninSessionDuration 10800->14400->reset (#8318)
@@ -381,7 +381,7 @@ lambda-durable-replacement	2026-12-08T16:50:10Z	PASS	221	verify.sh	rc ok, orph c
 lambda-env-removal	2026-11-29T12:55:43Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-esm-documentdb	2026-11-29T09:42:10Z	PASS	1011	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-esm-self-managed-kafka	2026-12-15T16:05:14Z	PASS	270	verify.sh	rc ok, orph clean, us-east-1
-lambda-esm-vpc-destroy	2026-12-09T12:18:19Z	PASS	762	verify.sh	rc ok, orph clean; PR #7939 src at e38efcf9c with the phase-6 assert matching the role logical id (FnRole<hash>, fixed in this PR): all asserts incl. phases 5-6 (outside SG keeps no ENI, role delete waited); probe with iam-role/delete.ts + implicit-delete-deps.ts reverted FAILs at the wait assert (us-east-1)
+lambda-esm-vpc-destroy	2026-12-19T19:59:02Z	PASS	2024	verify.sh	rc ok, orph clean; phases 4 and 10 NOTE AWS removed ENI first (#8675 222095193)
 lambda-event-invoke-config-update	2026-12-02T05:09:11Z	PASS	205	verify.sh	rc ok, orph clean
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-layer-version-update	2026-11-30T08:33:54Z	PASS	350	verify.sh	rc ok, orph clean; #7362 phase 1.6 revert refusal
@@ -596,7 +596,7 @@ s3-replication-and-filter	2026-12-08T17:45:54Z	PASS	135	verify.sh	rc ok, orph cl
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-tables	2026-12-18T13:03:26Z	PASS	378	verify.sh	rc ok, orph clean; #8601 replication Metrics
-s3-vectors	2026-12-16T02:16:24Z	PASS	201	verify.sh	rc ok, orph clean (#8389 own-write logging note)
+s3-vectors	2026-12-19T18:29:20Z	PASS	235	verify.sh	rc ok, orph clean (#8675 5679dd72a)
 sagemaker-domain-vpc	2026-12-13T16:12:50Z	PASS	596	verify.sh	rc ok, orph clean, #8232 r1 EFS+NFS groups named
 schedule-group-rename-rollback	2026-12-15T16:19:30Z	PASS	225	verify.sh	rc ok, orph clean, us-east-1
 scheduled-task	2026-11-29T13:01:35Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
@@ -630,7 +630,7 @@ select-out-of-bounds	2026-11-29T13:02:20Z	PASS	43	verify.sh	rc ok, orph clean; #
 serverless-api	2026-12-03T15:38:23Z	PASS	130	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 servicecatalog-product-stack	2026-12-15T13:40:06Z	PASS	115	verify.sh	us-east-1; same product and v1 artifact, distinct v2 artifact, AcceptLanguage and ReplaceProvisioningArtifacts omitted on update; product, portfolio and artifacts gone; dedicated bucket removed
 servicecatalog-provisioned-product-tags	2026-12-12T19:58:59Z	PASS	386	verify.sh	final sha 440ea1f03 rc 0 orph clean
-servicediscovery	2026-12-17T15:38:09Z	PASS	200	verify.sh	rc ok, orph clean
+servicediscovery	2026-12-19T17:34:22Z	PASS	361	verify.sh	rc ok, orph clean (#8675 94988b5b5)
 servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
 servicediscovery-namespaces	2026-11-28T19:28:43Z	PASS	163	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
