@@ -218,6 +218,43 @@ export function isReplacementOp(op: CompletedOperation): boolean {
 }
 
 /**
+ * Whether a record is of a replacement op's old type (issue #2668: across a
+ * Type change an equal id is not the same resource; an unrecorded type on
+ * either side keeps the pre-#2668 id-only reading).
+ */
+function recordIsOldType(op: CompletedOperation, current: ResourceState): boolean {
+  const oldTypes = journaledOldTypes(op);
+  const oldTypeForCompare = isTypeChangeOp(op)
+    ? (oldTypes.stamped ?? oldTypes.recorded)
+    : undefined;
+  return (
+    oldTypeForCompare === undefined ||
+    !nonEmptyString(current.resourceType) ||
+    current.resourceType === oldTypeForCompare
+  );
+}
+
+/**
+ * Whether a replacement op's current record names its OLD copy: the old
+ * physical id, under the old type ({@link recordIsOldType}), and not another
+ * resource the equal id may name (issue #3892: a Glue table in another
+ * database, a Lambda permission on another function). Otherwise the record
+ * names the new copy, a resource of its own (go-to-k/cdkd#8674).
+ */
+export function recordNamesOldCopy(op: CompletedOperation, current: ResourceState): boolean {
+  return (
+    current.physicalId === op.previousState?.physicalId &&
+    recordIsOldType(op, current) &&
+    !equalIdNamesDifferentResources({
+      resourceType: op.resourceType,
+      physicalId: current.physicalId,
+      oldProperties: op.previousState?.properties,
+      newProperties: current.properties,
+    })
+  );
+}
+
+/**
  * go-to-k/cdkd#6120: an UPDATE whose provider `update()` moved the resource
  * to a new physical id and said it left the old one live for the cleanup
  * phase (`oldPhysicalIdLeftForCleanup`: a custom resource whose handler
@@ -406,33 +443,13 @@ export function classifyRollbackOp(
     // orphaned under UpdateReplacePolicy: Retain) and the NEW one carries a
     // different physical id. An in-place revert is guaranteed to throw on
     // the immutable property, so reverse the replacement instead.
-    // `&& sameTypeAsOld` (issue #2668): across a Type change an equal id is
-    // not the same resource (overlapping namespaces), so "state already points
-    // at the old id" additionally needs the record to BE the old type. An
-    // unrecorded type on either side keeps the pre-#2668 id-only reading.
-    const oldTypes = journaledOldTypes(op);
-    const oldTypeForCompare = isTypeChangeOp(op)
-      ? (oldTypes.stamped ?? oldTypes.recorded)
-      : undefined;
-    const sameTypeAsOld =
-      oldTypeForCompare === undefined ||
-      !nonEmptyString(current.resourceType) ||
-      current.resourceType === oldTypeForCompare;
+    const sameTypeAsOld = recordIsOldType(op, current);
     if (
-      current.physicalId === op.previousState!.physicalId &&
-      sameTypeAsOld &&
+      recordNamesOldCopy(op, current) &&
       // go-to-k/cdkd#5096: under a same-id re-create the id is no evidence:
       // the record says whether the reversal ran.
       // An undecidable one is not done: the reverse arm refuses it.
-      (!sameIdRecreated(op) || sameIdReversalDone(op, current) === true) &&
-      // Issue #3892: the equal id may be the NEW resource (a Glue table in
-      // another database); it is the old one only when its record says so.
-      !equalIdNamesDifferentResources({
-        resourceType: op.resourceType,
-        physicalId: current.physicalId,
-        oldProperties: op.previousState!.properties,
-        newProperties: current.properties,
-      })
+      (!sameIdRecreated(op) || sameIdReversalDone(op, current) === true)
     ) {
       // State already points at the old physical id — a prior reverse-
       // replacement (or manual fix) already reverted this op.

@@ -141,7 +141,8 @@ export function isSupersededResourceRecord(row: unknown): row is SupersededResou
  * delete-first replacement that re-created the resource under the same id:
  * deleting the entry would delete that live resource. An equal id under
  * another type may name a different resource (#2668), but the safe answer
- * is still "held": cdkd never deletes an id one of its records names.
+ * is still "held": cdkd never deletes an id one of its records names,
+ * except the entry's own row under another type ({@link supersededHolderOf}).
  */
 export function isSupersededHeld(
   entry: SupersededResourceRecord,

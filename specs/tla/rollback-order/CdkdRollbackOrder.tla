@@ -26,7 +26,7 @@
    may depend only on lower-numbered ones, so every graph is acyclic.
      kind[r]   what the deploy does to r:
        "none"     unchanged
-       "inplace"  in-place UPDATE; reverted in place (classify.ts:573)
+       "inplace"  in-place UPDATE; reverted in place (classify.ts:590)
        "cfKeep"   create-first replacement, new physical id, the old copy's
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:117 'deferred'); reversed by
@@ -48,9 +48,11 @@
                   step (replay-completed.ts:732); without it, one step with
                   no write ordered after it
        "tcGone", "tcKeepGone"  as "cfGone" and "cfKeepGone", for a
-                  replacement that changed the resource's TYPE and kept its
-                  physical id (two name spaces).  With Fix8674 the plan tells
-                  its copies apart by (type, id) (plan.ts:147)
+                  replacement that kept its physical id: a TYPE change (two
+                  name spaces) or an id another property places (#3892: a
+                  permission on another function).  With Fix8674 the plan
+                  tells its copies apart as classify.ts's replacement check
+                  does (plan.ts:147, `recordNamesOldCopy`)
                   and orders them as their "cf" twins;
                   without it, by id alone: "tcGone" is one step re-creating
                   the old copy and deleting the new one with no delete
@@ -193,7 +195,7 @@
          nested stack, no interrupt: their reorders are identities here.
      A3  A failed deploy journals no DELETE op: template removals run only in
          the post-success cleanup pass (execute.ts:286), and a journaled one
-         classifies 'unrecoverable-delete' (classify.ts:373).
+         classifies 'unrecoverable-delete' (classify.ts:410).
      A4  `revertReferences` is walked in ascending id order (the code walks
          the old record's dependency list order).
      A5  A delete-first reversal's delete of the new resource is never refused
