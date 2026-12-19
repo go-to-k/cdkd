@@ -24,6 +24,9 @@ import * as dsql from 'aws-cdk-lib/aws-dsql';
  * happened, then asserts a destroy attempt FAILS while protection is on,
  * and finally destroys with --remove-protection (issue #1312: the generic
  * CC protection flip) while protection is still on.
+ * A second, multi-Region cluster changes only its tag in Phase 2: verify.sh
+ * asserts its patch leaves `MultiRegionProperties` out (#8629), and that
+ * destroy removes it too.
  */
 export class DsqlStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

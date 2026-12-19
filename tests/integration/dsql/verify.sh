@@ -18,15 +18,18 @@
 #   2. Re-deploy with CDKD_TEST_UPDATE=true (phase tag flips to `two` AND
 #      deletion protection flips ON). Assert: identifier + creationTime
 #      unchanged (in-place, no replacement), the tag value updated in AWS,
-#      and deletionProtectionEnabled=true.
+#      and deletionProtectionEnabled=true. A second, multi-Region cluster
+#      (PENDING_SETUP, protection off) changes only its tag: its --verbose
+#      patch line must carry /Tags and no MultiRegionProperties (#8629), and
+#      it must keep its witness Region.
 #   3. Attempt destroy while protection is ON. Assert: destroy exits
 #      non-zero, the cluster is still ACTIVE, and the cdkd state file is
 #      still present (the failed delete must not drop the resource from
-#      state).
+#      state). The unprotected multi-Region cluster may be deleted here.
 #   4. Destroy with --remove-protection while protection is STILL ON
 #      (issue #1312: the generic CC protection flip patches
 #      DeletionProtectionEnabled=false in-place, then deletes). Assert:
-#      destroy succeeds, the cluster is gone, and the cdkd state file is
+#      destroy succeeds, both clusters are gone, and the cdkd state file is
 #      removed.
 #
 # Required env vars:
@@ -307,6 +310,21 @@ if [ "${status}" != "GONE" ] && [ "${status}" != "PENDING_DELETE" ] && [ "${stat
   exit 1
 fi
 echo "    cluster deleted (status: ${status})"
+
+# The multi-Region cluster (protection off) goes in Phase 3 or 4; it must be gone too.
+if gone_probe aws dsql get-cluster --identifier "${MR_ID}" --region "${REGION}"; then
+  mr_status="GONE"
+elif ! mr_status="$(aws dsql get-cluster --identifier "${MR_ID}" --region "${REGION}" \
+    --query 'status' --output text 2>&1)"; then
+  grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${mr_status}" \
+    && mr_status="GONE" \
+    || { echo "FAIL: get-cluster requery undetermined: ${mr_status}" >&2; exit 1; }
+fi
+if [ "${mr_status}" != "GONE" ] && [ "${mr_status}" != "PENDING_DELETE" ] && [ "${mr_status}" != "DELETING" ] && [ "${mr_status}" != "DELETED" ]; then
+  echo "FAIL: multi-Region cluster ${MR_ID} still exists (status ${mr_status}) after destroy" >&2
+  exit 1
+fi
+echo "    multi-Region cluster deleted (status: ${mr_status})"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"

@@ -137,6 +137,15 @@ describe('nested write-only rows at the wire (go-to-k/cdkd#8485)', () => {
     expect(patches()[0]).toContainEqual({ op: 'add', path: '/MultiRegionProperties', value: MULTI_REGION });
   });
 
+  it('a DSQL cluster declaring an unchanged Source still leaves the key out: Source is create-only, never re-sent unchanged', async () => {
+    const source = { PointInTime: { SourceClusterIdentifier: 'src', Target: { Timestamp: '2026-01-01T00:00:00Z' } } };
+    const bag = { MultiRegionProperties: MULTI_REGION, Source: source };
+    const schema = { ...JSON.parse(schemaOf(DSQL)), createOnlyProperties: ['/properties/Source'] };
+    mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify(schema) });
+    await update(DSQL, { ...bag, Tags: TAGS_B }, { ...bag, Tags: TAGS_A });
+    expect(patches()[0]).toEqual([{ op: 'add', path: '/Tags', value: TAGS_B }]);
+  });
+
   it('an S3 bucket: a Tags-only patch leaves a lifecycle with a delete-marker rule out; a sibling change re-adds it', async () => {
     const rules = { Rules: [{ Id: 'r', Status: 'Enabled', ExpiredObjectDeleteMarker: true }] };
     await update('AWS::S3::Bucket', { LifecycleConfiguration: rules, Tags: TAGS_B }, { LifecycleConfiguration: rules, Tags: TAGS_A });
