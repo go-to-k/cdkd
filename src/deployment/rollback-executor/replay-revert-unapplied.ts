@@ -63,8 +63,10 @@ export async function withUnappliedRevertKeys(args: {
   logger: Pick<Logger, 'debug'> & Partial<Pick<Logger, 'warn'>>;
 }): Promise<Record<string, unknown>> {
   const { logicalId, record, proof, read, provider } = args;
-  const sent = revertSentKeys(record.properties, args.reverted);
-  if (sent.size === 0 || proof === undefined || process.env['CDKD_NO_WAIT'] === 'true') return read;
+  const sent =
+    proof === undefined || process.env['CDKD_NO_WAIT'] === 'true'
+      ? new Set<string>()
+      : revertSentKeys(record.properties, args.reverted);
   const seed = (keys: ReadonlySet<string>) =>
     baselineHoldingExpected({
       logicalId,
@@ -73,22 +75,21 @@ export async function withUnappliedRevertKeys(args: {
       provider,
       against: 'template',
       keys,
-      proof,
+      ...(proof !== undefined && { proof }),
       ...(args.readContext && { readContext: args.readContext }),
     });
-  try {
-    let expected = await seed(sent);
-    if (expected.seeded.length === 0) return read;
-    const settled = await notInTransition(provider, logicalId, record, expected.seeded);
-    if (settled.length === 0) return read;
-    if (settled.length < expected.seeded.length) expected = await seed(new Set(settled));
+  // Every answer is the seeder's (an empty key set answers the read itself).
+  const first = await seed(sent);
+  const settled =
+    first.seeded.length === 0
+      ? []
+      : await notInTransition(provider, logicalId, record, first.seeded);
+  const expected = settled.length === first.seeded.length ? first : await seed(new Set(settled));
+  if (expected.seeded.length > 0) {
     (args.logger.warn ?? args.logger.debug).call(
       args.logger,
       safeMsg`Rollback: ${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the revert reported success, but the read right after it does not hold the restored ${displaySafe(expected.seeded.join(', '))}; 'cdkd drift' reports ${expected.seeded.length === 1 ? 'it' : 'them'}, and ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} sends ${expected.seeded.length === 1 ? 'it' : 'them'} again (go-to-k/cdkd#8661).`
     );
-    return expected.baseline;
-  } catch {
-    // No evidence is no claim: the read, as before go-to-k/cdkd#8661.
-    return read;
   }
+  return expected.baseline;
 }

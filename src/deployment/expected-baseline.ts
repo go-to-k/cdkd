@@ -70,6 +70,8 @@ export interface ExpectedBaseline {
   baseline: Record<string, unknown>;
   /** Top-level keys holding the expected value at a difference, sorted. */
   seeded: string[];
+  /** False when no comparison could be made (no route, or it failed): the read is AWS's. */
+  compared: boolean;
   /** Differing keys left at AWS's read, which drift therefore does not report. */
   unseeded: { key: string; reason: UnseededReason }[];
 }
@@ -80,7 +82,8 @@ interface ExpectedBaselineArgs {
   record: ResourceState;
   /** The fresh read about to be installed (already redacted where the caller redacts first). */
   read: Record<string, unknown>;
-  provider: ResourceProvider;
+  /** The record's route; none seeds nothing. */
+  provider: ResourceProvider | undefined;
   readContext?: ReadCurrentStateContext;
   /** What the record claims applied, where it is not yet its `properties` (the import's reconciled bag). */
   claimed?: Record<string, unknown>;
@@ -95,6 +98,25 @@ interface ExpectedBaselineArgs {
 /** The read with the expected value at each difference drift would report; see the header. */
 export async function baselineHoldingExpected(
   args: ExpectedBaselineArgs
+): Promise<ExpectedBaseline> {
+  const none = (compared: boolean): ExpectedBaseline => ({
+    baseline: args.read,
+    seeded: [],
+    unseeded: [],
+    compared,
+  });
+  if (args.keys !== undefined && args.keys.size === 0) return none(true);
+  if (args.provider === undefined) return none(false);
+  try {
+    return await seedExpected({ ...args, provider: args.provider });
+  } catch {
+    // No evidence either way: AWS's read, as before go-to-k/cdkd#8661.
+    return none(false);
+  }
+}
+
+async function seedExpected(
+  args: ExpectedBaselineArgs & { provider: ResourceProvider }
 ): Promise<ExpectedBaseline> {
   const { record, read } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
@@ -140,7 +162,7 @@ export async function baselineHoldingExpected(
       else delete baseline[key];
     } else {
       // A key the read lacks is AWS's removal only where the route reads it
-      // whenever it is set (`getDriftReadbackKeys`; a Cloud Control model).
+      // whenever it is set (an SDK route's `getDriftReadbackKeys`).
       if (!hasOwnKey(read, key) && !readsKeyWhenSet(args.provider, record, key, read)) continue;
       const outcome = seedKey(baseline, read, declared, key, keyChanges);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
@@ -152,6 +174,7 @@ export async function baselineHoldingExpected(
     baseline: seeded.size > 0 ? baseline : read,
     seeded: [...seeded].sort(),
     unseeded,
+    compared: true,
   };
 }
 
@@ -162,7 +185,9 @@ function readsKeyWhenSet(
   key: string,
   read: Record<string, unknown>
 ): boolean {
-  if (record.provisionedBy === 'cc-api') return true;
+  // A Cloud Control model may never hold a key it was sent (#8171); without
+  // an own write's proof that is no evidence either.
+  if (record.provisionedBy === 'cc-api') return false;
   return readbackKeysOf(provider, record.resourceType, read)?.includes(key) === true;
 }
 
@@ -202,13 +227,13 @@ function seedKey(
     return 'wrote';
   }
   let wrote = false;
-  for (const change of changes) wrote = seedLeaf(baseline, live, declared, change, key) || wrote;
+  for (const change of changes) wrote = seedAt(baseline, live, declared, change.path, key) || wrote;
   return wrote ? 'wrote' : 'same';
 }
 
 /** Drift's comparison of `baseline` against `aws` (the read unless given), with no AWS call. */
 function compare(
-  args: ExpectedBaselineArgs,
+  args: ExpectedBaselineArgs & { provider: ResourceProvider },
   baseline: Record<string, unknown>,
   againstTemplate: boolean,
   aws: Record<string, unknown> = args.read
@@ -292,53 +317,80 @@ export function secretBearingKey(
 }
 
 /**
- * Write the record's value at one difference into `baseline`, merged over
- * AWS's (a member only AWS holds, such as a generated id, stays), and answer
- * whether anything changed: a difference made only of members the record
- * never sets is no difference. A path through a list whose read element does
- * not sit where the comparison put it (a list the comparator sorts) is
- * written at the list.
+ * Write the record's value at one difference (`path`, a comparator path) into
+ * `baseline` (a copy of `live`), merged over AWS's ({@link expectedOverLive}),
+ * and answer whether anything changed: a difference made only of members the
+ * record never sets is no difference. The path is resolved against the
+ * record's own bag (a key holding a `.` included) down to its first list,
+ * which is written whole: the comparator's list indexes are of its sorted
+ * copy, not of the read.
  */
-function seedLeaf(
+function seedAt(
   baseline: Record<string, unknown>,
-  read: Record<string, unknown>,
+  live: Record<string, unknown>,
   declared: Record<string, unknown>,
-  change: PropertyDrift,
+  path: string,
   key: string
 ): boolean {
-  let segments = revertPathSegments(change.path);
-  let expected = change.stateValue;
-  if (segments[0] !== key || !hasOwnKey(declared, key)) {
-    segments = [key];
-    expected = declared[key];
-  } else {
-    const firstIndex = segments.findIndex((s) => typeof s === 'number');
-    if (firstIndex > 0 && !isDeepStrictEqual(valueAt(read, segments), change.awsValue)) {
-      segments = segments.slice(0, firstIndex);
-      expected = valueAt(declared, segments);
-    }
-  }
-  const live = valueAt(read, segments);
+  const segments = objectPathIn(path, declared) ?? [key];
+  if (segments[0] !== key) return writeMerged(baseline, live, declared, [key]);
+  return writeMerged(baseline, live, declared, segments);
+}
+
+function writeMerged(
+  baseline: Record<string, unknown>,
+  live: Record<string, unknown>,
+  declared: Record<string, unknown>,
+  segments: readonly string[]
+): boolean {
+  const expected = valueAt(declared, segments);
+  const held = valueAt(live, segments);
   if (expected === undefined) {
-    if (live === undefined) return false;
-    if (deleteLeaf(baseline, segments)) return true;
-    setOwn(baseline, key, structuredClone(declared[key]));
-    return true;
+    if (held === undefined) return false;
+    return deleteLeaf(baseline, segments);
   }
-  const merged = expectedOverLive(expected, live);
-  if (isDeepStrictEqual(merged, live)) return false;
-  if (!setLeaf(baseline, segments, merged)) {
-    // A shape the read does not share (a scalar where the record holds a
-    // struct): the record's whole value, which drift reports as it stands.
-    setOwn(baseline, key, structuredClone(declared[key]));
-  }
+  const merged = expectedOverLive(expected, held);
+  if (isDeepStrictEqual(merged, held)) return false;
+  if (setLeaf(baseline, segments, merged)) return true;
+  // A shape the read does not share (a scalar where the record holds a
+  // struct): the record's whole value at the key, merged over AWS's.
+  setOwn(baseline, segments[0]!, expectedOverLive(declared[segments[0]!], live[segments[0]!]));
   return true;
 }
 
 /**
- * `expected` over `live`: an object keeps each member only `live` holds, a
- * list of the same length merges element by element, and a scalar takes
- * AWS's type ({@link inAwsType}); anything else is `expected`.
+ * The object keys of `bag` a comparator path walks before its first list
+ * index, each the LONGEST own key the path continues with (a key may hold a
+ * `.`); `undefined` when the path leaves `bag`.
+ */
+function objectPathIn(path: string, bag: Record<string, unknown>): string[] | undefined {
+  const out: string[] = [];
+  let node: unknown = bag;
+  let pos = 0;
+  while (pos < path.length && path[pos] !== '[') {
+    if (!isPlainRecord(node)) return out.length > 0 ? out : undefined;
+    const here = node;
+    const key = Object.keys(here)
+      .filter((k) => {
+        if (!path.startsWith(k, pos)) return false;
+        const next = path[pos + k.length];
+        return next === undefined || next === '.' || next === '[';
+      })
+      .sort((a, b) => b.length - a.length)[0];
+    if (key === undefined) return out.length > 0 ? out : undefined;
+    out.push(key);
+    node = here[key];
+    pos += key.length;
+    if (path[pos] === '.') pos++;
+  }
+  return out;
+}
+
+/**
+ * `expected` over `live`: an object keeps each member only `live` holds; a
+ * list takes, for each expected element, the live element holding it (in any
+ * order), else the next unclaimed live element merged under it, else the
+ * element as expected; a scalar takes AWS's type ({@link inAwsType}).
  */
 function expectedOverLive(expected: unknown, live: unknown): unknown {
   if (isPlainRecord(expected) && isPlainRecord(live)) {
@@ -352,8 +404,24 @@ function expectedOverLive(expected: unknown, live: unknown): unknown {
     }
     return out;
   }
-  if (Array.isArray(expected) && Array.isArray(live) && expected.length === live.length) {
-    return expected.map((item, i) => expectedOverLive(item, live[i]));
+  if (Array.isArray(expected) && Array.isArray(live)) {
+    const claimed = new Set<number>();
+    const out: unknown[] = expected.map((item) => {
+      const at = live.findIndex(
+        (candidate, i) =>
+          !claimed.has(i) && isDeepStrictEqual(expectedOverLive(item, candidate), candidate)
+      );
+      if (at < 0) return undefined;
+      claimed.add(at);
+      return structuredClone(live[at]);
+    });
+    return expected.map((item, i) => {
+      if (out[i] !== undefined) return out[i];
+      const at = live.findIndex((_, j) => !claimed.has(j));
+      if (at < 0) return structuredClone(item);
+      claimed.add(at);
+      return expectedOverLive(item, live[at]);
+    });
   }
   return inAwsType(expected, live);
 }

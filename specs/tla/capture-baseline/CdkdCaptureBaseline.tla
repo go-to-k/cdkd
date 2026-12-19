@@ -38,9 +38,11 @@
      Seed      expected-baseline.ts:96 baselineHoldingExpected: a fresh read
                becomes the baseline with the record's claim at each
                difference drift reports (SeedExpected).  Its writers:
-     Refresh   observed-capture.ts:316 the deploy-start refresh of a record
+     Refresh   observed-capture.ts:317 the deploy-start refresh of a record
                with no baseline (observed-capture-expected.ts), a NO_CHANGE
                deploy after a missed or failed capture
+     Update    the same install for the read after an in-place update, at
+               the keys it left unchanged (UpdateOther)
      Import    import/observed-capture.ts:491 a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read
@@ -156,6 +158,13 @@ Refresh ==
   /\ oob' = FALSE
   /\ UNCHANGED <<staleHead, readFails, phase, tries, report, failed, declOob>>
 
+\* A later deploy updates ANOTHER key of the resource in place: the read right
+\* after it is the baseline, the declared key untouched by the update.
+UpdateOther ==
+  /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten
+  /\ baseClaim' = Installed(declOob) /\ rewritten' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob>>
+
 \* A failed later deploy's rollback reverts the resource in place; the update
 \* reports success and AWS did not take it, and the replay re-reads.
 RevertNotTaken ==
@@ -173,7 +182,7 @@ Drift ==
   /\ UNCHANGED <<staleHead, readFails, tries, baseline, marker, oob, failed>> /\ Fresh
 
 Next == Create \/ Head \/ GiveUp \/ FailBeforeDrain \/ OutOfBand \/ Drift
-  \/ DeclaredOutOfBand \/ Import \/ Refresh \/ RevertNotTaken
+  \/ DeclaredOutOfBand \/ Import \/ Refresh \/ UpdateOther \/ RevertNotTaken
 
 Spec == Init /\ [][Next]_vars
 

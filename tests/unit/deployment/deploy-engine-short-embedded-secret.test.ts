@@ -708,7 +708,15 @@ describe('DeployEngine - an embedded 1-3 character secret persists as its token 
     const state = priorState(previous);
     delete state.resources['Fn']!.observedProperties;
     mockStateBackend.getState!.mockResolvedValue({ state, etag: 'etag-1' });
-    mockProvider.readCurrentState!.mockResolvedValue(structuredClone(REDACTED_AS_LIVE));
+    // AWS holds the record's own values at its leaves (so the refresh seeds
+    // nothing, go-to-k/cdkd#8661) and today's plaintext at members only AWS
+    // holds, which the read installs as read.
+    mockProvider.readCurrentState!.mockResolvedValue({
+      Environment: {
+        Variables: { ...previous.Environment.Variables, LIVE_PORT: PORT_LITERAL_PLAINTEXT, LIVE_PIN: PIN },
+      },
+      Handler: 'index.handler',
+    });
     // No CREATE and no UPDATE: nothing populates `perResourceSecrets`.
     mockDiffCalculator.calculateDiff!.mockResolvedValue(new Map<string, ResourceChange>());
     mockDiffCalculator.hasChanges!.mockReturnValue(false);
@@ -721,11 +729,8 @@ describe('DeployEngine - an embedded 1-3 character secret persists as its token 
     expect(mockProvider.readCurrentState).toHaveBeenCalled();
     const record = savedState().resources['Fn']!;
     expect(record.observedProperties).toBeDefined();
-    // go-to-k/cdkd#8661: the record had no baseline and AWS differs from it at
-    // both leaves, so the refreshed baseline keeps the record's values there
-    // (drift reports them); the read reached the bag at its other members.
-    expect(envOf(record.observedProperties)['PORT_LITERAL']).toBe('port:ZZ');
-    expect(envOf(record.observedProperties)['PIN_WHOLE']).toBe('ZZ');
+    expect(envOf(record.observedProperties)['LIVE_PORT']).toBe(PORT_LITERAL_PLAINTEXT);
+    expect(envOf(record.observedProperties)['LIVE_PIN']).toBe(PIN);
     // The decisive negative: no expression this pass never resolved reaches a
     // bag it never produced, at either offset.
     expect(JSON.stringify(record.observedProperties)).not.toContain(PIN_EXPR);

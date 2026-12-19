@@ -96,7 +96,7 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
   it('the drain exemption: the deploy engine still saves through the persist choke point', () => {
     expect(EXEMPTIONS.map((e) => `${e.file}#${e.fn}`)).toEqual([
       'src/deployment/deploy-engine/observed-capture.ts#drainObservedCaptures',
-      'src/deployment/deploy-engine/observed-capture-expected.ts#installRefreshedBaseline',
+      'src/deployment/deploy-engine/observed-capture-expected.ts#installExpectedBaseline',
       'src/cli/commands/scrub/twin-references.ts#withObservedTwinsPositioned',
     ]);
     const engine = readFileSync(join(REPO_ROOT, 'src/deployment/deploy-engine.ts'), 'utf8');
@@ -599,7 +599,22 @@ export async function f(rec: any, provider: any) {
   rec.observedProperties = redactForState(seeded.baseline, {});
   rec.observedProperties = redactForState(rec.observedProperties, {});
 }`)
-      ).toEqual([['expected-seeded', 'fresh-read'], ['stored']]);
+      ).toEqual([['expected-seeded'], ['stored']]);
+    });
+
+    it('a fallback BESIDE the seeder is a bypass, even in a classified function', () => {
+      const [prov] = provenanceOf(`
+export async function f(rec: any, provider: any, ok: boolean) {
+  const read = await provider.readCurrentState('id');
+  const seeded = await baselineHoldingExpected({ read });
+  rec.observedProperties = redactForState(ok ? seeded.baseline : read, {});
+}`);
+      expect(prov).toEqual(['expected-seeded', 'fresh-read']);
+      expect(judgeBaselineWriters([site(prov as Site['provenance'])], [writer()])[0]).toMatch(
+        /classified expected-seeded but a value reaches it BESIDE baselineHoldingExpected/
+      );
+      // A seeded-only site needs a class too, so a new seeded writer is counted.
+      expect(judgeBaselineWriters([site(['expected-seeded'])], [])).toHaveLength(1);
     });
 
     it('fails an unclassified fresh-read writer, naming it and the remedy', () => {
@@ -616,7 +631,7 @@ export async function f(rec: any, provider: any) {
     });
 
     it('proves expected-seeded, and counts every class exactly in both directions', () => {
-      expect(judgeBaselineWriters([site(['expected-seeded', 'fresh-read'])], [writer()])).toEqual([]);
+      expect(judgeBaselineWriters([site(['expected-seeded', 'stored'])], [writer()])).toEqual([]);
       expect(judgeBaselineWriters([site(['fresh-read'])], [writer()])[0]).toMatch(
         /classified expected-seeded but its value never reaches baselineHoldingExpected/
       );

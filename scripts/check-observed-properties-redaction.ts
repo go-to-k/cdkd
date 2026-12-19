@@ -296,10 +296,10 @@ export const EXEMPTIONS: readonly Exemption[] = [
   },
   {
     file: 'src/deployment/deploy-engine/observed-capture-expected.ts',
-    fn: 'installRefreshedBaseline',
+    fn: 'installExpectedBaseline',
     count: 1,
     reason:
-      'the deploy-start refresh (go-to-k/cdkd#8661) installs a drained readback, seeded by ' +
+      'the deploy-start refresh and an in-place update\'s read (go-to-k/cdkd#8661) install a drained readback, seeded by ' +
       '`baselineHoldingExpected`, through the same persist choke point as `drainObservedCaptures` ' +
       '(bound (5))',
   },
@@ -357,10 +357,12 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
   },
   {
     file: 'src/deployment/deploy-engine/observed-capture-expected.ts',
-    fn: 'installRefreshedBaseline',
+    fn: 'installExpectedBaseline',
     count: 1,
     kind: 'expected-seeded',
-    reason: 'the deploy-start refresh of a record with no baseline (a missed capture)',
+    reason:
+      'the deploy-start refresh of a record with no baseline (a missed capture), and an in-place update\'s ' +
+      'keys it left unchanged (proven by the earlier baseline)',
   },
   {
     file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
@@ -374,7 +376,7 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     fn: 'drainObservedCaptures',
     count: 1,
     kind: 'post-own-write',
-    reason: 'the read right after this deploy\'s create / update (#8610 names the unapplied keys); the refresh of a record with no baseline goes to `installRefreshedBaseline`, and a masked re-capture is the stored baseline',
+    reason: 'the read right after this deploy\'s create or replacement (no earlier value proves AWS\'s spelling); an in-place update and the refresh of a record with no baseline go to `installExpectedBaseline` (#8610 names an update\'s unapplied sent keys), and a masked re-capture is the stored baseline',
   },
   {
     file: 'src/cli/commands/state/refresh-observed-stack.ts',
@@ -439,8 +441,11 @@ export function docsAnchorResolves(ref: string, root = REPO_ROOT): boolean {
 /** Whether a site must be classified: its value reaches a fresh read or an untraced root. */
 export function needsBaselineClass(site: Site): boolean {
   if (site.file.startsWith(`${REDACTION_DIR}/`)) return false;
-  return site.provenance.includes('fresh-read') || site.provenance.includes('unproven');
+  return site.provenance.some((root) => BYPASS_ROOTS.has(root) || root === 'expected-seeded');
 }
+
+/** A root the provenance pass reaches without passing the seeder. */
+const BYPASS_ROOTS: ReadonlySet<RootKind> = new Set(['fresh-read', 'unproven']);
 
 /** Failures of the baseline-writer classification, both directions, exact counts. */
 export function judgeBaselineWriters(
@@ -467,6 +472,11 @@ export function judgeBaselineWriters(
       failures.push(
         `${s.file}:${s.line} (${s.fn}) is classified expected-seeded but its value never reaches ` +
           `${[...EXPECTED_SEEDERS].join(' / ')}: \`${s.text}\``
+      );
+    } else if (w.kind === 'expected-seeded' && s.provenance.some((root) => BYPASS_ROOTS.has(root))) {
+      failures.push(
+        `${s.file}:${s.line} (${s.fn}) is classified expected-seeded but a value reaches it BESIDE ` +
+          `${[...EXPECTED_SEEDERS].join(' / ')} (provenance ${s.provenance.join(',')}): \`${s.text}\``
       );
     }
   }
@@ -938,7 +948,7 @@ class Judge {
    * The provenance pass (go-to-k/cdkd#8661): a redactor call is followed into
    * the value it redacts, a `readCurrentState` reached is `fresh-read`, any
    * other raw root `unproven`, and a call of an {@link EXPECTED_SEEDERS}
-   * function adds `expected-seeded`.
+   * function is `expected-seeded` and is not followed further.
    */
   private readonly provenance: boolean;
 
@@ -1647,7 +1657,12 @@ class Judge {
       }
       const target = this.functionNamed(callee, decl, file);
       if (target !== undefined) {
-        if (this.provenance && EXPECTED_SEEDERS.has(callee.text)) this.root(out, 'expected-seeded');
+        if (this.provenance && EXPECTED_SEEDERS.has(callee.text)) {
+          // The seeder's answer is the read with the claim put back: its own
+          // inputs are not followed, so a root found BESIDE it is a bypass.
+          this.root(out, 'expected-seeded');
+          return;
+        }
         this.inline(target, call, env, EMPTY_ENV, out, path);
         return;
       }

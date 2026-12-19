@@ -164,7 +164,7 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
   'src/deployment/deploy-engine/observed-capture-expected.ts': {
     sites: 1,
     why:
-      '`installRefreshedBaseline` (go-to-k/cdkd#8661) — the deploy-start refresh of a record ' +
+      '`installExpectedBaseline` (go-to-k/cdkd#8661) — the deploy-start refresh of a record ' +
       'with no baseline, split out of `drainObservedCaptures`; see UNREDACTED_AT_SITE below.',
   },
   'src/cli/commands/state/refresh-observed-stack.ts': {
@@ -501,7 +501,15 @@ describe('observedProperties write population (issue #2828)', () => {
       join(REPO_ROOT, 'src/deployment/deploy-engine/observed-capture.ts'),
       'utf-8'
     );
-    expect(callers).toContain('await installRefreshedBaseline(');
+    expect(callers).toContain('await installExpectedBaseline(');
+    // ...and nothing else calls it, so the choke point covers every install.
+    const importers = walkTsFiles(join(REPO_ROOT, 'src')).filter((f) =>
+      readFileSync(f, 'utf-8').includes('installExpectedBaseline')
+    );
+    expect(importers.map((f) => f.slice(REPO_ROOT.length + 1)).sort()).toEqual([
+      'src/deployment/deploy-engine/observed-capture-expected.ts',
+      'src/deployment/deploy-engine/observed-capture.ts',
+    ]);
     // ...and the reason it gives must still be TRUE: the engine's persist choke
     // point is what makes the bare assignment safe, so assert the choke point
     // is still wired rather than trusting the paragraph.

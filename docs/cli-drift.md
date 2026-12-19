@@ -95,11 +95,12 @@ is caught once the snapshot is taken again: on the next deploy that changes the
 resource, or at once with `cdkd state refresh-observed`.
 
 A snapshot taken after AWS was already changed out of band keeps that change
-visible. When cdkd records a snapshot for a resource it did not just write
-(the next deploy after a failed or interrupted one left a resource without a
-snapshot, `cdkd import`, a rollback whose update AWS reported done but did not
-apply), each property where AWS differs from what cdkd recorded keeps cdkd's
-value in the snapshot, so drift reports it and `--revert` restores it.
+visible. When cdkd records a snapshot for a property it did not just write
+(a deploy that updates other properties of the resource, the next deploy after
+a failed or interrupted one left a resource without a snapshot, `cdkd import`,
+a rollback whose update AWS reported done but did not apply), each property
+where AWS differs from what cdkd recorded keeps cdkd's value in the snapshot,
+so drift reports it and `--revert` restores it.
 [`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed)
 and `--accept` are the exceptions: they take what AWS holds.
 

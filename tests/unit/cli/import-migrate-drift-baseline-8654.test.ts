@@ -245,6 +245,9 @@ describe('a migrated record drifted under CloudFormation is reported by cdkd dri
     });
     expect(state.resources['Queue']!.observedProperties).toEqual(live);
     expect(log.info).not.toHaveBeenCalled();
+    // The row is named: drift will not report a difference there.
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(String(log.warn.mock.calls[0]![0])).toMatch(/Queue .* could not be compared with the template CloudFormation last deployed/);
   });
 
   it('a migration row in the reconcile set (kept the template) is reconciled, not seeded', async () => {
@@ -267,7 +270,7 @@ describe('a migrated record drifted under CloudFormation is reported by cdkd dri
       read,
       provider: providerFor(() => read) as ResourceProvider,
     });
-    expect(out).toEqual({ baseline: read, seeded: [], unseeded: [] });
+    expect(out).toEqual({ baseline: read, seeded: [], unseeded: [], compared: true });
     expect(out.baseline).toBe(read);
     expect(r.observedProperties).toBeUndefined();
   });

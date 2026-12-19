@@ -6,7 +6,7 @@ import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
 import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
-import { installRefreshedBaseline } from './observed-capture-expected.js'; // #8661
+import { installExpectedBaseline } from './observed-capture-expected.js'; // #8661
 import {
   stampCcUnsetKeysAtCapture,
   stampProviderOf,
@@ -312,8 +312,9 @@ export class ObservedCapture {
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         const prior = sent?.inPlace === true ? previous[logicalId] : undefined; // #8255
         const read = withCarriedKeys(this.deps, target, observed, !recapturedFrom && prior);
-        if (refreshes.get(logicalId) === entries[i]![1] && recapturedFrom === undefined) {
-          await installRefreshedBaseline(this.deps, logicalId, target, read, stateResources);
+        const refresh = refreshes.get(logicalId) === entries[i]![1];
+        if ((refresh || prior !== undefined) && recapturedFrom === undefined) {
+          await installExpectedBaseline(this.deps, logicalId, target, read, stateResources, prior);
         } else {
           target.observedProperties =
             recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });

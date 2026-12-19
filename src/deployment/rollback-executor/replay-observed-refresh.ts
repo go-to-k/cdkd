@@ -192,19 +192,19 @@ export async function withRefreshedObservedBaseline(
   }
   // go-to-k/cdkd#8661: an in-place revert keeps the restored value at a key it
   // sent that AWS did not take; the read itself still feeds the stamps below.
-  const baselineRead =
-    refresh.recreated !== true && !isReplacedByRevert(record)
-      ? await withUnappliedRevertKeys({
-          logicalId: refresh.op.logicalId,
-          record,
-          proof: restored.observedProperties,
-          reverted: [refresh.op.properties, refresh.op.attemptedProperties],
-          read: observed,
-          provider,
-          readContext,
-          logger: refresh.logger,
-        })
-      : observed;
+  // A re-created or replacing revert left a new resource: nothing was sent to
+  // it to judge, so the seeder answers its read as is.
+  const inPlace = refresh.recreated !== true && !isReplacedByRevert(record);
+  const baselineRead = await withUnappliedRevertKeys({
+    logicalId: refresh.op.logicalId,
+    record,
+    proof: restored.observedProperties,
+    reverted: inPlace ? [refresh.op.properties, refresh.op.attemptedProperties] : [],
+    read: observed,
+    provider,
+    readContext,
+    logger: refresh.logger,
+  });
   // go-to-k/cdkd#8255: an undeclared key the restored record's baseline holds
   // unset and another writer set since is not compared (the deploy's
   // post-update capture's rule). The earlier capture is the RESTORED record's,

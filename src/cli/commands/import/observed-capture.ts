@@ -485,31 +485,28 @@ export async function captureObservedForImportedResources(
             // properties a rebuilt record ends with (a migrated row's deployed
             // ones, a plain row's with each key a replacement kept), or a kept
             // record's earlier baseline. Its own catch: AWS's read, as before.
-            let expected: ExpectedBaseline | undefined;
-            try {
-              const rebuilt = rebuiltLogicalIds.has(logicalId);
-              expected = await baselineHoldingExpected({
-                logicalId,
-                record: resource,
-                claimed,
-                read,
-                provider,
-                readContext,
-                against: rebuilt ? 'template' : 'drift-baseline',
-              });
-            } catch (err) {
-              logger.debug(
-                safeMsg`Comparing ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}) with its record failed: ${err instanceof Error ? err.name : typeof err} — its baseline is AWS's read.`
-              );
-            }
+            // A comparison that fails answers the read itself (no evidence).
+            const expected = await baselineHoldingExpected({
+              logicalId,
+              record: resource,
+              claimed,
+              read,
+              provider,
+              readContext,
+              against: rebuiltLogicalIds.has(logicalId) ? 'template' : 'drift-baseline',
+            });
             // The seeded values come from the record's own redacted bags; the
             // bag goes back through the state redaction as the read did.
-            resource.observedProperties = redactForState(expected?.baseline ?? read, {
+            resource.observedProperties = redactForState(expected.baseline, {
               provenance: 'state-baseline',
               secrets: NO_RECORDED_SECRETS,
               source: resource.properties ?? {},
             });
-            if (expected !== undefined && seedsDeployed(logicalId)) {
+            if (seedsDeployed(logicalId) && !expected.compared) {
+              logger.warn(
+                safeMsg`Migrated ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}) in ${displayStackName(stackState.stackName)} could not be compared with the template CloudFormation last deployed, so 'cdkd drift' does not report a property AWS holds differently from it.`
+              );
+            } else if (seedsDeployed(logicalId)) {
               deployedOutcomes.set(logicalId, {
                 resourceType: resource.resourceType,
                 outcome: expected,

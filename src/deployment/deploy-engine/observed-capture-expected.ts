@@ -1,6 +1,8 @@
 /**
- * go-to-k/cdkd#8661: the deploy-start refresh of a record with no drift
- * baseline installs its read holding the record's value at each difference.
+ * go-to-k/cdkd#8661: a drained read installed as a drift baseline holds the
+ * record's value at each difference drift reports, for the deploy-start
+ * refresh of a record with no baseline and for an in-place update's keys it
+ * left unchanged.
  *
  * A record reaches the deploy with no `observedProperties` when its capture
  * was missed: a failed `--no-rollback` deploy (#8575), an interrupt, a read
@@ -17,44 +19,88 @@
 import type { Logger } from '../../types/config.js';
 import type { ResourceState } from '../../types/state.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
+import type { ResourceProvider } from '../../types/resource.js';
 import { baselineHoldingExpected } from '../expected-baseline.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { keyOrderFreeJson } from '../deploy-value-equality.js';
 
 /**
  * Install `read` as `target`'s baseline, with `target`'s value at each
- * difference drift reports. A failed comparison installs the read, as before.
- * The persist choke point redacts it as every drained capture.
+ * difference drift reports. Two drained reads take it (the drain's other
+ * captures, a create or a replacement, have no earlier value proving AWS's
+ * spelling and are installed as read):
+ *  - the deploy-start refresh of a record with no baseline (`prior` absent):
+ *    every difference from `properties`, as drift compares that record;
+ *  - the read right after an in-place update (`prior`, the record before it):
+ *    the keys the update left UNCHANGED, where the earlier baseline held the
+ *    recorded value (the spelling proof; with no earlier baseline, drift
+ *    compared `properties`) and the read does not. An out-of-band
+ *    change to such a key was drift before the update and stays drift; a key
+ *    the update changed is #8610's (`markUnappliedSentKeys`).
+ * A failed comparison installs the read, as before. The persist choke point
+ * redacts it as every drained capture. Its one caller is
+ * `drainObservedCaptures` (pinned by the #2828 population test).
  */
-export async function installRefreshedBaseline(
+export async function installExpectedBaseline(
   deps: { logger: Pick<Logger, 'debug'>; providerRegistry: ProviderRegistry },
   logicalId: string,
   target: ResourceState,
   read: Record<string, unknown>,
-  stateResources: Record<string, ResourceState>
+  stateResources: Record<string, ResourceState>,
+  prior?: ResourceState
 ): Promise<void> {
-  let baseline = read;
+  let provider: ResourceProvider | undefined;
   try {
-    const { provider } = deps.providerRegistry.getProviderFor({
+    provider = deps.providerRegistry.getProviderFor({
       resourceType: target.resourceType,
       provisionedBy: target.provisionedBy,
-    });
-    const expected = await baselineHoldingExpected({
-      logicalId,
-      record: target,
-      read,
-      provider,
-      readContext: buildReadCurrentStateContext({ resources: stateResources }, logicalId),
-    });
-    baseline = expected.baseline;
-    if (expected.seeded.length > 0) {
-      deps.logger.debug(
-        safeMsg`${displaySafe(logicalId)}: AWS differs from the record at ${displaySafe(expected.seeded.join(', '))}; the refreshed drift baseline keeps the recorded value there, so 'cdkd drift' reports it.`
-      );
-    }
+    }).provider;
   } catch {
-    // No evidence either way: AWS's read, as before go-to-k/cdkd#8661.
+    // No route: the seeder answers the read itself.
   }
-  target.observedProperties = markSameGenerationBag({ ...baseline });
+  // A comparison that fails answers the read itself (no evidence).
+  const expected = await baselineHoldingExpected({
+    logicalId,
+    record: target,
+    read,
+    provider,
+    readContext: buildReadCurrentStateContext({ resources: stateResources }, logicalId),
+    ...(prior !== undefined && {
+      against: 'template' as const,
+      keys: unchangedKeys(prior.properties, target.properties),
+      // No earlier baseline: drift compared `properties`, as for a refresh.
+      ...(prior.observedProperties !== undefined && { proof: prior.observedProperties }),
+    }),
+  });
+  const baseline = expected.baseline;
+  const seeded = expected.seeded.length > 0;
+  if (seeded) {
+    deps.logger.debug(
+      safeMsg`${displaySafe(logicalId)}: AWS differs from the record at ${displaySafe(expected.seeded.join(', '))}; the drift baseline keeps the recorded value there, so 'cdkd drift' reports it.`
+    );
+  }
+  // A seeded bag mixes the record's earlier values into this pass's read, so it
+  // takes no same-generation mark (`secret-redaction/pairs.ts`): the persist
+  // walk scrubs it as a prior generation.
+  target.observedProperties = seeded ? { ...baseline } : markSameGenerationBag({ ...baseline });
+}
+
+/** The top-level keys `after` holds with the same value `before` held. */
+function unchangedKeys(
+  before: Record<string, unknown> | undefined,
+  after: Record<string, unknown> | undefined
+): Set<string> {
+  const out = new Set<string>();
+  if (before === undefined || after === undefined) return out;
+  for (const key of Object.keys(after)) {
+    if (
+      Object.hasOwn(before, key) &&
+      keyOrderFreeJson(before[key]) === keyOrderFreeJson(after[key])
+    ) {
+      out.add(key);
+    }
+  }
+  return out;
 }

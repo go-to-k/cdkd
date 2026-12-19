@@ -81,6 +81,25 @@ const SHAPES: readonly Shape[] = [
     drifted: { Rules: [{ Id: 'gen-1', Prefix: 'a', Days: 2 }] },
   },
   {
+    // The comparator sorts a `{Key}` list, so its indexes are not the read's.
+    name: 'a keyed list the comparator sorts, with a generated member per element',
+    declared: { Items: [{ Key: 'b', V: 1 }, { Key: 'a', V: 1 }] },
+    held: { Items: [{ Key: 'b', V: 1, Gen: 'gb' }, { Key: 'a', V: 1, Gen: 'ga' }] },
+    drifted: { Items: [{ Key: 'b', V: 1, Gen: 'gb' }, { Key: 'a', V: 2, Gen: 'ga' }] },
+  },
+  {
+    name: 'a list AWS added an element to',
+    declared: { Nested: { L: [{ K: 'x' }] } },
+    held: { Nested: { L: [{ K: 'x', G: 1 }] } },
+    drifted: { Nested: { L: [{ K: 'x', G: 1 }, { K: 'y', G: 2 }] } },
+  },
+  {
+    name: 'a map key holding a dot',
+    declared: { Env: { Variables: { 'my.var': '1' } } },
+    held: { Env: { Variables: { 'my.var': '1' } } },
+    drifted: { Env: { Variables: { 'my.var': '2' } } },
+  },
+  {
     name: 'list tags beside a tag only AWS holds',
     declared: { Tags: [{ Key: 'team', Value: 'core' }] },
     held: { Tags: [{ Key: 'other', Value: 'y' }, { Key: 'team', Value: 'core' }] },
@@ -95,7 +114,18 @@ const SHAPES: readonly Shape[] = [
 ];
 
 /** A route that reads every property of these shapes whenever it is set. */
-const READ_KEYS = ['VisibilityTimeout', 'DelaySeconds', 'Cfg', 'Rules', 'Tags', 'QueueArn'];
+const READ_KEYS = [
+  'VisibilityTimeout',
+  'DelaySeconds',
+  'Cfg',
+  'Rules',
+  'Items',
+  'Nested',
+  'Env',
+  'Tags',
+  'QueueArn',
+  'Other',
+];
 
 function provider(read: () => Record<string, unknown>): ResourceProvider {
   return {
@@ -116,6 +146,18 @@ function record(properties: Record<string, unknown>, extra: Partial<ResourceStat
 }
 
 const quietLogger = { debug: () => {}, info: () => {}, warn: () => {} };
+
+function captureWith(p: ResourceProvider): ObservedCapture {
+  return new ObservedCapture({
+    logger: quietLogger,
+    options: { captureObservedState: true, dryRun: false },
+    resolver: {} as never,
+    providerRegistry: { getProviderFor: () => ({ provider: p, provisionedBy: 'sdk' }) } as never,
+    printingSecretsFor: () => undefined,
+    fingerprintNoEchoValues: () => undefined,
+    provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+  });
+}
 
 /** A writer: the record after it installs `live` as the baseline. */
 type Writer = (shape: Shape, live: Record<string, unknown>) => Promise<ResourceState>;
@@ -154,19 +196,27 @@ const WRITERS: Record<string, Writer> = {
   // The deploy-start refresh of a record whose capture was missed.
   'deploy-start refresh': async (shape, live) => {
     const p = provider(() => live);
-    const capture = new ObservedCapture({
-      logger: quietLogger,
-      options: { captureObservedState: true, dryRun: false },
-      resolver: {} as never,
-      providerRegistry: { getProviderFor: () => ({ provider: p, provisionedBy: 'sdk' }) } as never,
-      printingSecretsFor: () => undefined,
-      fingerprintNoEchoValues: () => undefined,
-      provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
-    });
+    const capture = captureWith(p);
     const rec = record(shape.declared, { observedCaptureMissed: true });
     const resources = { [ID]: rec };
     capture.kickOffAutoRefreshObservedProperties(resources, { imports: [], outputReads: [] } as never);
     await capture.drainObservedCaptures(resources, { [ID]: rec });
+    return resources[ID]!;
+  },
+  // A later deploy's in-place update of ANOTHER key: the read right after it.
+  'in-place update of another key': async (shape, live) => {
+    const p = provider(() => ({ ...live, Other: 'new' }));
+    const capture = captureWith(p);
+    const prior = record({ ...shape.declared, Other: 'old' }, {
+      observedProperties: { ...structuredClone(shape.held), Other: 'old' },
+    });
+    const rec = record({ ...shape.declared, Other: 'new' });
+    const resources = { [ID]: rec };
+    capture.kickOffObservedCapture(p, ID, rec.physicalId, TYPE, {}, { afterOwnWrite: true }, undefined, undefined, {
+      sent: ['Other'],
+      inPlace: true,
+    });
+    await capture.drainObservedCaptures(resources, { [ID]: prior });
     return resources[ID]!;
   },
   // A rollback's in-place revert from a forward value at every key.
@@ -206,16 +256,22 @@ async function driftPaths(rec: ResourceState, live: Record<string, unknown>): Pr
 describe('a fresh read installed as a baseline keeps every difference drift reports (#8661)', () => {
   const cases = Object.keys(WRITERS).flatMap((writer) => SHAPES.map((shape) => [writer, shape.name, shape] as const));
 
+  /** What AWS holds beside the shape for a writer that wrote another key. */
+  const live = (writer: string, bag: Record<string, unknown>): Record<string, unknown> =>
+    writer === 'in-place update of another key' ? { ...bag, Other: 'new' } : bag;
+
   it.each(cases)('%s, %s: AWS differing is reported', async (writer, _name, shape) => {
     const rec = await WRITERS[writer]!(shape, shape.drifted);
     expect(rec.observedProperties, 'a baseline was installed').toBeDefined();
-    expect(await driftPaths(rec, shape.drifted)).not.toEqual([]);
+    const paths = await driftPaths(rec, live(writer, shape.drifted));
+    expect(paths).not.toEqual([]);
+    expect(paths.every((p) => Object.keys(shape.declared).some((k) => p === k || p.startsWith(`${k}.`) || p.startsWith(`${k}[`)))).toBe(true);
   });
 
   it.each(cases)('%s, %s: AWS holding the claim is clean, and stays clean once restored', async (writer, _name, shape) => {
     const rec = await WRITERS[writer]!(shape, shape.held);
-    expect(await driftPaths(rec, shape.held)).toEqual([]);
+    expect(await driftPaths(rec, live(writer, shape.held))).toEqual([]);
     const drifted = await WRITERS[writer]!(shape, shape.drifted);
-    expect(await driftPaths(drifted, shape.held), 'restoring the claim clears the report').toEqual([]);
+    expect(await driftPaths(drifted, live(writer, shape.held)), 'restoring the claim clears the report').toEqual([]);
   });
 });

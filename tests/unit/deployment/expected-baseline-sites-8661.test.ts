@@ -133,14 +133,72 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     expect((await seed(['DelaySeconds', 'VisibilityTimeout'])).seeded).toEqual(['DelaySeconds']);
     expect((await seed(['VisibilityTimeout'])).seeded).toEqual([]);
     expect((await seed(undefined)).seeded).toEqual([]);
-    // A Cloud Control model holds every readable key.
+    // A Cloud Control model may never hold a key it was sent (#8171): no evidence.
     const cc = await baselineHoldingExpected({
       logicalId: ID,
       record: record({ DelaySeconds: 5 }, { provisionedBy: 'cc-api' }),
       read: {},
       provider: provider(() => ({})),
     });
-    expect(cc.seeded).toEqual(['DelaySeconds']);
+    expect(cc.seeded).toEqual([]);
+  });
+
+  it('a secret on the earlier baseline keeps the read; tags in a shape cdkd cannot merge are named', async () => {
+    const kept = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record(
+        { Cfg: { a: 'x', b: 1 } },
+        { observedProperties: { Cfg: { a: SECRET_REF, b: 1 } } }
+      ),
+      read: { Cfg: { a: 'plain', b: 2 } },
+      provider: provider(() => ({})),
+    });
+    expect(kept).toMatchObject({ seeded: [], unseeded: [{ key: 'Cfg', reason: 'secret' }] });
+    expect(kept.baseline).toEqual({ Cfg: { a: 'plain', b: 2 } });
+    const tags = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ Tags: 'not-a-tag-list' }),
+      read: { Tags: [{ Key: 'a', Value: 'b' }] },
+      provider: provider(() => ({}), { getDriftReadbackKeys: () => ['Tags'] } as Partial<ResourceProvider>),
+    });
+    expect(tags.unseeded).toEqual([{ key: 'Tags', reason: 'tags-shape' }]);
+    expect(tags.baseline).toEqual({ Tags: [{ Key: 'a', Value: 'b' }] });
+  });
+
+  it('no route, or a comparison that throws, installs the read and says it compared nothing', async () => {
+    const read = { VisibilityTimeout: 61 };
+    expect(
+      await baselineHoldingExpected({ logicalId: ID, record: record({ VisibilityTimeout: 60 }), read, provider: undefined })
+    ).toEqual({ baseline: read, seeded: [], unseeded: [], compared: false });
+    const throwing = provider(() => read, {
+      getDriftUnknownPaths: () => {
+        throw new Error('boom');
+      },
+    } as Partial<ResourceProvider>);
+    const out = await baselineHoldingExpected({ logicalId: ID, record: record({ VisibilityTimeout: 60 }), read, provider: throwing });
+    expect(out).toEqual({ baseline: read, seeded: [], unseeded: [], compared: false });
+    // At the refresh site: a route that cannot be resolved installs the read.
+    const rec = record({ VisibilityTimeout: 60 });
+    const resources = { [ID]: rec };
+    const capture = new ObservedCapture({
+      logger: { debug: () => {}, warn: () => {} },
+      options: { captureObservedState: true, dryRun: false },
+      resolver: {} as never,
+      providerRegistry: {
+        getProviderFor: vi
+          .fn()
+          .mockReturnValueOnce({ provider: provider(() => read), provisionedBy: 'sdk' })
+          .mockImplementation(() => {
+            throw new Error('unsupported');
+          }),
+      } as never,
+      printingSecretsFor: () => undefined,
+      fingerprintNoEchoValues: () => undefined,
+      provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+    });
+    capture.kickOffAutoRefreshObservedProperties(resources, { imports: [], outputReads: [] } as never);
+    await capture.drainObservedCaptures(resources, { [ID]: rec });
+    expect(rec.observedProperties).toEqual(read);
   });
 
   it('leaves a key it never seeds: unsettled, an accepted create-only drop, a read-model omission', async () => {
@@ -211,6 +269,54 @@ describe('B: a rollback in-place revert AWS reported applied but did not take', 
     expect((await refresh(provider(() => notTaken), vi.fn(), { recreated: true })).observedProperties).toEqual(
       notTaken
     );
+  });
+
+  it('a restored record with no earlier baseline has no proof: the read is installed', async () => {
+    const noProof = record({ VisibilityTimeout: 60 });
+    const out = await withRefreshedObservedBaseline(
+      { ...structuredClone(noProof), observedProperties: { VisibilityTimeout: 90 } },
+      {
+        provider: provider(() => notTaken),
+        op: { logicalId: ID, resourceType: TYPE, properties: { VisibilityTimeout: 90 } },
+        desiredProps: { VisibilityTimeout: 60 },
+        restored: noProof,
+        stateResources: {},
+        secrets: new Map(),
+        noEcho: { substituted: [] },
+        mask: (t) => t,
+        logger: { debug: () => {} },
+        inScope: (fn) => fn(),
+        capture: true,
+        publicTokens: new Set(),
+      }
+    );
+    expect(out.observedProperties).toEqual(notTaken);
+  });
+
+  it('a key AWS is still changing is left while a settled one is kept', async () => {
+    const both = record(
+      { VisibilityTimeout: 60, DelaySeconds: 5 },
+      { observedProperties: { VisibilityTimeout: 60, DelaySeconds: 5, QueueArn: 'arn' } }
+    );
+    const read = { VisibilityTimeout: 90, DelaySeconds: 9, QueueArn: 'arn' };
+    const out = await withRefreshedObservedBaseline(structuredClone(both), {
+      provider: provider(() => read, {
+        unsettledInTransition: async () => new Set(['DelaySeconds']),
+        getDriftReadbackKeys: () => ['VisibilityTimeout', 'DelaySeconds'],
+      } as Partial<ResourceProvider>),
+      op: { logicalId: ID, resourceType: TYPE, properties: { VisibilityTimeout: 90, DelaySeconds: 9 } },
+      desiredProps: { VisibilityTimeout: 60, DelaySeconds: 5 },
+      restored: both,
+      stateResources: {},
+      secrets: new Map(),
+      noEcho: { substituted: [] },
+      mask: (t) => t,
+      logger: { debug: () => {} },
+      inScope: (fn) => fn(),
+      capture: true,
+      publicTokens: new Set(),
+    });
+    expect(out.observedProperties).toEqual({ VisibilityTimeout: 60, DelaySeconds: 9, QueueArn: 'arn' });
   });
 
   it('a key the earlier baseline never held as recorded is unproven, and a key the revert did not send is left', async () => {
