@@ -414,7 +414,7 @@ export async function updateInScope(
   // removed list REPLACES the table, and an added one fails the update with
   // "LocalSecondaryIndex template can be updated only to values matching
   // existing resource". The diff routes a removal to a replacement
-  // (`globalTableLocalSecondaryIndexesRemoved` in the replacement rules), so
+  // (`dynamoDbLocalSecondaryIndexesRemoved` in the replacement rules), so
   // only an added or changed list normally reaches this refusal. An absent
   // list and an empty one both declare no index.
   if (
