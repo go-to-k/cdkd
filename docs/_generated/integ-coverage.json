@@ -6925,6 +6925,7 @@
         "ecr",
         "ecr-replication-destroy",
         "ecr-scanning",
+        "force-delete-options",
         "local-invoke-from-cfn-stack",
         "local-run-task",
         "local-run-task-from-state",
@@ -6962,6 +6963,10 @@
         ],
         "ecr-scanning": [
           "l2"
+        ],
+        "force-delete-options": [
+          "l1",
+          "literal"
         ],
         "local-invoke-from-cfn-stack": [
           "l2"
@@ -9538,6 +9543,7 @@
         "ec2-instance",
         "ecr-scanning",
         "eventbridge",
+        "force-delete-options",
         "infra-security",
         "kms-encryption",
         "lambda-durable-replacement",
@@ -9606,6 +9612,10 @@
         ],
         "eventbridge": [
           "l2"
+        ],
+        "force-delete-options": [
+          "l1",
+          "literal"
         ],
         "infra-security": [
           "l2"

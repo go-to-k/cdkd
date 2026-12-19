@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as appconfig from 'aws-cdk-lib/aws-appconfig';
 import * as codebuild from 'aws-cdk-lib/aws-codebuild';
+import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as location from 'aws-cdk-lib/aws-location';
 
@@ -15,6 +16,8 @@ import * as location from 'aws-cdk-lib/aws-location';
  * covers: AWS::IAM::Policy
  * covers: AWS::Location::APIKey
  * covers: AWS::KMS::ReplicaKey
+ * covers: AWS::KMS::Key
+ * covers: AWS::ECR::Repository
  * covers: AWS::AppConfig::Application
  * covers: AWS::AppConfig::Environment
  * covers: AWS::AppConfig::ConfigurationProfile
@@ -27,9 +30,15 @@ import * as location from 'aws-cdk-lib/aws-location';
  *   verify.sh creates in another region (`PRIMARY_KEY_ARN`): without the
  *   window the replica is scheduled for the service default, 30 days.
  * - `Profile` (`DeletionProtectionCheck: BYPASS`): its delete carries the value.
+ * - `CcKey` (`PendingWindowInDays: 7`) and `Repo` (`EmptyOnDelete: true`,
+ *   holding an image verify.sh pushes) have SDK providers; verify.sh moves
+ *   both onto Cloud Control with `--recreate-via-cc-api`. Their sticky
+ *   exemption never returns a delete to the SDK provider, so the Cloud
+ *   Control delete must carry each value (go-to-k/cdkd#8640): without them
+ *   the key is scheduled for 30 days and the repository delete is refused.
  *
- * Every type here has no SDK provider, so each goes through Cloud Control;
- * verify.sh asserts that premise from the state records.
+ * Every other type here has no SDK provider, so each goes through Cloud
+ * Control; verify.sh asserts that premise from the state records.
  */
 export class ForceDeleteOptionsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -82,6 +91,26 @@ export class ForceDeleteOptionsStack extends cdk.Stack {
           },
         ],
       },
+    });
+
+    new kms.CfnKey(this, 'CcKey', {
+      description: `${prefix} cc-api key (go-to-k/cdkd#8640)`,
+      pendingWindowInDays: 7,
+      keyPolicy: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { AWS: `arn:aws:iam::${this.account}:root` },
+            Action: 'kms:*',
+            Resource: '*',
+          },
+        ],
+      },
+    });
+    new ecr.CfnRepository(this, 'Repo', {
+      repositoryName: `${prefix}-repo`,
+      emptyOnDelete: true,
     });
 
     const app = new appconfig.CfnApplication(this, 'App', { name: `${prefix}-app` });

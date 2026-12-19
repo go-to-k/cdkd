@@ -14,6 +14,8 @@ import {
   codeBuildReportGroupDeleteReports,
   fsxOpenZfsVolumeDeleteOptions,
   eksAddonPreserveOnDelete,
+  ecrRepositoryEmptyOnDelete,
+  kmsKeyPendingWindow,
   kmsReplicaKeyPendingWindow,
   locationApiKeyForceDelete,
   bedrockAutomatedReasoningPolicyForceDelete,
@@ -38,7 +40,11 @@ import { networkFirewallKeepNatGateways } from './write-only-delete-parameters/n
  *
  * - `forwarded`: the Cloud Control delete path sends it, through `forward`.
  * - `sdk-provider`: the type's SDK provider sends it, and every record of the
- *   type reaches that provider's delete (`note` says how).
+ *   type reaches that provider's delete (`note` says how). A delete routes
+ *   with no template bag, so only a `cc-broken` sticky exemption or a Cloud
+ *   Control delete hand-off gets a cc-api record there; an `sdk-coverage`
+ *   exemption does not (go-to-k/cdkd#8640,
+ *   `tests/unit/provisioning/write-only-delete-sdk-route-8640.test.ts`).
  * - `not-on-delete`: a create / update parameter that the delete does not read.
  * - `not-forwarded`: a value the delete reads that cdkd drops on the Cloud
  *   Control route (for some or all records, `note` says which), tracked in
@@ -155,20 +161,17 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     },
   },
   {
+    // go-to-k/cdkd#8640: the type's 'sdk-coverage' exemption flips only with a
+    // template bag, which no delete has, so a cc-api record is deleted here.
     type: 'AWS::ECR::Repository',
     path: 'EmptyOnDelete',
-    verdict: {
-      kind: 'sdk-provider',
-      note: 'ECRProvider sends force: true for it (data-delete-intent.ts); the type has no SDK-unwired property and is STICKY_CC_MIGRATION_EXEMPT',
-    },
+    verdict: { kind: 'forwarded', forward: ecrRepositoryEmptyOnDelete },
   },
   {
+    // go-to-k/cdkd#8640: as the ECR row.
     type: 'AWS::KMS::Key',
     path: 'PendingWindowInDays',
-    verdict: {
-      kind: 'sdk-provider',
-      note: 'KMSProvider sends it to ScheduleKeyDeletion (kms/delete.ts); the type has no SDK-unwired property and is STICKY_CC_MIGRATION_EXEMPT',
-    },
+    verdict: { kind: 'forwarded', forward: kmsKeyPendingWindow },
   },
   {
     type: 'AWS::RDS::DBCluster',

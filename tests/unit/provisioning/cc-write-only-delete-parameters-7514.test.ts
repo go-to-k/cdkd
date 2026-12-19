@@ -196,6 +196,15 @@ describe('write-only delete parameters: one verdict per candidate (#7514)', () =
       declared: [{ PendingWindowInDays: 7 }, { PendingWindowInDays: '30' }],
       undeclared: [{ PendingWindowInDays: 6 }, { PendingWindowInDays: true }],
     },
+    // #8640's rows: an 'sdk-coverage' exemption never moves a delete.
+    'AWS::KMS::Key PendingWindowInDays': {
+      declared: [{ PendingWindowInDays: 7 }, { PendingWindowInDays: '30' }],
+      undeclared: [{ PendingWindowInDays: 6 }, { PendingWindowInDays: true }],
+    },
+    'AWS::ECR::Repository EmptyOnDelete': {
+      declared: [{ EmptyOnDelete: true }, { EmptyOnDelete: 'true' }],
+      undeclared: [{ EmptyOnDelete: false }, { EmptyOnDelete: 'false' }],
+    },
     'AWS::NetworkFirewall::Firewall DeleteAssociatedNatGateways': {
       declared: [{ VpcEndpoint: { VpcId: 'vpc-1' }, DeleteAssociatedNatGateways: false }],
       undeclared: [
