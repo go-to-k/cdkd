@@ -32,7 +32,7 @@
                write and before the drain (`--no-rollback`, Ctrl-C, a kill
                after a per-resource save) saves the record as built
                (FailBeforeDrain)
-     Report    observed-capture-missed.ts:31 captureMissedOf: drift reports a
+     Report    observed-capture-missed.ts:39 captureMissedOf: drift reports a
                marked record with no baseline as not compared (the drift
                command's compare step), never clean
      Seed      expected-baseline.ts:103 baselineHoldingExpected: a fresh read
