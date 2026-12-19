@@ -3284,6 +3284,7 @@
         "drift-revert-cloudfront-dependents",
         "drift-revert-vpc",
         "drift-verbatim-readback",
+        "dsql",
         "dynamodb-globaltable",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-globaltable-unsettled-replica-capacity",
