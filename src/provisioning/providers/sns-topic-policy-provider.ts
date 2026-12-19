@@ -910,7 +910,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
    * 1. **`knownPhysicalId` if it is a comma-joined list of SNS topic ARNs.**
    *    An operator's (`--resource <logicalId>=<topic-arns>`) is used as is;
    *    CloudFormation's (`--migrate-from-cloudformation`) is ONE topic ARN
-   *    (#8625), recorded as the `Id` beside every listed topic
+   *    (#8625), recorded as the `Id` beside the topics it deployed to
    *    (`cfnTopicPolicyImport`).
    * 2. **`properties.Topics.join(',')` if every entry is a literal topic
    *    ARN.** Covers a `knownPhysicalId` that is no topic ARN list: #356
@@ -940,7 +940,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     //    it as-is (existing `--resource <logicalId>=<topic-arns>` path).
     if (input.knownPhysicalId && isSnsTopicArnList(input.knownPhysicalId)) {
       return input.knownPhysicalIdFromCloudFormation === true
-        ? cfnTopicPolicyImport(input.knownPhysicalId, input.properties)
+        ? cfnTopicPolicyImport(input.knownPhysicalId, input.cloudFormationDeployedProperties)
         : topicPolicyResult(input.knownPhysicalId);
     }
 

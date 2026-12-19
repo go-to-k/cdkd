@@ -43,26 +43,25 @@ export function topicPolicyResult(physicalId: string): {
 
 /**
  * The import of a TopicPolicy by CloudFormation's physical id
- * (`--migrate-from-cloudformation`, go-to-k/cdkd#8625): that id is ONE topic
+ * (`--migrate-from-cloudformation`, go-to-k/cdkd#8625). That id is ONE topic
  * ARN, the last `Topics` listed at create, so it is the `Id`. The physical id
- * joins every literal topic ARN `properties.Topics` lists (a `Ref` to an
- * imported topic is resolved to its ARN before `import()`), plus that topic
- * when the list does not name it, so a later update or delete reaches every
- * topic the policy wrote. With no literal list, the one topic is all there is.
+ * names the topics CloudFormation DEPLOYED the policy to: the literal topic
+ * ARNs of `deployed.Topics` (its `Ref`s to imported topics are substituted
+ * before `import()`; an entry still unresolved is skipped). Never the
+ * synthesized template's list, which can name a topic CloudFormation never
+ * wrote, and never the id's topic when the deployed list omits it (an update
+ * removed it, and it may now carry another policy). With no deployed list, or
+ * none of its entries a topic ARN, the id's topic is all there is.
  */
 export function cfnTopicPolicyImport(
   cfnPhysicalId: string,
-  properties: Record<string, unknown>
+  deployed: Record<string, unknown> | undefined
 ): { physicalId: string; attributes: { Id: string } } {
-  const topics = properties['Topics'];
-  const literal =
-    Array.isArray(topics) &&
-    topics.length > 0 &&
-    topics.every((t) => typeof t === 'string' && isSnsTopicArn(t));
-  const listed = literal ? listedTopics(properties) : [];
-  const named = splitTopicArns(cfnPhysicalId);
-  const all = [...listed, ...named.filter((arn) => !listed.includes(arn))];
-  return { physicalId: all.join(','), attributes: { Id: lastTopicPolicySegment(cfnPhysicalId) } };
+  const written = deployed === undefined ? [] : listedTopics(deployed);
+  return {
+    physicalId: written.length > 0 ? written.join(',') : cfnPhysicalId,
+    attributes: { Id: lastTopicPolicySegment(cfnPhysicalId) },
+  };
 }
 
 /**

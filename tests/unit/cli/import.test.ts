@@ -7264,6 +7264,47 @@ describe('cdkd import', () => {
         expect(mockPrepareRetirement).not.toHaveBeenCalled();
       });
 
+      it('substitutes Refs in the deployed properties it hands the provider, as in properties (#8625)', async () => {
+        const A = 'arn:aws:sns:us-east-1:123456789012:a';
+        const B = 'arn:aws:sns:us-east-1:123456789012:b';
+        const tpl = (topics: unknown[]): CloudFormationTemplate =>
+          template({
+            TA: { Type: 'AWS::SNS::Topic', Properties: {} },
+            TB: { Type: 'AWS::SNS::Topic', Properties: {} },
+            Pol: {
+              Type: 'AWS::SNS::TopicPolicy',
+              Properties: { Topics: topics, PolicyDocument: { Statement: [] } },
+            },
+          });
+        // The code lists a third topic the deployed template never had.
+        mockSynthesize.mockResolvedValue({
+          stacks: [stackInfo('S', tpl([{ Ref: 'TA' }, { Ref: 'TB' }, 'arn:aws:sns:us-east-1:123456789012:c']))],
+        });
+        mockHasProvider.mockReturnValue(true);
+        const importSpy = vi.fn(async (_input: { logicalId: string }) => ({
+          physicalId: 'p',
+          attributes: {},
+        }));
+        mockGetProvider.mockReturnValue({ import: importSpy });
+        mockGetCfnResourceTree.mockResolvedValue({
+          stackName: 'S',
+          physicalId: 'S',
+          resources: new Map([
+            ['TA', A],
+            ['TB', B],
+            ['Pol', B],
+          ]),
+          nested: new Map(),
+        });
+        mockReadDeployedTemplate.mockResolvedValue(tpl([{ Ref: 'TA' }, { Ref: 'TB' }]));
+
+        await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        const pol = importSpy.mock.calls.find(([input]) => input.logicalId === 'Pol')![0] as {
+          cloudFormationDeployedProperties?: Record<string, unknown>;
+        };
+        expect(pol.cloudFormationDeployedProperties?.['Topics']).toEqual([A, B]);
+      });
+
       it("hands the provider the DEPLOYED definition, and flags CloudFormation's id as such (#6841)", async () => {
         const policy = (name: string): CloudFormationTemplate =>
           template({

@@ -479,7 +479,8 @@ export interface ResourceImportInput {
    * id, when the import read that template (a migration, or auto mode over a
    * same-named stack). Evidence of what AWS was configured with, which
    * `properties` (possibly the synthesized template's) is not. Absent when
-   * unknown.
+   * unknown. Its `Ref`s to resources with a known id are substituted, as
+   * in `properties` (go-to-k/cdkd#8625).
    */
   cloudFormationDeployedProperties?: Record<string, unknown>;
 }

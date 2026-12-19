@@ -125,55 +125,76 @@ describe('SNSTopicPolicyProvider', () => {
     describe('CloudFormation physical id (--migrate-from-cloudformation, go-to-k/cdkd#8625)', () => {
       // Measured 2026-12-18: CloudFormation's physical id (and `Ref`) for a
       // TopicPolicy is ONE topic ARN, the last one `Topics` listed at create.
-      const migrate = (knownPhysicalId: string, topics: unknown[]) =>
+      // The topics recorded are the ones CloudFormation DEPLOYED to.
+      const T3 = 'arn:aws:sns:us-east-1:123456789012:third-topic';
+      const DOC = { Version: '2012-10-17', Statement: [] };
+      const migrate = (knownPhysicalId: string, synth: unknown[], deployed?: unknown[]) =>
         provider.import({
-          ...makeInput({
-            knownPhysicalId,
-            properties: { Topics: topics, PolicyDocument: { Version: '2012-10-17', Statement: [] } },
-          }),
+          ...makeInput({ knownPhysicalId, properties: { Topics: synth, PolicyDocument: DOC } }),
           knownPhysicalIdFromCloudFormation: true,
+          ...(deployed !== undefined && {
+            cloudFormationDeployedProperties: { Topics: deployed, PolicyDocument: DOC },
+          }),
         });
 
       it('single topic: records that topic, Id the CloudFormation id', async () => {
-        await expect(migrate(TOPIC_ARN, [TOPIC_ARN])).resolves.toEqual({
+        await expect(migrate(TOPIC_ARN, [TOPIC_ARN], [TOPIC_ARN])).resolves.toEqual({
           physicalId: TOPIC_ARN,
           attributes: { Id: TOPIC_ARN },
         });
         expect(mockSend).not.toHaveBeenCalled();
       });
 
-      it('multi topic: records every listed topic, Id the CloudFormation id', async () => {
+      it('multi topic: records every deployed topic, Id the CloudFormation id', async () => {
+        await expect(
+          migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2], [TOPIC_ARN, TOPIC_ARN_2])
+        ).resolves.toEqual({
+          physicalId: `${TOPIC_ARN},${TOPIC_ARN_2}`,
+          attributes: { Id: TOPIC_ARN_2 },
+        });
+      });
+
+      it('a topic only the synthesized template lists is never recorded', async () => {
+        await expect(
+          migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2, T3], [TOPIC_ARN, TOPIC_ARN_2])
+        ).resolves.toEqual({
+          physicalId: `${TOPIC_ARN},${TOPIC_ARN_2}`,
+          attributes: { Id: TOPIC_ARN_2 },
+        });
+      });
+
+      it('a deployed list without the CloudFormation id topic keeps that topic as the Id only', async () => {
+        await expect(migrate(TOPIC_ARN_2, [TOPIC_ARN], [TOPIC_ARN])).resolves.toEqual({
+          physicalId: TOPIC_ARN,
+          attributes: { Id: TOPIC_ARN_2 },
+        });
+      });
+
+      it('skips an unresolved deployed entry and keeps the literal ones', async () => {
+        await expect(
+          migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2], [{ Ref: 'Other' }, TOPIC_ARN])
+        ).resolves.toEqual({ physicalId: TOPIC_ARN, attributes: { Id: TOPIC_ARN_2 } });
+      });
+
+      it('with no deployed list, or no topic ARN in it, records the CloudFormation id topic alone', async () => {
         await expect(migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2])).resolves.toEqual({
-          physicalId: `${TOPIC_ARN},${TOPIC_ARN_2}`,
-          attributes: { Id: TOPIC_ARN_2 },
-        });
-      });
-
-      it('keeps the CloudFormation topic when the list no longer names it', async () => {
-        await expect(migrate(TOPIC_ARN_2, [TOPIC_ARN])).resolves.toEqual({
-          physicalId: `${TOPIC_ARN},${TOPIC_ARN_2}`,
-          attributes: { Id: TOPIC_ARN_2 },
-        });
-      });
-
-      it('an unresolved Topics entry leaves the one topic CloudFormation names', async () => {
-        await expect(migrate(TOPIC_ARN_2, [{ Ref: 'Other' }, TOPIC_ARN_2])).resolves.toEqual({
           physicalId: TOPIC_ARN_2,
           attributes: { Id: TOPIC_ARN_2 },
         });
+        await expect(
+          migrate(TOPIC_ARN_2, [TOPIC_ARN, TOPIC_ARN_2], [{ Ref: 'Other' }])
+        ).resolves.toEqual({ physicalId: TOPIC_ARN_2, attributes: { Id: TOPIC_ARN_2 } });
       });
 
-      it('an operator id (--resource) is used as is, whatever Topics lists', async () => {
+      it('an operator id (--resource) is used as is, whatever the lists name', async () => {
         await expect(
-          provider.import(
-            makeInput({
+          provider.import({
+            ...makeInput({
               knownPhysicalId: TOPIC_ARN_2,
-              properties: {
-                Topics: [TOPIC_ARN, TOPIC_ARN_2],
-                PolicyDocument: { Version: '2012-10-17', Statement: [] },
-              },
-            })
-          )
+              properties: { Topics: [TOPIC_ARN, TOPIC_ARN_2], PolicyDocument: DOC },
+            }),
+            cloudFormationDeployedProperties: { Topics: [TOPIC_ARN, TOPIC_ARN_2], PolicyDocument: DOC },
+          })
         ).resolves.toEqual({ physicalId: TOPIC_ARN_2, attributes: { Id: TOPIC_ARN_2 } });
       });
     });
