@@ -210,7 +210,10 @@ first, so stack outputs that use it still work.
 ### `AWS::BedrockAgentCore::Runtime`
 
 cdkd returns while the runtime is `CREATING` or `UPDATING`, so a runtime that
-ends in `CREATE_FAILED` or `UPDATE_FAILED` does not fail the deploy. Its id
+ends in `CREATE_FAILED` or `UPDATE_FAILED` does not fail the deploy. A
+`PlatformVersion: V2` runtime stays in flight for about 4 minutes on each
+create and update, against under a minute for V1, so this is where
+`--no-wait` saves the most. Its id
 and ARN are available first. A later delete of the runtime, by `cdkd destroy`
 or a replacement, waits for it to leave `CREATING` / `UPDATING` first, in
 every mode. A runtime endpoint created or updated on it in the same deploy
