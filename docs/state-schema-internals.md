@@ -272,7 +272,11 @@ skipped, a provider replacing it inside its own `update()` reported it
 outright before the provider's delete changed anything, `unconfirmed` otherwise. Its rollback reads AWS for the old resource
 before re-creating it, re-adopting one that is still there only on `kept`. An
 absent value (an older binary's journal, or a confirmed delete) keeps the
-re-create. It is deliberately **not** part of the state
+re-create. A failed UPDATE whose own call reached AWS and marked keys
+unsettled records `ownUpdateMarked: true` (additive, no bump; #8662), so a
+later `--revert-failed` that finds its resource gone re-creates it, as the
+automatic rollback does on the run's marks. An absent value (an older binary's
+journal) leaves the record's unsettled names to decide. It is deliberately **not** part of the state
 schema (its own `journalVersion` field, no `StackState.version` bump) and
 **not** under the `deployments/` prefix (that layer survives destroy by
 design; the journal must not). Lifecycle: created on a failed / interrupted

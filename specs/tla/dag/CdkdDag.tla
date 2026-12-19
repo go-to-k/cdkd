@@ -262,7 +262,7 @@ Succeeded == ~interrupted /\ ~AnyFailed
 
 \* execute.ts:461-465 await saveChain; then on failure/interrupt the
 \* pre-rollback save of newResources (execute.ts:528-569), takeOver
-\* (execute.ts:575) and the journal write (rollback-after-failure.ts:158-191),
+\* (execute.ts:575) and the journal write (rollback-after-failure.ts:162-195),
 \* synchronous up to trackJournalWrite (journal-write.ts:102). On success the
 \* final save records everything. Waits for a started flush (takeOver).
 EngineFinish ==
@@ -332,7 +332,7 @@ Sigint1 ==
 
 \* cli/commands/deploy/helpers.ts:254 forceQuit -> startForceQuitFlushes
 \* (force-quit-journal.ts:125-131); flusher sets interrupted
-\* (force-quit-flush.ts:133). With no flusher registered, only in-flight
+\* (force-quit-flush.ts:134). With no flusher registered, only in-flight
 \* journal writes are awaited, which EngineFinish made atomic -> exit.
 Sigint2 ==
   /\ Live /\ sigs = 1
@@ -343,7 +343,7 @@ Sigint2 ==
                  persisted, queued, saving, snap, regress, dispAfterFail, run, snapKnown>>
   /\ exitKind' = IF reg THEN exitKind ELSE "engine"
 
-\* force-quit-flush.ts:140-153: wait for the save chain OR 1 s.
+\* force-quit-flush.ts:141-154: wait for the save chain OR 1 s.
 FlushWaitDone ==
   /\ Live /\ fq = "wait"
   /\ \/ ~queued /\ ~saving
@@ -354,7 +354,7 @@ FlushWaitDone ==
                  run, exited, snapKnown, exitKind>>
 
 \* What the flush journals with an id (journaledFailedOperations,
-\* force-quit-flush.ts:222-261): the engine's failed ops (a deadline-failed
+\* force-quit-flush.ts:223-265): the engine's failed ops (a deadline-failed
 \* create's pending report settled on a copy), and the in-flight ops
 \* (inFlightOperationsAsFailed :35-82, a CREATE with no physical id)
 \* completed by settleInFlightCreates (:353-429: the sink, and --
@@ -366,7 +366,7 @@ FlushSet ==
                 \/ (st[n] = "running" /\ sink[n])
                 \/ (FlushReadsRecords /\ st[n] = "running" /\ mem[n])}
 
-\* force-quit-flush.ts:156-202: the flush waits for one more save of the
+\* force-quit-flush.ts:157-203: the flush waits for one more save of the
 \* live records (:141-152), then writes FlushSet + completed ops as one
 \* segment. A node can settle while that write is in flight.
 FlushWrite ==
@@ -377,7 +377,7 @@ FlushWrite ==
   /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, exitKind>>
 
-\* #7528's fix, journalLateOutcomes (force-quit-flush.ts:283-317): build
+\* #7528's fix, journalLateOutcomes (force-quit-flush.ts:287-321): build
 \* FlushSet again; with something new, replace the segment's failed ops in
 \* place (one more write, during which more can settle); with nothing new,
 \* the flush returns and the process exits in the same step (A8).

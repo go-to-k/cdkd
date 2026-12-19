@@ -11,14 +11,21 @@
 # Phases:
 #   1. Deploy v1 (S with FilterPolicy + FilterPolicyScope, M Cognito-authorized).
 #   2. Move S and M to Cloud Control (--recreate-via-cc-api) and read the baseline.
-#   3. CDKD_TEST_PHASE=sub-v2 (S's filter removed): the deploy FAILS (premise:
-#      the handler's FilterPolicyScope failure); after the automatic rollback
+#   3. CDKD_TEST_PHASE=sub-v2 (S's filter nested, scope MessageAttributes):
+#      the deploy FAILS (premise: the handler applied the policy and SNS
+#      refused the scope); after the automatic rollback
 #      AWS holds the v1 filter again, the record names nothing unsettled, and
 #      the output never says "restored the pre-deploy state".
-#   4. CDKD_TEST_PHASE=meth-v2 (M's AuthorizerId removed): the deploy FAILS
-#      (premise: the handler's authorizer failure); the rollback re-creates M,
+#   4. CDKD_TEST_PHASE=meth-v2 (M's AuthorizationType CUSTOM beside the
+#      Cognito authorizer): the deploy FAILS (premise: the handler deleted M,
+#      then API Gateway refused the put); the rollback re-creates M,
 #      `get-method` reads the v1 authorizer, and nothing says "deleted outside
 #      cdkd".
+#   4b. (#8662) Seed M's record with an earlier deploy's unsettled
+#      AuthorizationType, then fail meth-v2 under --no-rollback: the update marks
+#      only that name again and its handler deletes M. `cdkd rollback
+#      --revert-failed` re-creates M from the journaled own-marks flag instead
+#      of calling it "deleted outside cdkd" (the record alone cannot tell).
 #   5. Redeploy v1: exits 0.
 #   6. Destroy; assert the topic, the API and the state file are gone.
 #
@@ -130,15 +137,20 @@ deploy() {
 PIN=(--pin-cc-api S --pin-cc-api M)
 
 # A deploy that must fail; its output goes to $1 and is echoed.
-deploy_failing() { # usage: deploy_failing <log> <phase>
-  local rc
+deploy_failing() { # usage: deploy_failing <log> <phase> [deploy flags...]
+  local rc log="$1" phase="$2"
+  shift 2
   set +e
-  CDKD_TEST_PHASE="$2" deploy "${PIN[@]}" >"$1" 2>&1
+  CDKD_TEST_PHASE="${phase}" deploy "${PIN[@]}" "$@" >"${log}" 2>&1
   rc=$?
   set -e
-  sed -i.bak 's/\x1b\[[0-9;]*m//g' "$1"
-  cat "$1"
-  [ "${rc}" -ne 0 ] || fail "premise: the ${2} deploy exited 0 (the handler no longer fails part-way; re-measure #8642)"
+  sed -i.bak 's/\x1b\[[0-9;]*m//g' "${log}"
+  cat "${log}"
+  [ "${rc}" -ne 0 ] || fail "premise: the ${phase} deploy exited 0 (the handler no longer fails part-way; re-measure #8642)"
+  # A pre-send refusal (a removal ledger row, a plan-time check) changes nothing in AWS.
+  if grep -qF -- "No resource was changed" "${log}"; then
+    fail "premise: trigger refused pre-send (the ${phase} change never reached Cloud Control; pick a trigger no check refuses)"
+  fi
 }
 
 sub_attr() { # usage: sub_attr <subscription arn> <attribute>
@@ -167,15 +179,16 @@ IFS='|' read -r REST_ID RES_ID _ <<<"${M_ID}"
 echo "    OK: S (${SUB_ARN##*:}) and M (${M_ID}) on Cloud Control"
 
 # --- Phase 3: the subscription's partial apply --------------------------------
-echo "==> Phase 3: remove S's filter (CDKD_TEST_PHASE=sub-v2)"
+echo "==> Phase 3: S's filter nested, scope MessageAttributes (CDKD_TEST_PHASE=sub-v2)"
 LOG="${LOG_DIR}/phase3.log"
 deploy_failing "${LOG}" sub-v2
 grep -qF -- "UPDATE failed for S" "${LOG}" || fail "premise: no 'UPDATE failed for S' line (the deploy failed elsewhere)"
 # Premise: the handler failed on the SECOND attribute (it had applied the
-# first), and the automatic rollback reverted what the update left unsettled.
-# Without both the filter checks below could pass over an atomic refusal.
-grep -F -- "UPDATE failed for S" "${LOG}" | grep -qF -- "FilterPolicyScope" \
-  || fail "premise: S's failure does not name FilterPolicyScope (the handler no longer fails part-way; re-measure #8642)"
+# nested policy), and the automatic rollback reverted what the update left
+# unsettled. Without both the filter checks below could pass over an atomic
+# refusal.
+grep -F -- "UPDATE failed for S" "${LOG}" | grep -qF -- "does not support nested filter policy" \
+  || fail "premise: S's failure is not SNS's scope refusal (the handler no longer fails part-way; re-measure #8642)"
 grep -qF -- "Rollback: reverting what the failed UPDATE of S (AWS::SNS::Subscription) left unsettled" "${LOG}" \
   || fail "the automatic rollback did not revert what S's failed update left unsettled (#8642)"
 POLICY="$(sub_attr "${SUB_ARN}" FilterPolicy)"
@@ -191,7 +204,7 @@ jq -e '.resources.S | has("unsettledProperties") | not' <<<"$(state_json)" >/dev
 echo "    OK: the automatic rollback put S's filter back"
 
 # --- Phase 4: the method its own handler deleted -----------------------------
-echo "==> Phase 4: remove M's AuthorizerId (CDKD_TEST_PHASE=meth-v2)"
+echo "==> Phase 4: M's AuthorizationType CUSTOM (CDKD_TEST_PHASE=meth-v2)"
 LOG="${LOG_DIR}/phase4.log"
 deploy_failing "${LOG}" meth-v2
 grep -qF -- "UPDATE failed for M" "${LOG}" || fail "premise: no 'UPDATE failed for M' line (the deploy failed elsewhere)"
@@ -203,9 +216,53 @@ fi
 [ "$(aws apigateway get-method --rest-api-id "${REST_ID}" --resource-id "${RES_ID}" --http-method GET \
   --region "${REGION}" --query authorizerId --output text)" = "${AUTH_ID}" ] \
   || fail "after the automatic rollback M is missing or lost authorizer ${AUTH_ID} (#8642)"
+[ "$(aws apigateway get-method --rest-api-id "${REST_ID}" --resource-id "${RES_ID}" --http-method GET \
+  --region "${REGION}" --query authorizationType --output text)" = "COGNITO_USER_POOLS" ] \
+  || fail "after the automatic rollback M's authorizationType is not COGNITO_USER_POOLS (#8642)"
 jq -e --arg id "${M_ID}" '.resources.M.physicalId == $id and (.resources.M | has("unsettledProperties") | not)' \
   <<<"$(state_json)" >/dev/null || fail "M's record after the re-create is not ${M_ID} with nothing unsettled"
 echo "    OK: the automatic rollback re-created M with its authorizer"
+
+# --- Phase 4b: --revert-failed over a re-marked earlier name (#8662) ----------
+echo "==> Phase 4b: M's record names an earlier unsettled AuthorizationType; meth-v2 fails under --no-rollback"
+SEEDED="$(state_json | jq '.resources.M.unsettledProperties = ["AuthorizationType"]')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+jq -e '.resources.M.unsettledProperties == ["AuthorizationType"]' <<<"$(state_json)" >/dev/null \
+  || fail "seed: M's record does not name AuthorizationType unsettled"
+LOG="${LOG_DIR}/phase4b.log"
+deploy_failing "${LOG}" meth-v2 --no-rollback
+grep -qF -- "UPDATE failed for M" "${LOG}" || fail "premise: no 'UPDATE failed for M' line (the deploy failed elsewhere)"
+# Premise: the handler deleted M, and the record names only the earlier name
+# (this run marked it again): the case the record alone cannot tell apart.
+assert_gone "premise: M still exists after its failed update (the handler no longer deletes it; re-measure #8642)" \
+  aws apigateway get-method --rest-api-id "${REST_ID}" --resource-id "${RES_ID}" --http-method GET --region "${REGION}"
+jq -e '.resources.M.unsettledProperties == ["AuthorizationType"]' <<<"$(state_json)" >/dev/null \
+  || fail "premise: M's record names more than the earlier AuthorizationType"
+aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - 2>/dev/null \
+  | jq -e '[.segments[].failedOperations[]? | select(.logicalId == "M" and .changeType == "UPDATE")]
+      | length > 0 and all(.ownUpdateMarked == true)' >/dev/null \
+  || fail "the journal does not record that M's failed update reached AWS (ownUpdateMarked, #8662)"
+LOG="${LOG_DIR}/phase4b-revert.log"
+set +e
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --force --revert-failed >"${LOG}" 2>&1
+RC=$?
+set -e
+sed -i.bak 's/\x1b\[[0-9;]*m//g' "${LOG}"
+cat "${LOG}"
+[ "${RC}" -eq 0 ] || fail "cdkd rollback --revert-failed exited ${RC} over M's own removal (#8662)"
+grep -qF -- "Rollback: re-creating M (AWS::ApiGateway::Method): the failed update removed it" "${LOG}" \
+  || fail "--revert-failed did not re-create M (#8662)"
+if grep -qF -- "deleted outside cdkd" "${LOG}"; then
+  fail "--revert-failed called M deleted outside cdkd (#8662)"
+fi
+[ "$(aws apigateway get-method --rest-api-id "${REST_ID}" --resource-id "${RES_ID}" --http-method GET \
+  --region "${REGION}" --query authorizerId --output text)" = "${AUTH_ID}" ] \
+  || fail "after --revert-failed M is missing or lost authorizer ${AUTH_ID} (#8662)"
+jq -e --arg id "${M_ID}" '.resources.M.physicalId == $id and (.resources.M | has("unsettledProperties") | not)' \
+  <<<"$(state_json)" >/dev/null || fail "M's record after --revert-failed is not ${M_ID} with nothing unsettled"
+echo "    OK: --revert-failed re-created M from the journaled own marks"
 
 # --- Phase 5: redeploy v1 ------------------------------------------------------
 echo "==> Phase 5: redeploy v1"

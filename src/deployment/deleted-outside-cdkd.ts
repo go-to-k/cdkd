@@ -74,24 +74,28 @@ export async function failedUpdateResourceIsGone(
 }
 
 /**
- * go-to-k/cdkd#8642: whether the failed update whose pre-deploy record is
- * `previous` reached AWS and did not settle: `record` (the record now) names
- * an unsettled property `previous` did not. Such a resource found gone was
- * removed by that update's own handler (an API Gateway method's handler
- * deletes the method and then puts it back), not outside cdkd: the rollback
- * re-creates it from the record, as CloudFormation's rollback re-runs the
- * handler with the previous model. A name an EARLIER deploy left is no such
- * evidence: the resource may have been deleted outside cdkd since. The
- * provenance is the record's own marks, never the resource type. This is the
- * reading of a LATER process (`cdkd rollback --revert-failed`); the deploy's
- * own rollback reads its run's marks instead, which also count a name the
- * earlier deploy left that this update marked again.
+ * go-to-k/cdkd#8642: whether the failed update `op` reached AWS and did not
+ * settle, read by a LATER process (`cdkd rollback --revert-failed`). Such a
+ * resource found gone was removed by that update's own handler (an API
+ * Gateway method's handler deletes the method and then puts it back), not
+ * outside cdkd: the rollback re-creates it from the record, as
+ * CloudFormation's rollback re-runs the handler with the previous model. The
+ * provenance is the update's own marks, never the resource type:
+ *  - go-to-k/cdkd#8662: the op's journaled `ownUpdateMarked` (the run's marks
+ *    were not empty), which also counts a name an earlier deploy left that
+ *    this update marked again;
+ *  - on a journal written without that field: `record` (the record now) names
+ *    an unsettled property the pre-deploy record did not. A name an EARLIER
+ *    deploy left is no such evidence: the resource may have been deleted
+ *    outside cdkd since.
+ * The deploy's own rollback reads its run's marks instead.
  */
 export function removedByOwnUpdate(
-  record: ResourceState | undefined,
-  previous: ResourceState | undefined
+  op: Pick<FailedOperation, 'ownUpdateMarked' | 'previousState'>,
+  record: ResourceState | undefined
 ): boolean {
-  const before = unsettledPropertiesOf(previous);
+  if (op.ownUpdateMarked === true) return true;
+  const before = unsettledPropertiesOf(op.previousState);
   return [...unsettledPropertiesOf(record)].some((name) => !before.has(name));
 }
 

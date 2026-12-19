@@ -70,8 +70,10 @@ deploy, then restore it and deploy again. A read that fails, or a type with no
 read, keeps the entry. A resource whose failed update left properties
 unsettled is not treated this way: that update reached AWS and did not
 finish, so it removed the resource, and the rollback creates it again from
-its recorded properties. Properties an earlier deploy left unsettled do not
-count.
+its recorded properties. Properties an earlier deploy left unsettled count
+only when the failed update sent them again: the rollback journal records that
+the update reached AWS, so `cdkd rollback --revert-failed` decides as the
+automatic rollback did.
 
 An automatic rollback that failed or skipped an operation keeps the whole
 segment instead. If its failed update's resource is gone, the deploy names it

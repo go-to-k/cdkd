@@ -585,6 +585,26 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
     }
   });
 
+  // go-to-k/cdkd#8662: it makes --revert-failed re-create a gone resource, so
+  // only `true` on an UPDATE; absent (an older journal) parses unchanged.
+  it('accepts ownUpdateMarked: true on an UPDATE only, and parses a journal without it', () => {
+    const update = { ...op, changeType: 'UPDATE', previousState: { physicalId: 'p' } };
+    const parsed = (failed: unknown): unknown =>
+      parseRollbackJournal(journalWith([], [failed]), 'S').segments[0]!.failedOperations![0];
+    expect(parsed({ ...update, ownUpdateMarked: true })).toMatchObject({ ownUpdateMarked: true });
+    expect(parsed(update)).not.toHaveProperty('ownUpdateMarked');
+    for (const planted of ['yes', false, 1]) {
+      expect(messageOf(journalWith([], [{ ...update, ownUpdateMarked: planted }]))).toContain(
+        'ownUpdateMarked must be true when present'
+      );
+    }
+    for (const changeType of ['CREATE', 'DELETE']) {
+      expect(
+        messageOf(journalWith([], [{ ...update, changeType, ownUpdateMarked: true }]))
+      ).toContain('ownUpdateMarked is only valid on an UPDATE.');
+    }
+  });
+
   // go-to-k/cdkd#4604: the pair lets the classifier delete an orphan beside
   // the record it names, so a value outside the engine's shape is planted.
   it('refuses a planted replacedPhysicalId / replacedResourceType pair', () => {

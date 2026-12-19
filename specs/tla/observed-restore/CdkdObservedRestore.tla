@@ -130,10 +130,10 @@
           ok        success: the capture is drained into the record
                     (deploy-flow.ts:775).
           failRb    R completed, a later resource fails, automatic rollback
-                    (rollback-after-failure.ts:211) reverts R's completed op.
+                    (rollback-after-failure.ts:215) reverts R's completed op.
           failNoRb  R completed, a later resource fails, `--no-rollback`: the
                     rebuilt record is saved with NO snapshot (no drain,
-                    rollback-after-failure.ts:181, :364).  A `kill -9` after
+                    rollback-after-failure.ts:185, :379).  A `kill -9` after
                     R's record save and before the drain leaves the same state
                     and journal, so it is not a separate action.
           dlRb / dlNoRb  R's own update fails after its call was sent (the
@@ -283,7 +283,7 @@
    (no warned exemption).  Create at w, remove P under --no-rollback while a
    later resource fails (the rebuilt record has no snapshot,
    update-in-place.ts:857, and the failure save drains nothing,
-   rollback-after-failure.ts:364), then declare v and fail with the automatic
+   rollback-after-failure.ts:379), then declare v and fail with the automatic
    rollback: the restored record neither declares P nor has a snapshot, so the
    revert warns and v stays, not w.  CloudFormation rolls an UPDATE_FAILED
    stack's next failure back to the failed template, which omits P, and sends

@@ -20,6 +20,7 @@
      src/deployment/rollback-executor/replay-deleted-outside.ts
      src/deployment/deleted-outside-cdkd.ts
      src/deployment/deploy-engine/rollback/settle.ts
+     src/deployment/deploy-engine/execute/own-update-marks.ts
 
    Code map:
      DeleteOutside  someone deletes the resource before the deploy.
@@ -37,34 +38,41 @@
                     goes back to the record when the revert works
                     (`revertOk`).  A revert that finds the resource gone:
                     RecreateOwn (main) re-creates it on this run's marks
-                    (replay-deleted-outside.ts:132; a later process reads
-                    removedByOwnUpdate deleted-outside-cdkd.ts:90), else it
+                    (replay-deleted-outside.ts:133; a later process reads
+                    removedByOwnUpdate deleted-outside-cdkd.ts:93), else it
                     is named deleted outside cdkd and dropped.  An op left
                     over is split by the settle (settle.ts:384,
-                    deleted-outside-cdkd.ts:106): gone -> named deleted
+                    deleted-outside-cdkd.ts:110): gone -> named deleted
                     outside cdkd, else kept for `--revert-failed` with the
                     settle line (settle.ts:426): TruthfulClaim (main) says the
                     failed resource was NOT reverted; before #8642 it said
                     "restored the pre-deploy state".
 
      RevertFailed   `cdkd rollback --revert-failed` over the kept op, in a
-                    later process with no run marks: it re-creates a gone
-                    resource when the record names a key the pre-deploy
-                    record did not (OwnMarksOnly, main: removedByOwnUpdate
-                    deleted-outside-cdkd.ts:90); before the review of #8642,
-                    on any unsettled key, an earlier deploy's (`stale`)
-                    included.  The automatic rollback reads this run's marks
-                    (`uns`) instead, a re-marked earlier name (`remarked`)
-                    included.
+                    later process with no run marks.  JournalOwnMarks (main,
+                    #8662): the op carries `ownUpdateMarked`, set from this
+                    run's marks (`uns`, a re-marked earlier name included)
+                    on every journal write (own-update-marks.ts:34; after
+                    the rollback it follows the marks left, :53, also in
+                    the kept segment, :76; Restored's uns' = FALSE), and
+                    removedByOwnUpdate (deleted-outside-cdkd.ts:93) reads it
+                    first.  Before #8662 it re-created a gone resource only
+                    when the record named a key the pre-deploy record did
+                    not (OwnMarksOnly), which misses a re-marked earlier name
+                    (`remarked`); before the review of #8642, on any
+                    unsettled key, an earlier deploy's (`stale`) included.
 
    ASSUMPTIONS: one resource, one property that moves; the record may
    already carry an earlier deploy's unsettled name (`stale`); the deletion outside
    cdkd happens before the deploy, never during it (cdkd holds the stack
    lock, and a deletion racing the handler is indistinguishable from the
-   handler's own); a re-create from the record restores the record. *)
+   handler's own); a re-create from the record restores the record; the
+   journaled flag equals this run's marks once the rollback ends (a late
+   mark is rewritten into the kept segment; a lost rewrite is the pre-#8662
+   reading, outside the model). *)
 EXTENDS Naturals
 
-CONSTANTS MarkSent, RecreateOwn, TruthfulClaim, OwnMarksOnly
+CONSTANTS MarkSent, RecreateOwn, TruthfulClaim, OwnMarksOnly, JournalOwnMarks
 
 VARIABLES exists, val, uns, stale, remarked, phase, outside, verdict, ok
 
@@ -94,10 +102,12 @@ Fail(k) ==
 \* this run's marks (main), or any unsettled name on the record (first design).
 RunProvenance == uns \/ (~OwnMarksOnly /\ stale)
 
-\* A later `--revert-failed`'s evidence: the record's names against the
-\* pre-deploy record's (main), or any name (first design).
+\* A later `--revert-failed`'s evidence: this run's marks, journaled on the
+\* op (main, #8662); else the record's names against the pre-deploy record's
+\* (#8642), or any name (first design).
 RecordProvenance ==
-  IF OwnMarksOnly THEN uns /\ ~remarked ELSE uns \/ stale
+  IF JournalOwnMarks THEN uns
+  ELSE IF OwnMarksOnly THEN uns /\ ~remarked ELSE uns \/ stale
 
 \* The op kept for `--revert-failed`, and the settle line about it.
 Kept ==
@@ -113,7 +123,7 @@ Restored ==
 
 \* `revertOk`: the revert's (or re-create's) own AWS call succeeds.  The
 \* automatic revert acts on this run's marks only (unsettled-revert.ts:130);
-\* the settle keeps a gone op unread on them (deleted-outside-cdkd.ts:106).
+\* the settle keeps a gone op unread on them (deleted-outside-cdkd.ts:110).
 Rollback(revertOk) ==
   /\ phase = "failed"
   /\ phase' = "rolledBack" /\ ok' = revertOk
@@ -156,9 +166,9 @@ RollbackTruthful ==
     /\ (verdict \in {"reverted", "claimed-restored"} => (exists /\ val = "old"))
     /\ (verdict = "outside" => outside)
 
-\* The same for a later `--revert-failed`.  Violated on main by #8662 (a
-\* re-marked earlier name, then a failed automatic re-create): the record
-\* alone cannot tell this update's removal from an outside one.
+\* The same for a later `--revert-failed`.  Violated without JournalOwnMarks
+\* (#8662: a re-marked earlier name, then a failed automatic re-create): the
+\* record alone cannot tell this update's removal from an outside one.
 RevertFailedTruthful ==
   phase = "revertFailed" => (verdict = "outside" => outside)
 

@@ -60,7 +60,7 @@ cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32
 cc-cognito-removals	2026-12-15T09:52:58Z	PASS	561	verify.sh	rc ok, orph clean
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone
 cc-elbv2-attributes	2026-12-16T03:18:24Z	PASS	696	verify.sh	dc8dcfbd7 plus final snapshot, us-east-1, SDK/CC/template all 48 attributes and 3 identities unchanged per arm, template unmanaged HTTP2=false kept, 7 deleted, 0 errors, 0 orphans
-cc-failed-update-revert	2026-12-19T15:32:57Z	PASS	296	verify.sh	rc ok, orph clean; #8642 SNS filter + Method authorizer restored after failed CC update
+cc-failed-update-revert	2026-12-19T17:50:13Z	PASS	286	verify.sh	rc ok, orph clean, phase 4b ok (e317f2311)
 cc-final-snapshot-handlers	2026-12-17T13:40:06Z	PASS	1165	verify.sh	rc ok, orph clean, #8543 DocDB arms
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -676,7 +676,7 @@ termination-protection	2026-11-29T12:59:45Z	PASS	62	verify.sh	rc ok, orph clean;
 throttle-wide-dag	2026-11-28T18:09:29Z	PASS	267	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 type-change-replacement	2026-11-29T11:22:24Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 unrecognized-key-autoroute	2026-12-09T20:42:38Z	PASS	203	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
-update-deleted-outside	2026-12-19T15:50:59Z	PASS	145	verify.sh	rc ok, orph clean; #8655 phase 2b Reader+Pointer refusals
+update-deleted-outside	2026-12-19T17:25:13Z	PASS	136	verify.sh	rc ok, orph clean (e191238fe, fixture-only delta after)
 update-policy-mutations	2026-11-29T12:57:27Z	PASS	73	verify.sh	rc ok, orph clean; #7208 full sweep
 update-replace	2026-11-29T12:56:11Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 vpc-lambda	2026-12-12T05:20:51Z	PASS	366	standard	#8092 PR #8112 sha cbd2d69fb; deploy+destroy ok, orph clean

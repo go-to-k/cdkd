@@ -39,7 +39,7 @@
      SaveState     execute.ts:248-268  per-resource save, async, best-effort
      Fail          execute.ts:504      a provider op fails
      FailSave      execute.ts:532-569  pre-rollback save of newResources
-     FailJournal   execute/rollback-after-failure.ts:178-188 (--no-rollback) appends a segment
+     FailJournal   execute/rollback-after-failure.ts:182-192 (--no-rollback) appends a segment
                    (s3-state-backend/rollback-journal.ts:54-72)
      FinalSave     deploy-flow.ts:826  success save; deploy-flow.ts:804 stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
@@ -220,7 +220,7 @@ FailSave ==       \* execute.ts:532-569
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FailJournal ==    \* rollback-after-failure.ts:184 -> rollback-journal.ts:54
+FailJournal ==    \* rollback-after-failure.ts:188 -> rollback-journal.ts:54
   /\ pc = "failJournal"
   /\ jr' = Append(jr, [ep |-> ep, ops |-> done, initial |-> isInit]) /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ledger, ep, todo, mem, done, unsaved, nextPid,

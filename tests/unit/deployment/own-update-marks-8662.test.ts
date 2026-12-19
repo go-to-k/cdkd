@@ -1,0 +1,152 @@
+/**
+ * go-to-k/cdkd#8662: the journaled form of a run's unsettled marks
+ * (`FailedOperation.ownUpdateMarked`), unit by unit. The engine paths that
+ * write it are driven in `deploy-engine-rollback-unsettled-revert-5505.test.ts`.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  journalOwnUpdateMarks,
+  stampOwnUpdateMarks,
+  syncOwnUpdateMarks,
+} from '../../../src/deployment/deploy-engine/execute/own-update-marks.js';
+import { rewriteRollbackJournalFailedOperations } from '../../../src/state/s3-state-backend/rollback-journal.js';
+import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
+
+const op = (logicalId: string, changeType: FailedOperation['changeType']): FailedOperation => ({
+  logicalId,
+  changeType,
+  resourceType: 'AWS::ApiGateway::Method',
+});
+
+const marks = (entries: Record<string, string[]>): { unsettledMarks: Map<string, Set<string>> } => ({
+  unsettledMarks: new Map(Object.entries(entries).map(([id, names]) => [id, new Set(names)])),
+});
+
+describe('stampOwnUpdateMarks', () => {
+  it('sets the flag on a failed UPDATE with run marks only, and returns what it set', () => {
+    const marked = op('M', 'UPDATE');
+    const empty = op('E', 'UPDATE');
+    const none = op('N', 'UPDATE');
+    const create = op('C', 'CREATE');
+    const already: FailedOperation = { ...op('A', 'UPDATE'), ownUpdateMarked: true };
+    const engine = marks({ M: ['AuthorizerId'], E: [], C: ['X'], A: ['Y'] });
+    expect(stampOwnUpdateMarks(engine, [marked, empty, none, create, already])).toEqual([marked]);
+    expect(marked.ownUpdateMarked).toBe(true);
+    for (const o of [empty, none, create]) expect(o).not.toHaveProperty('ownUpdateMarked');
+  });
+});
+
+describe('syncOwnUpdateMarks', () => {
+  it('sets the flag where marks are left and clears it where a revert dropped them', () => {
+    const late = op('L', 'UPDATE');
+    const reverted: FailedOperation = { ...op('R', 'UPDATE'), ownUpdateMarked: true };
+    const kept: FailedOperation = { ...op('K', 'UPDATE'), ownUpdateMarked: true };
+    const none = op('N', 'UPDATE');
+    const create = op('C', 'CREATE');
+    const engine = marks({ L: ['AuthorizerId'], R: [], K: ['X'], C: ['Y'] });
+    expect(syncOwnUpdateMarks(engine, [late, reverted, kept, none, create])).toEqual([late, reverted]);
+    expect(late.ownUpdateMarked).toBe(true);
+    expect(reverted).not.toHaveProperty('ownUpdateMarked');
+    expect(kept.ownUpdateMarked).toBe(true);
+    for (const o of [none, create]) expect(o).not.toHaveProperty('ownUpdateMarked');
+  });
+});
+
+describe('journalOwnUpdateMarks', () => {
+  function backend(journal: RollbackJournal) {
+    const put = vi.fn(async (_key: string, body: string) => {
+      Object.assign(journal, JSON.parse(body) as RollbackJournal);
+    });
+    const fake = {
+      loadRollbackJournal: async () => journal,
+      putRawObject: put,
+      getRollbackJournalKey: () => 'k',
+    };
+    return {
+      put,
+      stateBackend: {
+        rewriteRollbackJournalFailedOperations: (
+          s: string,
+          r: string,
+          rewrite: Parameters<typeof rewriteRollbackJournalFailedOperations>[2]
+        ) => rewriteRollbackJournalFailedOperations.call(fake as never, s, r, rewrite),
+      },
+    };
+  }
+  const segment = (runId: string, reason: string, ops: FailedOperation[]) => ({
+    runId,
+    timestamp: 1,
+    reason,
+    initialDeploy: false,
+    operations: [],
+    failedOperations: ops,
+  });
+  const engine = (stateBackend: unknown, runId: string | undefined) =>
+    ({
+      stateBackend,
+      stackRegion: 'us-east-1',
+      logger: { debug: vi.fn() },
+      options: runId === undefined ? {} : { eventRecorder: { runId } },
+    }) as never;
+
+  const marked = (id: string): FailedOperation => ({ ...op(id, 'UPDATE'), ownUpdateMarked: true });
+
+  it("marks only this run's auto-rollback-started segment's UPDATE ops of the changed ids", async () => {
+    const journal = {
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [
+        segment('run-0', 'auto-rollback-started', [op('M', 'UPDATE')]),
+        segment('run-1', 'auto-rollback-started', [op('M', 'UPDATE'), op('T', 'UPDATE'), op('M', 'CREATE')]),
+        segment('run-1', 'auto-rollback-clean', [op('M', 'UPDATE')]),
+      ],
+    } as unknown as RollbackJournal;
+    const b = backend(journal);
+    await journalOwnUpdateMarks(engine(b.stateBackend, 'run-1'), 'S', [marked('M')]);
+    const flags = journal.segments.map((s) => s.failedOperations!.map((o) => o.ownUpdateMarked));
+    expect(flags).toEqual([[undefined], [true, undefined, undefined], [undefined]]);
+  });
+
+  it('clears the flag of an op whose marks a revert dropped, in that segment only', async () => {
+    const journal = {
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [
+        segment('run-0', 'auto-rollback-started', [marked('M')]),
+        segment('run-1', 'auto-rollback-started', [marked('M'), marked('T')]),
+      ],
+    } as unknown as RollbackJournal;
+    const b = backend(journal);
+    await journalOwnUpdateMarks(engine(b.stateBackend, 'run-1'), 'S', [op('M', 'UPDATE')]);
+    const flags = journal.segments.map((s) => s.failedOperations!.map((o) => o.ownUpdateMarked));
+    expect(flags).toEqual([[true], [undefined, true]]);
+    expect(journal.segments[1]!.failedOperations![0]).not.toHaveProperty('ownUpdateMarked');
+  });
+
+  it('writes nothing without a run id, or with nothing changed', async () => {
+    const journal = {
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [segment('run-1', 'auto-rollback-started', [op('M', 'UPDATE')])],
+    } as unknown as RollbackJournal;
+    const b = backend(journal);
+    await journalOwnUpdateMarks(engine(b.stateBackend, undefined), 'S', [marked('M')]);
+    await journalOwnUpdateMarks(engine(b.stateBackend, 'run-1'), 'S', []);
+    expect(b.put).not.toHaveBeenCalled();
+  });
+
+  it('is best-effort: a failed rewrite is logged, never thrown', async () => {
+    const failing = {
+      rewriteRollbackJournalFailedOperations: async () => {
+        throw new Error('AccessDenied');
+      },
+    };
+    const e = engine(failing, 'run-1') as unknown as { logger: { debug: ReturnType<typeof vi.fn> } };
+    await expect(journalOwnUpdateMarks(e as never, 'S', [marked('M')])).resolves.toBeUndefined();
+    expect(e.logger.debug).toHaveBeenCalledWith(expect.stringContaining("failed update's own marks"));
+  });
+});

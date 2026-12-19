@@ -146,6 +146,12 @@ const SITES: Record<string, Site> = {
   },
   [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:3435be4db7>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
   ['src/deployment/cc-pending-requests.ts#settlePending#<callback:304e43f56b>']: { kind: 'carry', why: CC_SETTLE, count: 1 },
+  // go-to-k/cdkd#8662: copies an op already journaled (and redacted) with one boolean flag set or cleared.
+  [`${ENGINE}/execute/own-update-marks.ts#journalOwnUpdateMarks#<callback:876f6cdfb3>`]: {
+    kind: 'carry',
+    why: 'rewrites an operation already journaled: sets or clears ownUpdateMarked, a boolean',
+    count: 1,
+  },
 
   // `cdkd scrub`: the whole point of the command; the save helper is handed
   // states its rewrite pass rebuilt.

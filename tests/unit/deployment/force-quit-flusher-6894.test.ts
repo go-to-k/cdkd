@@ -33,6 +33,7 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
       rollbackDeps: () => ({ options: {} }),
       attemptedResolvedProps: new Map(),
       replacementRun: { oldDeletedBeforeCreate: new Set() },
+      unsettledMarks: new Map(),
     },
     stackName: 'Stack',
     currentState: { resources: {} },
@@ -135,5 +136,37 @@ describe('forceQuitFlusher', () => {
     const failed = writes.fn.mock.calls[0]![3] as Array<{ logicalId: string; physicalId?: string }>;
     // The resource is still journaled by its id.
     expect(failed).toEqual([expect.objectContaining({ logicalId: 'Made', physicalId: 'phys-made' })]);
+  });
+
+  // go-to-k/cdkd#8662: an in-flight update that already marked keys reached
+  // AWS, so a later --revert-failed reads it as that update's own removal.
+  it('journals ownUpdateMarked on an in-flight UPDATE with run marks only', async () => {
+    const run = fakeRun();
+    const record = { physicalId: 'p', resourceType: 'AWS::ApiGateway::Method', properties: {} };
+    (run.currentState as { resources: Record<string, unknown> }).resources = {
+      Marked: record,
+      Unmarked: { ...record, physicalId: 'q' },
+    };
+    run.engine.unsettledMarks.set('Marked', new Set(['AuthorizerId']));
+    const executor = new DagExecutor<ResourceChange>();
+    for (const id of ['Marked', 'Unmarked']) {
+      executor.add({
+        id,
+        dependencies: new Set(),
+        state: 'running',
+        data: { logicalId: id, changeType: 'UPDATE', resourceType: 'AWS::ApiGateway::Method' } as never,
+      });
+    }
+    const flush = forceQuitFlusher(
+      run,
+      { executors: () => [executor], saveChain: () => Promise.resolve(), saveRecords: () => Promise.resolve(false) },
+      false
+    );
+    await flush();
+    const failed = writes.fn.mock.calls[0]![3] as Array<{ logicalId: string; ownUpdateMarked?: true }>;
+    expect(failed.map((op) => [op.logicalId, op.ownUpdateMarked])).toEqual([
+      ['Marked', true],
+      ['Unmarked', undefined],
+    ]);
   });
 });

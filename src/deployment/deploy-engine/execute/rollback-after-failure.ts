@@ -31,6 +31,11 @@ import type { FailedOperation } from '../../rollback-executor.js';
 import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
 import { dropUnsettledMarks, recordUnsettledMarks } from './helpers.js';
 import {
+  journalOwnUpdateMarks,
+  ranOwnUpdateMarks,
+  syncOwnUpdateMarks,
+} from './own-update-marks.js';
+import {
   deletedOutsideCdkdMessage,
   partitionDeletedOutsideCdkd,
 } from '../../deleted-outside-cdkd.js';
@@ -130,8 +135,7 @@ export async function rollbackFailedDeploy(
 
   // go-to-k/cdkd#8642: this run's own update of the op reached AWS and did not
   // settle (its marks), so a gone resource is its own removal, not outside cdkd.
-  const ownRunMarked = (op: FailedOperation): boolean =>
-    (engine.unsettledMarks.get(op.logicalId)?.size ?? 0) > 0;
+  const ownRunMarked = (op: FailedOperation): boolean => ranOwnUpdateMarks(engine, op.logicalId);
 
   // On SIGINT, skip rollback — just save partial state, record a rollback
   // journal segment so the interrupted deploy is REVERTIBLE (not just
@@ -243,6 +247,17 @@ export async function rollbackFailedDeploy(
       rollbackResult.skipped === 0 &&
       // A Ctrl-C left ops unreverted: the segment stays for `cdkd rollback`.
       !rollbackResult.interrupted;
+    // go-to-k/cdkd#8662: the flag follows the marks the rollback left (a mark
+    // its wait recorded for a call the deadline abandoned sets it; a revert
+    // that proved every marked key clears it), in the ops the settle writes
+    // and in the segment a rollback that did not finish keeps. A clean
+    // rollback whose settle then fails keeps that segment as first written.
+    const ownMarksChanged = syncOwnUpdateMarks(engine, [
+      ...new Set([...failedOperations, ...rollbackResult.remainingFailedOps]),
+    ]);
+    if (autoRollbackJournaled && !autoRollbackClean) {
+      await journalOwnUpdateMarks(engine, stackName, ownMarksChanged);
+    }
     if (
       rollbackResult.interrupted &&
       rollbackResult.failures === 0 &&
