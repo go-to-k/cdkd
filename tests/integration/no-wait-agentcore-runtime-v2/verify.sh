@@ -8,11 +8,11 @@
 #           still CREATING, and the runtime runs on V2. The script then polls
 #           it to READY itself.
 #   Phase 2 updates it (a new version) in the default mode: the deploy returns
-#           only once the runtime is READY on the new version.
+#           only once the runtime is READY on the new version, minutes later.
 #   Phase 3 updates it again with --no-wait (the deploy returns while it is
-#           UPDATING), then destroys at once: the destroy waits for the runtime
-#           to leave UPDATING before its delete, and the runtime and the state
-#           file are gone.
+#           UPDATING), then destroys at once: the destroy prints its wait for
+#           the UPDATING runtime before the delete, and the runtime and the
+#           state file are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -61,6 +61,7 @@ STACK="CdkdNoWaitAgentcoreRuntimeV2Example"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+DESTROY_LOG=""
 
 # The name lives in the stack file; read it rather than re-typing it.
 RUNTIME_NAME="$(grep -oE "RUNTIME_NAME = '[A-Za-z0-9_]+'" lib/no-wait-agentcore-runtime-v2-stack.ts | grep -oE "'[^']+'" | tr -d "'" || true)"
@@ -68,6 +69,7 @@ RUNTIME_NAME="$(grep -oE "RUNTIME_NAME = '[A-Za-z0-9_]+'" lib/no-wait-agentcore-
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
+  rm -f "${DESTROY_LOG}"
   destroy_rc=0
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
@@ -165,7 +167,15 @@ VERSION_1="$(runtime_field agentRuntimeVersion)"
 echo "==> Phase 2: deploy (update, default wait)"
 START=$(date +%s)
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-echo "    update with the default wait took $(($(date +%s) - START))s"
+UPDATE_SECONDS=$(($(date +%s) - START))
+echo "    update with the default wait took ${UPDATE_SECONDS}s"
+# A V2 update stays UPDATING for minutes (Phase 3 asserts it is still in
+# flight when a --no-wait deploy returns), so a deploy that returned within a
+# minute did not wait for it, whatever status the read below catches.
+if [ "${UPDATE_SECONDS}" -lt 60 ]; then
+  echo "FAIL: the default-mode update returned after ${UPDATE_SECONDS}s, too soon to have waited for a V2 runtime" >&2
+  exit 1
+fi
 RUNTIME_STATUS="$(runtime_field status)"
 [ "${RUNTIME_STATUS}" = "READY" ] || {
   echo "FAIL: runtime ${RUNTIME_ID} is '${RUNTIME_STATUS}' right after the default-mode deploy, expected READY" >&2
@@ -192,8 +202,29 @@ fi
 echo "    OK: the --no-wait update returned while runtime ${RUNTIME_ID} was UPDATING"
 
 START=$(date +%s)
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+DESTROY_LOG="$(mktemp)"
+if ! node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose \
+  >"${DESTROY_LOG}" 2>&1; then
+  cat "${DESTROY_LOG}" >&2
+  echo "FAIL: the destroy of the UPDATING runtime failed" >&2
+  exit 1
+fi
 echo "    destroy took $(($(date +%s) - START))s"
+DESTROY_OUT="$(cat "${DESTROY_LOG}")"
+rm -f "${DESTROY_LOG}"
+# The destroy met the runtime still UPDATING and waited before its delete
+# (AWS refuses the delete of an in-flight runtime). Sentinel: a line that
+# speaks of waiting before the delete but no longer matches the full wording.
+if ! grep -qE "Runtime ${RUNTIME_ID} is UPDATING; waiting before the delete" <<<"${DESTROY_OUT}"; then
+  if grep -q "before the delete" <<<"${DESTROY_OUT}"; then
+    echo "FAIL: the pre-delete wait line changed wording; update this fixture's pattern" >&2
+  else
+    echo "FAIL: the destroy never met runtime ${RUNTIME_ID} UPDATING (no pre-delete wait line)" >&2
+  fi
+  printf '%s\n' "${DESTROY_OUT}" | tail -40 >&2
+  exit 1
+fi
+echo "    OK: the destroy waited for the UPDATING runtime before its delete"
 
 # A runtime reads DELETING for a while after the delete; poll until it is gone.
 RUNTIME_GONE=""

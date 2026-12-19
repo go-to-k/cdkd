@@ -50,8 +50,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * three (Tags through UntagResource, the other two by the full replace).
  * With CDKD_TEST_EMPTY_REQUEST_HEADERS=true the allowlist's struct is
  * `{}`, which cdkd must refuse as CloudFormation does (issue #7921).
- * PlatformVersion and CapacityProviderConfiguration stay unset: a V2 runtime
- * is no-wait-agentcore-runtime-v2's, the second needs a capacity provider.
+ * PlatformVersion stays unset (no-wait-agentcore-runtime-v2 covers V2);
+ * CapacityProviderConfiguration needs a capacity provider.
  *
  * Issue #7967: CopyTagsRuntime declares no top-level Tags and a
  * PrivateEndpointOverrides ManagedVpcResource with Tags; its runtime must
