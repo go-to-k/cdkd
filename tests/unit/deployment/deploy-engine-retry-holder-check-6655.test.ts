@@ -16,7 +16,7 @@ import {
   retryDeferredReplacedDeletes,
 } from '../../../src/deployment/deploy-engine/replacement.js';
 import { journaledHolderRead } from '../../../src/deployment/journaled-holder.js';
-import { SUPERSEDED_KEPT_REMEDY } from '../../../src/deployment/superseded-resources.js';
+import { supersededKeptRemedy } from '../../../src/deployment/superseded-resources.js';
 import type { ResourceProvider, SurvivorIdentityRead } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -295,7 +295,7 @@ describe('the cleanup pass compares a replaced bucket holder before deleting it 
       expect(provider.delete).not.toHaveBeenCalled();
       expect(ctx.host.supersededResources ?? []).toHaveLength(1);
       expect(warned()).toContain('could not read what holds that name now');
-      expect(warned()).toContain(SUPERSEDED_KEPT_REMEDY);
+      expect(warned()).toContain(supersededKeptRemedy('not-sent'));
     }
   );
 

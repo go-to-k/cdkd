@@ -1,5 +1,7 @@
 import { isAwsAuthoredFailure } from '../utils/aws-failure-text.js';
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { escapeRegExp } from '../utils/regexp.js';
+import { removeProtectionTypes } from './remove-protection-types.js';
 
 /**
  * The phrases AWS uses when it refuses a delete because the resource's own
@@ -56,14 +58,19 @@ export function isProtectionRefusal(error: unknown, physicalId?: string): boolea
 /**
  * Errors a caller rethrows unchanged from a DELETE, so a generic failure line
  * further up knows the operation it reports was a delete (go-to-k/cdkd#7635):
- * the update fallback's delete-first rethrow. Only that line reads it; a site
- * that already added {@link protectionRefusalNote} to its own text never marks.
+ * the update fallback's delete-first rethrow, and a rollback's delete of a
+ * replacement's new copy (go-to-k/cdkd#8636). Each maps to the deleted
+ * resource's physical id, if the site knows it, for the classifier to strip.
+ * Only those lines read it; a site that already added
+ * {@link protectionRefusalNote} to its own text never marks.
  */
-const RETHROWN_DELETE_FAILURES = new WeakSet<object>();
+const RETHROWN_DELETE_FAILURES = new WeakMap<object, { physicalId?: string }>();
 
 /** Mark `error` as a delete failure rethrown unchanged; returns it. */
-export function markRethrownDeleteFailure<E>(error: E): E {
-  if (typeof error === 'object' && error !== null) RETHROWN_DELETE_FAILURES.add(error);
+export function markRethrownDeleteFailure<E>(error: E, physicalId?: string): E {
+  if (typeof error === 'object' && error !== null) {
+    RETHROWN_DELETE_FAILURES.set(error, physicalId === undefined ? {} : { physicalId });
+  }
   return error;
 }
 
@@ -72,22 +79,84 @@ export function isRethrownDeleteFailure(error: unknown): boolean {
   return typeof error === 'object' && error !== null && RETHROWN_DELETE_FAILURES.has(error);
 }
 
+/** The physical id {@link markRethrownDeleteFailure} recorded with `error`. */
+export function rethrownDeleteFailureId(error: unknown): string | undefined {
+  return typeof error === 'object' && error !== null
+    ? RETHROWN_DELETE_FAILURES.get(error)?.physicalId
+    : undefined;
+}
+
+/**
+ * How a printed delete failure reads, for every printer of one
+ * (go-to-k/cdkd#8636, the class #6855 and #7635 were instances of): `'flag'`
+ * when AWS refused it for the resource's deletion protection and
+ * `--remove-protection` is the way out (the type is one the flag covers and
+ * the run did not already pass it), `'manual'` when it was such a refusal but
+ * the flag cannot help, `undefined` for any other failure. Every renderer
+ * below reads this, so no printer classifies on its own.
+ */
+export function protectionRefusalWayOut(
+  error: unknown,
+  resourceType: string | undefined,
+  physicalId: string | undefined,
+  removeProtection?: boolean
+): 'flag' | 'manual' | undefined {
+  if (!isProtectionRefusal(error, physicalId)) return undefined;
+  if (removeProtection === true) return 'manual';
+  return resourceType !== undefined && removeProtectionTypes().includes(resourceType)
+    ? 'flag'
+    : 'manual';
+}
+
+/**
+ * The command whose `--remove-protection` reaches a failed delete's resource
+ * again (go-to-k/cdkd#8636): a re-run of the destroy, or `cdkd rollback`,
+ * which keeps a failed CREATE in the journal. `removeProtection` is whether
+ * this run already passed the flag.
+ */
+export interface ProtectionFlagReach {
+  readonly command: 'destroy' | 'rollback';
+  readonly resourceType: string;
+  readonly removeProtection?: boolean | undefined;
+}
+
 /**
  * The clause a deploy or rollback appends to a delete failure AWS refused for
  * the resource's deletion protection (issue #7635), or `''` for any other
- * failure. Those paths show only AWS's error code below `--verbose` and say
- * the next run retries the delete, which fails the same way while the flag is
- * on, and `cdkd deploy` has no `--remove-protection` (only `cdkd destroy`
- * does: its own hint is `protectionRefusalHint`). The text is cdkd's own and
+ * failure. Those paths show only AWS's error code below `--verbose`. Given
+ * `flag`, a command whose `--remove-protection` reaches the resource again,
+ * the clause names it (go-to-k/cdkd#8636); otherwise it names the console:
+ * `cdkd deploy` has no `--remove-protection`. The text is cdkd's own and
  * quotes nothing AWS wrote, so it needs no masking. It starts with a space
  * and has no closing period, so it fits after any failure text. It never
  * renders `physicalId`: `scripts/check-secret-physical-id-log.ts` relies on
  * that to read an id passed here as not rendered.
  */
-export function protectionRefusalNote(error: unknown, physicalId?: string): string {
-  if (!isProtectionRefusal(error, physicalId)) return '';
+export function protectionRefusalNote(
+  error: unknown,
+  physicalId?: string,
+  flag?: ProtectionFlagReach
+): string {
+  const way = protectionRefusalWayOut(
+    error,
+    flag?.resourceType,
+    physicalId,
+    flag?.removeProtection
+  );
+  if (way === undefined) return '';
+  const cause = ' (AWS refused the delete because deletion protection is on for this resource; ';
+  if (way === 'flag' && flag !== undefined) {
+    return (
+      cause +
+      'every retry fails the same way while it is on, and ' +
+      (flag.command === 'destroy'
+        ? 're-running the destroy with --remove-protection'
+        : proseQuoted(cdkdRemedy('cdkd rollback', '--remove-protection'), '`')) +
+      ' turns it off and deletes it)'
+    );
+  }
   return (
-    ' (AWS refused the delete because deletion protection is on for this resource; ' +
+    cause +
     'every retry fails the same way until the protection is turned off in the console ' +
     "or with the service's own API)"
   );

@@ -47,6 +47,7 @@ import {
   withoutSuperseded,
 } from '../../../deployment/superseded-resources.js';
 import { scheduleSupersededDeletes } from './superseded-schedule.js';
+import { supersededDestroyRemedy } from './protection-refusal-hint.js';
 import { runDeletesInDependencyOrder } from './delete-dag.js';
 import {
   createUnionSecretMasker,
@@ -418,6 +419,7 @@ export async function destroyStackUnderLock({
           skipFinalSnapshot: ctx.skipFinalSnapshot === true,
           // go-to-k/cdkd#4678: as the state-tracked deletes below take it.
           ...(ctx.removeProtection === true && { removeProtection: true }),
+          removeProtectionCommand: 'destroy', // go-to-k/cdkd#8636
           // go-to-k/cdkd#4696: an orphan another stack's record holds now is
           // not deleted, nor stripped of protection. Lazy, as in `cdkd rollback`.
           foreignHolder: makeForeignHolderScan(ctx.stateBackend)({
@@ -640,7 +642,7 @@ export async function destroyStackUnderLock({
         result.errorCount++;
         logger.warn(
           safeMsg`  ⚠ ${logicalId}'s superseded ${resourceType} (${shownId}) was not deleted: ${why}. ` +
-            'State preserved: it stays recorded, and a re-run of the destroy retries it.'
+            supersededDestroyRemedy(outcome.error, resourceType, ctx.removeProtection, physicalId)
         );
         return false;
       });

@@ -60,6 +60,14 @@ protection, cdkd adds a line under the failure saying so and naming
     AWS refused the delete because deletion protection is on for this resource. Re-run the destroy with --remove-protection to turn it off and delete it.
 ```
 
+The old copy of a replaced resource that cdkd keeps in state (its delete
+failed during the deploy) gets the same sentence after its own
+`was not deleted` line. The deploy that kept it names
+`cdkd destroy --remove-protection` instead of a plain `cdkd destroy` when AWS
+refused for deletion protection, and a failed deploy's created resource that
+`cdkd destroy` or `cdkd rollback` cannot delete names that command's
+`--remove-protection`.
+
 It makes no difference where the protection was turned on. Protection set in
 the console or with the AWS CLI blocks the delete the same way as protection
 set in your CDK code.

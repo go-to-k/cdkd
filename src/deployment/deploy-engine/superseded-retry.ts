@@ -12,7 +12,7 @@ import { createSecretMasker, maskSecretsInText, unionOfSecretBags } from '../sec
 import { orphanRecordsPrintingBag } from '../secret-name-needles.js';
 import { withStackRecords } from '../stack-records-scope.js';
 import {
-  SUPERSEDED_KEPT_REMEDY,
+  supersededKeptRemedy,
   addSuperseded,
   deleteSupersededEntry,
   removeSuperseded,
@@ -157,7 +157,7 @@ export function carriedSupersededRetrier(
             maskSecretsInText(describeAwsFailure(outcome.error).detail, bag) +
             protectionRefusalNote(outcome.error, physicalId);
           engine.logger.warn(
-            safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(resourceType, physicalId)}): ${detail}. ${SUPERSEDED_KEPT_REMEDY}.`
+            safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(resourceType, physicalId)}): ${detail}. ${supersededKeptRemedy({ error: outcome.error, resourceType, physicalId })}.`
           );
           return;
         }

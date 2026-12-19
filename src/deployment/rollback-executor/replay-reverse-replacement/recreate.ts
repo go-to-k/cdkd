@@ -5,6 +5,7 @@ import {
   replacedCopy,
 } from '../../../provisioning/refuse-create.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { markRethrownDeleteFailure } from '../../../provisioning/protection-refusal.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import {
   refuseRemovingOrphanReadersCopy,
@@ -143,12 +144,15 @@ export async function recreateOldResource(
           }
         )
       );
+    // go-to-k/cdkd#8636: marked, for `rollbackFailedLine`'s protection clause.
     const deleteNewFirst = await deleteWithRollbackRetry(
       deleteNewFirstRoute.provider,
       sendDeleteNewFirst,
       op.logicalId,
       s
-    );
+    ).catch((error: unknown) => {
+      throw markRethrownDeleteFailure(error, current.physicalId);
+    });
     // Issue #1762: this delete exists to make room for the re-create, so a
     // skip means the re-create below collides — fail the op now, with the
     // cause named, rather than after another full re-create attempt.

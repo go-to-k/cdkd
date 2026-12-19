@@ -1,6 +1,7 @@
 import { getStackRecords } from '../stack-records-scope.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { markRethrownDeleteFailure } from '../../provisioning/protection-refusal.js';
 import { ccIdentifierFromSdkRecord } from '../../provisioning/cc-identifier-from-sdk.js';
 import { identityWarner } from '../../provisioning/recorded-identity.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
@@ -401,12 +402,15 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           }
         )
       );
+    // go-to-k/cdkd#8636: marked, for `rollbackFailedLine`'s protection clause.
     const readoptDelete = await deleteWithRollbackRetry(
       newDeleteProvider,
       sendReadoptDelete,
       op.logicalId,
       s
-    );
+    ).catch((error: unknown) => {
+      throw markRethrownDeleteFailure(error, current.physicalId);
+    });
     // Issue #1762: BEFORE the state re-point, so a skip cannot leave
     // state naming the OLD resource while the NEW one is still
     // alive — two live resources with state describing one. The `Retain`

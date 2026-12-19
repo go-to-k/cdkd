@@ -43,7 +43,7 @@
      fwd      create P, C, F (create.ts:355 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:230 sortRollbackCreates), best-effort continue
-              (replay-single.ts:263); each delete retried by
+              (replay-single.ts:259); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:395,
               replay-retry.ts:475, budget replay-retry.ts:435)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
@@ -70,10 +70,10 @@
                       the record keeps P until the create records the new
                       copy; then C updated (update-in-place.ts:430) UpdBudget
               rbRev   the rollback's reversal of a delete-first replacement
-                      (replay-reverse-replacement/recreate.ts pre :319,
-                      preR :324, delete-new-first :343 via
-                      deleteWithRollbackRetry :146, record dropped :165,
-                      re-create :188)
+                      (replay-reverse-replacement/recreate.ts pre :323,
+                      preR :328, delete-new-first :347 via
+                      deleteWithRollbackRetry :148, record dropped :169,
+                      re-create :192)
                                                                   RbDelBudget
                       re-create retried                     DelFirstNewBudget
                       Physical ids: every create of P mints a new one (`gen`, an
@@ -133,7 +133,7 @@
                       RerunConverges
               The rollback's create-first route deletes the new copy
                       only after its create collided
-                      (replay-reverse-replacement/recreate.ts:363 -> :684),
+                      (replay-reverse-replacement/recreate.ts:367 -> :688),
                       so that create already passed both refusals: not a
                       destroy-then-create arm here.  The arm ends at the
                       re-create, ended = "replace": P3rb does not apply.
@@ -304,7 +304,7 @@ Apply(o) ==
          \* rollback / destroy drop the record (replay-orphan-delete.ts:416);
          \* the deploy arms keep P's record until the re-create records the new
          \* one; the rollback's reversal drops it once the delete returns
-         \* (replay-reverse-replacement/recreate.ts:165).
+         \* (replay-reverse-replacement/recreate.ts:169).
          /\ st' = IF o.k = "del" \/ (o.k = "delOld" /\ arm \in {"rbRev", "rbLate"})
                    THEN [st EXCEPT ![r] = FALSE] ELSE st
          /\ UNCHANGED <<created, gen, cref>>

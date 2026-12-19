@@ -12,7 +12,7 @@ import { secretNameBagFor } from '../masking.js';
 import type { ResourceDeleteResult, ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../types/state.js';
 import {
-  SUPERSEDED_KEPT_REMEDY,
+  supersededKeptRemedy,
   addSuperseded,
   canRecordSuperseded,
   deleteNeedsThisRunsNoEchoValues,
@@ -292,6 +292,7 @@ export async function deleteReplacedAfterCreate(
         resourceType: oldResourceType,
         provisionedBy: deleteProvisionedBy,
         failureMessage: deleteMsg,
+        failureError: deleteError,
         ...(currentResource.dependencies !== undefined && {
           dependencies: currentResource.dependencies,
         }),
@@ -326,7 +327,7 @@ export async function deleteReplacedAfterCreate(
     const kept = isRetry && run.supersededEntries.has(logicalId);
     deps.logger.warn(
       kept
-        ? safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(oldResourceType, currentResource.physicalId)}): ${deleteMsg}. ${SUPERSEDED_KEPT_REMEDY}.`
+        ? safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(oldResourceType, currentResource.physicalId)}): ${deleteMsg}. ${supersededKeptRemedy({ error: deleteError, resourceType: oldResourceType, physicalId: currentResource.physicalId })}.`
         : safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(oldResourceType, currentResource.physicalId)}): ${deleteMsg}`
     );
   }
@@ -441,7 +442,7 @@ async function journaledHolderIsOurs(
     deps.logger.warn(
       safeMsg`  ⚠ Old ${logicalId} (${shown}) was not deleted: ${why}, so no delete was sent. ` +
         (recorded !== undefined
-          ? safeMsg`${SUPERSEDED_KEPT_REMEDY}.`
+          ? safeMsg`${supersededKeptRemedy('not-sent')}.`
           : "It is no longer tracked in state: delete it manually once you confirm it is the stack's.")
     );
     return false;
@@ -497,7 +498,7 @@ async function takeOwedSnapshot(
     deps.logger.warn(
       safeMsg`  ⚠ Old ${logicalId} (${displayPhysicalId(oldResource.resourceType, oldResource.physicalId)}) was not deleted: the deploy was interrupted before its final snapshot (UpdateReplacePolicy: Snapshot). ` +
         (tracking() === 'kept'
-          ? safeMsg`${SUPERSEDED_KEPT_REMEDY}.`
+          ? safeMsg`${supersededKeptRemedy('not-sent')}.`
           : tracking() === 'held'
             ? 'Another resource of this stack records the same physical id.'
             : 'Delete it manually once you have a snapshot; it is no longer tracked in state.')
@@ -536,7 +537,7 @@ async function takeOwedSnapshot(
         safeMsg`failed: ${asIsMessage(snapshotMask(describeAwsFailure(snapshotError).detail))}. ` +
         `The old resource was NOT deleted (UpdateReplacePolicy: Snapshot). ` +
         (tracking() === 'kept'
-          ? safeMsg`${SUPERSEDED_KEPT_REMEDY}.`
+          ? safeMsg`${supersededKeptRemedy('not-sent')}.`
           : tracking() === 'held'
             ? 'Another resource of this stack records the same physical id.'
             : 'Delete it manually once you have a snapshot; it is no longer tracked in state.')

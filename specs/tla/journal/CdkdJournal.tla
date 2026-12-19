@@ -61,9 +61,9 @@
      Ds*           `cdkd destroy` (#7710), only under NextD (configs P5 / P5-prefix):
                    DsDel deletes a resource the record or the journal names (with its
                    incremental save); DsToken finds a create only the ledger names by its
-                   token and deletes it (ledger-only-creates.ts:362, :391), guarded by
+                   token and deletes it (ledger-only-creates.ts:363, :392), guarded by
                    DestroyGuard; DsDeleteState is deleteState (ledger first,
-                   state-record.ts:612) once ledger-only-creates.ts:242 settled every such
+                   state-record.ts:612) once ledger-only-creates.ts:243 settled every such
                    create; DsKeep ends a destroy that keeps the record.
 
    Abstractions: a token change -- a replacement re-created under a new create token
@@ -340,7 +340,7 @@ DsDel(p) ==
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-DsToken(r) ==     \* ledger-only-creates.ts:362 find by token, :391 delete
+DsToken(r) ==     \* ledger-only-creates.ts:363 find by token, :392 delete
   /\ pc = "ds" /\ DestroyGuard /\ LedgerOnly(r) /= {}
   /\ aws' = aws \ LedgerOnly(r)
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, props, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved,
@@ -349,7 +349,7 @@ DsToken(r) ==     \* ledger-only-creates.ts:362 find by token, :391 delete
 DsDeleteState ==  \* state-record.ts:612, the ledger first; one step with the record and journal
   /\ pc = "ds"
   /\ \A p \in aws : ~RecOrJournal(p)
-  /\ DestroyGuard => \A r \in Res : LedgerOnly(r) = {}   \* ledger-only-creates.ts:242
+  /\ DestroyGuard => \A r \in Res : LedgerOnly(r) = {}   \* ledger-only-creates.ts:243
   /\ rec' = FALSE /\ ledger' = {} /\ jr' = <<>> /\ sup' = {} /\ st' = [r \in Res |-> 0]
   /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, ep, todo, mem, done, unsaved,

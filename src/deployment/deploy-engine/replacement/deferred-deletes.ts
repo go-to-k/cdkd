@@ -8,6 +8,8 @@ import {
   projectCleanupTarget,
 } from '../../../analyzer/implicit-delete-deps.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { protectionRefusalWayOut } from '../../../provisioning/protection-refusal.js';
+import { supersededKeptRemedy } from '../../superseded-resources.js';
 import { EMPTY_SECRETS } from '../../deploy-engine.js';
 import { secretNameBagFor } from '../masking.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -36,6 +38,8 @@ export interface DeferredReplacedDelete extends CleanupTarget {
    * cleanup phase (go-to-k/cdkd#6117).
    */
   failureMessage: string | undefined;
+  /** The failed delete's error, for the kept remedy's verdict (go-to-k/cdkd#8636). */
+  failureError?: unknown;
   /**
    * go-to-k/cdkd#6374: a create-first replacement's delete, deferred up
    * front to the cleanup phase rather than after a failure.
@@ -390,10 +394,14 @@ export function warnUnretriedReplacedDeletes(
   const keptAfterSuccess = why === 'cleanup-failed' || why === 'consumer-failed';
   // go-to-k/cdkd#5111: a recorded one stays in state for the next deploy; one
   // `canRecordSuperseded` kept in memory only is no longer tracked.
-  const noteFor = (logicalId: string): string =>
-    run.supersededEntries.has(logicalId)
-      ? `not retried: ${cause}; cdkd keeps it in state, and the next deploy retries the delete`
-      : `not retried: ${cause}; it is no longer tracked in state, so delete it manually`;
+  // go-to-k/cdkd#8636: a protection refusal's kept remedy, through the verdict.
+  const noteFor = (logicalId: string, entry: DeferredReplacedDelete): string =>
+    !run.supersededEntries.has(logicalId)
+      ? `not retried: ${cause}; it is no longer tracked in state, so delete it manually`
+      : protectionRefusalWayOut(entry.failureError, entry.resourceType, entry.physicalId) !==
+          undefined
+        ? `not retried: ${cause}; ${supersededKeptRemedy({ error: entry.failureError, resourceType: entry.resourceType, physicalId: entry.physicalId })}`
+        : `not retried: ${cause}; cdkd keeps it in state, and the next deploy retries the delete`;
   for (const [logicalId, entry] of deferred ?? []) {
     withPrintingSecrets(secretNameBagFor(deps.secretsRun(), logicalId), () =>
       why === 'consumer-failed' &&
@@ -427,7 +435,7 @@ export function warnUnretriedReplacedDeletes(
                     // update sends the new id an Update with the old properties
                     // (#6120): tracked again only when the handler answers this id.
                     safeMsg`  ⚠ The old physical id of ${logicalId} (${displayPhysicalId(entry.resourceType, entry.physicalId)}) was not sent its Delete: ${cause}. A rollback sends the new id an Update with the old properties, and this id is tracked again if the handler answers it; otherwise ${run.supersededEntries.has(logicalId) ? 'cdkd keeps it in state, and the next deploy sends the Delete' : 'it is no longer tracked in state, so delete it manually'}`
-                  : safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(entry.resourceType, entry.physicalId)}): ${entry.failureMessage} (${noteFor(logicalId)})`
+                  : safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(entry.resourceType, entry.physicalId)}): ${entry.failureMessage} (${noteFor(logicalId, entry)})`
               )
     );
   }

@@ -25,10 +25,10 @@ import {
   refusalResourceType,
   describedPhysicalIdPointer,
   shownLogicalId,
-  maskedFailureText,
   maskedRollbackEventError,
   retainedSurvivorId,
 } from '../messages.js';
+import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
@@ -37,7 +37,7 @@ import type { SupersededResourceRecord } from '../../../types/state.js';
 import {
   canRecordSuperseded,
   supersededHolderOf,
-  SUPERSEDED_KEPT_REMEDY,
+  supersededKeptRemedy,
 } from '../../superseded-resources.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { embeddedFailureText } from './failures.js';
@@ -491,7 +491,7 @@ export async function finishReverseReplacement(
               // go-to-k/cdkd#7635: cdkd's own constant clause.
               `${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, current.physicalId)}. ` +
               (recordSuperseded
-                ? `${SUPERSEDED_KEPT_REMEDY}.`
+                ? `${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
                 : `Delete it manually — it is no longer tracked in state.`)
           )
         );
@@ -516,7 +516,7 @@ export async function finishReverseReplacement(
           `deleted after the old resource was re-created: ` +
           `${survivorFailure}${survivorFailure.endsWith('.') ? '' : '.'} ` +
           (recordSuperseded
-            ? `It is live and still billing; ${SUPERSEDED_KEPT_REMEDY}.`
+            ? `It is live and still billing; ${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
             : `It is live, still billing, and no longer tracked by cdkd — delete it yourself.`);
         result.warnings++;
       }
@@ -585,7 +585,7 @@ export async function finishReverseReplacement(
       mask(
         `  Rollback: old ${safe(op.logicalId)} re-created, but the new resource ` +
           `(${displaySafe(mask(String(displayPhysicalId(current.resourceType, current.physicalId))))}) was not deleted: ${reason}. ` +
-          `${SUPERSEDED_KEPT_REMEDY}.`
+          `${supersededKeptRemedy('not-sent')}.`
       )
     );
     result.warnings++;
@@ -600,7 +600,7 @@ export async function finishReverseReplacement(
       physicalId: current.physicalId,
       reason: mask(
         `The old resource was re-created; the new one (${displayPhysicalId(current.resourceType, current.physicalId)}) was not deleted: ` +
-          `${reason}. ${SUPERSEDED_KEPT_REMEDY}.`
+          `${reason}. ${supersededKeptRemedy('not-sent')}.`
       ),
     });
   };

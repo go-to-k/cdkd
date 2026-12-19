@@ -1,5 +1,6 @@
 import { type MaskerFn } from '../../provisioning/masked-retry-logger.js';
-import { maskedRollbackEventError, rollbackFailedLine } from './messages.js';
+import { maskedRollbackEventError } from './messages.js';
+import { rollbackFailedLine } from './failed-line.js';
 import { noteRevertError } from './invalid-refusals.js';
 import type {
   FailedOperation,
@@ -28,7 +29,7 @@ export function recordFailedOpRevertFailure(
   createRollbackRoute: 'sdk' | 'cc-api' | undefined
 ): void {
   const { ctx, stackName, result, mask } = s;
-  ctx.logger.warn(rollbackFailedLine('failed-op ', op, revertError, mask));
+  ctx.logger.warn(rollbackFailedLine('failed-op ', op, revertError, mask, ctx));
   result.failures++;
   // go-to-k/cdkd#8470: as `replaySingle`'s catch, for the final message.
   if (action === 'revert-failed-update')
