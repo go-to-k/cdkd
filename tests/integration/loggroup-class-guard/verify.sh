@@ -8,50 +8,56 @@
 # carrying the change FAILS), but cdkd's logs-loggroup-provider.update()
 # ignored it — the deploy reported success while AWS kept the old class, and
 # state recorded the new one so the next diff saw no change and it could
-# never self-heal. The fix throws ResourceUpdateNotSupportedError with an
-# actionable message.
+# never self-heal.
 #
-# That refusal has TWO arms since issue #2579, and this fixture drives both.
-# When cdkd's RECORDED properties for the log group carry
-# `DeletionProtectionEnabled`, the advised `--replace
-# --force-stateful-recreation` is not enough: the replacement's DELETE runs
-# from the deploy engine, which never sets `DeleteContext.removeProtection`
-# (`cdkd deploy` has no `--remove-protection` flag at all), so AWS refuses the
-# DeleteLogGroup and the advised command dies on a SECOND wall. The protected
-# arm says so and hands over an out-of-band disable command; phase 6 runs that
-# exact command and proves the remedy actually completes.
+# Since issue #8648 the diff plans a class change as a replacement, as
+# CloudFormation does (a removal from INFREQUENT_ACCESS included), so the
+# deploy engine's stateful refusal answers it before any provider runs, on
+# the SDK route and the Cloud Control route alike. Before #8648 only the SDK
+# provider's update() refused it; on the Cloud Control route the update
+# reached AWS and failed with "LogGroupClass is a Create-Only Property".
+# `CcLg` declares ResourcePolicyDocument, which keeps it on that route.
+#
+# When cdkd's RECORDED properties carry `DeletionProtectionEnabled`, the
+# refusal says --force-stateful-recreation alone does not remove the old group
+# (issue #2610): `cdkd deploy` has no `--remove-protection` flag, so AWS
+# refuses the DeleteLogGroup. Phase 6 turns protection off out of band, as
+# docs/cli-deploy-safety.md says, and proves the replacement then completes.
 #
 # Phases:
-#   1. Deploy a STANDARD, UNPROTECTED log group. Assert AWS reports STANDARD
-#      and deletion protection OFF.
-#   2. Re-deploy as INFREQUENT_ACCESS WITHOUT --replace: expect FAILURE with
-#      the actionable "cannot be changed after creation" + "--replace" message,
-#      assert it is the UNPROTECTED arm (the protected arm's wording must be
-#      absent), and assert AWS is unchanged.
+#   1. Deploy a STANDARD, UNPROTECTED log group and the Cloud Control log group
+#      (INFREQUENT_ACCESS). Assert both classes, protection OFF, and CcLg's
+#      cc-api route.
+#   2. Re-deploy as INFREQUENT_ACCESS without flags: expect the engine's
+#      property-driven stateful refusal naming LogGroupClass, without the
+#      protected note, and assert AWS is unchanged.
 #   2b. Re-deploy STANDARD, unprotected, under a NEW LogGroupName: the deploy
 #      engine's own stateful refusal (issue #2610 site 9) must fire with its
 #      SHORT advice and none of the protected note. Assert AWS unchanged.
 #   3. Re-deploy the same change with --replace --force-stateful-recreation:
 #      expect success and the log group recreated as INFREQUENT_ACCESS.
+#   3b. Remove CcLg's class (issue #8648) without flags: expect the same
+#      engine refusal for CcLg, never the Cloud Control "Create-Only Property"
+#      failure, and AWS unchanged.
+#   3c. The same removal with --replace --force-stateful-recreation: CcLg is
+#      replaced as STANDARD and stays on the cc-api route.
 #   4. Turn deletion protection ON in place. Assert AWS reports it on and the
 #      class unchanged — the input the protected arm reads is now in the
 #      RECORDED bag, put there by a real deploy rather than by a hand edit.
-#   5. Change the class back to STANDARD with protection still on and still no
-#      --replace: expect FAILURE carrying the PROTECTED arm's wording — it must
-#      name DeletionProtectionEnabled, say `cdkd deploy` has no
-#      --remove-protection, and quote the out-of-band disable command with THIS
-#      log group's name. Assert AWS unchanged in BOTH properties.
+#   5. Change the class back to STANDARD with protection still on and no
+#      flags: expect the engine refusal carrying the protected note (names the
+#      recorded DeletionProtectionEnabled and the missing --remove-protection).
+#      Assert AWS unchanged in BOTH properties.
 #   5b. Rename the PROTECTED log group: the same engine refusal must now say
 #      --force-stateful-recreation alone cannot remove it, naming the recorded
 #      DeletionProtectionEnabled (issue #2610). Assert AWS unchanged.
-#   6. Follow the remedy the message hands the reader: EXTRACT the disable
-#      command out of phase 5's own output, check its argv shape, run it, then
-#      re-deploy with --replace --force-stateful-recreation. Expect success and
-#      the class changed — plus protection back ON, because create() re-applies
-#      it from the template.
+#   6. Follow the documented remedy: turn protection off out of band with the
+#      docs/cli-deploy-safety.md command, then re-deploy with --replace
+#      --force-stateful-recreation. Expect success and the class changed, plus
+#      protection back ON, because create() re-applies it from the template.
 #   7. `cdkd destroy --remove-protection` (the destroy-side flip-off, which is
-#      what a protected log group needs) + assert the log group is gone and the
-#      cdkd state removed.
+#      what a protected log group needs) + assert both log groups are gone and
+#      the cdkd state removed.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -125,6 +131,8 @@ LG_PREFIX="/cdkd-integ/loggroup-class-guard/"
 LG_NAME="${LG_PREFIX}class"
 # The `rename` mode's name (phases 2b and 5b), which neither refusal may create.
 LG_RENAMED="${LG_PREFIX}renamed"
+# The Cloud Control log group (`CcLg`, issue #8648).
+LG_CC="${LG_PREFIX}cc"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -262,8 +270,8 @@ cleanup() {
   # makes it the arm that still works when `state destroy` below cannot: no
   # state record left, a wedged lock, or a regressed flip-off.
   #
-  # Sweeping first costs the destroy nothing. The stack's only resource is the
-  # log group, and `LogsLogGroupProvider.delete` treats a
+  # Sweeping first costs the destroy nothing. The stack's only resources are
+  # the two log groups under the swept prefix, and a delete treats a
   # ResourceNotFoundException as success, so `state destroy` still runs to
   # completion and still clears the state record.
   sweep_log_groups
@@ -422,47 +430,11 @@ lg_protection() { # prints True / False for the exact-named log group
   fi
 }
 
-# The three things ONLY the protected arm of the refusal can say. Kept SHORT on
-# purpose: the refusal is one long line, and a needle spanning a reword is a
-# silent zero match that reads as "the guard did not fire".
-#
-# BOTH polarities read this ONE list, through the two assert helpers below. That
-# is the point of the indirection: a one-sided fence rewards the inverse
-# regression, so a needle added here is automatically both asserted on the
-# protected arm (phase 5) and forbidden on the unprotected one (phase 2), and
-# the two can never drift apart.
-#
-# The third needle is the command AS RENDERED, which since issue #2669 goes
-# through `renderDisableCommand` (src/provisioning/replacement-protection-advice.ts):
-# the id is sanitized, then `shellQuote`d, and this fixture's name is in the
-# quote-free class (`[A-Za-z0-9._/@:+-]`), so it is rendered BARE. A needle
-# carrying the pre-#2669 hand-quoting `'$1'` would silently stop matching —
-# which is why the needle is the bare form and why phase 5 hard-fails on it.
-protected_needles() { # $1 = exact log group name
-  printf '%s\n' "carry DeletionProtectionEnabled"
-  printf '%s\n' "cdkd deploy has no --remove-protection flag"
-  printf '%s\n' "put-log-group-deletion-protection --log-group-identifier $1 --no-deletion-protection-enabled"
-}
-
-assert_protected_arm() { # $1 = phase label, $2 = captured output, $3 = log group name
-  local needle
-  while IFS= read -r needle; do
-    if ! grep -q -- "${needle}" <<<"$2"; then
-      echo "FAIL: $1: the refusal is missing protected-arm text (#2579): ${needle}" >&2
-      tail -20 <<<"$2" >&2
-      exit 1
-    fi
-  done <<<"$(protected_needles "$3")"
-}
-
-assert_not_protected_arm() { # $1 = phase label, $2 = captured output, $3 = log group name
-  local needle
-  while IFS= read -r needle; do
-    if grep -q -- "${needle}" <<<"$2"; then
-      echo "FAIL: $1: an UNPROTECTED log group got protected-arm text (#2579 predicate stuck on?): ${needle}" >&2
-      exit 1
-    fi
-  done <<<"$(protected_needles "$3")"
+# Which log group a refusal is about, and where cdkd routes it: read from the
+# state record, so the Cloud Control arm cannot silently run on the SDK route.
+lg_route() { # $1 = logical id
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null |
+    python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["resources"][sys.argv[1]].get("provisionedBy","sdk"))' "$1"
 }
 
 # Issue #2610 site 9: the deploy engine's property-driven STATEFUL_REPLACE_BLOCKED
@@ -475,6 +447,12 @@ ENGINE_SHORT_ADVICE='Re-run with --force-stateful-recreation to confirm the data
 # Pins WHICH refusal: the update-failure fallback's text carries ENGINE_REFUSAL
 # too, so this one keeps the phases on the property-driven site.
 ENGINE_SITE='requires replacement (immutable property changed: LogGroupName'
+# Issue #8648: the same refusal, reached by a LogGroupClass change or removal.
+CLASS_SITE='requires replacement (immutable property changed: LogGroupClass'
+# Before #8648, the Cloud Control route's answer to a class removal.
+CC_CREATE_ONLY='LogGroupClass is a Create-Only Property'
+# #8122: an unprotected NAMED group is told --replace must free the name.
+NAMED_ARM='--force-stateful-recreation alone cannot replace it'
 engine_protected_needles() {
   printf '%s\n' "cdkd's recorded properties for this resource carry DeletionProtectionEnabled: true"
   printf '%s\n' "so --force-stateful-recreation alone does not remove the old resource"
@@ -496,6 +474,31 @@ check_rename_refusal() { # $1 = phase label
   fi
   if ! grep -qF -- "${ENGINE_SITE}" <<<"${RENAME_OUT}"; then
     echo "FAIL: $1: a stateful refusal fired, but not the property-driven one ('${ENGINE_SITE}')" >&2
+    exit 1
+  fi
+}
+
+# Reads CLASS_OUT / CLASS_RC, which each phase captures itself.
+CLASS_OUT=""
+CLASS_RC=0
+check_class_refusal() { # $1 = phase label, $2 = logical id
+  tail -4 <<<"${CLASS_OUT}"
+  if [ "${CLASS_RC}" -eq 0 ]; then
+    echo "FAIL: $1: a LogGroupClass change without --force-stateful-recreation exited 0" >&2
+    exit 1
+  fi
+  if ! grep -qF -- "${ENGINE_REFUSAL}" <<<"${CLASS_OUT}" || ! grep -qF -- "${CLASS_SITE}" <<<"${CLASS_OUT}"; then
+    echo "FAIL: $1: the class change was not planned as a stateful replacement ('${CLASS_SITE}' absent, rc=${CLASS_RC}) (#8648)" >&2
+    tail -20 <<<"${CLASS_OUT}" >&2
+    exit 1
+  fi
+  # $2 is the construct id; an L2's logical id carries CDK's 8-hex hash suffix, a fixed one none.
+  if ! grep -qE -- "$2([0-9A-F]{8})? \(AWS::Logs::LogGroup\) requires replacement" <<<"${CLASS_OUT}"; then
+    echo "FAIL: $1: the refusal does not name $2" >&2
+    exit 1
+  fi
+  if grep -qF -- "${CC_CREATE_ONLY}" <<<"${CLASS_OUT}"; then
+    echo "FAIL: $1: the update reached Cloud Control ('${CC_CREATE_ONLY}') (#8648 regressed)" >&2
     exit 1
   fi
 }
@@ -535,6 +538,14 @@ assert_lg_exists "${LG}"
 CLASS_P1="$(poll_value STANDARD lg_class "${LG}")"
 PROT_P1="$(poll_value False lg_protection "${LG}")"
 echo "    AWS class=${CLASS_P1} deletionProtection=${PROT_P1} (Phase 1)"
+assert_lg_exists "${LG_CC}"
+CC_CLASS_P1="$(poll_value INFREQUENT_ACCESS lg_class "${LG_CC}")"
+CC_ROUTE_P1="$(lg_route CcLg)"
+echo "    CcLg class=${CC_CLASS_P1} route=${CC_ROUTE_P1} (Phase 1)"
+if [ "${CC_CLASS_P1}" != "INFREQUENT_ACCESS" ] || [ "${CC_ROUTE_P1}" != "cc-api" ]; then
+  echo "FAIL: CcLg must start INFREQUENT_ACCESS on the cc-api route, got '${CC_CLASS_P1}' / '${CC_ROUTE_P1}'" >&2
+  exit 1
+fi
 if [ "${CLASS_P1}" != "STANDARD" ]; then
   echo "FAIL: expected STANDARD after Phase 1, got '${CLASS_P1}'" >&2
   exit 1
@@ -547,36 +558,26 @@ if [ "${PROT_P1}" != "False" ]; then
   exit 1
 fi
 
-# --- Phase 2: class change WITHOUT --replace must FAIL actionably ---------
-echo "==> Phase 2: re-deploy as INFREQUENT_ACCESS without --replace (expect actionable failure, UNPROTECTED arm)"
+# --- Phase 2: class change WITHOUT flags is refused (issue #8648) ---------
+echo "==> Phase 2: re-deploy as INFREQUENT_ACCESS without flags (expect the engine's stateful refusal, unprotected)"
 set +e
-P2_OUT="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+CLASS_OUT="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"
-P2_RC=$?
+CLASS_RC=$?
 set -e
-tail -4 <<<"${P2_OUT}"
-
-if [ "${P2_RC}" -eq 0 ]; then
-  echo "FAIL: class change without --replace exited 0 (CLI exit-code contract broken?)" >&2
+check_class_refusal "Phase 2" ClassLg
+if ! grep -qF -- "${NAMED_ARM}" <<<"${CLASS_OUT}"; then
+  echo "FAIL: Phase 2: the named log group's refusal lost '${NAMED_ARM}' (#8122)" >&2
   exit 1
 fi
-if grep -q "Deployment completed successfully" <<<"${P2_OUT}"; then
-  echo "FAIL: class change without --replace unexpectedly succeeded (silent drop regressed?)" >&2
-  exit 1
-fi
-if ! grep -q "cannot be changed after creation" <<<"${P2_OUT}"; then
-  echo "FAIL: expected the actionable LogGroupClass message, got rc=${P2_RC} without it" >&2
-  exit 1
-fi
-if ! grep -q -- "--replace" <<<"${P2_OUT}"; then
-  echo "FAIL: expected the --replace remediation hint in the error message" >&2
-  exit 1
-fi
-# The FLOOR under phase 5, over the SAME three needles phase 5 requires — not a
-# subset of them. Without it the protected arm's needles could be satisfied by
-# text cdkd emits unconditionally, and the fixture would pass on a build whose
-# predicate is stuck at `true`.
-assert_not_protected_arm "Phase 2" "${P2_OUT}" "${LG}"
+# The floor under phase 5: without it the protected needles could be satisfied
+# by text the refusal prints unconditionally.
+while IFS= read -r needle; do
+  if grep -qF -- "${needle}" <<<"${CLASS_OUT}"; then
+    echo "FAIL: Phase 2: an UNPROTECTED log group got the protected note: ${needle}" >&2
+    exit 1
+  fi
+done <<<"$(engine_protected_needles)"
 
 assert_lg_exists "${LG}"
 # Single probe, not a poll: the guard refused before any write, and both values
@@ -594,7 +595,7 @@ if [ "${PROT_P2}" != "False" ]; then
   echo "FAIL: deletion protection changed despite the guard (expected False, got '${PROT_P2}')" >&2
   exit 1
 fi
-echo "    guard fired with actionable message (unprotected arm); AWS unchanged (STANDARD, unprotected)"
+echo "    engine refusal fired (unprotected); AWS unchanged (STANDARD, unprotected)"
 
 # --- Phase 2b: rename an UNPROTECTED log group (issue #2610 site 9) -------
 echo "==> Phase 2b: rename the unprotected log group without --force-stateful-recreation (expect the engine refusal, SHORT advice)"
@@ -636,13 +637,54 @@ if [ "${CLASS_P3}" != "INFREQUENT_ACCESS" ]; then
 fi
 echo "    log group recreated under the new class"
 
+# --- Phase 3b: remove CcLg's class on the Cloud Control route (#8648) -----
+echo "==> Phase 3b: remove CcLg's LogGroupClass without flags (expect the engine refusal, not Cloud Control's)"
+set +e
+CLASS_OUT="$(CDKD_TEST_UPDATE=true,ccremove node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"
+CLASS_RC=$?
+set -e
+check_class_refusal "Phase 3b" CcLg
+if ! grep -qF -- "${NAMED_ARM}" <<<"${CLASS_OUT}"; then
+  echo "FAIL: Phase 3b: the named log group's refusal lost '${NAMED_ARM}' (#8122)" >&2
+  exit 1
+fi
+# Single probe: the refusal came before any write.
+CC_CLASS_P3B="$(lg_class "${LG_CC}")"
+if [ "${CC_CLASS_P3B}" != "INFREQUENT_ACCESS" ]; then
+  echo "FAIL: Phase 3b: CcLg changed despite the refusal (got '${CC_CLASS_P3B}')" >&2
+  exit 1
+fi
+echo "    engine refusal fired for CcLg; AWS unchanged"
+
+# --- Phase 3c: the removal replaces CcLg as STANDARD (#8648) --------------
+echo "==> Phase 3c: remove CcLg's LogGroupClass with --replace --force-stateful-recreation (expect a STANDARD replacement)"
+CDKD_TEST_UPDATE=true,ccremove node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --replace --force-stateful-recreation
+assert_lg_exists "${LG_CC}"
+# Polled: the replacement deletes and re-creates the same name.
+CC_CLASS_P3C="$(poll_value STANDARD lg_class "${LG_CC}")"
+CC_ROUTE_P3C="$(lg_route CcLg)"
+CLASS_P3C="$(lg_class "${LG}")"
+echo "    CcLg class=${CC_CLASS_P3C} route=${CC_ROUTE_P3C}; ClassLg class=${CLASS_P3C} (Phase 3c)"
+if [ "${CC_CLASS_P3C}" != "STANDARD" ] || [ "${CC_ROUTE_P3C}" != "cc-api" ]; then
+  echo "FAIL: Phase 3c: expected CcLg replaced as STANDARD on cc-api, got '${CC_CLASS_P3C}' / '${CC_ROUTE_P3C}'" >&2
+  exit 1
+fi
+if [ "${CLASS_P3C}" != "INFREQUENT_ACCESS" ]; then
+  echo "FAIL: Phase 3c: ClassLg changed as a side effect (got '${CLASS_P3C}')" >&2
+  exit 1
+fi
+echo "    CcLg replaced as STANDARD on the Cloud Control route"
+
 # --- Phase 4: turn deletion protection ON in place (#2579 input) ----------
 # The refusal reads the RECORDED bag, so the protection has to get there the way
 # a user's would: through a real deploy that cdkd records, not a hand edit of
 # state.json and not an out-of-band AWS call (which is in NO bag — the message
 # says "cdkd's recorded properties" precisely because of that case).
 echo "==> Phase 4: enable DeletionProtectionEnabled in place"
-CDKD_TEST_UPDATE=true,protect node "${LOCAL_DIST}" deploy "${STACK}" \
+CDKD_TEST_UPDATE=true,protect,ccremove node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 assert_lg_exists "${LG}"
@@ -660,32 +702,24 @@ if [ "${CLASS_P4}" != "INFREQUENT_ACCESS" ]; then
   exit 1
 fi
 
-# --- Phase 5: class change on a PROTECTED log group (issue #2579) ---------
-echo "==> Phase 5: class change back to STANDARD while protected, no --replace (expect the PROTECTED arm)"
+# --- Phase 5: class change on a PROTECTED log group (#2610, #8648) -------
+echo "==> Phase 5: class change back to STANDARD while protected, no flags (expect the engine refusal's protected note)"
 set +e
-P5_OUT="$(CDKD_TEST_UPDATE=protect node "${LOCAL_DIST}" deploy "${STACK}" \
+CLASS_OUT="$(CDKD_TEST_UPDATE=protect,ccremove node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"
-P5_RC=$?
+CLASS_RC=$?
 set -e
-tail -4 <<<"${P5_OUT}"
-
-if [ "${P5_RC}" -eq 0 ]; then
-  echo "FAIL: class change without --replace exited 0 on a protected log group" >&2
+check_class_refusal "Phase 5" ClassLg
+while IFS= read -r needle; do
+  if ! grep -qF -- "${needle}" <<<"${CLASS_OUT}"; then
+    echo "FAIL: Phase 5: the refusal is missing the protected note: ${needle}" >&2
+    exit 1
+  fi
+done <<<"$(engine_protected_needles)"
+if grep -qF -- "${ENGINE_SHORT_ADVICE}" <<<"${CLASS_OUT}"; then
+  echo "FAIL: Phase 5: a PROTECTED log group still got the short advice alone" >&2
   exit 1
 fi
-if ! grep -q "cannot be changed after creation" <<<"${P5_OUT}"; then
-  echo "FAIL: expected the LogGroupClass guard to fire, got rc=${P5_RC} without it" >&2
-  exit 1
-fi
-# The #2579 assertions. Each needle names something ONLY the protected arm can
-# say: the unprotected arm's whole remedy is "Re-deploy with --replace
-# --force-stateful-recreation ... or revert the LogGroupClass change", which
-# mentions neither the property, nor the flag that does not exist, nor the
-# out-of-band command. The third needle carries THIS log group's physical name,
-# so a `${logicalId}`-for-`${physicalId}` slip — a command naming a resource
-# that does not exist — reddens here; phase 6 then EXECUTES the command it
-# extracts from this same output.
-assert_protected_arm "Phase 5" "${P5_OUT}" "${LG}"
 
 assert_lg_exists "${LG}"
 # Single probe, for the same reason as phase 2: the guard refused before any
@@ -696,18 +730,18 @@ if [ "${CLASS_P5}" != "INFREQUENT_ACCESS" ]; then
   echo "FAIL: AWS class changed despite the guard (expected INFREQUENT_ACCESS, got '${CLASS_P5}')" >&2
   exit 1
 fi
-# The guard fires BEFORE any other mutation in applyUpdate(), so the deploy must
+# The plan-level refusal comes before any provider call, so the deploy must
 # not have got as far as the DeletionProtectionEnabled write either.
 if [ "${PROT_P5}" != "True" ]; then
   echo "FAIL: deletion protection changed despite the guard (expected True, got '${PROT_P5}')" >&2
   exit 1
 fi
-echo "    protected arm fired, named the property, the missing flag and the disable command; AWS unchanged"
+echo "    protected note fired, named the property and the missing flag; AWS unchanged"
 
 # --- Phase 5b: rename the PROTECTED log group (issue #2610 site 9) --------
 echo "==> Phase 5b: rename the protected log group without --force-stateful-recreation (expect the engine refusal's protected note)"
 set +e
-RENAME_OUT="$(CDKD_TEST_UPDATE=true,protect,rename node "${LOCAL_DIST}" deploy "${STACK}" \
+RENAME_OUT="$(CDKD_TEST_UPDATE=true,protect,rename,ccremove node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"
 RENAME_RC=$?
 set -e
@@ -725,50 +759,13 @@ fi
 assert_rename_left_aws_unchanged "Phase 5b" INFREQUENT_ACCESS True
 echo "    engine refusal named the recorded protection; AWS unchanged"
 
-# --- Phase 6: the remedy the protected arm hands the reader ---------------
-# Not "a disable command with the same effect" — THE command phase 5 just
-# asserted, lifted out of that output and executed. Re-stating the flags in a
-# helper would still pass after a future edit that moved the message and its
-# needle together but left the helper on the old flags, and ruling that out is
-# the whole point of this phase: what the message PRINTS has to be what WORKS.
-#
-# Extracted and re-executed, never `eval`ed — a fixture must not hand program
-# output to the shell. The message prints the log group name as ONE argument —
-# bare for this fixture's quote-free name, `'...'`-quoted by `shellQuote` for a
-# name outside `[A-Za-z0-9._/@:+-]` (issue #2669) — and CloudWatch Logs names
-# cannot contain whitespace, so stripping any quotes and word-splitting under
-# `set -f` is a TOTAL parse rather than a shell evaluation; the resulting argv
-# is then checked element by element before anything runs.
-echo "==> Phase 6: run the disable command the refusal printed, then --replace --force-stateful-recreation"
-# `sed -n 1p`, never `| head -1`: head exits on its first line, grep takes
-# SIGPIPE, and under `pipefail` the substitution would abort the run.
-ADVISED_CMD="$(grep -o "aws logs put-log-group-deletion-protection [^\`]*" <<<"${P5_OUT}" | sed -n '1p' || true)"
-if [ -z "${ADVISED_CMD}" ]; then
-  echo "FAIL: could not extract the advised disable command from the refusal (#2579)" >&2
-  tail -20 <<<"${P5_OUT}" >&2
-  exit 1
-fi
-echo "    advised: ${ADVISED_CMD}"
-set -f
-# `set -f` is load-bearing: without it a name carrying a glob character would be
-# expanded against the working directory during the split.
-ADVISED_ARGV=( ${ADVISED_CMD//\'/} )
-set +f
-if [ "${#ADVISED_ARGV[@]}" -ne 6 ] ||
-  [ "${ADVISED_ARGV[0]}" != "aws" ] ||
-  [ "${ADVISED_ARGV[1]}" != "logs" ] ||
-  [ "${ADVISED_ARGV[2]}" != "put-log-group-deletion-protection" ] ||
-  [ "${ADVISED_ARGV[3]}" != "--log-group-identifier" ] ||
-  [ "${ADVISED_ARGV[4]}" != "${LG}" ] ||
-  [ "${ADVISED_ARGV[5]}" != "--no-deletion-protection-enabled" ]; then
-  echo "FAIL: the advised command is not the expected shape (${#ADVISED_ARGV[@]} words): ${ADVISED_CMD}" >&2
-  exit 1
-fi
-# `--region` is the only thing the fixture adds: the message names no region
-# (the reader's CLI has one configured) and an integ must not depend on ambient
-# config.
-if ! "${ADVISED_ARGV[@]}" --region "${REGION}"; then
-  echo "FAIL: the disable command the refusal advises failed against real AWS (#2579)" >&2
+# --- Phase 6: the documented remedy for a protected replacement -----------
+# docs/cli-deploy-safety.md "Deletion protection blocks a replacement": turn
+# protection off out of band, then run the deploy that replaces the group.
+echo "==> Phase 6: disable protection out of band, then --replace --force-stateful-recreation"
+if ! aws logs put-log-group-deletion-protection \
+  --log-group-identifier "${LG}" --no-deletion-protection-enabled --region "${REGION}"; then
+  echo "FAIL: the documented disable command failed against real AWS" >&2
   exit 1
 fi
 # Polled: this read follows the disable write.
@@ -778,7 +775,7 @@ if [ "${PROT_P6_PRE}" != "False" ]; then
   exit 1
 fi
 
-CDKD_TEST_UPDATE=protect node "${LOCAL_DIST}" deploy "${STACK}" \
+CDKD_TEST_UPDATE=protect,ccremove node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
   --replace --force-stateful-recreation
 
@@ -806,15 +803,16 @@ echo "    remedy completed: class changed, and the replacement re-applied the te
 # in LogsLogGroupProvider.delete() behind DeleteContext.removeProtection, and
 # only the destroy paths set it. A plain destroy here would be refused by AWS.
 echo "==> Phase 7: destroy --remove-protection"
-CDKD_TEST_UPDATE=protect node "${LOCAL_DIST}" destroy "${STACK}" \
+CDKD_TEST_UPDATE=protect,ccremove node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --remove-protection --force
 
 # Polled: DeleteLogGroup returns before DescribeLogGroups stops listing the
 # group, so a single probe here false-FAILs a destroy that worked.
 assert_lg_gone "${LG}"
-echo "    log group deleted"
+assert_lg_gone "${LG_CC}"
+echo "    log groups deleted"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — LogGroupClass guard: unprotected arm (actionable failure without --replace, recreate with --replace) and protected arm (#2579: names the property, the missing flag and the working out-of-band remedy), all 7 phases passed"
+echo "[verify] PASS — LogGroupClass replacement (#8648): refused without --force-stateful-recreation and replaced with it on the SDK and Cloud Control routes, protected note and out-of-band remedy, all phases passed"

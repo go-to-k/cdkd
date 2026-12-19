@@ -158,6 +158,14 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
     },
   ],
   [
+    'AWS::Logs::LogGroup#LogGroupClass',
+    {
+      refs: [8058, 8648],
+      measured:
+        'CloudFormation replaced the log group (new physical id, STANDARD) when INFREQUENT_ACCESS was removed; Cloud Control refused the in-place update',
+    },
+  ],
+  [
     'AWS::EC2::Instance#SecurityGroupIds',
     {
       refs: [5446],

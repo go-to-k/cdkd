@@ -12,6 +12,7 @@ import {
   eventInvokeConfigFunctionChanged,
   attributeTypeChangedForSharedAttribute,
   dynamoDbLocalSecondaryIndexesRemoved,
+  logGroupClassChanged,
   budgetNameChanged,
   iamRolePathChanged,
   glueTableNameChanged,
@@ -349,6 +350,11 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
       'LogGroupName', // Changing log group name requires replacement
     ]),
     updateableProperties: new Set(['RetentionInDays', 'KmsKeyId']),
+    // CloudFormation replaces the group on a class change, a removal from a
+    // non-default class included (go-to-k/cdkd#8648). The Cloud Control route
+    // has no refusal of its own, so the diff plans it. The stateful guard
+    // still asks for --force-stateful-recreation.
+    conditionalReplacements: new Map([['LogGroupClass', logGroupClassChanged]]),
   });
 
   // Kinesis Stream — Name is immutable (CFn "Update requires: Replacement").
