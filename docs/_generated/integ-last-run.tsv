@@ -210,7 +210,7 @@ drift-sibling-recapture-subnet-ipv6	2026-12-13T21:27:56Z	PASS	166	verify.sh	rc o
 drift-sns-sibling-subscription	2026-12-18T23:13:12Z	PASS	186	verify.sh	rc ok, orph clean
 drift-unapplied-update	2026-12-18T22:59:44Z	PASS	195	verify.sh	rc ok, orph clean
 drift-verbatim-readback	2026-11-29T19:52:15Z	PASS	1855	verify.sh	rc ok, orph clean; SecretsManager ResourcePolicy revert (#7311)
-dsql	2026-11-29T11:35:48Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
+dsql	2026-12-19T10:58:09Z	PASS	431	verify.sh	rc ok, orph clean; multi-Region Tags-only patch arm (#8629)
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-12-18T12:22:06Z	PASS	155	verify.sh	rc ok, orph clean
 dynamodb-fix-forward-orphan	2026-12-15T14:44:38Z	PASS	171	verify.sh	us-east-1; fix-forward deleted the earlier failed CREATE and kept the re-used table name after rebase; destroy 3 deleted/0 errors, 0 orphans; dedicated state bucket removed
