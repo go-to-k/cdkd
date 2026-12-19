@@ -187,6 +187,13 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   let unconfirmedFoundGone = false;
   if (op.oldResourceMaySurvive !== undefined) {
     let survivor = await probeReplacedSurvivor(s, oldType);
+    // go-to-k/cdkd#8632: run ahead of the ops naming the old copy, only to
+    // re-create one AWS reports gone; any other verdict is reached again at
+    // the delete step, after those ops moved off the new copy.
+    if (survivor !== 'gone' && s.deferral?.postpone !== undefined) {
+      s.deferral.postpone();
+      return;
+    }
     // Alive but `'unconfirmed'`: an accepted delete may still be running
     // (a read of a `deleting` RDS instance answers like a live one), and
     // re-adopting it would delete the new copy for a resource about to go.

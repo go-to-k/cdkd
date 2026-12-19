@@ -3423,6 +3423,11 @@
       ]
     },
     {
+      "name": "rollback-deferred-old-gone",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-deletion-policy-snapshot",
       "annotated": true,
       "scenarios": [
@@ -5340,6 +5345,7 @@
     "role-arn-default-region",
     "rollback-attribute-only-revert",
     "rollback-command",
+    "rollback-deferred-old-gone",
     "rollback-inplace-revert-order",
     "rollback-invalid-refusal",
     "rollback-lost-copy-settle",

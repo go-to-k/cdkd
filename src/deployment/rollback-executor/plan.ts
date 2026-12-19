@@ -139,8 +139,10 @@ export function replaySteps(
  * copy deleted afterwards. The replay may run the two apart
  * ({@link orderReplaySteps}): the re-create ahead of the ops that revert to the
  * old id, the delete after the ops naming the new copy have moved off it. A
- * same-id re-create (go-to-k/cdkd#5096), a delete-first reversal and one whose
- * old resource may survive run as one step.
+ * same-id re-create (go-to-k/cdkd#5096) and a delete-first reversal run as one
+ * step. One whose old resource may survive (go-to-k/cdkd#8632) is split too:
+ * its first step re-creates the old copy only when AWS reports it gone, and
+ * otherwise leaves the whole reversal, a re-adopt, to its delete step.
  */
 export function renamedReverseReplacement(
   op: CompletedOperation,
@@ -156,7 +158,7 @@ export function renamedReverseReplacement(
   releasing: ReadonlySet<string> = new Set()
 ): boolean {
   if (op.changeType !== 'UPDATE') return false;
-  if (op.oldDeletedBeforeCreate === true || op.oldResourceMaySurvive !== undefined) return false;
+  if (op.oldDeletedBeforeCreate === true) return false;
   const current = Object.hasOwn(stateResources, op.logicalId)
     ? stateResources[op.logicalId]
     : undefined;

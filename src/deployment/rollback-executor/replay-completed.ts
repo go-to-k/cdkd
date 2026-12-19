@@ -715,7 +715,13 @@ export async function replayRollbackUnbound(
       if (!renamedReverseReplacement(op, stateResources, orphanLogicalIds, pendingNewIds)) continue;
       recreatedAhead.add(op);
       const newId = stateResources[op.logicalId]?.physicalId;
+      // go-to-k/cdkd#8632: an old copy that may survive and is not gone is
+      // re-adopted whole at the delete step instead.
+      let postponed = false;
       await runOp(op, {
+        postpone: () => {
+          postponed = true;
+        },
         defer: (finish, keep) => {
           pendingNewDeletes.set(op, {
             finish: async () => {
@@ -730,6 +736,10 @@ export async function replayRollbackUnbound(
         onSuperseded: options.onSuperseded,
         onSupersededSettled: options.onSupersededSettled,
       });
+      if (postponed) {
+        recreatedAhead.delete(op);
+        continue;
+      }
       reversalRan.add(op.logicalId);
       continue;
     }
