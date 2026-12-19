@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-18",
+  "generatedAt": "2026-12-19",
   "deleteActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:DeleteCertificateAuthority","acm-pca:DescribeCertificateAuthority"],
@@ -1064,7 +1064,6 @@
     "AWS::KinesisVideo::Stream": ["kinesisvideo:DeleteStream","kinesisvideo:DescribeStream"],
     "AWS::LakeFormation::DataCellsFilter": ["lakeformation:DeleteDataCellsFilter","lakeformation:ListDataCellsFilter"],
     "AWS::LakeFormation::DataLakeSettings": ["lakeformation:GetDataLakeSettings","lakeformation:PutDataLakeSettings"],
-    "AWS::LakeFormation::Permissions": ["glue:GetDatabase","glue:GetTable","lakeformation:GetDataLakeSettings","lakeformation:ListPermissions","lakeformation:RevokePermissions"],
     "AWS::LakeFormation::PrincipalPermissions": ["glue:GetDatabase","glue:GetTable","lakeformation:ListPermissions","lakeformation:RevokePermissions"],
     "AWS::LakeFormation::Resource": ["iam:GetRole","iam:GetRolePolicy","iam:PutRolePolicy","lakeformation:DeregisterResource"],
     "AWS::LakeFormation::Tag": ["lakeformation:DeleteLFTag"],
@@ -1467,6 +1466,7 @@
     "AWS::ResilienceHubV2::Service": ["kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:Encrypt","kms:GenerateDataKey","kms:RetireGrant","resiliencehub:DeleteAssertion","resiliencehub:DeleteInputSource","resiliencehub:DeleteService","resiliencehub:GetService","resiliencehub:ListAssertions","resiliencehub:ListInputSources"],
     "AWS::ResilienceHubV2::ServiceFunction": ["resiliencehub:DeleteServiceFunction"],
     "AWS::ResilienceHubV2::System": ["kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:Encrypt","kms:GenerateDataKey","kms:RetireGrant","resiliencehub:DeleteSystem","resiliencehub:GetSystem"],
+    "AWS::ResilienceHubV2::TestTemplate": ["resiliencehub:DeleteTestTemplate"],
     "AWS::ResilienceHubV2::UserJourney": ["resiliencehub:DeleteUserJourney"],
     "AWS::ResourceExplorer2::DefaultViewAssociation": ["resource-explorer-2:DisassociateDefaultView","resource-explorer-2:GetDefaultView"],
     "AWS::ResourceExplorer2::Index": ["resource-explorer-2:DeleteIndex","resource-explorer-2:GetIndex","resource-explorer-2:UntagResource"],

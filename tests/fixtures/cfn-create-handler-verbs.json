@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-18",
+  "generatedAt": "2026-12-19",
   "createVerbs": {
     "AWS::ACMPCA::Certificate": ["acm-pca:Issue"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:Create"],
@@ -1064,7 +1064,6 @@
     "AWS::KinesisVideo::Stream": ["kinesisvideo:Create"],
     "AWS::LakeFormation::DataCellsFilter": ["lakeformation:Create"],
     "AWS::LakeFormation::DataLakeSettings": ["lakeformation:Put"],
-    "AWS::LakeFormation::Permissions": ["lakeformation:Grant"],
     "AWS::LakeFormation::PrincipalPermissions": ["lakeformation:Grant"],
     "AWS::LakeFormation::Resource": ["iam:Create","iam:Pass","iam:Put","lakeformation:Register"],
     "AWS::LakeFormation::Tag": ["lakeformation:Create"],
@@ -1467,6 +1466,7 @@
     "AWS::ResilienceHubV2::Service": ["iam:Pass","kms:Create","kms:Decrypt","kms:Encrypt","kms:Generate","kms:Retire","resiliencehub:Create"],
     "AWS::ResilienceHubV2::ServiceFunction": ["resiliencehub:Create"],
     "AWS::ResilienceHubV2::System": ["kms:Create","kms:Decrypt","kms:Encrypt","kms:Generate","kms:Retire","resiliencehub:Create"],
+    "AWS::ResilienceHubV2::TestTemplate": ["resiliencehub:Create"],
     "AWS::ResilienceHubV2::UserJourney": ["resiliencehub:Create"],
     "AWS::ResourceExplorer2::DefaultViewAssociation": ["resource-explorer-2:Associate"],
     "AWS::ResourceExplorer2::Index": ["iam:Create","resource-explorer-2:Create","resource-explorer-2:Delete","resource-explorer-2:Update"],
