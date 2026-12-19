@@ -20,6 +20,7 @@ function scopedId(
 
 const integration = 'AWS::ApiGatewayV2::Integration';
 const deployment = 'AWS::ApiGateway::Deployment';
+const deploymentV2 = 'AWS::ApiGatewayV2::Deployment';
 
 /** Normalize an SDK child id to the composite identity Cloud Control records. */
 export function apiGatewayTargetId(target: DeleteOrderingResource): string | undefined {
@@ -50,6 +51,11 @@ export function retainedApiGatewayChild(
   if (holder.resourceType === 'AWS::ApiGateway::Stage' && key === 'DeploymentId') {
     const id = scopedId(holder, 'RestApiId', value);
     if (id) return [deployment, id];
+  }
+  // #8040 batch 10: an HTTP or WebSocket API stage keeps its deployment.
+  if (holder.resourceType === 'AWS::ApiGatewayV2::Stage' && key === 'DeploymentId') {
+    const id = scopedId(holder, 'ApiId', value);
+    if (id) return [deploymentV2, id];
   }
   return undefined;
 }

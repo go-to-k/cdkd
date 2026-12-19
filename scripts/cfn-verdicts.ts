@@ -225,6 +225,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'remove AuthorizationType from an API Gateway method, or DefaultAction or VisibilityConfig from a WAF web ACL, with only the other required keys remaining; remove DnsConfig from a Cloud Map DNS service (#8559)',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-10',
+    file: 'src/provisioning/cc-top-level-removals-batch-10.ts',
+    subject: 'the tenth #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals',
+    kind: 'plan-time',
+    measuredOn: '2026-12-19',
+    evidence: '#8040',
+    remeasure: 'remove one route target, one load balancer subnet list, or one IAM inline policy document, each with no sibling declared in its place',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:

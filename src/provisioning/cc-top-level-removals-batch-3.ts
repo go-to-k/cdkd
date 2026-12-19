@@ -13,6 +13,11 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-3 (dated in scripts/cfn-verdicts.ts, #8006)
  */
+import {
+  MAINTENANCE_TASK_10,
+  MANAGED_LOGIN_SETTINGS_10,
+  RESET_10,
+} from './cc-top-level-removals-batch-10.js';
 import { KEPT_9 } from './cc-top-level-removals-batch-9.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -432,7 +437,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   ],
   ['AWS::CodePipeline::Webhook', { Tags: RESET }],
   ['AWS::Cognito::CIMDPolicy', { CacheDuration: RESET }],
-  ['AWS::Cognito::IdentityPoolPrincipalTag', { UseDefaults: KEPT }],
+  ['AWS::Cognito::IdentityPoolPrincipalTag', { UseDefaults: KEPT, PrincipalTags: RESET_10 }],
   [
     'AWS::Cognito::LogDeliveryConfiguration',
     {
@@ -451,6 +456,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
         'declare Settings in the same deploy, or keep UseCognitoProvidedValues',
         { onlyWhileUndeclared: ['Settings'] }
       ),
+      Settings: MANAGED_LOGIN_SETTINGS_10,
     },
   ],
   [
@@ -662,6 +668,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       NumberOfWorkers: KEPT,
       Timeout: KEPT,
       WorkerType: KEPT,
+      Tags: RESET_10,
     },
   ],
   [
@@ -753,20 +760,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     },
   ],
   ['AWS::RAM::Permission', { Tags: RESET }],
-  [
-    'AWS::RAM::ResourceShare',
-    {
-      AllowExternalPrincipals: KEPT,
-      Tags: RESET,
-    },
-  ],
+  ['AWS::RAM::ResourceShare', { AllowExternalPrincipals: KEPT, Tags: RESET }],
   ['AWS::RDS::ClusterSnapshot', { Tags: RESET }],
-  [
-    'AWS::RDS::DBClusterEndpoint',
-    {
-      Tags: RESET,
-    },
-  ],
+  ['AWS::RDS::DBClusterEndpoint', { Tags: RESET }],
   ['AWS::RDS::DBSnapshot', { Tags: RESET }],
   ['AWS::RDS::Deployment', { Tags: RESET }],
   [
@@ -783,14 +779,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  [
-    'AWS::RDS::GlobalCluster',
-    {
-      DeletionProtection: KEPT,
-      EngineVersion: KEPT,
-      Tags: RESET,
-    },
-  ],
+  ['AWS::RDS::GlobalCluster', { DeletionProtection: KEPT, EngineVersion: KEPT, Tags: RESET }],
   [
     'AWS::RDS::Integration',
     {
@@ -801,12 +790,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     },
   ],
   ['AWS::SES::ContactList', { Description: RESET, Tags: RESET, Topics: RESET }],
-  [
-    'AWS::SES::DedicatedIpPool',
-    {
-      Tags: RESET,
-    },
-  ],
+  ['AWS::SES::DedicatedIpPool', { Tags: RESET }],
   ['AWS::SES::MailManagerAddressList', { Tags: RESET }],
   ['AWS::SES::MailManagerArchive', { ArchiveName: KEPT, Retention: KEPT, Tags: RESET }],
   [
@@ -880,6 +864,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       SyncCompliance: RESET,
       Tags: RESET,
       Targets: KEPT,
+      Parameters: RESET_10,
+      ScheduleExpression: RESET_10,
     },
   ],
   [
@@ -911,6 +897,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       ServiceRoleArn: RESET,
       Targets: RESET,
       TaskInvocationParameters: RESET,
+      ...MAINTENANCE_TASK_10,
+      TaskParameters: RESET_10,
     },
   ],
   ['AWS::SSM::OpsItem', { Category: KEPT, Priority: KEPT, Severity: KEPT, Tags: RESET }],

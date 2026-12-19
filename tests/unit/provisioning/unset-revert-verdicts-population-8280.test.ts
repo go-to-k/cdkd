@@ -58,9 +58,10 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8601: +11 cc-api pairs a schema refresh added beside unmeasured siblings: the new
 // ResilienceHubV2 TestTemplate (8; us-east-1 answers TypeNotFound), MWAA Environment
 // IdentityCenterConfiguration and Teams, VpcLattice Service MaxRequestDurationSeconds.
-const BASELINE_PAIRS = 12191;
+// #8040 batch 10: -183 cc-api pairs measured to reset on removal.
+const BASELINE_PAIRS = 12008;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = 'b03c2a9e5e0e4efecf3bc6088543fdeb75362d0c593a8f0b10f44bad86b40ed7';
+const BASELINE_DIGEST = '24cfd05e93a9e3c23d3519198b2f25a67334ee452360ca0ea8ab84a08e6fae3f';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

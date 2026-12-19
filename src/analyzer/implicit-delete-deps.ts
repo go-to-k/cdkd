@@ -642,8 +642,30 @@ function addRetainedId(
       }
       break;
     }
+    // #8040 batch 10: kept on removal by both engines. A route table naming its
+    // gateway by Ref already orders the other way, so the cycle-safe adder
+    // drops this edge; it applies when the gateway is named by a literal id.
+    case 'AWS::EC2::TransitGateway.AssociationDefaultRouteTableId':
+    case 'AWS::EC2::TransitGateway.PropagationDefaultRouteTableId':
+      if (/^tgw-rtb-[a-f0-9]+$/.test(value)) {
+        result.add(typedId('AWS::EC2::TransitGatewayRouteTable', value));
+      }
+      break;
+    case 'AWS::ApiGateway::Stage.ClientCertificateId':
+    case 'AWS::ApiGatewayV2::Stage.ClientCertificateId':
+      if (/^[a-z0-9]+$/.test(value))
+        result.add(typedId('AWS::ApiGateway::ClientCertificate', value));
+      break;
+    // A WebSocket API links through a REST API VPC link, an HTTP API through its own.
+    case 'AWS::ApiGatewayV2::Integration.ConnectionId':
+      if (/^[a-z0-9]+$/.test(value)) {
+        result.add(typedId('AWS::ApiGateway::VpcLink', value));
+        result.add(typedId('AWS::ApiGatewayV2::VpcLink', value));
+      }
+      break;
     case 'AWS::KinesisVideo::Stream.KmsKeyId':
     case 'AWS::Logs::LogAnomalyDetector.KmsKeyId':
+    case 'AWS::SecretsManager::Secret.KmsKeyId':
       if (
         /^(?:arn:[^:]+:kms:[^:]+:[^:]+:key\/)?(?:mrk-[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(
           value

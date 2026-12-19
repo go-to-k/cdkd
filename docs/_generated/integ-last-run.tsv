@@ -53,8 +53,8 @@ budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 f
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph clean, step D #7975
 cc-aoss-index-refresh-interval	2026-12-17T21:00:30Z	PASS	320	verify.sh	rc ok, orph clean, d3dca6c0b
-cc-api-fallback	2026-12-16T02:22:19Z	PASS	277	verify.sh	#8336 c00b1476a plus four source files, us-east-1, isolated prefix and names, destroy clean, independent AWS/state postflight PASS
-cc-api-fallback-transitions	2026-12-16T02:24:17Z	PASS	90	verify.sh	#8336 c00b1476a plus four source files, us-east-1, isolated prefix and names, destroy clean, independent AWS/state postflight PASS
+cc-api-fallback	2026-12-19T16:20:25Z	PASS	285	verify.sh	#8670 955ab59db, us-east-1, rc 0, destroy clean, 0 orphans, AWS/state postflight clean
+cc-api-fallback-transitions	2026-12-19T16:20:25Z	PASS	105	verify.sh	#8670 955ab59db, us-east-1, rc 0, destroy clean, 0 orphans, AWS/state postflight clean
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-cognito-removals	2026-12-15T09:52:58Z	PASS	561	verify.sh	rc ok, orph clean
@@ -184,7 +184,7 @@ docdb-neptune	2026-12-17T08:31:04Z	PASS	5220	verify.sh	Issue 8510 (PR 8520): rc 
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
-drift-cc-unset-keys	2026-12-15T07:30:52Z	PASS	190	verify.sh	rc ok, orph clean
+drift-cc-unset-keys	2026-12-19T16:20:25Z	PASS	220	verify.sh	#8670 955ab59db, us-east-1, rc 0, destroy clean, 0 orphans, AWS/state postflight clean
 drift-cross-stack-writers	2026-12-18T23:13:12Z	PASS	186	verify.sh	rc ok, orph clean
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
@@ -520,7 +520,7 @@ recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, 
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-sns-topic-subscriptions	2026-12-15T16:50:45Z	PASS	161	verify.sh	rc ok, orph clean, us-east-1
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-cc-api	2026-12-16T02:27:15Z	PASS	151	verify.sh	#8336 c00b1476a plus four source files, us-east-1, isolated prefix and names, destroy clean, independent AWS/state postflight PASS
+recreate-via-cc-api	2026-12-19T16:20:25Z	PASS	171	verify.sh	#8670 955ab59db, us-east-1, rc 0, destroy clean, 0 orphans, AWS/state postflight clean
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-12-18T02:15:40Z	PASS	380	verify.sh	rc ok, f03c8e93e
