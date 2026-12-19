@@ -131,7 +131,7 @@ nothing (#5737 needed #5749).
 **When the audit is a MEASUREMENT, the sample's shape is the finding** — run it
 on a KNOWN-dirty case before trusting a zero; deploy each type CDK-DEFAULT, no
 optional names (#6676). Watch for newest-N not the RANGE, one needle for
-subjects spelling their own, `--query 'length(...)'` (per PAGE). #7683 A/Bs drop
+subjects spelling their own. #7683 A/Bs drop
 ONE member per v2 step (CFn rolls back on one refusal, #7777); a struct whose
 ONLY member is optional is v2 `{}` (#7770); one with NO optional member is
 measured too, by dropping a REQUIRED one: CFn ignores nested `required` on most
@@ -154,7 +154,8 @@ external prerequisite AWS alone cannot supply; cost, run time, a buildable
 prerequisite (Managed AD, LDAP, a token) or an unmeasured sibling is none (#8550).
 `MAX_NESTED_UNMEASURED` is an exact count every row change moves: merge the
 batch ledger PR FIRST; a fix lane records its own row after that merge and
-rebases to the actual count. A brief
+rebases to the actual count. The batch's new refusals are §5-b's REFUSING
+change: grep each property through `tests/integration` first (#8670). A brief
 inserting `cfn-verdict:` markers puts each at the END of a comment block (#8006).
 
 ### 5-e. Mutation probes

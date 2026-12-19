@@ -28,6 +28,12 @@ import { join } from 'node:path';
 const INTEG_ROOT = join(import.meta.dirname, '../../../tests/integration');
 const specs = collectCommandSpecs(buildProgram());
 
+// `-y` is a short flag, which `longFlags` does not carry; read it off the
+// comment-stripped invocation text.
+function passesYes(inv: { longFlags: string[]; raw: string }): boolean {
+  return inv.longFlags.includes('--yes') || /(?:^|\s)-y(?=[\s)"';]|$)/.test(inv.raw);
+}
+
 describe('collectCommandSpecs', () => {
   it('discovers the top-level commands', () => {
     for (const name of ['deploy', 'destroy', 'import', 'export', 'diff', 'drift', 'synth']) {
@@ -304,6 +310,44 @@ describe('integ fixture CLI invocations (#1097)', () => {
     for (const cmd of ['deploy', 'destroy', 'synth']) {
       expect(commandPaths.has(cmd), `no ${cmd} invocation parsed`).toBe(true);
     }
+  });
+
+  // `deploy --recreate-via-cc-api` prompts before its destroy + recreate and
+  // REFUSES the prompt on a non-interactive stdin, so an arm without `-y` /
+  // `--yes` stops there on its first real-AWS run (#8641, #8669). Direct
+  // `${CLI}` / `node cli.js` calls only: a fixture wrapper function or flag
+  // array is not followed, so its body must carry `--yes` itself.
+  it('every `deploy --recreate-via-cc-api` invocation passes -y / --yes', () => {
+    let seen = 0;
+    const missing: string[] = [];
+    for (const e of readdirSync(INTEG_ROOT, { withFileTypes: true })) {
+      if (!e.isDirectory() || !existsSync(join(INTEG_ROOT, e.name, 'verify.sh'))) continue;
+      const content = readFileSync(join(INTEG_ROOT, e.name, 'verify.sh'), 'utf8');
+      for (const inv of extractInvocations(content, specs)) {
+        if (inv.commandPath !== 'deploy' || !inv.longFlags.includes('--recreate-via-cc-api')) {
+          continue;
+        }
+        seen++;
+        if (!passesYes(inv)) missing.push(`${e.name}/verify.sh:${inv.line}`);
+      }
+    }
+    // Current: 53. A floor, so an extractor that stops seeing them fails.
+    expect(seen).toBeGreaterThan(40);
+    expect(missing, 'add -y: the confirm prompt refuses a non-interactive stdin').toEqual([]);
+  });
+
+  it('the -y check rejects a recreate deploy without it', () => {
+    const script = 'CLI="node ../../../dist/cli.js"\n${CLI} deploy S \\\n  --recreate-via-cc-api T\n';
+    const [inv] = extractInvocations(script, specs);
+    expect(inv!.longFlags).toContain('--recreate-via-cc-api');
+    expect(passesYes(inv!)).toBe(false);
+    const [ok] = extractInvocations(script.replace(' T\n', ' T -y\n'), specs);
+    expect(passesYes(ok!)).toBe(true);
+    const [captured] = extractInvocations(
+      'CLI="node ../../../dist/cli.js"\nOUT=$(${CLI} deploy S --recreate-via-cc-api T -y)\n',
+      specs,
+    );
+    expect(passesYes(captured!)).toBe(true);
   });
 
   // Aggregate floors have ~20% headroom, so a regression that kills ONE
