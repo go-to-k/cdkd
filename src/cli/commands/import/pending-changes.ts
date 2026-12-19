@@ -258,7 +258,7 @@ function mergedTags(declared: unknown, live: unknown): unknown {
   return 'shape';
 }
 
-function tagMap(value: unknown): Map<string, unknown> | undefined {
+export function tagMap(value: unknown): Map<string, unknown> | undefined {
   if (value === undefined || value === null) return new Map();
   if (Array.isArray(value)) {
     const map = new Map<string, unknown>();

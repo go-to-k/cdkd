@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-import-migrate-cfn-drift",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-AWS test: drift made while CloudFormation managed a stack is reported by cdkd drift after cdkd import --migrate-from-cloudformation (issue #8654)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1135.1",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

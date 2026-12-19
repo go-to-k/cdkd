@@ -22,6 +22,11 @@ import {
   reportImportedPendingChanges,
   type PendingChangeOutcome,
 } from './pending-changes.js';
+import {
+  reportDeployedDifferences,
+  seedDeployedDifferences,
+  type DeployedDifferenceOutcome,
+} from './deployed-drift-baseline.js';
 
 /**
  * The empty secrets map the observed-capture redaction below passes. Shared
@@ -91,7 +96,10 @@ export async function captureObservedForImportedResources(
    * applied (CloudFormation leaves an out-of-band change alone on its next
    * update); the set names the rows that kept the template's (one the
    * deployed template does not hold, or whose deployed properties are
-   * blocked). Required, so every caller decides.
+   * blocked). Required, so every caller decides. A rebuilt id OUTSIDE the
+   * set keeps CloudFormation's deployed properties, and its drift baseline
+   * takes the deployed value at each key AWS holds differently
+   * (go-to-k/cdkd#8654, `deployed-drift-baseline.ts`).
    */
   reconcile: 'reconcile-with-aws' | ReadonlySet<string>
 ): Promise<void> {
@@ -100,6 +108,13 @@ export async function captureObservedForImportedResources(
   const reconciles = (logicalId: string): boolean =>
     rebuiltLogicalIds.has(logicalId) &&
     (reconcile === 'reconcile-with-aws' || reconcile.has(logicalId));
+  // go-to-k/cdkd#8654: a migration's rebuilt record holding the DEPLOYED
+  // properties is compared too, and the difference goes to its baseline.
+  const seedsDeployed = (logicalId: string): boolean =>
+    rebuiltLogicalIds.has(logicalId) &&
+    reconcile !== 'reconcile-with-aws' &&
+    !reconcile.has(logicalId);
+  const deployedComparisons = new Map<string, PendingChangeOutcome>();
   // go-to-k/cdkd#8212: per rebuilt record, what the reconciliation did, and
   // the rebuilt records it could not compare (logical id -> type).
   const pendingOutcomes = new Map<
@@ -443,7 +458,24 @@ export async function captureObservedForImportedResources(
             else delete resource.observedMaskedLeaves;
             // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it.
             stampCcUnsetKeysAtCapture(resource, provider, routedTo);
-            if (reconciles(logicalId)) {
+            if (seedsDeployed(logicalId)) {
+              // Its own catch, as below: a failed comparison leaves AWS's read
+              // as the baseline, as before go-to-k/cdkd#8654.
+              try {
+                const outcome = await reconcileImportedProperties({
+                  logicalId,
+                  resource,
+                  provider,
+                  observed: resource.observedProperties,
+                  readContext: buildReadCurrentStateContext(stackState, logicalId),
+                });
+                deployedComparisons.set(logicalId, outcome);
+              } catch (err) {
+                logger.debug(
+                  safeMsg`Comparing migrated ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}) with AWS failed: ${err instanceof Error ? err.name : typeof err} — its baseline is AWS's read.`
+                );
+              }
+            } else if (reconciles(logicalId)) {
               // go-to-k/cdkd#8212: against the REDACTED baseline just written,
               // never the raw readback, so nothing reaches `properties` that
               // `observedProperties` does not already persist. Its own catch:
@@ -492,6 +524,22 @@ export async function captureObservedForImportedResources(
   for (const [logicalId, { outcome }] of pendingOutcomes) {
     const record = stackState.resources[logicalId];
     if (record !== undefined && outcome.recorded.length > 0) record.properties = outcome.properties;
+  }
+  // go-to-k/cdkd#8654: likewise written only now, for the same reason.
+  const deployedOutcomes = new Map<
+    string,
+    { resourceType: string; outcome: DeployedDifferenceOutcome }
+  >();
+  for (const [logicalId, outcome] of deployedComparisons) {
+    const record = stackState.resources[logicalId];
+    if (record === undefined) continue;
+    deployedOutcomes.set(logicalId, {
+      resourceType: record.resourceType,
+      outcome: seedDeployedDifferences(record, outcome),
+    });
+  }
+  if (deployedOutcomes.size > 0) {
+    reportDeployedDifferences(logger, displayStackName(stackState.stackName), deployedOutcomes);
   }
   if (pendingOutcomes.size > 0 || uncompared.size > 0) {
     reportImportedPendingChanges(

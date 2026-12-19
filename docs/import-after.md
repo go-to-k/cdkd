@@ -24,7 +24,11 @@ To start an import, see [Import Existing Resources](import.md).
 - A property that differs between AWS and your template shows as a change.
   The next `cdkd deploy` applies it. cdkd compares each imported resource with
   AWS, records AWS's value for each property that differs, and prints an info
-  line naming the resources and properties.
+  line naming the resources and properties. A
+  `--migrate-from-cloudformation` resource recorded from the template
+  CloudFormation deployed is the exception: a difference there is reported by
+  `cdkd drift`, not `cdkd diff`
+  ([Migrating from `cdk deploy`](import.md#code-you-changed-after-the-last-cdk-deploy)).
 - A resource you did not import shows as `to create`.
 
 cdkd keeps the template's value, and warns naming the resource and the

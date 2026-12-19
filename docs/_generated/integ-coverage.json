@@ -1253,6 +1253,7 @@
         "destroy-nested-cross-region",
         "export-nested-stack",
         "generated-name-lifecycle",
+        "import-migrate-cfn-drift",
         "import-migrate-removed-resource",
         "import-nested-stack",
         "list-parameters",
@@ -1294,6 +1295,9 @@
           "literal"
         ],
         "generated-name-lifecycle": [
+          "literal"
+        ],
+        "import-migrate-cfn-drift": [
           "literal"
         ],
         "import-migrate-removed-resource": [
@@ -8460,6 +8464,7 @@
         "iam-sibling-managed-policy-drift",
         "import-attributes",
         "import-auto-mode",
+        "import-migrate-cfn-drift",
         "import-migrate-pending-change",
         "replaced-delete-failed-rollback",
         "rollback-type-change-same-id",
@@ -8517,6 +8522,9 @@
           "literal"
         ],
         "import-auto-mode": [
+          "literal"
+        ],
+        "import-migrate-cfn-drift": [
           "literal"
         ],
         "import-migrate-pending-change": [
@@ -11078,6 +11086,7 @@
         "getatt-rds-docdb-attributes",
         "glue-update-hardening",
         "import-attributes",
+        "import-migrate-cfn-drift",
         "lambda-vpc-pending-consumers",
         "local-start-alb-from-state",
         "log-pipeline",
@@ -11223,6 +11232,10 @@
         ],
         "import-attributes": [
           "l1"
+        ],
+        "import-migrate-cfn-drift": [
+          "l2",
+          "literal"
         ],
         "lambda-vpc-pending-consumers": [
           "l2"
@@ -12963,6 +12976,7 @@
         "iam-access-key",
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
+        "import-migrate-cfn-drift",
         "import-migrate-custom-resource-stackid",
         "import-migrate-removed-resource",
         "import-pending-change",
@@ -13280,6 +13294,10 @@
         "iam-role-policies-drift-clean": [
           "l1",
           "l2"
+        ],
+        "import-migrate-cfn-drift": [
+          "l2",
+          "literal"
         ],
         "import-migrate-custom-resource-stackid": [
           "l2",

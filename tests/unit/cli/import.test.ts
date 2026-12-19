@@ -3363,14 +3363,17 @@ describe('cdkd import', () => {
     });
 
     it.each([
-      ['keeps the properties CloudFormation deployed', 50, 50],
+      // go-to-k/cdkd#8654: AWS's out-of-band 30 stays (the deploy leaves it, as
+      // CloudFormation does), and the baseline holds the deployed value, so
+      // `cdkd drift` reports it.
+      ['keeps the properties CloudFormation deployed', 50, 50, 50],
       // Unchanged code since the last deploy: the synthesized properties ARE
       // the deployed ones, so an out-of-band change stays (CloudFormation parity).
-      ['keeps an unchanged row (synthesized = deployed)', 45, 45],
+      ['keeps an unchanged row (synthesized = deployed)', 45, 45, 45],
       // A row the deployed template does not hold keeps the template's
       // properties, so it is reconciled like a plain import's.
-      ['reconciles a row CloudFormation never deployed', undefined, 30],
-    ])('--migrate-from-cloudformation %s', async (_l, deployed, recorded) => {
+      ['reconciles a row CloudFormation never deployed', undefined, 30, 30],
+    ])('--migrate-from-cloudformation %s', async (_l, deployed, recorded, baseline) => {
       setup();
       mockGetCfnResourceTree.mockResolvedValue({
         stackName: 'S',
@@ -3386,7 +3389,7 @@ describe('cdkd import', () => {
       });
       await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
       expect(savedQueue().properties).toEqual({ VisibilityTimeout: recorded });
-      expect(savedQueue().observedProperties).toEqual({ VisibilityTimeout: 30 });
+      expect(savedQueue().observedProperties).toEqual({ VisibilityTimeout: baseline });
     });
   });
 
