@@ -1,14 +1,19 @@
 /**
- * go-to-k/cdkd#8655 class closure: over generated records, whatever the
- * revert payload `buildRevertNewProperties` builds for the drifted keys, a
- * revert `deletedReferenceRefusals` lets through never sends a reference to a
- * resource the run found deleted that AWS does not already hold under that
- * key, and a refused one always would. The deleted row sits in the same
- * report, another stack's report, or a nested child's report.
+ * go-to-k/cdkd#8655 class closure: over generated records, a revert is
+ * refused exactly when the payload `buildRevertNewProperties` builds for its
+ * drifted keys (or a template-sent key) adds a value of a resource the run
+ * found deleted, at a position where AWS does not already hold it, where:
  *
- * The oracle for "names" is written apart from the implementation: a bare
- * physical id only as an exact leaf in its own region, an ARN as a leaf or
- * inside one at a token boundary.
+ * - a reader with a recorded EDGE to the deleted resource (its own
+ *   `dependencies` in the same stack, a dependency on the nested row whose
+ *   child's outputs carry the value, or an import of an output carrying it)
+ *   may name it by ANY of its identity values (physical id, any attribute,
+ *   generic ones such as `80` or `default` included);
+ * - a reader with no edge names it only by an ARN.
+ *
+ * Identity values another live record holds, or the deleted record was given
+ * in its own properties, are not its own. The oracle is written apart from
+ * the implementation: a regex at a token boundary over the payload's leaves.
  */
 import { describe, expect, it } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -18,8 +23,9 @@ import { deletedReferenceRefusals } from '../../../src/cli/commands/drift/revert
 import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert-payload.js';
 
 const SEED = Number(process.env['CDKD_PBT_SEED'] ?? 8655);
-const NUM_RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 300);
+const NUM_RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 400);
 const KEYS = ['A', 'B', 'C'] as const;
+const REGION = 'us-east-1';
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -30,101 +36,109 @@ function leaves(value: unknown): string[] {
   return [];
 }
 
-function oracleNames(
-  value: unknown,
-  d: { physicalId: string; arn?: string | undefined; region: string },
-  region: string
-): boolean {
-  const arnRe =
-    d.arn === undefined
-      ? undefined
-      : new RegExp(`(^|[^A-Za-z0-9_.-])${escapeRe(d.arn)}($|[^A-Za-z0-9_.-])`);
-  return leaves(value).some(
-    (leaf) => (region === d.region && leaf === d.physicalId) || (arnRe !== undefined && arnRe.test(leaf))
-  );
+function oracleNames(value: unknown, needles: readonly string[]): boolean {
+  const res = needles.map((n) => new RegExp(`(^|[^A-Za-z0-9_.-])${escapeRe(n)}($|[^A-Za-z0-9_.-])`));
+  return leaves(value).some((leaf) => res.some((re) => re.test(leaf)));
 }
 
 const report = (
   stackName: string,
   region: string,
   resources: Record<string, ResourceState>,
-  outcomes: unknown[]
+  outcomes: unknown[],
+  extra: Record<string, unknown> = {}
 ): StackDriftReport =>
   ({
     stackName,
     region,
-    state: { version: 3, stackName, region, resources, outputs: {}, lastModified: 0 },
+    state: { version: 3, stackName, region, resources, outputs: {}, lastModified: 0, ...extra },
     outcomes,
   }) as unknown as StackDriftReport;
 
 describe('a revert never sends a new reference to a resource deleted in the same run (go-to-k/cdkd#8655)', () => {
-  it('refused exactly when the payload adds such a reference', () => {
-    const physicalIdArb = fc.constantFrom(
-      '1',
-      'default',
-      'E2ABCDEF',
-      '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d',
-      'arn:aws:sns:us-east-1:123456789012:topic'
-    );
-    const scenario = physicalIdArb.chain((physicalId) => {
-      const arn = physicalId.startsWith('arn:')
-        ? physicalId
-        : 'arn:aws:svc:us-east-1:123456789012:thing/' + physicalId;
-      const token = fc.constantFrom(
-        physicalId,
-        arn,
-        `${arn}/*`,
-        `${arn}2`,
-        `${arn}-x`,
-        `"${arn}"`,
-        `x${physicalId}`,
-        `${physicalId}0`,
-        'other',
-        ''
-      );
-      const tree = fc.letrec<{ v: unknown }>((tie) => ({
-        v: fc.oneof(
-          { depthSize: 'small' },
-          token,
-          fc.integer(),
-          fc.array(tie('v'), { maxLength: 3 }),
-          fc.dictionary(fc.constantFrom('x', 'y', 'Id'), tie('v'), { maxKeys: 2 })
+  it('refused exactly when the payload adds a value the reader may name it by', () => {
+    const scenario = fc
+      .record({
+        physicalId: fc.constantFrom(
+          '1',
+          'default',
+          'E2ABCDEF',
+          '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d',
+          'arn:aws:sns:us-east-1:123456789012:topic',
+          'https://sqs.us-east-1.amazonaws.com/123456789012/q'
         ),
-      })).v;
-      const bag = fc.record({ A: tree, B: tree, C: tree }, { requiredKeys: [] });
-      return fc.record({
-        physicalId: fc.constant(physicalId),
+        // A generic or non-ARN attribute (a port, a name, a DNS name).
+        extraAttr: fc.constantFrom('80', 'default', 'my-alb-1.us-east-1.elb.amazonaws.com'),
         arnAttr: fc.boolean(),
-        baseline: bag,
-        declared: bag,
-        aws: bag,
-        changed: fc.subarray([...KEYS], { minLength: 1 }),
-        resent: fc.subarray([...KEYS]),
-        // The deleted record was GIVEN its physical id (a bucket policy's bucket).
-        givenOwnId: fc.boolean(),
-        // A live record of the run holds the deleted record's physical id too.
-        liveHoldsId: fc.boolean(),
-        sameRegion: fc.boolean(),
-        where: fc.constantFrom('same', 'otherStack', 'nestedChild'),
+      })
+      .chain((ids) => {
+        const arn = ids.physicalId.startsWith('arn:')
+          ? ids.physicalId
+          : 'arn:aws:svc:us-east-1:123456789012:thing/' + ids.physicalId.replace(/[^A-Za-z0-9-]/g, '');
+        const token = fc.constantFrom(
+          ids.physicalId,
+          ids.extraAttr,
+          `x:${ids.extraAttr}/y`,
+          `${ids.extraAttr}0`,
+          arn,
+          `${arn}/*`,
+          `${arn}2`,
+          `"${arn}"`,
+          `x${ids.physicalId}`,
+          'other',
+          ''
+        );
+        const tree = fc.letrec<{ v: unknown }>((tie) => ({
+          v: fc.oneof(
+            { depthSize: 'small' },
+            token,
+            fc.integer(),
+            fc.array(tie('v'), { maxLength: 3 }),
+            fc.dictionary(fc.constantFrom('x', 'y', 'Id'), tie('v'), { maxKeys: 2 })
+          ),
+        })).v;
+        const bag = fc.record({ A: tree, B: tree, C: tree }, { requiredKeys: [] });
+        return fc.record({
+          ...Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, fc.constant(v)])),
+          arn: fc.constant(arn),
+          baseline: bag,
+          declared: bag,
+          aws: bag,
+          changed: fc.subarray([...KEYS], { minLength: 1 }),
+          resent: fc.subarray([...KEYS]),
+          givenOwnId: fc.boolean(),
+          liveHoldsId: fc.boolean(),
+          edge: fc.boolean(),
+          // What an output edge carries: one of the identity values, or nothing of it.
+          output: token,
+          where: fc.constantFrom('same', 'otherStack', 'otherRegion', 'nestedChild', 'import'),
+        }) as fc.Arbitrary<{
+          physicalId: string;
+          extraAttr: string;
+          arnAttr: boolean;
+          arn: string;
+          baseline: Record<string, unknown>;
+          declared: Record<string, unknown>;
+          aws: Record<string, unknown>;
+          changed: Array<(typeof KEYS)[number]>;
+          resent: Array<(typeof KEYS)[number]>;
+          givenOwnId: boolean;
+          liveHoldsId: boolean;
+          edge: boolean;
+          output: string;
+          where: 'same' | 'otherStack' | 'otherRegion' | 'nestedChild' | 'import';
+        }>;
       });
-    });
 
     fc.assert(
       fc.property(scenario, (s) => {
-        const region = 'us-east-1';
-        const deletedRegion = s.sameRegion ? region : 'eu-west-1';
-        const arnAttr = s.physicalId.startsWith('arn:')
-          ? s.physicalId
-          : s.arnAttr
-            ? 'arn:aws:svc:us-east-1:123456789012:thing/' + s.physicalId
-            : undefined;
+        const attributes: Record<string, unknown> = { Extra: s.extraAttr };
+        if (s.arnAttr && !s.physicalId.startsWith('arn:')) attributes['Arn'] = s.arn;
         const deletedRecord: ResourceState = {
           physicalId: s.physicalId,
           resourceType: 'AWS::X::Gone',
           properties: s.givenOwnId ? { Parent: s.physicalId } : {},
-          ...(arnAttr !== undefined && !s.physicalId.startsWith('arn:')
-            ? { attributes: { Arn: arnAttr } }
-            : {}),
+          attributes,
         };
         const deletedRow = { kind: 'deleted', logicalId: 'Gone', resourceType: 'AWS::X::Gone' };
         const outcome = {
@@ -134,29 +148,36 @@ describe('a revert never sends a new reference to a resource deleted in the same
           changes: s.changed.map((path) => ({ path, stateValue: 1, awsValue: 2 })),
           awsProperties: s.aws,
         } as unknown as DriftedOutcome;
+        const deps =
+          s.edge && s.where === 'same' ? ['Gone'] : s.edge && s.where === 'nestedChild' ? ['Child'] : [];
         const readerRecord: ResourceState = {
           physicalId: 'reader',
           resourceType: 'AWS::X::Reader',
           properties: s.declared,
           observedProperties: s.baseline,
+          dependencies: deps,
         };
-        const liveRecords: Record<string, ResourceState> = s.liveHoldsId
+        const live: Record<string, ResourceState> = s.liveHoldsId
           ? { Parent: { physicalId: s.physicalId, resourceType: 'AWS::X::Parent', properties: {} } }
           : {};
-        const sameReport = s.where === 'same' && s.sameRegion;
-        const reports = sameReport
-          ? [
-              report('S', region, { Gone: deletedRecord, Reader: readerRecord, ...liveRecords }, [
-                deletedRow,
-                outcome,
-              ]),
-            ]
-          : [
-              report('S', region, { Reader: readerRecord, ...liveRecords }, [outcome]),
-              report(s.where === 'nestedChild' ? 'S~Child' : 'T', deletedRegion, { Gone: deletedRecord }, [
-                deletedRow,
-              ]),
-            ];
+        const outputs = { Exp: s.output };
+        const imports =
+          s.edge && s.where === 'import'
+            ? { imports: [{ sourceStack: 'T', sourceRegion: REGION, exportName: 'Exp' }] }
+            : {};
+        const reports =
+          s.where === 'same'
+            ? [report('S', REGION, { Gone: deletedRecord, Reader: readerRecord, ...live }, [deletedRow, outcome])]
+            : [
+                report('S', REGION, { Reader: readerRecord, ...live }, [outcome], imports),
+                report(
+                  s.where === 'nestedChild' ? 'S~Child' : 'T',
+                  s.where === 'otherRegion' ? 'eu-west-1' : REGION,
+                  { Gone: deletedRecord },
+                  [deletedRow],
+                  { outputs }
+                ),
+              ];
 
         const refused = deletedReferenceRefusals(
           reports,
@@ -164,20 +185,26 @@ describe('a revert never sends a new reference to a resource deleted in the same
           () => false
         ).has(outcome);
 
-        // An id the deleted record was given, or a live record holds, is not its own.
-        const idIsOwn = !s.givenOwnId && !s.liveHoldsId;
-        const arnIsOwn = arnAttr !== undefined && (arnAttr !== s.physicalId || idIsOwn);
-        const d = {
-          physicalId: idIsOwn ? s.physicalId : '\u0000none',
-          ...(arnIsOwn ? { arn: arnAttr } : {}),
-          region: deletedRegion,
-        };
+        // The deleted record's own identity values.
+        const own = [s.physicalId, ...Object.values(attributes)].filter(
+          (v): v is string =>
+            typeof v === 'string' &&
+            !(v === s.physicalId && (s.givenOwnId || s.liveHoldsId))
+        );
+        const arns = own.filter((v) => v.startsWith('arn:'));
+        const carried = own.filter((v) => oracleNames(s.output, [v]));
+        const needles = !s.edge
+          ? arns
+          : s.where === 'same'
+            ? own
+            : s.where === 'nestedChild' || s.where === 'import'
+              ? [...new Set([...arns, ...carried])]
+              : arns;
         const payload = buildRevertNewProperties(outcome.changes, s.baseline, s.aws);
         const adds = (sent: unknown, k: string) =>
-          oracleNames(sent, d, region) && !oracleNames(s.aws[k as 'A'], d, region);
+          oracleNames(sent, needles) && !oracleNames(s.aws[k], needles);
         const addsReference =
-          s.changed.some((k) => adds(payload[k], k)) ||
-          s.resent.some((k) => adds(s.declared[k], k));
+          s.changed.some((k) => adds(payload[k], k)) || s.resent.some((k) => adds(s.declared[k], k));
         expect(refused).toBe(addsReference);
       }),
       { seed: SEED, numRuns: NUM_RUNS }

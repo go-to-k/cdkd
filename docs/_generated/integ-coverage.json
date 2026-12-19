@@ -13730,6 +13730,7 @@
         "termination-protection",
         "throttle-wide-dag",
         "type-change-replacement",
+        "update-deleted-outside",
         "update-policy-mutations",
         "vpc-lookup",
         "wait-condition-handle",
@@ -14271,6 +14272,9 @@
         ],
         "type-change-replacement": [
           "literal"
+        ],
+        "update-deleted-outside": [
+          "l2"
         ],
         "update-policy-mutations": [
           "l2",

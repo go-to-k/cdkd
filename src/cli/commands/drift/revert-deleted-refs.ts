@@ -8,76 +8,87 @@
  *
  * Decided on the record, not on a provider or a route: the values the revert
  * sends for its drifted keys come from the baseline (`observedProperties`,
- * else `properties`) and, for a Cloud Control write-only resend, from the
- * template (`properties`), on every route. No AWS call: the deleted set is the
- * run's own `deleted` rows, nested stacks' included (each is a report of the
- * run).
+ * else `properties`) and, for a template-sent member, from `properties`, on
+ * every route. No AWS call: the deleted set is the run's own `deleted` rows,
+ * nested stacks' included (each is a report of the run).
  *
- * What counts as naming a deleted resource, chosen so a short or generic id
- * (a numeric id, `default`) never refuses by accident:
- * - a string leaf EQUAL to its recorded physical id, in the same region (a
- *   bare id carries no region, and another region's resource can share it);
- * - a string leaf equal to, or containing at a token boundary, one of its
- *   ARNs: an ARN physical id or a recorded attribute value starting `arn:`
- *   (an ARN names its region and account, so any region of the run counts).
+ * What counts as naming a deleted resource is decided by PROVENANCE. A deleted
+ * resource's identity values are its physical id and every string its
+ * recorded `attributes` hold (an ARN, a DNS name, a queue URL, an endpoint, a
+ * name). A reader with a recorded edge to it may name it by ANY of them:
+ * - its own record lists the deleted resource in `dependencies` (same stack);
+ * - it depends on the nested stack row whose child (at any depth) holds the
+ *   deleted resource, and that child's outputs carry the value;
+ * - it sits in a nested child whose row, in the deleted resource's stack,
+ *   depends on the deleted resource (the value came in as a parameter);
+ * - its stack imports (`imports`, `Fn::ImportValue`) or reads
+ *   (`outputReads`, `Fn::GetStackOutput`) an output of the deleted
+ *   resource's stack that carries the value.
+ * A value counts whole or contained in a string at a token boundary. The edge
+ * is what makes a generic value (`80`, `default`) safe to match: only a reader
+ * whose value provably came from the deleted resource is refused.
  *
- * A key whose AWS-current value already names the same deleted resource is
- * not counted: the revert adds no reference AWS does not already hold there.
+ * A reader with no recorded edge (a literal reference, a record written
+ * before edges were recorded) is matched by the deleted resource's ARNs only:
+ * an ARN names its partition, service, region and account, so it cannot
+ * collide with another resource's value, while a bare id or name can.
  *
- * An id is the deleted resource's own only when nothing else holds it: some
- * types record their PARENT's id as their physical id (a bucket policy the
- * bucket name, a Lambda URL the function ARN, a queue policy the queue URL),
- * so an id a live record of the run also holds (its physical id or an ARN
- * attribute, other stacks' loaded writers included), or that the deleted
- * record's own `properties` hold as a value (the parent it was given), is
- * dropped. The cost is a miss, never a false refusal: a resource named by a
- * name it was also given (an explicit `BucketName`) is still caught by its
- * ARN, and is otherwise reverted as before.
+ * A position whose AWS-current value already names the same deleted resource
+ * is not counted: the revert adds no reference AWS does not already hold there.
+ *
+ * A value is the deleted resource's own only when nothing else holds it: some
+ * types record their PARENT's id as their physical id or attribute (a bucket
+ * policy the bucket name, a Lambda URL the function ARN, a security group its
+ * VPC id), so a value a live record of the run also holds (its physical id or
+ * an attribute; other stacks' loaded writers included), or that the deleted
+ * record's own `properties` hold (the parent it was given), is dropped. The
+ * cost is a miss, never a false refusal.
  */
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import type { ResourceState } from '../../../types/state.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
 
-/** One resource the run reported deleted, with the ids a payload can name it by. */
+/** One resource the run reported deleted, with the values a payload can name it by. */
 export interface DeletedResourceIds {
   heading: string;
   resource: string;
+  stackName: string;
   region: string;
-  physicalId: string | undefined;
+  logicalId: string;
+  /** Its own identity values: the physical id and every attribute string. */
+  ids: readonly string[];
+  /** The ARNs among `ids`, which also match a reader with no recorded edge. */
   arns: readonly string[];
 }
 
 type RecordIds = { physicalId?: unknown; attributes?: Record<string, unknown> };
 
-/** A record's physical id and its `arn:` attribute values. */
-function recordIds(record: RecordIds): string[] {
-  const arns = Object.values(record.attributes ?? {}).filter(
-    (v): v is string => typeof v === 'string' && v.startsWith('arn:')
-  );
-  const physical =
-    typeof record.physicalId === 'string' && record.physicalId !== '' ? [record.physicalId] : [];
-  return [...new Set([...physical, ...arns])];
-}
-
 function stringLeaves(value: unknown, into: Set<string>): Set<string> {
-  if (typeof value === 'string') into.add(value);
-  else if (Array.isArray(value)) for (const v of value) stringLeaves(v, into);
+  if (typeof value === 'string') {
+    if (value !== '') into.add(value);
+  } else if (Array.isArray(value)) for (const v of value) stringLeaves(v, into);
   else if (typeof value === 'object' && value !== null)
     for (const v of Object.values(value)) stringLeaves(v, into);
   return into;
 }
 
+/** A record's identity values: its physical id and every attribute string. */
+function recordIds(record: RecordIds): Set<string> {
+  return stringLeaves(record.attributes, stringLeaves(record.physicalId, new Set()));
+}
+
+type RunReport = Pick<
+  StackDriftReport,
+  'stackName' | 'region' | 'outcomes' | 'state' | 'crossStackWriters'
+>;
+
 /**
- * Every `deleted` row of the run, with the ids that are its own (see the
+ * Every `deleted` row of the run, with the values that are its own (see the
  * module note).
  */
-export function deletedResourceIds(
-  reports: readonly Pick<
-    StackDriftReport,
-    'stackName' | 'region' | 'outcomes' | 'state' | 'crossStackWriters'
-  >[]
-): DeletedResourceIds[] {
+export function deletedResourceIds(reports: readonly RunReport[]): DeletedResourceIds[] {
   const live = new Set<string>();
   for (const report of reports) {
     const gone = new Set(
@@ -97,19 +108,16 @@ export function deletedResourceIds(
       const record = hasOwnKey(resources, o.logicalId) ? resources[o.logicalId] : undefined;
       if (record === undefined) continue;
       const given = stringLeaves(record.properties, new Set());
-      const own = recordIds(record).filter((id) => !live.has(id) && !given.has(id));
-      const physicalId =
-        typeof record.physicalId === 'string' && own.includes(record.physicalId)
-          ? record.physicalId
-          : undefined;
-      const arns = own.filter((v) => v.startsWith('arn:') && v.length > 'arn:'.length);
-      if (physicalId === undefined && arns.length === 0) continue;
+      const ids = [...recordIds(record)].filter((id) => !live.has(id) && !given.has(id));
+      if (ids.length === 0) continue;
       result.push({
         heading: reportHeading(report as StackDriftReport),
         resource: reportResource(o),
+        stackName: report.stackName,
         region: report.region,
-        physicalId,
-        arns: [...new Set(arns)],
+        logicalId: o.logicalId,
+        ids,
+        arns: ids.filter((v) => v.startsWith('arn:') && v.length > 'arn:'.length),
       });
     }
   }
@@ -128,21 +136,74 @@ function containsToken(text: string, needle: string): boolean {
   return false;
 }
 
-/** Whether a string leaf of `value` names `deleted` (see the module note). */
-export function namesDeletedResource(
-  value: unknown,
-  deleted: Pick<DeletedResourceIds, 'physicalId' | 'arns' | 'region'>,
-  region: string
-): boolean {
-  if (typeof value === 'string') {
-    if (region === deleted.region && value === deleted.physicalId) return true;
-    return deleted.arns.some((id) => containsToken(value, id));
-  }
-  if (Array.isArray(value)) return value.some((v) => namesDeletedResource(v, deleted, region));
+/** Whether a string leaf of `value` equals, or holds at a token boundary, one of `needles`. */
+export function namesAnyValue(value: unknown, needles: readonly string[]): boolean {
+  if (needles.length === 0) return false;
+  if (typeof value === 'string') return needles.some((n) => containsToken(value, n));
+  if (Array.isArray(value)) return value.some((v) => namesAnyValue(v, needles));
   if (typeof value === 'object' && value !== null) {
-    return Object.values(value).some((v) => namesDeletedResource(v, deleted, region));
+    return Object.values(value).some((v) => namesAnyValue(v, needles));
   }
   return false;
+}
+
+const dependsOn = (record: ResourceState | undefined, logicalId: string): boolean =>
+  Array.isArray(record?.dependencies) && record.dependencies.includes(logicalId);
+
+/** The first nested-row logical id on the way from `ancestor` down to `descendant`, if it is one. */
+function firstNestedRow(ancestor: string, descendant: string): string | undefined {
+  // Child records are `<parent>~<logicalId>` (`nestedChildStackName`).
+  if (!descendant.startsWith(`${ancestor}~`)) return undefined;
+  return descendant.slice(ancestor.length + 1).split('~', 1)[0] || undefined;
+}
+
+/**
+ * The identity values of `deleted` the reader `logicalId` of `report` may
+ * name by provenance (see the module note): all of them over a same-stack
+ * edge or a parameter edge, the ones an output carries over an output edge,
+ * and only its ARNs with no edge.
+ */
+export function deletedValuesReaderMayName(
+  report: Pick<StackDriftReport, 'stackName' | 'region' | 'state'>,
+  logicalId: string,
+  deleted: DeletedResourceIds,
+  reports: readonly Pick<StackDriftReport, 'stackName' | 'region' | 'state'>[]
+): readonly string[] {
+  const stateOf = (stackName: string, region: string) =>
+    reports.find((r) => r.stackName === stackName && r.region === region)?.state;
+  const resources = report.state.resources ?? {};
+  const record = hasOwnKey(resources, logicalId) ? resources[logicalId] : undefined;
+  const carriedBy = (outputs: unknown[]): string[] =>
+    deleted.ids.filter((id) => outputs.some((v) => namesAnyValue(v, [id])));
+  const values = new Set<string>(deleted.arns);
+  if (report.region === deleted.region) {
+    if (report.stackName === deleted.stackName && dependsOn(record, deleted.logicalId)) {
+      return deleted.ids;
+    }
+    const down = firstNestedRow(report.stackName, deleted.stackName);
+    if (down !== undefined && dependsOn(record, down)) {
+      const child = stateOf(`${report.stackName}~${down}`, report.region);
+      for (const v of carriedBy(Object.values(child?.outputs ?? {}))) values.add(v);
+    }
+    const up = firstNestedRow(deleted.stackName, report.stackName);
+    if (up !== undefined) {
+      const parent = stateOf(deleted.stackName, deleted.region)?.resources ?? {};
+      if (dependsOn(hasOwnKey(parent, up) ? parent[up] : undefined, deleted.logicalId)) {
+        return deleted.ids;
+      }
+    }
+  }
+  const producer = stateOf(deleted.stackName, deleted.region);
+  const read = [
+    ...(report.state.imports ?? []).map((i) => [i.sourceStack, i.sourceRegion, i.exportName]),
+    ...(report.state.outputReads ?? []).map((i) => [i.sourceStack, i.sourceRegion, i.outputName]),
+  ]
+    .filter(([stack, region]) => stack === deleted.stackName && region === deleted.region)
+    .map(([, , name]) =>
+      producer && hasOwnKey(producer.outputs ?? {}, name!) ? producer.outputs[name!] : undefined
+    );
+  for (const v of carriedBy(read)) values.add(v);
+  return [...values];
 }
 
 /** The values at `path` under `node`; `*` stands for every array element. */
@@ -166,9 +227,10 @@ export function valuesAtPath(node: unknown, path: readonly string[]): unknown[] 
  */
 export function deletedResourcesNamedByRevert(
   outcome: Pick<DriftedOutcome, 'logicalId' | 'changes' | 'awsProperties'>,
-  report: Pick<StackDriftReport, 'region' | 'state'>,
+  report: Pick<StackDriftReport, 'stackName' | 'region' | 'state'>,
   deleted: readonly DeletedResourceIds[],
-  templatePaths: ReadonlyArray<readonly string[]> = []
+  templatePaths: ReadonlyArray<readonly string[]> = [],
+  reports: readonly Pick<StackDriftReport, 'stackName' | 'region' | 'state'>[] = [report]
 ): DeletedResourceIds[] {
   if (deleted.length === 0) return [];
   const resources = report.state.resources;
@@ -181,13 +243,14 @@ export function deletedResourcesNamedByRevert(
     sent.push([[key], valuesAtPath(baseline, [key])]);
   }
   for (const path of templatePaths) sent.push([path, valuesAtPath(declared, path)]);
-  return deleted.filter((d) =>
-    sent.some(
+  return deleted.filter((d) => {
+    const needles = deletedValuesReaderMayName(report, outcome.logicalId, d, reports);
+    return sent.some(
       ([path, values]) =>
-        namesDeletedResource(values, d, report.region) &&
-        !namesDeletedResource(valuesAtPath(outcome.awsProperties, path), d, report.region)
-    )
-  );
+        namesAnyValue(values, needles) &&
+        !namesAnyValue(valuesAtPath(outcome.awsProperties, path), needles)
+    );
+  });
 }
 
 /** The refusal printed in the plan and on the run's line for such a revert. */
@@ -218,7 +281,13 @@ export function deletedReferenceRefusals(
   for (const report of reports) {
     for (const o of report.outcomes) {
       if (o.kind !== 'drifted' || skip(o)) continue;
-      const named = deletedResourcesNamedByRevert(o, report, deleted, templatePaths(o, report));
+      const named = deletedResourcesNamedByRevert(
+        o,
+        report,
+        deleted,
+        templatePaths(o, report),
+        reports
+      );
       if (named.length > 0) refusals.set(o, deletedReferenceRevertRefusal(named));
     }
   }

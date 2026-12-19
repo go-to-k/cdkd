@@ -114,7 +114,7 @@ the resource:
 | `possible sibling writer` | Another resource, in this stack or in another stack of the same state bucket and region, may manage a property the update would change, or another stack's state could not be read. |
 | `reference-unresolvable` | cdkd could not work out a secret value to send. |
 | `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS; the revert sent nothing for it. cdkd still tries the resource's other drifted properties; a resource another row also refuses is counted there only. |
-| `naming a resource deleted outside cdkd` | The update would send the id or ARN of a resource the same run reports deleted; cdkd made no AWS call for it. |
+| `naming a resource deleted outside cdkd` | The update would send a value (its id, an ARN, a DNS name, ...) of a resource the same run reports deleted; cdkd made no AWS call for it. |
 
 What to do for each:
 
@@ -364,14 +364,23 @@ every other drifted resource. It then exits `2`. With `--dry-run`, or when you
 answer no at the prompt, it exits `0`.
 
 `--revert` also refuses, before any AWS call, a drifted resource whose update
-would send the deleted resource's id, in any stack of the run, nested stacks
-included. A value counts when it equals the deleted resource's recorded
-physical id in the same region, or equals or contains one of its ARNs (its
-physical id or a recorded attribute starting with `arn:`). An id another
-resource of the run still holds does not count, nor one the deleted resource
-was given in its own properties (a bucket policy records its bucket's name),
-and nor does a property where AWS already holds that reference. The plan marks
-such a resource `⊘ ... NOT reverted` and names the deleted one.
+would send a value of a deleted resource, in any stack of the run, nested
+stacks included. Which values count depends on what cdkd recorded about the
+reference:
+
+- A resource that references the deleted one, as cdkd recorded it, may name it
+  by any of its recorded values: its physical id or any attribute (an ARN, a
+  DNS name, a queue URL, a name). That covers a reference in the same stack, one
+  through a nested stack's outputs or parameters, and an `Fn::ImportValue` or
+  `Fn::GetStackOutput` of an output that carries the value.
+- Any other resource names it only by one of its ARNs, which no other resource
+  can share.
+
+A value counts whole or inside a longer string. A value another resource of the
+run still holds does not count, nor one the deleted resource was given in its
+own properties (a bucket policy records its bucket's name), and nor does a
+property where AWS already holds that reference. The plan marks such a resource
+`⊘ ... NOT reverted` and names the deleted one.
 
 A plain `cdkd deploy` does not bring the resource back either. A deploy
 compares your template with cdkd state, and neither of those changed when the

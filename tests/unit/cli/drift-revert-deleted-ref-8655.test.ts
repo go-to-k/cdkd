@@ -160,7 +160,8 @@ function state(
       region: 'us-east-1',
       resources: {
         Policy: record(POLICY_TYPE, POLICY_ID, { ResponseHeadersPolicyConfig: { Name: 'p' } }),
-        Dist: record(DIST_TYPE, 'E123', distRecorded),
+        // `Fn::GetAtt Policy.Id` in the template records the edge.
+        Dist: { ...record(DIST_TYPE, 'E123', distRecorded), dependencies: ['Policy'] },
         Sub: record(SUB_TYPE, 'sub-1', SUB),
         ...extra,
       },
@@ -280,6 +281,7 @@ describe('cdkd drift --revert refuses a revert naming a resource deleted in the 
             physicalId: 'w',
             resourceType: 'AWS::Test::Writer',
             provisionedBy: 'cc-api',
+            dependencies: ['Policy'],
             properties: { Description: 'd', Target: POLICY_ID },
             observedProperties: { Description: 'd' },
           },
@@ -320,6 +322,7 @@ describe('cdkd drift --revert refuses a revert naming a resource deleted in the 
               physicalId: 'g',
               resourceType: 'AWS::Test::Grafted',
               provisionedBy: route,
+              dependencies: ['Policy'],
               properties: { Description: 'd', Config: { Secret: POLICY_ID } },
               observedProperties: { Description: 'd', Config: {} },
             },
@@ -437,19 +440,106 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     expect(sends({ Resource: `${queueArn}-dlq` })).toBe(false);
   });
 
-  it('a bare physical id matches exactly and in its own region only', () => {
-    const del = report('S', { Rule: { physicalId: '42', resourceType: 'AWS::X::Y', properties: {} } }, [
-      { kind: 'deleted', logicalId: 'Rule', resourceType: 'AWS::X::Y' },
-    ]);
-    const sends = (value: unknown, region = 'us-east-1') => {
+  it('a recorded edge makes every identity value count, whole or at a token boundary; no edge, ARNs only', () => {
+    const gone = { physicalId: '42', resourceType: 'AWS::X::Y', properties: {}, attributes: { Port: '8080', Name: 'default' } };
+    const row = { kind: 'deleted', logicalId: 'Rule', resourceType: 'AWS::X::Y' };
+    const sends = (value: unknown, deps?: string[]) => {
       const o = drifted('R', 'AWS::X::Z', ['Ref'], { Ref: 'other' });
-      const r = report('S2', { R: { physicalId: 'r', resourceType: 'AWS::X::Z', properties: { Ref: value } } }, [o], region);
-      return deletedReferenceRefusals([del, r], () => [], () => false).has(o);
+      const r = report(
+        'S',
+        { Rule: gone, R: { physicalId: 'r', resourceType: 'AWS::X::Z', properties: { Ref: value }, ...(deps ? { dependencies: deps } : {}) } },
+        [row, o]
+      );
+      return deletedReferenceRefusals([r], () => [], () => false).has(o);
     };
-    expect(sends('42')).toBe(true);
-    expect(sends('420')).toBe(false);
-    expect(sends('id-42')).toBe(false);
-    expect(sends('42', 'eu-west-1')).toBe(false);
+    expect(sends('42', ['Rule'])).toBe(true);
+    expect(sends('default', ['Rule'])).toBe(true);
+    expect(sends('http://host:8080/x', ['Rule'])).toBe(true);
+    expect(sends('420', ['Rule'])).toBe(false);
+    expect(sends('id-42', ['Rule'])).toBe(false);
+    // No edge: a generic value never refuses, however it matches.
+    expect(sends('42')).toBe(false);
+    expect(sends('default', ['Other'])).toBe(false);
+    // The same stack name in another region is another record: its logical ids are no edge here.
+    const o = drifted('R', 'AWS::X::Z', ['Ref'], { Ref: 'other' });
+    const reader = report('S', { R: { physicalId: 'r', resourceType: 'AWS::X::Z', properties: { Ref: '42' }, dependencies: ['Rule'] } }, [o]);
+    const elsewhere = report('S', { Rule: gone }, [row], 'eu-west-1');
+    expect(deletedReferenceRefusals([reader, elsewhere], () => [], () => false).has(o)).toBe(false);
+  });
+
+  it('a Route 53 alias to a deleted load balancer names it by DNSName over its recorded edge', () => {
+    const dns = 'my-alb-1234567890.us-east-1.elb.amazonaws.com';
+    const alb = {
+      physicalId: 'arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/my-alb/0123456789abcdef',
+      resourceType: 'AWS::ElasticLoadBalancingV2::LoadBalancer',
+      properties: { Type: 'application' },
+      attributes: { DNSName: dns, CanonicalHostedZoneID: 'Z35SXDOTRQ7X7K' },
+    };
+    const o = drifted('Alias', 'AWS::Route53::RecordSet', ['AliasTarget'], {
+      AliasTarget: { DNSName: 'other.example.com', HostedZoneId: 'Z2FDTNDATAQYW2' },
+    });
+    const alias = (deps?: string[]) => ({
+      physicalId: 'app.example.com',
+      resourceType: 'AWS::Route53::RecordSet',
+      properties: { AliasTarget: { DNSName: `dualstack.${dns}`, HostedZoneId: 'Z35SXDOTRQ7X7K' } },
+      ...(deps ? { dependencies: deps } : {}),
+    });
+    const run = (deps?: string[]) =>
+      deletedReferenceRefusals(
+        [report('S', { Alb: alb, Alias: alias(deps) }, [{ kind: 'deleted', logicalId: 'Alb', resourceType: alb.resourceType }, o])],
+        () => [],
+        () => false
+      ).get(o);
+    expect(run(['Alb'])).toContain('Alb (AWS::ElasticLoadBalancingV2::LoadBalancer)');
+    expect(run()).toBeUndefined();
+  });
+
+  it('nested and cross-stack edges carry only the values their outputs or parameters bring', () => {
+    const url = 'https://sqs.us-east-1.amazonaws.com/123456789012/q';
+    const queue = { physicalId: url, resourceType: 'AWS::SQS::Queue', properties: {}, attributes: { QueueName: 'q' } };
+    const row = { kind: 'deleted', logicalId: 'Queue', resourceType: 'AWS::SQS::Queue' };
+    const readerOutcome = () => drifted('Fn', 'AWS::Lambda::Function', ['Environment'], { Environment: {} });
+    const fn = (deps: string[] = []) => ({
+      physicalId: 'fn',
+      resourceType: 'AWS::Lambda::Function',
+      properties: { Environment: { Variables: { URL: url } } },
+      dependencies: deps,
+    });
+    const refused = (reports: StackDriftReport[], o: DriftedOutcome) =>
+      deletedReferenceRefusals(reports, () => [], () => false).has(o);
+    const withState = (r: StackDriftReport, extra: Record<string, unknown>) =>
+      ({ ...r, state: { ...r.state, ...extra } }) as unknown as StackDriftReport;
+
+    // Down: the parent reader depends on the nested row whose child outputs the URL.
+    let o = readerOutcome();
+    const childOut = (outputs: Record<string, unknown>) =>
+      withState(report('P~Child', { Queue: queue }, [row]), { outputs });
+    expect(refused([report('P', { Fn: fn(['Child']) }, [o]), childOut({ QueueUrl: url })], o)).toBe(true);
+    o = readerOutcome();
+    expect(refused([report('P', { Fn: fn(['Child']) }, [o]), childOut({ Other: 'x' })], o)).toBe(false);
+    o = readerOutcome();
+    expect(refused([report('P', { Fn: fn([]) }, [o]), childOut({ QueueUrl: url })], o)).toBe(false);
+
+    // Up: the child's row in the parent depends on the deleted resource (a parameter).
+    const parent = (deps: string[]) =>
+      report('P', { Queue: queue, Child: { physicalId: 'c', resourceType: 'AWS::CloudFormation::Stack', properties: {}, dependencies: deps } }, [row]);
+    o = readerOutcome();
+    expect(refused([parent(['Queue']), report('P~Child', { Fn: fn() }, [o])], o)).toBe(true);
+    o = readerOutcome();
+    expect(refused([parent([]), report('P~Child', { Fn: fn() }, [o])], o)).toBe(false);
+
+    // Cross-stack: an import or an output read of an output carrying the URL.
+    const producer = (outputs: Record<string, unknown>) =>
+      withState(report('Prod', { Queue: queue }, [row]), { outputs });
+    for (const field of [
+      { imports: [{ sourceStack: 'Prod', sourceRegion: 'us-east-1', exportName: 'Exp' }] },
+      { outputReads: [{ sourceStack: 'Prod', sourceRegion: 'us-east-1', outputName: 'Exp' }] },
+    ]) {
+      o = readerOutcome();
+      expect(refused([withState(report('Cons', { Fn: fn() }, [o]), field), producer({ Exp: url })], o)).toBe(true);
+      o = readerOutcome();
+      expect(refused([withState(report('Cons', { Fn: fn() }, [o]), field), producer({ Exp: 'q2' })], o)).toBe(false);
+    }
   });
 
   it('a key AWS already holds the reference under is no new reference', () => {
@@ -504,13 +594,13 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     const row = [{ kind: 'deleted', logicalId: 'Url', resourceType: 'AWS::Lambda::Url' }];
     // Held by a live record's ARN attribute only, never its physical id or the deleted record's properties.
     const live = report('S', { Url: gone, Fn: { physicalId: 'f', resourceType: 'AWS::Lambda::Function', properties: {}, attributes: { Arn: fnArn } } }, row);
-    expect(deletedResourceIds([live]).map((d) => [d.physicalId, d.arns])).toEqual([['u-1', []]]);
+    expect(deletedResourceIds([live]).map((d) => [d.ids, d.arns])).toEqual([[['u-1'], []]]);
     // Held by another stack's writer that detection loaded.
     const cross = {
       ...report('S', { Url: gone }, row),
       crossStackWriters: { siblings: { 'T/Fn': { resourceType: 'AWS::Lambda::Function', physicalId: fnArn } } },
     } as unknown as StackDriftReport;
-    expect(deletedResourceIds([cross]).map((d) => [d.physicalId, d.arns])).toEqual([['u-1', []]]);
+    expect(deletedResourceIds([cross]).map((d) => [d.ids, d.arns])).toEqual([[['u-1'], []]]);
     expect(deletedResourceIds([report('S', { Url: gone }, row)]).map((d) => d.arns)).toEqual([[fnArn]]);
   });
 

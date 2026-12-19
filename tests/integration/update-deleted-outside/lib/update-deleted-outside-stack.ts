@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
@@ -16,7 +17,9 @@ import type { Construct } from 'constructs';
  * Reader (go-to-k/cdkd#8655) names Target as its dead-letter queue whenever
  * Target is in the app: once verify.sh clears that out of band and deletes
  * Target, `cdkd drift --revert` must refuse Reader's revert, which would send
- * the deleted queue's ARN.
+ * the deleted queue's ARN. Pointer (an SSM parameter) holds Target's queue
+ * URL, a non-ARN identity value reached through its recorded dependency on
+ * Target: its revert is refused the same way.
  */
 export class UpdateDeletedOutsideStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -35,6 +38,10 @@ export class UpdateDeletedOutsideStack extends cdk.Stack {
       ...(target ? { deadLetterQueue: { queue: target, maxReceiveCount: 3 } } : {}),
     });
     (reader.node.defaultChild as sqs.CfnQueue).overrideLogicalId('Reader');
+    const pointer = new ssm.StringParameter(this, 'Pointer', {
+      stringValue: target ? target.queueUrl : 'none',
+    });
+    (pointer.node.defaultChild as ssm.CfnParameter).overrideLogicalId('Pointer');
     const survivor = new sqs.Queue(this, 'Survivor');
     (survivor.node.defaultChild as sqs.CfnQueue).overrideLogicalId('Survivor');
   }
