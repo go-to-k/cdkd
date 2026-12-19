@@ -42,6 +42,30 @@ export function topicPolicyResult(physicalId: string): {
 }
 
 /**
+ * The import of a TopicPolicy by CloudFormation's physical id
+ * (`--migrate-from-cloudformation`, go-to-k/cdkd#8625): that id is ONE topic
+ * ARN, the last `Topics` listed at create, so it is the `Id`. The physical id
+ * joins every literal topic ARN `properties.Topics` lists (a `Ref` to an
+ * imported topic is resolved to its ARN before `import()`), plus that topic
+ * when the list does not name it, so a later update or delete reaches every
+ * topic the policy wrote. With no literal list, the one topic is all there is.
+ */
+export function cfnTopicPolicyImport(
+  cfnPhysicalId: string,
+  properties: Record<string, unknown>
+): { physicalId: string; attributes: { Id: string } } {
+  const topics = properties['Topics'];
+  const literal =
+    Array.isArray(topics) &&
+    topics.length > 0 &&
+    topics.every((t) => typeof t === 'string' && isSnsTopicArn(t));
+  const listed = literal ? listedTopics(properties) : [];
+  const named = splitTopicArns(cfnPhysicalId);
+  const all = [...listed, ...named.filter((arn) => !listed.includes(arn))];
+  return { physicalId: all.join(','), attributes: { Id: lastTopicPolicySegment(cfnPhysicalId) } };
+}
+
+/**
  * The `Id` attribute an update or import records: the recorded one when it is
  * a non-empty string (CloudFormation keeps the create-time value), else the
  * last segment of the physical id (a record written before go-to-k/cdkd#8625).

@@ -48,6 +48,7 @@ import {
   canonicalPolicy,
   topicPolicyIdAttribute,
   topicPolicyResult,
+  cfnTopicPolicyImport,
 } from './sns-topic-policy/topic-arns.js';
 import {
   defaultTopicPolicy,
@@ -907,15 +908,15 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
    * Resolution order (closes [#356](https://github.com/go-to-k/cdkd/issues/356)):
    *
    * 1. **`knownPhysicalId` if it is a comma-joined list of SNS topic ARNs.**
-   *    Preserves the `cdkd import --resource <logicalId>=<topic-arns>`
-   *    path that has always worked.
+   *    An operator's (`--resource <logicalId>=<topic-arns>`) is used as is;
+   *    CloudFormation's (`--migrate-from-cloudformation`) is ONE topic ARN
+   *    (#8625), recorded as the `Id` beside every listed topic
+   *    (`cfnTopicPolicyImport`).
    * 2. **`properties.Topics.join(',')` if every entry is a literal topic
-   *    ARN.** Closes the `--migrate-from-cloudformation` case: AWS
-   *    CloudFormation's `DescribeStackResources` returns the CFn-generated
-   *    policy NAME for `AWS::SNS::TopicPolicy` (e.g.
-   *    `MyStack-MyTopicPolicy-XXXXXXXXXX`), which is NOT a valid topic
-   *    ARN. The first time cdkd touches the imported state with that
-   *    name, `readCurrentState` → `GetTopicAttributes` rejects it.
+   *    ARN.** Covers a `knownPhysicalId` that is no topic ARN list: #356
+   *    observed CloudFormation return a generated policy NAME
+   *    (`MyStack-MyTopicPolicy-XXXXXXXXXX`), which `GetTopicAttributes`
+   *    rejects.
    * 3. **Hard error** when neither path resolves a topic-ARN list. This
    *    covers (a) `--migrate-from-cloudformation` against a CFn stack
    *    whose template carries `Topics: [{Ref: <MyTopic>}]` (the typical
@@ -938,7 +939,9 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     // 1. knownPhysicalId is a comma-joined list of SNS topic ARNs — use
     //    it as-is (existing `--resource <logicalId>=<topic-arns>` path).
     if (input.knownPhysicalId && isSnsTopicArnList(input.knownPhysicalId)) {
-      return topicPolicyResult(input.knownPhysicalId);
+      return input.knownPhysicalIdFromCloudFormation === true
+        ? cfnTopicPolicyImport(input.knownPhysicalId, input.properties)
+        : topicPolicyResult(input.knownPhysicalId);
     }
 
     // 2. Properties.Topics is an array of literal topic ARNs — join and
@@ -967,7 +970,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     //    own quotes, a `;`, `$( )` or `'` in one of them ran when the line was
     //    pasted.
     const knownNote = input.knownPhysicalId
-      ? ` Got knownPhysicalId=${isPlainImportValue(input.knownPhysicalId) ? `'${input.knownPhysicalId}'` : VALUE_NOT_SHOWN} (not a comma-joined list of SNS topic ARNs; CloudFormation returns the policy resource NAME for AWS::SNS::TopicPolicy, which is not the operational identifier).`
+      ? ` Got knownPhysicalId=${isPlainImportValue(input.knownPhysicalId) ? `'${input.knownPhysicalId}'` : VALUE_NOT_SHOWN} (not a comma-joined list of SNS topic ARNs, such as a generated policy NAME CloudFormation recorded, which is not the operational identifier).`
       : '';
     const topicsNote =
       Array.isArray(topics) && topics.length > 0
