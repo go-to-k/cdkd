@@ -154,11 +154,13 @@ const OBSERVED_ASSIGNMENT = /(?<![\w$])observedProperties[ \t]*(?:\?\?|\|\||&&)?
 /** `path -> { sites, why }`. The COUNT is part of the contract, not just the file. */
 const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: string }>> = {
   'src/cli/commands/import/observed-capture.ts': {
-    sites: 1,
+    sites: 2,
     why:
       "`captureObservedForImportedResources` — the issue #2828 site. Serves BOTH " +
       'import call sites (the root walk and the recursive ' +
-      '`--migrate-from-cloudformation` child walk), which is why one row covers two.',
+      '`--migrate-from-cloudformation` child walk), which is why one row covers two. ' +
+      'go-to-k/cdkd#8654 added the second: a migrated row\'s baseline with the deployed ' +
+      'value at each leaf AWS holds differently, redacted at the site.',
   },
   'src/cli/commands/state/refresh-observed-stack.ts': {
     sites: 1,
@@ -439,8 +441,9 @@ describe('observedProperties write population (issue #2828)', () => {
     // go-to-k/cdkd#8399's recorded OIDC secret strip added one: 32 across 22.
     // go-to-k/cdkd#8464's kept-removal snapshot put-back added one: 33 across 23.
     // go-to-k/cdkd#8493's read-model key read (not a write) added one: 34 across 24.
+    // go-to-k/cdkd#8654's migrated-row baseline with deployed leaves added one: 35 across 24.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(34);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(35);
     expect(Object.keys(EXPECTED)).toHaveLength(24);
   });
 
@@ -471,7 +474,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // The exact count LAST, as a literal: it still pins the population, but a
     // new bare writer now reports itself through the loop above rather than
     // through an arithmetic mismatch here.
-    expect(assignments.length).toBe(4);
+    expect(assignments.length).toBe(5);
   });
 
   it('the allow-list stays at exactly one entry, and names a file that still exists', () => {

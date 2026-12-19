@@ -251,9 +251,70 @@ describe('a migrated record drifted under CloudFormation is reported by cdkd dri
   it('seedDeployedDifferences with no baseline does nothing', () => {
     const r = record({ VisibilityTimeout: 60 });
     expect(
-      seedDeployedDifferences(r, { recorded: ['VisibilityTimeout'], unrecorded: [], properties: {} })
-    ).toEqual({ seeded: [], unseeded: [] });
+      seedDeployedDifferences(r, {
+        recorded: ['VisibilityTimeout'],
+        unrecorded: [],
+        changes: [{ path: 'VisibilityTimeout', stateValue: 60, awsValue: 61 }],
+        properties: {},
+      })
+    ).toEqual({ seeded: [], unseeded: [], baseline: undefined });
     expect(r.observedProperties).toBeUndefined();
+  });
+});
+
+describe('only the differing leaves are seeded, in AWS type, so a restored value converges', () => {
+  it('a nested member AWS fills in (a default) stays as read and is never reported', async () => {
+    const live = { Cfg: { A: 2, B: 'default' } };
+    const { state } = await capture({
+      resources: { Queue: record({ Cfg: { A: 1 } }) },
+      read: () => live,
+      mode: new Set(),
+    });
+    const queue = state.resources['Queue']!;
+    expect(queue.observedProperties).toEqual({ Cfg: { A: 1, B: 'default' } });
+    expect(await driftPaths(queue, live)).toEqual(['Cfg.A']);
+    // AWS restored to the deployed value: clean, not a phantom `Cfg.B`.
+    expect(await driftPaths(queue, { Cfg: { A: 1, B: 'default' } })).toEqual([]);
+  });
+
+  it("a scalar the template spells as a string is seeded in AWS's type", async () => {
+    const live = { VisibilityTimeout: 61 };
+    const { state } = await capture({
+      resources: { Queue: record({ VisibilityTimeout: '60' }) },
+      read: () => live,
+      mode: new Set(),
+    });
+    const queue = state.resources['Queue']!;
+    expect(queue.observedProperties).toEqual({ VisibilityTimeout: 60 });
+    expect(await driftPaths(queue, live)).toEqual(['VisibilityTimeout']);
+    expect(await driftPaths(queue, { VisibilityTimeout: 60 })).toEqual([]);
+  });
+
+  it("map-shaped Tags AWS does not report are seeded in the template's shape", async () => {
+    const { state } = await capture({
+      resources: { Queue: record({ Tags: { team: 'core' } }) },
+      read: () => ({ VisibilityTimeout: 30 }),
+      mode: new Set(),
+    });
+    const queue = state.resources['Queue']!;
+    expect(queue.observedProperties!['Tags']).toEqual({ team: 'core' });
+    expect(await driftPaths(queue, { VisibilityTimeout: 30, Tags: { team: 'core' } })).toEqual([]);
+  });
+
+  it('a differing key that carries a secret coordinate keeps the read, is warned by key, and logs no value', async () => {
+    const live = { VisibilityTimeout: 61 };
+    const { state, log } = await capture({
+      resources: {
+        Queue: record({ VisibilityTimeout: 60 }, { derivedSecretLeaves: [['VisibilityTimeout']] }),
+      },
+      read: () => live,
+      mode: new Set(),
+    });
+    expect(state.resources['Queue']!.observedProperties).toEqual(live);
+    expect(log.info).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(String(log.warn.mock.calls[0]![0])).toContain('VisibilityTimeout (holds a secret)');
+    expect(log.text()).not.toMatch(/\b6[01]\b/);
   });
 });
 
@@ -301,6 +362,30 @@ describe('class invariant: an imported difference is visible to diff or to drift
       // A plain import or a reconciled row never leaves `properties` claiming
       // a value AWS does not hold, unless drift reports it.
       expect(Object.keys(declared).filter((k) => !drifted.has(k) && JSON.stringify(queue.properties![k]) !== JSON.stringify(live[k]))).toEqual([]);
+      // And the converse: once AWS holds what `properties` records, drift is
+      // clean (a seeded baseline never leaves a phantom behind).
+      const restored = { ...live, ...queue.properties };
+      expect(await driftPaths(queue, restored)).toEqual([]);
     }
   );
+
+  // Shapes beyond flat numbers: a struct AWS fills defaults into, a string
+  // scalar AWS reads as a number, map-shaped tags.
+  const shaped: { name: string; declared: Record<string, unknown>; live: Record<string, unknown>; restored: Record<string, unknown> }[] = [
+    { name: 'struct with an AWS default', declared: { Cfg: { A: 1 } }, live: { Cfg: { A: 2, B: 'd' } }, restored: { Cfg: { A: 1, B: 'd' } } },
+    { name: 'struct missing in AWS', declared: { Cfg: { A: 1 } }, live: {}, restored: { Cfg: { A: 1 } } },
+    { name: 'string scalar', declared: { VisibilityTimeout: '60' }, live: { VisibilityTimeout: 61 }, restored: { VisibilityTimeout: 60 } },
+    { name: 'map tags', declared: { Tags: { team: 'core' } }, live: { Tags: { team: 'x', other: 'y' } }, restored: { Tags: { team: 'core', other: 'y' } } },
+    { name: 'list tags', declared: { Tags: [{ Key: 'team', Value: 'core' }] }, live: { Tags: [{ Key: 'team', Value: 'x' }] }, restored: { Tags: [{ Key: 'team', Value: 'core' }] } },
+  ];
+  it.each(shaped.map((c) => [c.name, c] as const))('migration, deployed properties, %s: reported, then clean once restored', async (_n, c) => {
+    const { state } = await capture({
+      resources: { Queue: record(structuredClone(c.declared)) },
+      read: () => c.live,
+      mode: new Set(),
+    });
+    const queue = state.resources['Queue']!;
+    expect(await driftPaths(queue, c.live)).not.toEqual([]);
+    expect(await driftPaths(queue, c.restored)).toEqual([]);
+  });
 });

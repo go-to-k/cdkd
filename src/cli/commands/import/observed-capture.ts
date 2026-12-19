@@ -98,7 +98,7 @@ export async function captureObservedForImportedResources(
    * deployed template does not hold, or whose deployed properties are
    * blocked). Required, so every caller decides. A rebuilt id OUTSIDE the
    * set keeps CloudFormation's deployed properties, and its drift baseline
-   * takes the deployed value at each key AWS holds differently
+   * takes the deployed value at each leaf AWS holds differently
    * (go-to-k/cdkd#8654, `deployed-drift-baseline.ts`).
    */
   reconcile: 'reconcile-with-aws' | ReadonlySet<string>
@@ -533,10 +533,17 @@ export async function captureObservedForImportedResources(
   for (const [logicalId, outcome] of deployedComparisons) {
     const record = stackState.resources[logicalId];
     if (record === undefined) continue;
-    deployedOutcomes.set(logicalId, {
-      resourceType: record.resourceType,
-      outcome: seedDeployedDifferences(record, outcome),
-    });
+    const seeded = seedDeployedDifferences(record, outcome);
+    // The deployed values come from the record's own redacted `properties`;
+    // the bag goes back through the state redaction as the capture's does.
+    if (seeded.baseline !== undefined && seeded.seeded.length > 0) {
+      record.observedProperties = redactForState(seeded.baseline, {
+        provenance: 'state-baseline',
+        secrets: NO_RECORDED_SECRETS,
+        source: record.properties ?? {},
+      });
+    }
+    deployedOutcomes.set(logicalId, { resourceType: record.resourceType, outcome: seeded });
   }
   if (deployedOutcomes.size > 0) {
     reportDeployedDifferences(logger, displayStackName(stackState.stackName), deployedOutcomes);

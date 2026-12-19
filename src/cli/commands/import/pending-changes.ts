@@ -59,6 +59,7 @@ import { getReadOnlyPropertyPaths } from '../../../provisioning/read-only-proper
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import { tagsHeld } from '../../../deployment/unsettled-convergence.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
+import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import type { ResourceState } from '../../../types/state.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
@@ -72,6 +73,11 @@ export interface PendingChangeOutcome {
   recorded: string[];
   /** Keys left at the template's value, so the next deploy will not apply a difference there. */
   unrecorded: { key: string; reason: UnrecordedReason }[];
+  /**
+   * The comparison's own changes (paths, the template's and AWS's value), so a
+   * caller can act on the differing LEAVES, not whole keys (go-to-k/cdkd#8654).
+   */
+  changes: PropertyDrift[];
   /**
    * The record's `properties` with AWS's value at each recorded key. A NEW
    * bag: the caller writes it once every record of the stack is compared, so
@@ -187,7 +193,7 @@ export async function reconcileImportedProperties(args: {
     }
   }
   unrecorded.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  return { recorded: pending.sort(), unrecorded, properties: candidate };
+  return { recorded: pending.sort(), unrecorded, changes, properties: candidate };
 }
 
 /** The top-level key of `properties` a comparator path sits under. */
