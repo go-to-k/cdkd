@@ -103,6 +103,7 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ] || [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
+  aws ssm delete-parameter --name "/cdkd-integ/${STACK}/pointer" --region "${REGION}" >/dev/null 2>&1 || true
   case "${STACK}" in
     CdkdUpdateDeletedOutside?*)
       for url in $(aws sqs list-queues --queue-name-prefix "${STACK}-" --region "${REGION}" \

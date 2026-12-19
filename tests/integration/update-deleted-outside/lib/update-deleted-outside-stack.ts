@@ -19,7 +19,9 @@ import type { Construct } from 'constructs';
  * Target, `cdkd drift --revert` must refuse Reader's revert, which would send
  * the deleted queue's ARN. Pointer (an SSM parameter) holds Target's queue
  * URL, a non-ARN identity value reached through its recorded dependency on
- * Target: its revert is refused the same way.
+ * Target: its revert is refused the same way. SSM itself accepts any string,
+ * so this arm proves the provenance decision, not an AWS refusal (the Reader
+ * arm is the one SQS refuses).
  */
 export class UpdateDeletedOutsideStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -39,6 +41,8 @@ export class UpdateDeletedOutsideStack extends cdk.Stack {
     });
     (reader.node.defaultChild as sqs.CfnQueue).overrideLogicalId('Reader');
     const pointer = new ssm.StringParameter(this, 'Pointer', {
+      // A fixed name, so verify.sh's sweep finds it without the state file.
+      parameterName: `/cdkd-integ/${this.stackName}/pointer`,
       stringValue: target ? target.queueUrl : 'none',
     });
     (pointer.node.defaultChild as ssm.CfnParameter).overrideLogicalId('Pointer');

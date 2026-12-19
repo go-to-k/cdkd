@@ -15,12 +15,15 @@
  * What counts as naming a deleted resource is decided by PROVENANCE. A deleted
  * resource's identity values are its physical id and every string its
  * recorded `attributes` hold (an ARN, a DNS name, a queue URL, an endpoint, a
- * name). A reader with a recorded edge to it may name it by ANY of them:
+ * name) that is not a bare word or number (an attribute's `Off` / `None`
+ * state or a port is no identity). A reader with a recorded edge to it may
+ * name it by ANY of them:
  * - its own record lists the deleted resource in `dependencies` (same stack);
  * - it depends on the nested stack row whose child (at any depth) holds the
  *   deleted resource, and that child's outputs carry the value;
- * - it sits in a nested child whose row, in the deleted resource's stack,
- *   depends on the deleted resource (the value came in as a parameter);
+ * - it sits in a nested child (at any depth) whose row, in an ancestor stack,
+ *   has one of the edges above (the value came in as a parameter, a sibling
+ *   nested stack's output included);
  * - its stack imports (`imports`, `Fn::ImportValue`) or reads
  *   (`outputReads`, `Fn::GetStackOutput`) an output of the deleted
  *   resource's stack that carries the value.
@@ -33,8 +36,9 @@
  * an ARN names its partition, service, region and account, so it cannot
  * collide with another resource's value, while a bare id or name can.
  *
- * A position whose AWS-current value already names the same deleted resource
- * is not counted: the revert adds no reference AWS does not already hold there.
+ * A value AWS already holds at the same position is not counted: the revert
+ * adds no reference AWS does not already hold there. Judged per value, so a
+ * shared one AWS holds (a load balancer zone id) excuses no other.
  *
  * A value is the deleted resource's own only when nothing else holds it: some
  * types record their PARENT's id as their physical id or attribute (a bucket
@@ -74,9 +78,18 @@ function stringLeaves(value: unknown, into: Set<string>): Set<string> {
   return into;
 }
 
-/** A record's identity values: its physical id and every attribute string. */
+/**
+ * A value that can only be this resource's: not a bare word or number (an
+ * attribute's `Off` / `None` state, a port). The physical id always counts.
+ */
+const isIdentifierShaped = (value: string): boolean =>
+  !/^[A-Za-z]+$/.test(value) && !/^[0-9]+$/.test(value);
+
+/** A record's identity values: its physical id and every identifier-shaped attribute string. */
 function recordIds(record: RecordIds): Set<string> {
-  return stringLeaves(record.attributes, stringLeaves(record.physicalId, new Set()));
+  const ids = stringLeaves(record.physicalId, new Set());
+  for (const v of stringLeaves(record.attributes, new Set())) if (isIdentifierShaped(v)) ids.add(v);
+  return ids;
 }
 
 type RunReport = Pick<
@@ -125,13 +138,19 @@ export function deletedResourceIds(reports: readonly RunReport[]): DeletedResour
 }
 
 const ID_CHAR = /[A-Za-z0-9_.-]/;
+const ID_CHAR_BEFORE = /[A-Za-z0-9_-]/;
 
-/** Whether `text` holds `needle` delimited by a non-identifier character (or an end) on each side. */
+/**
+ * Whether `text` holds `needle` delimited by a non-identifier character (or an
+ * end) on each side. A `.` ends a token only BEFORE the needle, where it
+ * prefixes a host name (`dualstack.<load balancer DNS name>`); after it, it
+ * continues one (`arn:...:q` is not `arn:...:q.fifo`).
+ */
 function containsToken(text: string, needle: string): boolean {
   for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
     const before = at === 0 ? '' : text[at - 1]!;
     const after = text[at + needle.length] ?? '';
-    if (!ID_CHAR.test(before) && !ID_CHAR.test(after)) return true;
+    if (!ID_CHAR_BEFORE.test(before) && !ID_CHAR.test(after)) return true;
   }
   return false;
 }
@@ -171,26 +190,37 @@ export function deletedValuesReaderMayName(
 ): readonly string[] {
   const stateOf = (stackName: string, region: string) =>
     reports.find((r) => r.stackName === stackName && r.region === region)?.state;
-  const resources = report.state.resources ?? {};
-  const record = hasOwnKey(resources, logicalId) ? resources[logicalId] : undefined;
   const carriedBy = (outputs: unknown[]): string[] =>
     deleted.ids.filter((id) => outputs.some((v) => namesAnyValue(v, [id])));
   const values = new Set<string>(deleted.arns);
   if (report.region === deleted.region) {
-    if (report.stackName === deleted.stackName && dependsOn(record, deleted.logicalId)) {
+    // The record `rec` of stack `stack` reaches the deleted resource: by its own
+    // dependency (same stack), or by one on the nested row whose child (at any
+    // depth) holds it, through the values that child's outputs carry.
+    const edgeFrom = (stack: string, rec: ResourceState | undefined): boolean => {
+      if (stack === deleted.stackName && dependsOn(rec, deleted.logicalId)) return true;
+      const row = firstNestedRow(stack, deleted.stackName);
+      if (row !== undefined && dependsOn(rec, row)) {
+        const child = stateOf(`${stack}~${row}`, report.region);
+        for (const v of carriedBy(Object.values(child?.outputs ?? {}))) values.add(v);
+      }
+      return false;
+    };
+    const resources = report.state.resources ?? {};
+    if (
+      edgeFrom(report.stackName, hasOwnKey(resources, logicalId) ? resources[logicalId] : undefined)
+    ) {
       return deleted.ids;
     }
-    const down = firstNestedRow(report.stackName, deleted.stackName);
-    if (down !== undefined && dependsOn(record, down)) {
-      const child = stateOf(`${report.stackName}~${down}`, report.region);
-      for (const v of carriedBy(Object.values(child?.outputs ?? {}))) values.add(v);
-    }
-    const up = firstNestedRow(deleted.stackName, report.stackName);
-    if (up !== undefined) {
-      const parent = stateOf(deleted.stackName, deleted.region)?.resources ?? {};
-      if (dependsOn(hasOwnKey(parent, up) ? parent[up] : undefined, deleted.logicalId)) {
-        return deleted.ids;
-      }
+    // Each ancestor's nested row on the way down to the reader passes its
+    // parameters in: an edge of that row is the reader's too (a sibling nested
+    // stack's output included).
+    const segments = report.stackName.split('~');
+    for (let depth = segments.length - 1; depth >= 1; depth--) {
+      const ancestor = segments.slice(0, depth).join('~');
+      const row = segments[depth]!;
+      const rows = stateOf(ancestor, report.region)?.resources ?? {};
+      if (edgeFrom(ancestor, hasOwnKey(rows, row) ? rows[row] : undefined)) return deleted.ids;
     }
   }
   const producer = stateOf(deleted.stackName, deleted.region);
@@ -245,11 +275,12 @@ export function deletedResourcesNamedByRevert(
   for (const path of templatePaths) sent.push([path, valuesAtPath(declared, path)]);
   return deleted.filter((d) => {
     const needles = deletedValuesReaderMayName(report, outcome.logicalId, d, reports);
-    return sent.some(
-      ([path, values]) =>
-        namesAnyValue(values, needles) &&
-        !namesAnyValue(valuesAtPath(outcome.awsProperties, path), needles)
-    );
+    // Per value: AWS holding ONE of them (a zone id every load balancer of the
+    // region shares) does not excuse sending another (its DNS name).
+    return sent.some(([path, values]) => {
+      const held = valuesAtPath(outcome.awsProperties, path);
+      return needles.some((n) => namesAnyValue(values, [n]) && !namesAnyValue(held, [n]));
+    });
   });
 }
 
@@ -257,8 +288,9 @@ export function deletedResourcesNamedByRevert(
 export function deletedReferenceRevertRefusal(named: readonly DeletedResourceIds[]): string {
   const list = named.map((d) => `${d.resource} in ${d.heading}`).join(', ');
   return (
-    `its revert would send the id of ${list}, which this run found deleted outside cdkd, so AWS ` +
-    `would refuse the update, and re-running --revert cannot succeed while it is gone. Follow ` +
+    `its revert would send the id of ${list}, which this run found deleted outside cdkd: the ` +
+    `revert would point it at a resource that is gone (AWS refuses most such updates), and ` +
+    `re-running --revert refuses it again while it is gone. Follow ` +
     `the remedy the deleted resource's own line names first, then run ` +
     `${proseQuoted(cdkdRemedy('cdkd drift'))} again.`
   );

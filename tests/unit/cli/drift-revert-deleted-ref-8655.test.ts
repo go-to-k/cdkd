@@ -441,7 +441,14 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
   });
 
   it('a recorded edge makes every identity value count, whole or at a token boundary; no edge, ARNs only', () => {
-    const gone = { physicalId: '42', resourceType: 'AWS::X::Y', properties: {}, attributes: { Port: '8080', Name: 'default' } };
+    const endpoint = 'db-1.abc123.us-east-1.rds.amazonaws.com';
+    const gone = {
+      physicalId: '42',
+      resourceType: 'AWS::X::Y',
+      properties: {},
+      // A bare word or number (a state, a port) is no identity, edge or not.
+      attributes: { Endpoint: endpoint, Port: '8080', State: 'Off' },
+    };
     const row = { kind: 'deleted', logicalId: 'Rule', resourceType: 'AWS::X::Y' };
     const sends = (value: unknown, deps?: string[]) => {
       const o = drifted('R', 'AWS::X::Z', ['Ref'], { Ref: 'other' });
@@ -453,18 +460,23 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
       return deletedReferenceRefusals([r], () => [], () => false).has(o);
     };
     expect(sends('42', ['Rule'])).toBe(true);
-    expect(sends('default', ['Rule'])).toBe(true);
-    expect(sends('http://host:8080/x', ['Rule'])).toBe(true);
+    expect(sends(endpoint, ['Rule'])).toBe(true);
+    expect(sends(`jdbc:mysql://${endpoint}:8080/app`, ['Rule'])).toBe(true);
     expect(sends('420', ['Rule'])).toBe(false);
     expect(sends('id-42', ['Rule'])).toBe(false);
-    // No edge: a generic value never refuses, however it matches.
+    expect(sends('Turns Off nightly', ['Rule'])).toBe(false);
+    expect(sends('8080', ['Rule'])).toBe(false);
+    // No edge: a non-ARN value never refuses, however it matches.
     expect(sends('42')).toBe(false);
-    expect(sends('default', ['Other'])).toBe(false);
+    expect(sends(endpoint, ['Other'])).toBe(false);
     // The same stack name in another region is another record: its logical ids are no edge here.
     const o = drifted('R', 'AWS::X::Z', ['Ref'], { Ref: 'other' });
     const reader = report('S', { R: { physicalId: 'r', resourceType: 'AWS::X::Z', properties: { Ref: '42' }, dependencies: ['Rule'] } }, [o]);
-    const elsewhere = report('S', { Rule: gone }, [row], 'eu-west-1');
-    expect(deletedReferenceRefusals([reader, elsewhere], () => [], () => false).has(o)).toBe(false);
+    expect(deletedReferenceRefusals([reader, report('S', { Rule: gone }, [row], 'eu-west-1')], () => [], () => false).has(o)).toBe(false);
+    // Another stack whose own record has the same logical id: its dependency is not on this one.
+    const other = drifted('R', 'AWS::X::Z', ['Ref'], { Ref: 'other' });
+    const t = report('T', { Rule: { physicalId: 'mine', resourceType: 'AWS::X::Y', properties: {} }, R: { physicalId: 'r', resourceType: 'AWS::X::Z', properties: { Ref: endpoint }, dependencies: ['Rule'] } }, [other]);
+    expect(deletedReferenceRefusals([t, report('S', { Rule: gone }, [row])], () => [], () => false).has(other)).toBe(false);
   });
 
   it('a Route 53 alias to a deleted load balancer names it by DNSName over its recorded edge', () => {
@@ -492,6 +504,13 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
       ).get(o);
     expect(run(['Alb'])).toContain('Alb (AWS::ElasticLoadBalancingV2::LoadBalancer)');
     expect(run()).toBeUndefined();
+    // AWS holds the same zone: the `dualstack.` DNS name alone decides.
+    o.awsProperties = { AliasTarget: { DNSName: 'x.example.com', HostedZoneId: 'Z35SXDOTRQ7X7K' } };
+    expect(run(['Alb'])).toContain('Alb (AWS::ElasticLoadBalancingV2::LoadBalancer)');
+    // Moved out of band to another load balancer of the region: AWS holds the
+    // shared zone id, which excuses nothing about the deleted one's DNS name.
+    o.awsProperties = { AliasTarget: { DNSName: 'other-alb.us-east-1.elb.amazonaws.com', HostedZoneId: 'Z35SXDOTRQ7X7K' } };
+    expect(run(['Alb'])).toContain('Alb (AWS::ElasticLoadBalancingV2::LoadBalancer)');
   });
 
   it('nested and cross-stack edges carry only the values their outputs or parameters bring', () => {
@@ -528,6 +547,45 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     o = readerOutcome();
     expect(refused([parent([]), report('P~Child', { Fn: fn() }, [o])], o)).toBe(false);
 
+    // Deeper: the parent depends on row A, whose child P~A re-exports P~A~B's URL.
+    o = readerOutcome();
+    expect(
+      refused(
+        [
+          report('P', { Fn: fn(['A']) }, [o]),
+          withState(report('P~A', {}, []), { outputs: { Url: url } }),
+          withState(report('P~A~B', { Queue: queue }, [row]), { outputs: { Url: url } }),
+        ],
+        o
+      )
+    ).toBe(true);
+    o = readerOutcome();
+    expect(
+      refused(
+        [
+          report('P', { Fn: fn(['A']) }, [o]),
+          withState(report('P~A', {}, []), { outputs: { Other: 'x' } }),
+          withState(report('P~A~B', { Queue: queue }, [row]), { outputs: { Url: url } }),
+        ],
+        o
+      )
+    ).toBe(false);
+    // Sibling: the reader's row K in P depends on row L, whose child P~L outputs the URL.
+    const siblings = (deps: string[], outputs: Record<string, unknown>) => {
+      const reader = readerOutcome();
+      return refused(
+        [
+          report('P', { K: { physicalId: 'k', resourceType: 'AWS::CloudFormation::Stack', properties: {}, dependencies: deps } }, []),
+          report('P~K', { Fn: fn() }, [reader]),
+          withState(report('P~L', { Queue: queue }, [row]), { outputs }),
+        ],
+        reader
+      );
+    };
+    expect(siblings(['L'], { Url: url })).toBe(true);
+    expect(siblings([], { Url: url })).toBe(false);
+    expect(siblings(['L'], { Other: 'x' })).toBe(false);
+
     // Cross-stack: an import or an output read of an output carrying the URL.
     const producer = (outputs: Record<string, unknown>) =>
       withState(report('Prod', { Queue: queue }, [row]), { outputs });
@@ -539,6 +597,10 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
       expect(refused([withState(report('Cons', { Fn: fn() }, [o]), field), producer({ Exp: url })], o)).toBe(true);
       o = readerOutcome();
       expect(refused([withState(report('Cons', { Fn: fn() }, [o]), field), producer({ Exp: 'q2' })], o)).toBe(false);
+      // A same-named producer in another region is not the one imported.
+      o = readerOutcome();
+      const elsewhere = withState(report('Prod', { Queue: queue }, [row], 'eu-west-1'), { outputs: { Exp: url } });
+      expect(refused([withState(report('Cons', { Fn: fn() }, [o]), field), elsewhere], o)).toBe(false);
     }
   });
 

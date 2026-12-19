@@ -152,8 +152,9 @@ What to do for each:
   `cdkd drift --accept` to keep what AWS holds.
 - **`naming a resource deleted outside cdkd`** is printed as
   `✗ <stack>/<id> (<type>): refused to revert — its revert would send the id of ...`,
-  naming the deleted resource. AWS refuses an update that names a resource
-  that is gone, so running `--revert` again cannot help. Recover the deleted
+  naming the deleted resource. The revert would point the resource at one
+  that is gone (AWS refuses most such updates), and running `--revert` again
+  refuses it again while it is gone. Recover the deleted
   resource as [Deleted resources](#deleted-resources) describes, then run
   `cdkd drift` again.
 
@@ -370,16 +371,18 @@ reference:
 
 - A resource that references the deleted one, as cdkd recorded it, may name it
   by any of its recorded values: its physical id or any attribute (an ARN, a
-  DNS name, a queue URL, a name). That covers a reference in the same stack, one
-  through a nested stack's outputs or parameters, and an `Fn::ImportValue` or
-  `Fn::GetStackOutput` of an output that carries the value.
+  DNS name, a queue URL, an endpoint), but not an attribute that is a bare word
+  or number (a state such as `Off`, a port). That covers a reference in the
+  same stack, one through nested stacks' outputs or parameters at any depth,
+  and an `Fn::ImportValue` or `Fn::GetStackOutput` of an output that carries
+  the value.
 - Any other resource names it only by one of its ARNs, which no other resource
   can share.
 
 A value counts whole or inside a longer string. A value another resource of the
 run still holds does not count, nor one the deleted resource was given in its
 own properties (a bucket policy records its bucket's name), and nor does a
-property where AWS already holds that reference. The plan marks such a resource
+value AWS already holds at the same position. The plan marks such a resource
 `⊘ ... NOT reverted` and names the deleted one.
 
 A plain `cdkd deploy` does not bring the resource back either. A deploy

@@ -37,7 +37,7 @@ function leaves(value: unknown): string[] {
 }
 
 function oracleNames(value: unknown, needles: readonly string[]): boolean {
-  const res = needles.map((n) => new RegExp(`(^|[^A-Za-z0-9_.-])${escapeRe(n)}($|[^A-Za-z0-9_.-])`));
+  const res = needles.map((n) => new RegExp(`(^|[^A-Za-z0-9_-])${escapeRe(n)}($|[^A-Za-z0-9_.-])`));
   return leaves(value).some((leaf) => res.some((re) => re.test(leaf)));
 }
 
@@ -79,6 +79,7 @@ describe('a revert never sends a new reference to a resource deleted in the same
           ids.physicalId,
           ids.extraAttr,
           `x:${ids.extraAttr}/y`,
+          `dualstack.${ids.extraAttr}`,
           `${ids.extraAttr}0`,
           arn,
           `${arn}/*`,
@@ -111,7 +112,14 @@ describe('a revert never sends a new reference to a resource deleted in the same
           edge: fc.boolean(),
           // What an output edge carries: one of the identity values, or nothing of it.
           output: token,
-          where: fc.constantFrom('same', 'otherStack', 'otherRegion', 'nestedChild', 'import'),
+          where: fc.constantFrom(
+            'same',
+            'otherStack',
+            'otherRegion',
+            'nestedChild',
+            'nestedParent',
+            'import'
+          ),
         }) as fc.Arbitrary<{
           physicalId: string;
           extraAttr: string;
@@ -126,7 +134,7 @@ describe('a revert never sends a new reference to a resource deleted in the same
           liveHoldsId: boolean;
           edge: boolean;
           output: string;
-          where: 'same' | 'otherStack' | 'otherRegion' | 'nestedChild' | 'import';
+          where: 'same' | 'otherStack' | 'otherRegion' | 'nestedChild' | 'nestedParent' | 'import';
         }>;
       });
 
@@ -148,8 +156,15 @@ describe('a revert never sends a new reference to a resource deleted in the same
           changes: s.changed.map((path) => ({ path, stateValue: 1, awsValue: 2 })),
           awsProperties: s.aws,
         } as unknown as DriftedOutcome;
-        const deps =
-          s.edge && s.where === 'same' ? ['Gone'] : s.edge && s.where === 'nestedChild' ? ['Child'] : [];
+        // An edge where it can exist; elsewhere the same logical id names the
+        // reader's OWN stack's records, so it is no edge to the deleted one.
+        const deps = !s.edge
+          ? []
+          : s.where === 'nestedChild'
+            ? ['Child']
+            : s.where === 'same' || s.where === 'otherStack' || s.where === 'otherRegion'
+              ? ['Gone']
+              : [];
         const readerRecord: ResourceState = {
           physicalId: 'reader',
           resourceType: 'AWS::X::Reader',
@@ -165,10 +180,22 @@ describe('a revert never sends a new reference to a resource deleted in the same
           s.edge && s.where === 'import'
             ? { imports: [{ sourceStack: 'T', sourceRegion: REGION, exportName: 'Exp' }] }
             : {};
+        // The reader in a nested child whose row in the deleted resource's stack depends on it.
+        const childRow: ResourceState = {
+          physicalId: 'child',
+          resourceType: 'AWS::CloudFormation::Stack',
+          properties: {},
+          dependencies: s.edge ? ['Gone'] : [],
+        };
         const reports =
           s.where === 'same'
             ? [report('S', REGION, { Gone: deletedRecord, Reader: readerRecord, ...live }, [deletedRow, outcome])]
-            : [
+            : s.where === 'nestedParent'
+              ? [
+                  report('S', REGION, { Gone: deletedRecord, Child: childRow, ...live }, [deletedRow]),
+                  report('S~Child', REGION, { Reader: readerRecord }, [outcome]),
+                ]
+              : [
                 report('S', REGION, { Reader: readerRecord, ...live }, [outcome], imports),
                 report(
                   s.where === 'nestedChild' ? 'S~Child' : 'T',
@@ -186,23 +213,27 @@ describe('a revert never sends a new reference to a resource deleted in the same
         ).has(outcome);
 
         // The deleted record's own identity values.
-        const own = [s.physicalId, ...Object.values(attributes)].filter(
+        const own = [
+          s.physicalId,
+          ...Object.values(attributes).filter(
+            (v) => typeof v === 'string' && !/^[A-Za-z]+$/.test(v) && !/^[0-9]+$/.test(v)
+          ),
+        ].filter(
           (v): v is string =>
-            typeof v === 'string' &&
-            !(v === s.physicalId && (s.givenOwnId || s.liveHoldsId))
+            typeof v === 'string' && !(v === s.physicalId && (s.givenOwnId || s.liveHoldsId))
         );
         const arns = own.filter((v) => v.startsWith('arn:'));
         const carried = own.filter((v) => oracleNames(s.output, [v]));
         const needles = !s.edge
           ? arns
-          : s.where === 'same'
+          : s.where === 'same' || s.where === 'nestedParent'
             ? own
             : s.where === 'nestedChild' || s.where === 'import'
               ? [...new Set([...arns, ...carried])]
               : arns;
         const payload = buildRevertNewProperties(outcome.changes, s.baseline, s.aws);
         const adds = (sent: unknown, k: string) =>
-          oracleNames(sent, needles) && !oracleNames(s.aws[k], needles);
+          needles.some((n) => oracleNames(sent, [n]) && !oracleNames(s.aws[k], [n]));
         const addsReference =
           s.changed.some((k) => adds(payload[k], k)) || s.resent.some((k) => adds(s.declared[k], k));
         expect(refused).toBe(addsReference);
