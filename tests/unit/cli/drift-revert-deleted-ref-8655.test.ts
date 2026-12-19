@@ -438,6 +438,8 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     expect(sends(JSON.stringify({ Resource: queueArn }))).toBe(true);
     expect(sends({ Resource: `${queueArn}2` })).toBe(false);
     expect(sends({ Resource: `${queueArn}-dlq` })).toBe(false);
+    // A `.` after the ARN continues the name: a FIFO queue `q.fifo` is not `q`.
+    expect(sends({ Resource: `${queueArn}.fifo` })).toBe(false);
   });
 
   it('a recorded edge makes every identity value count, whole or at a token boundary; no edge, ARNs only', () => {
@@ -585,6 +587,20 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     expect(siblings(['L'], { Url: url })).toBe(true);
     expect(siblings([], { Url: url })).toBe(false);
     expect(siblings(['L'], { Other: 'x' })).toBe(false);
+    // Two levels below the row that carries the edge: P has row A depending on the queue.
+    const deepReader = (deps: string[]) => {
+      const reader = readerOutcome();
+      return refused(
+        [
+          report('P', { Queue: queue, A: { physicalId: 'a', resourceType: 'AWS::CloudFormation::Stack', properties: {}, dependencies: deps } }, [row]),
+          report('P~A', { B: { physicalId: 'b', resourceType: 'AWS::CloudFormation::Stack', properties: {} } }, []),
+          report('P~A~B', { Fn: fn() }, [reader]),
+        ],
+        reader
+      );
+    };
+    expect(deepReader(['Queue'])).toBe(true);
+    expect(deepReader([])).toBe(false);
 
     // Cross-stack: an import or an output read of an output carrying the URL.
     const producer = (outputs: Record<string, unknown>) =>
