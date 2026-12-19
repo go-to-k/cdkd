@@ -33,6 +33,17 @@
 #      interface goes with the mapping, so this proves the wait is reached,
 #      not MSK's late release (minutes after the mapping is gone), which needs
 #      a cluster and was measured by hand for #7936.
+#   7. go-to-k/cdkd#8667: phase 5 again, then move the mapping and the role
+#      onto Cloud Control (--recreate-via-cc-api), whose delete skipped the
+#      SDK delete's steps.
+#   8. Destroy. The Cloud Control mapping delete must register the mapping
+#      and the Cloud Control role delete must wait, as in phase 6.
+#   9. go-to-k/cdkd#8667: phase 3 with the stack's security group on Cloud
+#      Control, in an outside VPC with the mapping in an outside subnet (so no
+#      subnet delete of the stack's cleans the interface): the group's handler
+#      waits on the stranded interface instead of refusing.
+#  10. Destroy. The Cloud Control delete of the group must clean the stranded
+#      interface first, as in phase 4.
 
 set -euo pipefail
 
@@ -132,8 +143,12 @@ cleanup_foreign() { (
   local vpc
   vpc="$(foreign_vpc 2>/dev/null)"
   case "${vpc}" in vpc-?*) ;; *) exit 0 ;; esac
+  # Phase 9 puts the stack's own group (by its description) in this VPC too.
   for sg in $(aws ec2 describe-security-groups --region "${REGION}" \
     --filters "Name=vpc-id,Values=${vpc}" "Name=group-name,Values=${FOREIGN_TAG}" \
+    --query 'SecurityGroups[].GroupId' --output text 2>/dev/null) \
+    $(aws ec2 describe-security-groups --region "${REGION}" \
+    --filters "Name=vpc-id,Values=${vpc}" "Name=description,Values=${SG_DESCRIPTION}" \
     --query 'SecurityGroups[].GroupId' --output text 2>/dev/null); do
     for eni in $(aws ec2 describe-network-interfaces --region "${REGION}" \
       --filters "Name=group-id,Values=${sg}" "Name=status,Values=available" \
@@ -186,7 +201,7 @@ echo "==> Pre-run cleanup"; cleanup
 # Extra synth arguments (phase 5: `-c foreignNet=...`); empty for phases 1-4.
 CTX=()
 deploy_and_wait_for_eni() {
-  node "${LOCAL_DIST}" deploy "${STACK}" ${CTX[@]+"${CTX[@]}"} --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes || return 1
+  node "${LOCAL_DIST}" deploy "${STACK}" ${CTX[@]+"${CTX[@]}"} "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes || return 1
   UUID="$(aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
     --query 'EventSourceMappings[0].UUID' --output text)" || return 1
   [ -n "${UUID}" ] && [ "${UUID}" != "None" ] || { echo "FAIL: no event source mapping on ${FN}" >&2; exit 1; }
@@ -207,6 +222,71 @@ deploy_and_wait_for_eni() {
   done
   [ -n "${ENI}" ] || { echo "FAIL: Lambda created no interface for the mapping in ${SG} within 6 min (premise)" >&2; exit 1; }
   echo "    OK: mapping ${UUID} has interface ${ENI} in ${SG}"
+}
+
+# go-to-k/cdkd#8667: the logical id of the stack's record of type $1.
+record_id_of_type() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
+    jq -r --arg t "$1" '[.resources | to_entries[] | select(.value.resourceType == $t) | .key][0] // ""'
+}
+
+# go-to-k/cdkd#8667: move the records of the given types onto Cloud Control
+# (--recreate-via-cc-api), then wait for the replaced mapping's interface.
+recreate_on_cc_and_wait_for_eni() {
+  local args=() id t
+  for t in "$@"; do
+    id="$(record_id_of_type "${t}")"
+    [ -n "${id}" ] || { echo "FAIL: no ${t} record to move onto Cloud Control" >&2; exit 1; }
+    args+=(--recreate-via-cc-api "${id}")
+  done
+  deploy_and_wait_for_eni "${args[@]}" --force-stateful-recreation || return 1
+  for t in "$@"; do
+    id="$(record_id_of_type "${t}")"
+    local by
+    by="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "${id}" '.resources[$id].provisionedBy // ""')"
+    [ "${by}" = "cc-api" ] || { echo "FAIL: premise: ${id} (${t}) is provisioned by '${by}' after --recreate-via-cc-api, not Cloud Control (the #8667 route)" >&2; exit 1; }
+  done
+  echo "    OK: $* recorded cc-api"
+}
+
+# After the role is deleted out of band: wait until the mapping's interface is
+# `available` (stranded, STRANDED=1). AWS has also been seen removing it on
+# its own (InvalidNetworkInterfaceID.NotFound): STRANDED=0, and the destroy's
+# cleanup then has nothing to prove. Anything else fails the premise.
+wait_stranded() {
+  local out rc
+  STRANDED=""
+  for _ in $(seq 1 60); do
+    out="$(aws ec2 describe-network-interfaces --network-interface-ids "${ENI}" --region "${REGION}" \
+      --query 'NetworkInterfaces[0].Status' --output text 2>&1)" && rc=0 || rc=$?
+    if [ "${rc}" -ne 0 ]; then
+      # Only EC2's own not-found code is "AWS removed it"; any other failed
+      # read (a throttle, a denial) fails the premise rather than reading as gone.
+      if grep -q 'InvalidNetworkInterfaceID.NotFound' <<<"${out}"; then STRANDED=0; return 0; fi
+      echo "FAIL: reading interface ${ENI} failed: ${out}" >&2
+      exit 1
+    fi
+    if [ "${out}" = "available" ]; then STRANDED=1; return 0; fi
+    sleep 10
+  done
+  echo "FAIL: interface ${ENI} read '${out}', not available, 10 min after the role was deleted (premise)" >&2
+  exit 1
+}
+
+# Whether the destroy's cleanup (label $1) deleted the stranded interface. A
+# run where AWS removed it first (STRANDED=0, or the cleanup never listed it)
+# is a NOTE, not a pass of the arm; a cleanup that listed it and left it fails.
+assert_cleaned_stranded() {
+  local label="$1" issue="$2"
+  if grep -q "${label}: deleted Lambda ENI ${ENI}" "${LOG}"; then
+    echo "    OK: the ${label} cleanup deleted the stranded interface ${ENI} (${issue})"
+  elif [ "${STRANDED}" = "0" ] || ! grep -qF "${ENI}" "${LOG}"; then
+    echo "    NOTE (${issue}): AWS removed interface ${ENI} itself before the cleanup listed it; this run does not exercise the cleanup"
+  else
+    tail -60 "${LOG}" >&2
+    echo "FAIL: the ${label} cleanup listed the stranded interface ${ENI} but did not delete it (${issue})" >&2
+    exit 1
+  fi
 }
 
 # --- Phase 1 / 2: deploy, destroy ------------------------------------------
@@ -240,15 +320,8 @@ aws iam detach-role-policy --role-name "${ROLE}" \
   --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
 aws iam delete-role-policy --role-name "${ROLE}" --policy-name EsmVpcAccess
 aws iam delete-role --role-name "${ROLE}"
-STATUS=""
-for _ in $(seq 1 60); do
-  STATUS="$(aws ec2 describe-network-interfaces --network-interface-ids "${ENI}" --region "${REGION}" \
-    --query 'NetworkInterfaces[0].Status' --output text 2>&1 || true)"
-  [ "${STATUS}" = "available" ] && break
-  sleep 10
-done
-[ "${STATUS}" = "available" ] || { echo "FAIL: interface ${ENI} read '${STATUS}', not available, 10 min after the role was deleted (premise)" >&2; exit 1; }
-echo "    OK: interface ${ENI} is available with its role gone (stranded)"
+wait_stranded
+[ "${STRANDED}" = 1 ] && echo "    OK: interface ${ENI} is available with its role gone (stranded)"
 
 echo "==> Phase 4: destroy with the stranded interface"
 if ! node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose >"${LOG}" 2>&1; then
@@ -256,9 +329,10 @@ if ! node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --
   echo "FAIL: destroy failed on the stranded interface (#7934: the security group's cleanup did not remove it)" >&2
   exit 1
 fi
-if ! grep -q "deleted Lambda ENI ${ENI}" "${LOG}"; then
-  echo "FAIL: the security group / subnet cleanup did not delete the stranded interface ${ENI}" >&2
-  exit 1
+if grep -q "cleanupSubnetLambdaEnis: deleted Lambda ENI ${ENI}" "${LOG}"; then
+  echo "    OK: the subnet cleanup deleted the stranded interface ${ENI} (#7934)"
+else
+  assert_cleaned_stranded cleanupSecurityGroupLambdaEnis '#7934'
 fi
 assert_gone "interface ${ENI} still exists after destroy" aws ec2 describe-network-interfaces --network-interface-ids "${ENI}" --region "${REGION}"
 assert_gone "security group ${SG} still exists after destroy" aws ec2 describe-security-groups --group-ids "${SG}" --region "${REGION}"
@@ -301,4 +375,74 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-
 echo "    OK: no interface left in the outside group"
 aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" >/dev/null 2>&1 || true
 
-echo "[verify] PASS — lambda-esm-vpc-destroy (#7934: mapping delete waits until gone; stranded mapping interface cleaned; #7936: the role waits for the interfaces in an outside group)"
+# --- Phase 7 / 8: the mapping and the role on Cloud Control (#8667) ---------
+echo "==> Phase 7: phase 5 again, then the mapping and the role onto Cloud Control"
+cleanup_foreign
+FVPC="$(aws ec2 create-vpc --cidr-block 10.80.0.0/16 --region "${REGION}" \
+  --tag-specifications "ResourceType=vpc,Tags=[{Key=Name,Value=${FOREIGN_TAG}}]" \
+  --query 'Vpc.VpcId' --output text)"
+FSUBNET="$(aws ec2 create-subnet --vpc-id "${FVPC}" --cidr-block 10.80.0.0/24 --availability-zone "${AZ}" \
+  --region "${REGION}" --query 'Subnet.SubnetId' --output text)"
+FSG="$(aws ec2 create-security-group --vpc-id "${FVPC}" --group-name "${FOREIGN_TAG}" \
+  --description "cdkd #7936 group outside the stack" --region "${REGION}" --query 'GroupId' --output text)"
+case "${FSG}" in sg-?*) ;; *) echo "FAIL: could not create the outside security group (read '${FSG}')" >&2; exit 1 ;; esac
+CTX=(-c "foreignNet=${FSUBNET},${FSG}")
+deploy_and_wait_for_eni || { echo "FAIL: deploy / interface wait failed" >&2; exit 1; }
+recreate_on_cc_and_wait_for_eni AWS::Lambda::EventSourceMapping AWS::IAM::Role \
+  || { echo "FAIL: the move onto Cloud Control / interface wait failed" >&2; exit 1; }
+[ "${SG}" = "${FSG}" ] || { echo "FAIL: the mapping names ${SG}, not the outside group ${FSG}" >&2; exit 1; }
+
+echo "==> Phase 8: destroy; the Cloud Control role delete waits for the interfaces made under it (#8667)"
+if ! node "${LOCAL_DIST}" destroy "${STACK}" "${CTX[@]}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose >"${LOG}" 2>&1; then
+  tail -60 "${LOG}" >&2
+  echo "FAIL: destroy failed with the Cloud Control mapping in an outside group" >&2
+  exit 1
+fi
+if ! grep -qE 'Network interfaces of event source mapping\(s\) Esm under IAM role FnRole[0-9A-F]* is gone' "${LOG}"; then
+  echo "FAIL: the Cloud Control role delete did not wait for the Cloud Control mapping's interfaces (#8667)" >&2
+  exit 1
+fi
+LEFT="$(mapping_enis "${FSG}")"
+[ -z "${LEFT}" ] || { echo "FAIL: interface(s) of Lambda's provisioning session left in the outside group ${FSG}: ${LEFT} (#8667)" >&2; exit 1; }
+assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+echo "    OK: the Cloud Control role delete waited, no interface left in the outside group"
+aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" >/dev/null 2>&1 || true
+cleanup_foreign
+CTX=()
+
+# --- Phase 9 / 10: the security group on Cloud Control (#8667) --------------
+echo "==> Phase 9: phase 3 with the stack's security group on Cloud Control, in an outside subnet"
+FVPC="$(aws ec2 create-vpc --cidr-block 10.80.0.0/16 --region "${REGION}" \
+  --tag-specifications "ResourceType=vpc,Tags=[{Key=Name,Value=${FOREIGN_TAG}}]" \
+  --query 'Vpc.VpcId' --output text)"
+FSUBNET="$(aws ec2 create-subnet --vpc-id "${FVPC}" --cidr-block 10.80.0.0/24 --availability-zone "${AZ}" \
+  --region "${REGION}" --query 'Subnet.SubnetId' --output text)"
+case "${FSUBNET}" in subnet-?*) ;; *) echo "FAIL: could not create the outside subnet (read '${FSUBNET}')" >&2; exit 1 ;; esac
+CTX=(-c "foreignSubnetOwnSg=${FSUBNET},${FVPC}")
+deploy_and_wait_for_eni || { echo "FAIL: deploy / interface wait failed" >&2; exit 1; }
+recreate_on_cc_and_wait_for_eni AWS::EC2::SecurityGroup \
+  || { echo "FAIL: the move onto Cloud Control / interface wait failed" >&2; exit 1; }
+aws lambda delete-event-source-mapping --uuid "${UUID}" --region "${REGION}" >/dev/null
+aws iam detach-role-policy --role-name "${ROLE}" \
+  --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+aws iam delete-role-policy --role-name "${ROLE}" --policy-name EsmVpcAccess
+aws iam delete-role --role-name "${ROLE}"
+wait_stranded
+[ "${STRANDED}" = 1 ] && echo "    OK: interface ${ENI} in the Cloud Control group ${SG} is stranded"
+
+echo "==> Phase 10: destroy; the Cloud Control group delete cleans the stranded interface first (#8667)"
+if ! node "${LOCAL_DIST}" destroy "${STACK}" "${CTX[@]}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose >"${LOG}" 2>&1; then
+  tail -60 "${LOG}" >&2
+  echo "FAIL: destroy failed on the stranded interface in the Cloud Control group (#8667)" >&2
+  exit 1
+fi
+assert_cleaned_stranded cleanupSecurityGroupLambdaEnis '#8667'
+assert_gone "interface ${ENI} still exists after destroy" aws ec2 describe-network-interfaces --network-interface-ids "${ENI}" --region "${REGION}"
+assert_gone "security group ${SG} still exists after destroy" aws ec2 describe-security-groups --group-ids "${SG}" --region "${REGION}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" >/dev/null 2>&1 || true
+echo "    OK: stranded interface removed by the Cloud Control group delete, group and state gone"
+cleanup_foreign
+CTX=()
+
+echo "[verify] PASS — lambda-esm-vpc-destroy (#7934: mapping delete waits until gone; stranded mapping interface cleaned; #7936: the role waits for the interfaces in an outside group; #8667: the same on Cloud Control)"

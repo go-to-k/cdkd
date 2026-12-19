@@ -8,10 +8,10 @@ import {
   ListTagsForResourceCommand,
   TagResourceCommand,
   UntagResourceCommand,
-  DeleteIndexCommand,
   type SseType,
 } from '@aws-sdk/client-s3vectors';
 import { getLogger } from '../../utils/logger.js';
+import { emptyVectorBucket } from './s3-vectors/empty.js';
 import { deployReplaceCommand } from '../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -764,37 +764,9 @@ export class S3VectorsProvider implements ResourceProvider {
     return held;
   }
 
-  /**
-   * Empty a vector bucket by listing and deleting all indexes.
-   * Paginates through all indexes using NextToken. Called only under
-   * `DeleteContext.forceDataDelete` (go-to-k/cdkd#6749).
-   */
+  /** Empty the bucket of its indexes (`s3-vectors/empty.ts`), under `forceDataDelete` only. */
   private async emptyVectorBucket(logicalId: string, vectorBucketName: string): Promise<void> {
-    let nextToken: string | undefined;
-
-    do {
-      const listResult = await this.getClient().send(
-        new ListIndexesCommand({
-          vectorBucketName,
-          nextToken,
-        })
-      );
-
-      const indexes = listResult.indexes ?? [];
-      for (const index of indexes) {
-        if (index.indexName) {
-          this.logger.debug(`Deleting index ${index.indexName} from VectorBucket ${logicalId}`);
-          await this.getClient().send(
-            new DeleteIndexCommand({
-              vectorBucketName,
-              indexName: index.indexName,
-            })
-          );
-        }
-      }
-
-      nextToken = listResult.nextToken;
-    } while (nextToken);
+    await emptyVectorBucket(this.getClient(), this.logger, logicalId, vectorBucketName);
   }
 
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */

@@ -7,7 +7,10 @@
 # matches what cdkd's readCurrentState surfaces. Phase 1.9 (issue #6749)
 # creates an index outside the stack in its VectorBucket and asserts
 # `cdkd destroy` is refused naming it, as CloudFormation refuses it, and that
-# the index survives.
+# the index survives. Phase 1.95 (issue #8667) moves the nameless bucket onto
+# Cloud Control, puts an index outside the stack in it, and re-creates it
+# (back on the SDK provider) under --force-stateful-recreation: its Cloud Control delete must empty it as
+# the SDK delete does (before #8667 the handler refused the non-empty bucket).
 #
 # Required env vars:
 #   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -480,6 +483,35 @@ echo "    OK: destroy refused, naming the out-of-stack index, and the index surv
 aws s3vectors delete-index --vector-bucket-name "${NAMELESS_NAME}" --index-name "${OOB_INDEX}" \
   --region "${REGION}"
 OOB_INDEX_BUCKET=""
+
+# --- Phase 1.95: a Cloud Control bucket is emptied on a consented re-create (#8667)
+echo "==> Phase 1.95: a Cloud Control vector bucket is emptied on a --force-stateful-recreation re-create (issue #8667)"
+vectors_deploy() {
+  CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
+}
+nameless_record() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r ".resources.NamelessVectorBucket$1 // \"\""; }
+vectors_deploy --recreate-via-cc-api NamelessVectorBucket --force-stateful-recreation
+[ "$(nameless_record .provisionedBy)" = "cc-api" ] \
+  || { echo "FAIL: premise: NamelessVectorBucket is provisioned by '$(nameless_record .provisionedBy)', not Cloud Control (the #8667 route)" >&2; exit 1; }
+CC_NAMELESS="$(bucket_name_of "$(nameless_record .physicalId)")"
+[ -n "${CC_NAMELESS}" ] || { echo "FAIL: no name for the Cloud Control nameless bucket" >&2; exit 1; }
+OOB_INDEX_BUCKET="${CC_NAMELESS}"
+aws s3vectors create-index --vector-bucket-name "${CC_NAMELESS}" --index-name "${OOB_INDEX}" \
+  --data-type float32 --dimension 4 --distance-metric cosine --region "${REGION}" >/dev/null
+# The second re-create goes to the SDK provider: --recreate-via-cc-api of a
+# cc-api record is refused as a no-op. The old copy's delete is Cloud Control's.
+vectors_deploy --recreate-via-sdk-provider NamelessVectorBucket --force-stateful-recreation || {
+  echo "FAIL: the re-create of the Cloud Control bucket ${CC_NAMELESS} holding ${OOB_INDEX} failed (#8667: its delete did not empty it)" >&2
+  exit 1
+}
+[ "$(bucket_name_of "$(nameless_record .physicalId)")" != "${CC_NAMELESS}" ] \
+  || { echo "FAIL: premise: the re-create kept bucket ${CC_NAMELESS}" >&2; exit 1; }
+assert_gone "Cloud Control VectorBucket '${CC_NAMELESS}' still exists after its consented re-create (#8667)" \
+  aws s3vectors get-vector-bucket --vector-bucket-name "${CC_NAMELESS}" --region "${REGION}"
+OOB_INDEX_BUCKET=""
+NAMELESS_NAME="$(bucket_name_of "$(nameless_record .physicalId)")"
+echo "    OK: the Cloud Control bucket and its out-of-stack index were deleted on the re-create (#8667)"
 
 # --- Phase 2: destroy -------------------------------------------------
 echo "==> Phase 2: destroy"

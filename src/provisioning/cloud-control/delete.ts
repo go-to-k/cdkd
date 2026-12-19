@@ -60,7 +60,7 @@ import {
   waitUnlessInterrupted,
 } from './handler-settle.js';
 import { clientCertificateRefusal } from './apigw-stage-referent.js';
-import { runCcPreDeleteStep } from './sdk-pre-delete-parity.js';
+import { runCcDeleteAround, runCcPreDeleteStep } from './sdk-pre-delete-parity.js';
 import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
 import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snapshot.js';
 import { ipamPoolCidrReleaseBudgetMs, MAX_IPAM_RECHECKS } from '../ipam-pool-cidr-release.js';
@@ -497,16 +497,19 @@ export async function deleteInIdLogScope(
   await runCcPreDeleteStep(this, resourceType, logicalId, physicalId);
   const swept = await this.unsubscribeBeforeCcTopicDelete(resourceType, logicalId, physicalId, properties, context); // prettier-ignore
   if (!isProtectedEc2Instance && protectionEntry === undefined) {
+    // go-to-k/cdkd#8667: the SDK delete's steps around its delete call.
     return swept(
-      this.deleteThroughCloudControl(
-        logicalId,
-        physicalId,
-        resourceType,
-        context,
-        indeterminateGuard,
-        undefined,
-        undefined,
-        properties
+      runCcDeleteAround(this, resourceType, logicalId, physicalId, properties, context, () =>
+        this.deleteThroughCloudControl(
+          logicalId,
+          physicalId,
+          resourceType,
+          context,
+          indeterminateGuard,
+          undefined,
+          undefined,
+          properties
+        )
       )
     );
   }
@@ -641,7 +644,7 @@ export async function deleteThroughCloudControl(
   // a record without one makes no extra call; its region, like the volume
   // client's, is resolved outside the `try`. go-to-k/cdkd#8172: so is a type
   // whose delete handler needs the previous model (`model-dependent-deletes.ts`).
-  const directDelete = directDeleteFor(resourceType, properties);
+  const directDelete = directDeleteFor(resourceType, properties, context);
   const directRegion =
     directDelete !== undefined
       ? await directDeleteRegion(this.cloudControlClient, resourceType, logicalId, physicalId)
@@ -941,7 +944,7 @@ export async function ec2ClientInCcRegion(
           `'${ccRegion ?? 'unknown'}', so cdkd cannot show ` +
           (resourceType === 'AWS::EC2::Instance'
             ? `its DisableApiTermination flip would reach this instance. `
-            : `the delete would reach this volume. `) +
+            : `the call would reach this ${resourceType === 'AWS::EC2::Volume' ? 'volume' : 'resource'}. `) +
           `Re-run with --region set to the stack's region.`,
         resourceType,
         logicalId,

@@ -26,6 +26,11 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
  * group: nothing of the stack's cleans that group, so the role's delete must
  * wait until Lambda removed the interface.
  *
+ * go-to-k/cdkd#8667: with context `foreignSubnetOwnSg=<subnet id>,<vpc id>`
+ * the stack's own security group is created in that outside VPC and the
+ * mapping placed in that outside subnet, so only the group's delete (not a
+ * subnet's) can clean a stranded interface.
+ *
  * covers: AWS::Lambda::EventSourceMapping
  * covers: AWS::Lambda::Function
  * covers: AWS::IAM::Role
@@ -46,8 +51,15 @@ export class LambdaEsmVpcDestroyStack extends cdk.Stack {
       ],
     });
 
+    const ownSgNet = this.node.tryGetContext('foreignSubnetOwnSg') as string | undefined;
+    const [ownSgSubnet, ownSgVpc] = ownSgNet ? ownSgNet.split(',') : [];
     const sg = new ec2.SecurityGroup(this, 'EsmSg', {
-      vpc,
+      vpc: ownSgVpc
+        ? ec2.Vpc.fromVpcAttributes(this, 'OutsideVpc', {
+            vpcId: ownSgVpc,
+            availabilityZones: ['outside'],
+          })
+        : vpc,
       description: 'cdkd #7934 event source mapping interfaces',
       allowAllOutbound: true,
     });
@@ -97,7 +109,9 @@ export class LambdaEsmVpcDestroyStack extends cdk.Stack {
       startingPosition: 'LATEST',
       batchSize: 10,
       selfManagedEventSource: {
-        endpoints: { kafkaBootstrapServers: [foreignNet ? '10.80.0.10:9092' : '10.79.0.10:9092'] },
+        endpoints: {
+          kafkaBootstrapServers: [foreignNet || ownSgNet ? '10.80.0.10:9092' : '10.79.0.10:9092'],
+        },
       },
       sourceAccessConfigurations:
         foreignSubnet && foreignSg
@@ -106,7 +120,9 @@ export class LambdaEsmVpcDestroyStack extends cdk.Stack {
               { type: 'VPC_SECURITY_GROUP', uri: `security_group:${foreignSg}` },
             ]
           : [
-              ...vpc.isolatedSubnets.map((s) => ({ type: 'VPC_SUBNET', uri: `subnet:${s.subnetId}` })),
+              ...(ownSgSubnet
+                ? [{ type: 'VPC_SUBNET', uri: `subnet:${ownSgSubnet}` }]
+                : vpc.isolatedSubnets.map((s) => ({ type: 'VPC_SUBNET', uri: `subnet:${s.subnetId}` }))),
               { type: 'VPC_SECURITY_GROUP', uri: `security_group:${sg.securityGroupId}` },
             ],
     });

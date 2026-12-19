@@ -39,6 +39,10 @@
 #      changes only the pool's Description, which moves its State
 #      (create-complete -> modify-complete); an SSM parameter reading that
 #      State must hold the live value (go-to-k/cdkd#7007).
+#   2b. go-to-k/cdkd#8667: move the VPC onto Cloud Control
+#      (--recreate-via-cc-api), whose delete did not wait for the IPAM
+#      release: Phase 3's VPC wait line (verdict 3) is then printed by the
+#      Cloud Control delete.
 #   3. Destroy. Assert both subnets' deletes waited on their pools, that both
 #      subnets, both VPCs, the pools, the private scope and the IPAM are gone
 #      (IPAM deletes are asynchronous, so the gone-checks wait), and the state
@@ -650,6 +654,27 @@ if [ "${P2_READER}" != "${P2_POOL_STATE}" ]; then
   exit 1
 fi
 echo "    OK: the pool State reader followed '${P1_READER}' -> '${P2_POOL_STATE}'"
+
+# --- Phase 2b: the VPC onto Cloud Control (go-to-k/cdkd#8667) -------------
+echo "==> Phase 2b: move the VPC onto Cloud Control (#8667)"
+# The replaced VPC's SDK delete waits for its release, capped at 300s by the
+# same per-type timeout as Phase 3.
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --recreate-via-cc-api Vpc --force-stateful-recreation \
+  --resource-timeout 'AWS::EC2::VPC=10m' \
+  --yes
+STATE=$(read_state)
+P2B_ROUTE=$(jq -r '.resources.Vpc.provisionedBy // "sdk"' <<<"${STATE}")
+[ "${P2B_ROUTE}" = "cc-api" ] || { echo "FAIL: premise: Vpc is provisioned by '${P2B_ROUTE}' after --recreate-via-cc-api, not Cloud Control (the #8667 route)" >&2; exit 1; }
+P2B_VPC_ID=$(jq -r '.outputs.VpcId // ""' <<<"${STATE}")
+case "${P2B_VPC_ID}" in vpc-?*) ;; *) echo "FAIL: no VpcId output after Phase 2b (read '${P2B_VPC_ID}')" >&2; exit 1 ;; esac
+[ "${P2B_VPC_ID}" != "${VPC_ID}" ] || { echo "FAIL: premise: --recreate-via-cc-api kept VPC ${VPC_ID}" >&2; exit 1; }
+[ "$(jq -r '.resources.Vpc.properties.Ipv4IpamPoolId // ""' <<<"${STATE}")" = "${POOL_ID}" ] \
+  || { echo "FAIL: premise: the Cloud Control VPC record holds no Ipv4IpamPoolId ${POOL_ID}" >&2; exit 1; }
+VPC_ID="${P2B_VPC_ID}"
+echo "    OK: VPC ${VPC_ID} recorded cc-api with its pool ${POOL_ID}"
 
 # --- Phase 3: destroy ---------------------------------------------------
 echo "==> Phase 3: destroy"

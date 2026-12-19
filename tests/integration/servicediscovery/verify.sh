@@ -15,7 +15,12 @@
 # created under a generated name that every redeploy keeps (go-to-k/cdkd#5348).
 # A DnsConfig.NamespaceId / RoutingPolicy change, which CloudFormation leaves
 # unapplied, is left unapplied too and named in a warning (go-to-k/cdkd#5373).
-# Then destroys and confirms a clean teardown.
+# Then destroys and confirms a clean teardown. go-to-k/cdkd#8667 (Phase 4b /
+# 5): DrainNamespace, moved onto Cloud Control, holds a Cloud Map service from
+# outside the stack that is deleted 60 s into the destroy (past the destroy's
+# own retries), as ECS Service Connect's services drain after their ECS
+# service: the namespace's Cloud Control delete must be re-sent until it
+# drains, as the SDK delete is (before #8667 it failed on the first refusal).
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -104,6 +109,9 @@ cleanup() {
   fi
   aws secretsmanager delete-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}" \
     --force-delete-without-recovery >/dev/null 2>&1
+  # go-to-k/cdkd#8667: Phase 4b's service from outside the stack.
+  [ -n "${DRAIN_SVC_ID:-}" ] && aws servicediscovery delete-service --id "${DRAIN_SVC_ID}" \
+    --region "${REGION}" >/dev/null 2>&1
   set -eu
 }
 
@@ -208,10 +216,12 @@ require_id() {
 }
 # deploy_phase <CDKD_TEST_REMOVAL value> -> runs the deploy; returns its rc.
 deploy_phase() {
-  CDKD_TEST_REMOVAL="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
+  local phase="$1"
+  shift
+  CDKD_TEST_REMOVAL="${phase}" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" \
-    --yes
+    --yes "$@"
 }
 # expect_field <id> <jmespath> <expected> <failure message> [issue]
 expect_field() {
@@ -437,12 +447,50 @@ echo "    OK: DnsConfig removal refused before any call, service unchanged (go-t
 expect_nameless "phase 4"
 echo "    OK: the nameless service kept its generated name through phases 3 and 4, the refused one included (go-to-k/cdkd#5348)"
 
+# --- Phase 4b: DrainNamespace onto Cloud Control, holding a draining service (#8667)
+echo "==> Phase 4b: move DrainNamespace onto Cloud Control and put a service from outside the stack in it (#8667)"
+deploy_phase combined --recreate-via-cc-api DrainNamespace --force-stateful-recreation
+DRAIN_REC=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c '.resources.DrainNamespace')
+[ "$(jq -r '.provisionedBy' <<<"${DRAIN_REC}")" = "cc-api" ] \
+  || { echo "FAIL: premise: DrainNamespace is provisioned by '$(jq -r '.provisionedBy' <<<"${DRAIN_REC}")', not Cloud Control (the #8667 route)" >&2; exit 1; }
+DRAIN_NS_ID=$(jq -r '.physicalId' <<<"${DRAIN_REC}")
+DRAIN_SVC_ID=$(aws servicediscovery create-service --name cdkd-drain-8667 --namespace-id "${DRAIN_NS_ID}" \
+  --region "${REGION}" --query Service.Id --output text)
+case "${DRAIN_SVC_ID}" in srv-?*) ;; *) echo "FAIL: could not create the draining service (read '${DRAIN_SVC_ID}')" >&2; exit 1 ;; esac
+echo "    OK: DrainNamespace ${DRAIN_NS_ID} recorded cc-api, holding ${DRAIN_SVC_ID}"
+
 # --- Phase 5: destroy -------------------------------------------------
 echo "==> Phase 5: destroy"
+# The service from outside the stack drains 60 s in: past the destroy's own
+# 5 + 10 + 20 s retries, inside the namespace delete's drain retry.
+( sleep 60; aws servicediscovery delete-service --id "${DRAIN_SVC_ID}" --region "${REGION}" >/dev/null 2>&1 ) &
+DRAIN_PID=$!
+DESTROY_RC=0
+DRAIN_LOG="$(mktemp -t cdkd-svcdisc-drain.XXXXXX)"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --force
+  --force --verbose >"${DRAIN_LOG}" 2>&1 || DESTROY_RC=$?
+wait "${DRAIN_PID}" || true
+# The drain retry must have run: a destroy reaching the namespace after the
+# service was already gone passes on pre-fix code too.
+DRAIN_RETRIED=0
+grep -E 'Retrying DrainNamespace in .*has associated services' "${DRAIN_LOG}" >/dev/null && DRAIN_RETRIED=1
+[ "${DESTROY_RC}" -eq 0 ] || tail -40 "${DRAIN_LOG}" >&2
+rm -f "${DRAIN_LOG}"
+if [ "${DESTROY_RC}" -ne 0 ]; then
+  aws servicediscovery delete-service --id "${DRAIN_SVC_ID}" --region "${REGION}" >/dev/null 2>&1 || true
+  echo "FAIL: destroy exited ${DESTROY_RC} (#8667: the Cloud Control namespace delete was not re-sent while its service drained)" >&2
+  exit 1
+fi
+STILL_DRAIN=$(aws servicediscovery list-namespaces --region "${REGION}" \
+  --query "Namespaces[?Id=='${DRAIN_NS_ID}'].Id | [0]" --output text)
+if [ -n "${STILL_DRAIN}" ] && [ "${STILL_DRAIN}" != "None" ]; then
+  echo "FAIL: DrainNamespace ${DRAIN_NS_ID} still exists after destroy (#8667)" >&2
+  exit 1
+fi
+[ "${DRAIN_RETRIED}" = 1 ] || { echo "FAIL: the destroy printed no drain retry of DrainNamespace, so the arm proves nothing (#8667)" >&2; exit 1; }
+echo "    OK: the Cloud Control namespace delete waited out the drain (#8667)"
 
 # Cloud Map service deletion is synchronous; re-query once in case the
 # list index lags briefly.

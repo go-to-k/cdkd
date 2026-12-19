@@ -7964,6 +7964,7 @@
           "l2"
         ],
         "eventbridge-archive": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -12330,12 +12331,17 @@
       "resourceType": "AWS::S3Tables::TableBucket",
       "integs": [
         "cc-to-sdk-reroute-common-types-6",
+        "force-delete-options",
         "getatt-appsync-s3express-s3tables",
         "ref-shape-vector-namespace-attachment",
         "s3-tables"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-6": [
+          "l1",
+          "literal"
+        ],
+        "force-delete-options": [
           "l1",
           "literal"
         ],
@@ -14665,6 +14671,7 @@
         "cc-to-sdk-reroute-common-types-3",
         "cc-to-sdk-reroute-common-types-5",
         "ecs-cluster-capacity-settings",
+        "servicediscovery",
         "servicediscovery-http-namespace-update",
         "servicediscovery-namespaces"
       ],
@@ -14682,6 +14689,9 @@
         "ecs-cluster-capacity-settings": [
           "l1",
           "literal"
+        ],
+        "servicediscovery": [
+          "l1"
         ],
         "servicediscovery-http-namespace-update": [
           "l1",

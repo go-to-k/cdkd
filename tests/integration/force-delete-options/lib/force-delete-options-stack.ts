@@ -5,6 +5,7 @@ import * as codebuild from 'aws-cdk-lib/aws-codebuild';
 import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as location from 'aws-cdk-lib/aws-location';
+import * as s3tables from 'aws-cdk-lib/aws-s3tables';
 
 /**
  * Integ probe for the write-only force / pending-window delete options Cloud
@@ -18,6 +19,7 @@ import * as location from 'aws-cdk-lib/aws-location';
  * covers: AWS::KMS::ReplicaKey
  * covers: AWS::KMS::Key
  * covers: AWS::ECR::Repository
+ * covers: AWS::S3Tables::TableBucket
  * covers: AWS::AppConfig::Application
  * covers: AWS::AppConfig::Environment
  * covers: AWS::AppConfig::ConfigurationProfile
@@ -128,6 +130,16 @@ export class ForceDeleteOptionsStack extends cdk.Stack {
     new ecr.CfnRepository(this, 'Repo', {
       repositoryName: `${prefix}-repo`,
       emptyOnDelete: true,
+    });
+    // go-to-k/cdkd#8667: a table bucket moved onto Cloud Control, then
+    // re-created under --force-stateful-recreation holding a table the stack
+    // did not create: its Cloud Control delete must empty it first.
+    new s3tables.CfnTableBucket(this, 'CcTableBucket', { tableBucketName: `${prefix}-tb` });
+    // go-to-k/cdkd#8667: opted into the forced delete by CDK's legacy
+    // `autoDeleteImages` tag alone, no EmptyOnDelete.
+    new ecr.CfnRepository(this, 'TagRepo', {
+      repositoryName: `${prefix}-tag-repo`,
+      tags: [{ key: 'aws-cdk:auto-delete-images', value: 'true' }],
     });
 
     const app = new appconfig.CfnApplication(this, 'App', { name: `${prefix}-app` });

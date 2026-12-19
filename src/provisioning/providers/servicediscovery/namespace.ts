@@ -263,6 +263,17 @@ export async function updateNamespace(
 }
 
 /**
+ * The retry of a namespace delete refused while ECS Service Connect's Cloud
+ * Map services drain (~5.5 minutes of backoff), shared by the SDK delete and
+ * the Cloud Control delete of a Cloud Control-recorded namespace
+ * (go-to-k/cdkd#8667), whose handler holds only `servicediscovery:DeleteNamespace`
+ * / `GetOperation` and fails on the first refusal ("Namespace has associated
+ * services; delete the services before deleting the namespace", measured).
+ */
+export const NAMESPACE_DRAIN_RETRY = { maxRetries: 24, initialDelayMs: 3_000, maxDelayMs: 15_000 };
+export const NAMESPACE_HAS_SERVICES = /has associated services/i;
+
+/**
  * Delete a Cloud Map namespace (shared by PrivateDnsNamespace,
  * HttpNamespace, and PublicDnsNamespace — `DeleteNamespace` is
  * kind-agnostic and operation-based for all three).
@@ -303,11 +314,9 @@ export async function deleteNamespace(
         },
         logicalId,
         {
-          maxRetries: 24,
-          initialDelayMs: 3_000,
-          maxDelayMs: 15_000,
+          ...NAMESPACE_DRAIN_RETRY,
           isRetryable: (message, error) =>
-            error instanceof ResourceInUse || /has associated services/i.test(message),
+            error instanceof ResourceInUse || NAMESPACE_HAS_SERVICES.test(message),
           logger: this.logger,
           isInterrupted: watch.isInterrupted,
           onInterrupted: watch.onInterrupted,

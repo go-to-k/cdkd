@@ -77,14 +77,16 @@ async function describe(
  *    listed interface, not only by the server-side filters.
  *
  * A failed listing or delete is logged at debug and swallowed: the caller's
- * own delete reports what still blocks it.
+ * own delete reports what still blocks it. Answers how many selected
+ * interfaces are left (their delete refused: one still in use, or a failed
+ * call); a failed listing counts none.
  */
 export async function cleanupLambdaEnisInScope(
   ec2: EC2Client,
   logger: CleanupLogger,
   label: string,
   scope: LambdaEniScope
-): Promise<void> {
+): Promise<number> {
   const where = { Name: scope.name, Values: [scope.id] };
   const found = new Map<string, string>();
   // The scope is re-checked on the listed interface, not trusted to the filter.
@@ -119,16 +121,19 @@ export async function cleanupLambdaEnisInScope(
     ],
     isStrandedLambdaProvisionedEni
   );
+  let left = 0;
   await Promise.all(
     [...found].map(async ([id, status]) => {
       try {
         await ec2.send(new DeleteNetworkInterfaceCommand({ NetworkInterfaceId: id }));
         logger.debug(safeMsg`${label}: deleted Lambda ENI ${id} in ${scope.id}`);
       } catch (err) {
+        left++;
         logger.debug(
           safeMsg`${label}: ENI ${id} (status=${status}) not yet deletable: ${describeAwsFailure(err).detail}`
         );
       }
     })
   );
+  return left;
 }

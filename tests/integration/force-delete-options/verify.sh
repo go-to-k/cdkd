@@ -13,7 +13,14 @@
 # DeleteReportGroup and DeleteRepository are refused) -> destroy -> everything
 # gone, both keys pending deletion within their declared 7 days. Issue #8651:
 # SdkKey, on the SDK route and declaring no window, is scheduled for
-# CloudFormation's 30-day default (cdkd used to send 7).
+# CloudFormation's 30-day default (cdkd used to send 7). Issue #8667:
+# TagRepo, opted in by CDK's `autoDeleteImages` tag alone, moved onto Cloud
+# Control too and holding an image, must be force-deleted as the SDK delete
+# does (its Cloud Control delete was refused, the repository not empty).
+# CcTableBucket, moved onto Cloud Control, gets a namespace and table from
+# outside the stack and is re-created under --force-stateful-recreation
+# back onto the SDK provider (Phase 1c): its Cloud Control delete must
+# empty it, as the SDK delete does.
 
 set -euo pipefail
 
@@ -83,6 +90,11 @@ cleanup() {
   aws codebuild delete-project --name "${P}-project" --region "${REGION}" >/dev/null 2>&1
   aws location delete-key --key-name "${P}-key" --force-delete --region "${REGION}" >/dev/null 2>&1
   aws ecr delete-repository --repository-name "${P}-repo" --force --region "${REGION}" >/dev/null 2>&1
+  aws ecr delete-repository --repository-name "${P}-tag-repo" --force --region "${REGION}" >/dev/null 2>&1
+  TB="arn:aws:s3tables:${REGION}:${ACCOUNT:-0}:bucket/${P}-tb"
+  aws s3tables delete-table --table-bucket-arn "${TB}" --namespace cdkd_oob_8667 --name t --region "${REGION}" >/dev/null 2>&1
+  aws s3tables delete-namespace --table-bucket-arn "${TB}" --namespace cdkd_oob_8667 --region "${REGION}" >/dev/null 2>&1
+  aws s3tables delete-table-bucket --table-bucket-arn "${TB}" --region "${REGION}" >/dev/null 2>&1
   for kid in ${CC_KEY_IDS}; do
     aws kms schedule-key-deletion --key-id "${kid}" --pending-window-in-days 7 --region "${REGION}" >/dev/null 2>&1
   done
@@ -164,21 +176,44 @@ echo "    OK: Cloud Control records carry DeleteReports, ForceDelete and Pending
 echo "==> Phase 1b: Move the KMS key and the ECR repository onto Cloud Control (#8640)"
 CC_KEY_IDS="$(record_field CcKey '.physicalId')"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
-  --recreate-via-cc-api CcKey --recreate-via-cc-api Repo --force-stateful-recreation
+  --recreate-via-cc-api CcKey --recreate-via-cc-api Repo --recreate-via-cc-api TagRepo \
+  --recreate-via-cc-api CcTableBucket --force-stateful-recreation
 CC_KEY_ID=$(record_field CcKey '.physicalId')
 CC_KEY_IDS="${CC_KEY_IDS} ${CC_KEY_ID}"
-for id in CcKey Repo; do
+for id in CcKey Repo TagRepo CcTableBucket; do
   BY=$(record_field "${id}" '.provisionedBy')
   [ "${BY}" = "cc-api" ] || { echo "FAIL: premise: ${id} is provisioned by '${BY}' after --recreate-via-cc-api, not Cloud Control (the #8640 route)" >&2; exit 1; }
 done
 [ "$(record_field CcKey '.properties.PendingWindowInDays')" = "7" ] || { echo "FAIL: premise: CcKey PendingWindowInDays not recorded" >&2; exit 1; }
 [ "$(record_field Repo '.properties.EmptyOnDelete')" = "true" ] || { echo "FAIL: premise: Repo EmptyOnDelete not recorded" >&2; exit 1; }
+[ "$(record_field TagRepo '.properties.EmptyOnDelete')" = "<absent>" ] || { echo "FAIL: premise: TagRepo records an EmptyOnDelete" >&2; exit 1; }
+[ "$(record_field TagRepo '.properties.Tags | map(select(.Key == "aws-cdk:auto-delete-images"))[0].Value')" = "true" ] \
+  || { echo "FAIL: premise: TagRepo does not record the autoDeleteImages tag" >&2; exit 1; }
 echo "    OK: CcKey (${CC_KEY_ID}) and Repo are recorded cc-api with their delete parameters"
 SDK_KEY_ID=$(record_field SdkKey '.physicalId')
 CC_KEY_IDS="${CC_KEY_IDS} ${SDK_KEY_ID}"
 [ "$(record_field SdkKey '.provisionedBy')" = "sdk" ] || { echo "FAIL: premise: SdkKey is provisioned by '$(record_field SdkKey '.provisionedBy')', not the SDK provider (the #8651 route)" >&2; exit 1; }
 [ "$(record_field SdkKey '.properties.PendingWindowInDays')" = "<absent>" ] || { echo "FAIL: premise: SdkKey records a PendingWindowInDays" >&2; exit 1; }
 echo "    OK: SdkKey (${SDK_KEY_ID}) is recorded sdk with no PendingWindowInDays"
+
+echo "==> Phase 1c: a Cloud Control table bucket is emptied on a consented re-create (#8667)"
+TB_ARN=$(record_field CcTableBucket '.physicalId')
+case "${TB_ARN}" in arn:*:s3tables:*:bucket/${P}-tb) ;; *) echo "FAIL: premise: CcTableBucket records '${TB_ARN}', not its ARN" >&2; exit 1 ;; esac
+aws s3tables create-namespace --table-bucket-arn "${TB_ARN}" --namespace cdkd_oob_8667 --region "${REGION}" >/dev/null
+aws s3tables create-table --table-bucket-arn "${TB_ARN}" --namespace cdkd_oob_8667 --name t \
+  --format ICEBERG --region "${REGION}" >/dev/null
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --pin-cc-api CcKey --pin-cc-api Repo --pin-cc-api TagRepo \
+  --recreate-via-sdk-provider CcTableBucket --force-stateful-recreation || {
+  echo "FAIL: the re-create of the Cloud Control table bucket holding cdkd_oob_8667.t failed (#8667: its delete did not empty it)" >&2
+  exit 1
+}
+# Back on the SDK provider (a --recreate-via-cc-api of a cc-api record is a
+# refused no-op); the old copy's delete was Cloud Control's.
+case "$(record_field CcTableBucket '.provisionedBy')" in sdk | "<absent>") ;; *) echo "FAIL: premise: CcTableBucket is not back on the SDK provider" >&2; exit 1 ;; esac
+assert_gone "namespace cdkd_oob_8667 is still in ${P}-tb after its consented re-create (#8667)" \
+  aws s3tables get-namespace --table-bucket-arn "$(record_field CcTableBucket '.physicalId')" --namespace cdkd_oob_8667 --region "${REGION}"
+echo "    OK: the Cloud Control table bucket was emptied and re-created"
 
 echo "==> Phase 2: Use the report group and the API key"
 STATUS=""
@@ -216,32 +251,35 @@ echo "    OK: the API key was used"
 SCRATCH=$(mktemp -d)
 echo hi >"${SCRATCH}/f.txt"
 tar -czf "${SCRATCH}/layer.tgz" -C "${SCRATCH}" f.txt
-upload_blob() { # usage: upload_blob <file>; prints "<digest> <size>"
-  local f="$1" dig size up
+upload_blob() { # usage: upload_blob <repository> <file>; prints "<digest> <size>"
+  local repo="$1" f="$2" dig size up
   dig="sha256:$(shasum -a 256 "${f}" | cut -d' ' -f1)"
   size=$(wc -c <"${f}" | tr -d ' ')
-  up=$(aws ecr initiate-layer-upload --repository-name "${P}-repo" --region "${REGION}" --query uploadId --output text)
-  aws ecr upload-layer-part --repository-name "${P}-repo" --region "${REGION}" --upload-id "${up}" \
+  up=$(aws ecr initiate-layer-upload --repository-name "${repo}" --region "${REGION}" --query uploadId --output text)
+  aws ecr upload-layer-part --repository-name "${repo}" --region "${REGION}" --upload-id "${up}" \
     --part-first-byte 0 --part-last-byte $((size - 1)) --layer-part-blob "fileb://${f}" >/dev/null
-  aws ecr complete-layer-upload --repository-name "${P}-repo" --region "${REGION}" --upload-id "${up}" \
+  aws ecr complete-layer-upload --repository-name "${repo}" --region "${REGION}" --upload-id "${up}" \
     --layer-digests "${dig}" >/dev/null
   echo "${dig} ${size}"
 }
-read -r LAYER_DIGEST LAYER_SIZE < <(upload_blob "${SCRATCH}/layer.tgz")
 DIFF_ID="sha256:$(gunzip -c "${SCRATCH}/layer.tgz" | shasum -a 256 | cut -d' ' -f1)"
 printf '{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["%s"]},"config":{}}' \
   "${DIFF_ID}" >"${SCRATCH}/config.json"
-read -r CONFIG_DIGEST CONFIG_SIZE < <(upload_blob "${SCRATCH}/config.json")
-printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"%s","size":%s},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip","digest":"%s","size":%s}]}' \
-  "${CONFIG_DIGEST}" "${CONFIG_SIZE}" "${LAYER_DIGEST}" "${LAYER_SIZE}" >"${SCRATCH}/manifest.json"
-aws ecr put-image --repository-name "${P}-repo" --region "${REGION}" --image-tag v1 \
-  --image-manifest "file://${SCRATCH}/manifest.json" >/dev/null
-if PREMISE=$(aws ecr delete-repository --repository-name "${P}-repo" --region "${REGION}" 2>&1); then
-  echo "FAIL: premise: a DeleteRepository without force succeeded on a repository holding an image" >&2
-  exit 1
-fi
-grep -q 'RepositoryNotEmptyException' <<<"${PREMISE}" || { echo "FAIL: premise: unexpected refusal: ${PREMISE}" >&2; exit 1; }
-echo "    OK: premise holds -- a plain delete of the image-holding repository is refused"
+# go-to-k/cdkd#8667: the same image in TagRepo.
+for repo in "${P}-repo" "${P}-tag-repo"; do
+  read -r LAYER_DIGEST LAYER_SIZE < <(upload_blob "${repo}" "${SCRATCH}/layer.tgz")
+  read -r CONFIG_DIGEST CONFIG_SIZE < <(upload_blob "${repo}" "${SCRATCH}/config.json")
+  printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"%s","size":%s},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip","digest":"%s","size":%s}]}' \
+    "${CONFIG_DIGEST}" "${CONFIG_SIZE}" "${LAYER_DIGEST}" "${LAYER_SIZE}" >"${SCRATCH}/manifest.json"
+  aws ecr put-image --repository-name "${repo}" --region "${REGION}" --image-tag v1 \
+    --image-manifest "file://${SCRATCH}/manifest.json" >/dev/null
+  if PREMISE=$(aws ecr delete-repository --repository-name "${repo}" --region "${REGION}" 2>&1); then
+    echo "FAIL: premise: a DeleteRepository without force succeeded on ${repo}, which holds an image" >&2
+    exit 1
+  fi
+  grep -q 'RepositoryNotEmptyException' <<<"${PREMISE}" || { echo "FAIL: premise: unexpected refusal: ${PREMISE}" >&2; exit 1; }
+done
+echo "    OK: premise holds -- a plain delete of either image-holding repository is refused"
 
 echo "==> Phase 3: Destroy"
 # The exit code is checked after the #8640 assertions, so a refused repository
@@ -263,6 +301,14 @@ echo "    OK: report group and API key gone; replica pending deletion in ${DAYS}
 FAILS=0
 if ! gone_probe aws ecr describe-repositories --repository-names "${P}-repo" --region "${REGION}"; then
   echo "FAIL: ECR repository ${P}-repo still exists after destroy (EmptyOnDelete dropped)" >&2
+  FAILS=$((FAILS + 1))
+fi
+if ! gone_probe aws s3tables get-table-bucket --table-bucket-arn "arn:aws:s3tables:${REGION}:${ACCOUNT}:bucket/${P}-tb" --region "${REGION}"; then
+  echo "FAIL: table bucket ${P}-tb still exists after destroy" >&2
+  FAILS=$((FAILS + 1))
+fi
+if ! gone_probe aws ecr describe-repositories --repository-names "${P}-tag-repo" --region "${REGION}"; then
+  echo "FAIL: ECR repository ${P}-tag-repo still exists after destroy (the autoDeleteImages tag ignored on Cloud Control, #8667)" >&2
   FAILS=$((FAILS + 1))
 fi
 STATE=$(aws kms describe-key --key-id "${CC_KEY_ID}" --region "${REGION}" --query 'KeyMetadata.KeyState' --output text)

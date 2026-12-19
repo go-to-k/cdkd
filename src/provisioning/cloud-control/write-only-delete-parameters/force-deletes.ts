@@ -8,6 +8,7 @@ import type { DeleteOpenZFSVolumeOption } from '@aws-sdk/client-fsx';
 import type { DirectDelete } from '../write-only-delete-parameters.js';
 import { deleteThenWaitGone, isNamed, statusOrGone } from './direct-delete-wait.js';
 import { declaredKmsPendingWindow } from '../../kms-pending-window.js';
+import { ECR_AUTO_DELETE_IMAGES_TAG, hasCdkAutoDeleteTag } from '../../data-delete-intent.js';
 
 /**
  * go-to-k/cdkd#7515: the force / skip-in-use delete options Cloud Control
@@ -191,9 +192,15 @@ export const kmsKeyPendingWindow = kmsPendingWindow('AWS::KMS::Key', 'KMS key');
  * because it still contains images", measured), where CloudFormation's
  * handler sends `force` from the template. The identifier is the repository
  * name. `DeleteRepository` is synchronous; the read confirms the end state.
+ * go-to-k/cdkd#8667: the SDK delete's other two opt-ins force it too, CDK's
+ * legacy `autoDeleteImages` tag and a replacement's `forceDataDelete`
+ * (`--force-stateful-recreation`).
  */
 export const ecrRepositoryEmptyOnDelete: DirectDelete = {
-  applies: (properties) => declaredTrue(properties?.['EmptyOnDelete']),
+  applies: (properties, context) =>
+    declaredTrue(properties?.['EmptyOnDelete']) ||
+    context?.forceDataDelete === true ||
+    hasCdkAutoDeleteTag(properties, ECR_AUTO_DELETE_IMAGES_TAG),
   run: async ({ region, physicalId, logger }) => {
     const { ECRClient, DeleteRepositoryCommand, DescribeRepositoriesCommand } =
       await import('@aws-sdk/client-ecr');

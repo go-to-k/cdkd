@@ -1,4 +1,5 @@
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import type { DeleteContext } from '../region-check.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import {
   directDeleteForWriteOnlyParameter,
@@ -245,9 +246,10 @@ export const MODEL_DEPENDENT_DELETES: ReadonlyMap<string, DirectDelete> = new Ma
  */
 export function directDeleteFor(
   resourceType: string,
-  properties: Record<string, unknown> | undefined
+  properties: Record<string, unknown> | undefined,
+  context?: DeleteContext
 ): DirectDelete | undefined {
-  const forwarded = directDeleteForWriteOnlyParameter(resourceType, properties);
+  const forwarded = directDeleteForWriteOnlyParameter(resourceType, properties, context);
   if (forwarded !== undefined) return forwarded;
   const row = MODEL_DEPENDENT_DELETES.get(resourceType);
   return row?.applies(properties) === true ? row : undefined;

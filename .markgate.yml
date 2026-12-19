@@ -347,6 +347,7 @@ gates:
       - "src/provisioning/providers/sns-topic/unsubscribe-before-delete.ts"
       - "src/provisioning/cloud-control/parent-slot.ts"
       - "src/provisioning/cloud-control/handler-settle.ts"
+      - "src/provisioning/cloud-control/sdk-pre-delete-steps.ts"
       - "src/provisioning/dynamodb-tag-conflict.ts"
       - "src/provisioning/slow-cc-operation-timeouts.ts"
       - "src/provisioning/cloud-control/managed-stack-settle.ts"

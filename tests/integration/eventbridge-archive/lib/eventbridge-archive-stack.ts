@@ -64,6 +64,20 @@ export class EventbridgeArchiveStack extends cdk.Stack {
       new sqs.CfnQueue(this, 'Bad', { messageRetentionPeriod: 1 }).addDependency(archive);
     }
 
+    // go-to-k/cdkd#8667 (verify.sh Phase 4b): a second bus, moved onto Cloud
+    // Control while nothing holds it, then given an archive, so the destroy
+    // meets the archive's managed rule on a Cloud Control bus.
+    const ccBusMode = process.env.CDKD_CC_BUS_8667;
+    if (ccBusMode === 'bus' || ccBusMode === 'archive') {
+      const ccBus = new events.CfnEventBus(this, 'CcBus', { name: 'cdkd-integ-archive-cc-bus' });
+      if (ccBusMode === 'archive') {
+        new events.CfnArchive(this, 'CcBusArchive', {
+          sourceArn: ccBus.attrArn,
+          archiveName: 'cdkd-integ-archive-cc-bus',
+        });
+      }
+    }
+
     new cdk.CfnOutput(this, 'BusName', { value: bus.eventBusName });
   }
 }

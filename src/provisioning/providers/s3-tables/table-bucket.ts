@@ -1,6 +1,7 @@
 import type { S3TablesProvider } from '../s3-tables-provider.js';
 import {
   CreateTableBucketCommand,
+  type S3TablesClient,
   DeleteTableBucketCommand,
   DeleteNamespaceCommand,
   DeleteTableCommand,
@@ -642,7 +643,7 @@ function describeTableBucketContents(held: TableBucketContents): string {
  * `DeleteContext.forceDataDelete` (go-to-k/cdkd#6749).
  */
 export async function emptyTableBucket(
-  this: S3TablesProvider,
+  this: { getClient(): S3TablesClient; readonly logger: { debug(message: string): void } },
   tableBucketARN: string
 ): Promise<void> {
   this.logger.debug(`Emptying table bucket ${tableBucketARN}`);

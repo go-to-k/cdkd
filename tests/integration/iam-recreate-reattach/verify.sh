@@ -16,6 +16,14 @@
 # role ran without the Deny guardrail and outside its profile, and the group
 # without its policy and member, while state recorded all of them.
 #
+# go-to-k/cdkd#8667 arm (Phase 3a): the role and the group, now recorded
+# cc-api, re-created on the SDK provider (--recreate-via-sdk-provider; a
+# second --recreate-via-cc-api of a cc-api record is refused as a no-op).
+# Their delete-first is the old record's Cloud Control delete, whose
+# handler holds no iam:RemoveRoleFromInstanceProfile / iam:RemoveUserFromGroup:
+# it failed DeleteConflict on the stack's own profile and members, where the
+# SDK delete removes them first. Now that delete goes to the SDK provider.
+#
 # go-to-k/cdkd#7632 arm (Phase 3b): `--recreate-via-sdk-provider` of the
 # profile onto a role re-made out of band is refused BEFORE the old profile is
 # deleted (the create's role compare reads AWS, so it is awaited through
@@ -373,6 +381,28 @@ echo "    OK: role, group and user re-created; every attachment is back"
 # go-to-k/cdkd#6609: the re-attach rewrote the attachments right after the
 # re-create, so their baselines must be the live values too.
 assert_iam_baselines "phase 3 (re-create and re-attach)"
+
+# --- Phase 3a: the same re-create with the role and the group on Cloud Control (go-to-k/cdkd#8667)
+echo "==> Phase 3a: recreate the cc-api role and group on the SDK provider; their Cloud Control delete removes their own holders first (#8667)"
+for key in "${ROLE_ID}" "${GROUP_ID}"; do
+  LAYER=$(state_json | jq -r --arg k "${key}" '.resources[$k].provisionedBy')
+  [ "${LAYER}" = "cc-api" ] || { echo "FAIL: premise: ${key} is recorded on ${LAYER}, not cc-api (the #8667 route)" >&2; exit 1; }
+done
+OUT=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --recreate-via-sdk-provider "${ROLE_ID}" --recreate-via-sdk-provider "${GROUP_ID}" --force-stateful-recreation --yes 2>&1) || {
+  printf '%s\n' "${OUT}" >&2
+  echo "FAIL: the --recreate-via-sdk-provider deploy failed (#8667: the Cloud Control delete-first kept the stack's own instance profile / members)" >&2
+  exit 1
+}
+R2=$(role_id); G2=$(group_id)
+[ -n "${R2}" ] && [ "${R2}" != "${R1}" ] || { echo "FAIL: premise: the role was not re-created again (RoleId ${R1} -> ${R2:-<none>})" >&2; exit 1; }
+[ -n "${G2}" ] && [ "${G2}" != "${G1}" ] || { echo "FAIL: premise: the group was not re-created again (GroupId ${G1} -> ${G2:-<none>})" >&2; exit 1; }
+assert_attached "phase 3a"
+for key in "${ROLE_ID}" "${GROUP_ID}"; do
+  LAYER=$(state_json | jq -r --arg k "${key}" '.resources[$k].provisionedBy // "sdk"')
+  [ "${LAYER}" = "sdk" ] || { echo "FAIL: ${key} is recorded on ${LAYER} after --recreate-via-sdk-provider, expected sdk" >&2; exit 1; }
+done
+echo "    OK: the cc-api role and group re-created; every attachment is back"
 
 # --- Phase 3b: a re-create refused after a read keeps the old profile (go-to-k/cdkd#7632)
 # `--recreate-via-sdk-provider` deletes the recorded profile, then calls the

@@ -1,5 +1,6 @@
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import type { DeleteContext } from '../region-check.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
@@ -60,8 +61,8 @@ export type WriteOnlyDeleteParameterVerdict =
  * A delete this path sends to the service itself instead of `DeleteResource`,
  * because the record declares a write-only delete parameter.
  *
- * `applies` is pure (no I/O) and decides from the RECORDED properties alone,
- * so a record that does not declare the parameter costs nothing and keeps the
+ * `applies` is pure (no I/O) and decides from the RECORDED properties (and
+ * the delete's own context, go-to-k/cdkd#8667) alone, so a record that does not declare the parameter costs nothing and keeps the
  * Cloud Control delete exactly as before. `run` must resolve only once the
  * resource is gone (an asynchronous delete waits, and a wait that stops early
  * warns, as `waitForGoneAfterDelete` does), answer an already-gone resource
@@ -72,7 +73,10 @@ export type WriteOnlyDeleteParameterVerdict =
  * this resource after all (go-to-k/cdkd#7515's RDS replica row).
  */
 export interface DirectDelete {
-  readonly applies: (properties: Record<string, unknown> | undefined) => boolean;
+  readonly applies: (
+    properties: Record<string, unknown> | undefined,
+    context?: DeleteContext
+  ) => boolean;
   readonly run: (args: {
     region: string;
     physicalId: string;
@@ -435,9 +439,12 @@ const FORWARDED_BY_TYPE: ReadonlyMap<string, readonly DirectDelete[]> = (() => {
  */
 export function directDeleteForWriteOnlyParameter(
   resourceType: string,
-  properties: Record<string, unknown> | undefined
+  properties: Record<string, unknown> | undefined,
+  context?: DeleteContext
 ): DirectDelete | undefined {
-  return FORWARDED_BY_TYPE.get(resourceType)?.find((forward) => forward.applies(properties));
+  return FORWARDED_BY_TYPE.get(resourceType)?.find((forward) =>
+    forward.applies(properties, context)
+  );
 }
 
 /**
