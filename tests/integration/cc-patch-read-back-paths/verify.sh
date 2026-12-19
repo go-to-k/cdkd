@@ -17,6 +17,13 @@
 #      CpuCount / RamSizeInGb). Before the fixes this deploy failed on each
 #      (#8073 only while the live read was throttled). Assert it exits 0, the
 #      condition and code reached AWS, and every resource was updated in place.
+#   2b. Change the AppSync function's code out of band, then
+#      `cdkd drift --revert` (#8659: the revert sent the read-back `Code`
+#      beside the grafted write-only `CodeS3Location` and was refused). Assert
+#      it exits 0 and the v2 code is back. Then change only the description
+#      out of band and revert again (the template's CodeS3Location is sent
+#      and the read-back Code removed); assert the declared description is
+#      back and the v2 code stays.
 #   3. Destroy + assert every resource and the state file are gone.
 #
 # Required env vars:
@@ -217,6 +224,44 @@ P2_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${P2_LOG}")"
 rm -f "${P2_LOG}"
 grep -qE 'LsInstance .*updated' <<<"${P2_PLAIN}" || { echo "FAIL: #8073: Phase 2 did not update LsInstance (the SizeInGb change never reached the Hardware op)" >&2; exit 1; }
 
+# --- Phase 2b: drift --revert of the AppSync code (#8659) -------------------
+# The revert's desired bag is the read-back baseline, which holds the inline
+# `Code`, with the template's write-only `CodeS3Location` grafted back. Before
+# #8659 both were sent and Cloud Control refused: "Cannot set both the Code and
+# the CodeS3Location.".
+echo "==> Phase 2b: change the AppSync code out of band, then drift --revert"
+aws appsync update-function --api-id "${API_ID}" --function-id "${FN_ID}" --name ccpatchfn \
+  --data-source-name ccpatchnone --runtime name=APPSYNC_JS,runtimeVersion=1.0.0 \
+  --code $'// ccpatch-oob\nexport function request(ctx) { return {}; }\nexport function response(ctx) { return ctx.result; }\n' \
+  --description cdkd-ccpatch \
+  --region "${REGION}" >/dev/null
+grep -qF 'ccpatch-oob' <<<"$(appsync_code "${API_ID}" "${FN_ID}")" || { echo "FAIL: the out-of-band AppSync code change did not land" >&2; exit 1; }
+REVERT_LOG="$(mktemp)"
+REVERT_RC=0
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${REVERT_LOG}" 2>&1 || REVERT_RC=$?
+cat "${REVERT_LOG}"
+rm -f "${REVERT_LOG}"
+[ "${REVERT_RC}" -eq 0 ] || { echo "FAIL: #8659: drift --revert exited ${REVERT_RC} ('Cannot set both the Code and the CodeS3Location.')" >&2; exit 1; }
+CODE_P2B="$(appsync_code "${API_ID}" "${FN_ID}")"
+if ! grep -qF 'ccpatch-v2' <<<"${CODE_P2B}" || grep -qF 'ccpatch-oob' <<<"${CODE_P2B}"; then
+  echo "FAIL: #8659: drift --revert did not restore the v2 code: ${CODE_P2B}" >&2
+  exit 1
+fi
+# The other arm: a drift that leaves the code alone (a description), so the
+# revert sends the template's CodeS3Location and removes the read-back Code.
+aws appsync update-function --api-id "${API_ID}" --function-id "${FN_ID}" --name ccpatchfn \
+  --data-source-name ccpatchnone --runtime name=APPSYNC_JS,runtimeVersion=1.0.0 \
+  --code "${CODE_P2B}" --description cdkd-ccpatch-oob --region "${REGION}" >/dev/null
+REVERT_RC=0
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" || REVERT_RC=$?
+[ "${REVERT_RC}" -eq 0 ] || { echo "FAIL: #8659: drift --revert of the description exited ${REVERT_RC} ('Cannot set both the Code and the CodeS3Location.')" >&2; exit 1; }
+DESC_P2B="$(aws appsync get-function --api-id "${API_ID}" --function-id "${FN_ID}" --region "${REGION}" \
+  --query functionConfiguration.description --output text)"
+[ "${DESC_P2B}" = "cdkd-ccpatch" ] || { echo "FAIL: #8659: drift --revert did not restore the declared description: '${DESC_P2B}'" >&2; exit 1; }
+grep -qF 'ccpatch-v2' <<<"$(appsync_code "${API_ID}" "${FN_ID}")" || { echo "FAIL: #8659: the description revert lost the v2 code" >&2; exit 1; }
+
 # --- Phase 3: destroy -------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -229,4 +274,4 @@ assert_gone "Lightsail disk ${LS_DISK} still exists after destroy" aws lightsail
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 trap - EXIT INT TERM
-echo "[verify] PASS — an EventBusPolicy in the Action/Principal/Condition form and an AppSync function on an S3 code asset update in place (#8046), and a declared read-only CloudFront FunctionMetadata is removed without an AWS refusal (#8048), and a Lightsail instance's Hardware op carries the live read-only CpuCount / RamSizeInGb (#8073)"
+echo "[verify] PASS — an EventBusPolicy in the Action/Principal/Condition form and an AppSync function on an S3 code asset update in place (#8046), and a declared read-only CloudFront FunctionMetadata is removed without an AWS refusal (#8048), and a Lightsail instance's Hardware op carries the live read-only CpuCount / RamSizeInGb (#8073), and drift --revert restores out-of-band AppSync code (#8659)"

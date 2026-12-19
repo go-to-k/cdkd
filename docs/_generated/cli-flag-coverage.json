@@ -4138,6 +4138,7 @@
     "--cluster-name",
     "--cluster-name-filter",
     "--clusters",
+    "--code",
     "--code-interpreter-id",
     "--code-signing-config-arn",
     "--collection-name",

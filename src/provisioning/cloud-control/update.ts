@@ -511,14 +511,15 @@ export async function applyUpdateInIdLogScope(
       );
     }
 
-    // go-to-k/cdkd#6818, go-to-k/cdkd#6819: a write-only key the read model
-    // holds under another key AWS refuses beside it (an alias's
-    // `DeploymentPreference` vs `RoutingConfiguration`); see the helper. Same
-    // shared read, taken only when the patch writes such a key.
-    patch = await withCcReadBackExclusiveKeyRemovals(resourceType, patch, cleanProperties, () =>
-      live.readRequired(
-        'remove the read-back spelling Cloud Control refuses beside the written one'
-      )
+    // #6818/#6819: the read-back spelling AWS refuses beside a written write-only key (an
+    // alias's RoutingConfiguration); #8659: a revert judges "declared" by the template.
+    const why = 'remove the read-back spelling Cloud Control refuses beside the written one';
+    patch = await withCcReadBackExclusiveKeyRemovals(
+      resourceType,
+      patch,
+      cleanProperties,
+      () => live.readRequired(why),
+      context
     );
 
     if (resourceType === 'AWS::Cognito::UserPool') {

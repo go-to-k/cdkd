@@ -109,6 +109,87 @@ describe('exclusive read-back pairs, every pair × every op kind (go-to-k/cdkd#8
     }
     expect(cases).toBe(52);
   });
+
+  // go-to-k/cdkd#8659: on `cdkd drift --revert` the desired bag is the
+  // read-back baseline (always holding the read-back key) with the template's
+  // write-only keys grafted back, so "declared" comes from the template.
+  it('on the revert route, removes the read-back key unless the TEMPLATE declares it', async () => {
+    let cases = 0;
+    for (const { type, readBack, key } of pairs) {
+      const live = { [readBack]: 'read-back' };
+      // The revert's desired bag: the baseline's read-back key, the written key grafted.
+      const desired = { [readBack]: 'baseline', [key]: 'template' };
+      const revert = {
+        desiredFromAwsReadback: true,
+        declaredSetProperties: new Set([key]),
+        declaredEmptyProperties: new Set<string>(),
+      };
+      const removal = { op: 'remove', path: `/${readBack}` };
+      for (const op of [
+        { op: 'add', path: `/${key}`, value: 'v' },
+        { op: 'replace', path: `/${key}`, value: 'v' },
+        { op: 'remove', path: `/${key}` },
+        { op: 'replace', path: `/${key}/Member`, value: 'v' },
+      ] as JsonPatchOp[]) {
+        const read = () => Promise.resolve(live);
+        // Out-of-band change elsewhere: only the grafted key is written.
+        expect(
+          await withCcReadBackExclusiveKeyRemovals(type, [op], desired, read, revert),
+          `${type} ${op.op} ${op.path}`
+        ).toEqual([op, removal]);
+        // Out-of-band change of the value itself: the baseline's whole
+        // read-back copy restores it (members the template omits included),
+        // so the grafted written key is dropped and nothing is removed.
+        const readBackOps = [
+          { op: 'replace', path: `/${readBack}`, value: 'baseline' },
+          { op: 'replace', path: `/${readBack}/Member`, value: 'baseline' },
+          { op: 'add', path: `/${readBack}`, value: 'baseline' },
+        ] as JsonPatchOp[];
+        for (const readBackOp of readBackOps) {
+          expect(
+            await withCcReadBackExclusiveKeyRemovals(type, [readBackOp, op], desired, read, revert),
+            `${type} ${readBackOp.op} ${readBackOp.path} + ${op.op} ${op.path}`
+          ).toEqual([readBackOp]);
+        }
+        // The baseline lacks the read-back key (its `remove`): the written key
+        // stays and exactly one removal is sent.
+        expect(
+          await withCcReadBackExclusiveKeyRemovals(
+            type,
+            [{ op: 'remove', path: `/${readBack}` }, op],
+            desired,
+            read,
+            revert
+          )
+        ).toEqual([op, removal]);
+        // A read-back key the template declares (with a value, or empty)
+        // leaves the patch as is, with or without an op on it.
+        for (const declared of [
+          { ...revert, declaredSetProperties: new Set([key, readBack]) },
+          { ...revert, declaredEmptyProperties: new Set([readBack]) },
+        ]) {
+          expect(
+            await withCcReadBackExclusiveKeyRemovals(type, [op], desired, read, declared)
+          ).toEqual([op]);
+          for (const readBackOp of readBackOps) {
+            expect(
+              await withCcReadBackExclusiveKeyRemovals(
+                type,
+                [readBackOp, op],
+                desired,
+                read,
+                declared
+              )
+            ).toEqual([readBackOp, op]);
+          }
+        }
+        // A deploy (no revert context) with the same bag still reads `desired`.
+        expect(await withCcReadBackExclusiveKeyRemovals(type, [op], desired, read)).toEqual([op]);
+        cases++;
+      }
+    }
+    expect(cases).toBe(52);
+  });
 });
 
 describe('declared read-only paths, every snapshot path × add / change / remove (go-to-k/cdkd#8048)', () => {
@@ -265,6 +346,76 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8046, go-to-k/cdkd#80
     expect(sentPatch).toEqual([
       { op: 'add', path: '/CodeS3Location', value: 's3://b/new.js' },
       { op: 'remove', path: '/Code' },
+    ]);
+  });
+
+  it("drift --revert sends a Firehose stream's grafted S3DestinationConfiguration with the read-back key removed (go-to-k/cdkd#8659)", async () => {
+    schemas['AWS::KinesisFirehose::DeliveryStream'] = {
+      writeOnlyProperties: ['/properties/S3DestinationConfiguration'],
+    };
+    const s3 = { BucketARN: 'arn:aws:s3:::b', RoleARN: 'arn:aws:iam::1:role/r' };
+    const extended = { ...s3, BufferingHints: { IntervalInSeconds: 300, SizeInMBs: 5 } };
+    live = { DeliveryStreamName: 'd', ExtendedS3DestinationConfiguration: extended };
+    const tags = [{ Key: 'k', Value: 'v' }];
+    // The revert's bag: the read-back baseline with the template's write-only key grafted.
+    const desired = {
+      DeliveryStreamName: 'd',
+      ExtendedS3DestinationConfiguration: extended,
+      S3DestinationConfiguration: s3,
+      Tags: tags,
+    };
+    await new CloudControlProvider()
+      .update(
+        'D',
+        'd',
+        'AWS::KinesisFirehose::DeliveryStream',
+        desired,
+        { DeliveryStreamName: 'd', ExtendedS3DestinationConfiguration: extended },
+        {
+          desiredFromAwsReadback: true,
+          declaredSetProperties: new Set(['DeliveryStreamName', 'S3DestinationConfiguration', 'Tags']),
+          declaredEmptyProperties: new Set(),
+        }
+      )
+      .catch(() => undefined);
+
+    expect(sentPatch).toEqual(
+      expect.arrayContaining([
+        { op: 'add', path: '/S3DestinationConfiguration', value: s3 },
+        { op: 'remove', path: '/ExtendedS3DestinationConfiguration' },
+      ])
+    );
+  });
+
+  it('drift --revert of a drifted Firehose destination sends the baseline read-back copy without the grafted key (go-to-k/cdkd#8659)', async () => {
+    schemas['AWS::KinesisFirehose::DeliveryStream'] = {
+      writeOnlyProperties: ['/properties/S3DestinationConfiguration'],
+    };
+    const s3 = { BucketARN: 'arn:aws:s3:::b', RoleARN: 'arn:aws:iam::1:role/r' };
+    const baseline = { ...s3, CompressionFormat: 'GZIP' };
+    const drifted = { ...s3, CompressionFormat: 'UNCOMPRESSED' };
+    live = { DeliveryStreamName: 'd', ExtendedS3DestinationConfiguration: drifted };
+    await new CloudControlProvider()
+      .update(
+        'D',
+        'd',
+        'AWS::KinesisFirehose::DeliveryStream',
+        {
+          DeliveryStreamName: 'd',
+          ExtendedS3DestinationConfiguration: baseline,
+          S3DestinationConfiguration: s3,
+        },
+        { DeliveryStreamName: 'd', ExtendedS3DestinationConfiguration: drifted },
+        {
+          desiredFromAwsReadback: true,
+          declaredSetProperties: new Set(['DeliveryStreamName', 'S3DestinationConfiguration']),
+          declaredEmptyProperties: new Set(),
+        }
+      )
+      .catch(() => undefined);
+
+    expect(sentPatch).toEqual([
+      { op: 'add', path: '/ExtendedS3DestinationConfiguration', value: baseline },
     ]);
   });
 

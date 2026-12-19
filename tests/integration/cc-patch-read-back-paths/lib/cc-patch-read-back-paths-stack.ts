@@ -93,6 +93,8 @@ export class CcPatchReadBackPathsStack extends cdk.Stack {
     const fn = new appsync.CfnFunctionConfiguration(this, 'Fn', {
       apiId: api.attrApiId,
       name: 'ccpatchfn',
+      // Declared so drift's baseline holds it (#8659's description revert arm).
+      description: 'cdkd-ccpatch',
       dataSourceName: dataSource.attrName,
       runtime: { name: 'APPSYNC_JS', runtimeVersion: '1.0.0' },
       codeS3Location: code.s3ObjectUrl,
