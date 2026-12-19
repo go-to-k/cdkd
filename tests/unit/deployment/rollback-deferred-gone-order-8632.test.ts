@@ -177,6 +177,15 @@ describe('a deferred old delete whose old copy is gone at the rollback (#8632)',
     expect(read.mock.calls.filter((c) => c[0] === 'B')).toHaveLength(1);
   });
 
+  it('re-creates the gone old copy first although a resource of another type has its name', async () => {
+    // An instance profile named after the role it holds: not a holder of the
+    // role's old id, so the reversal still splits.
+    const s = { ...state(), P: rec('B', {}, [], 'AWS::IAM::InstanceProfile') };
+    const result = await replayRollback([deferredB(), readerA()], s, 'S', ctx);
+    expect(result.failures).toBe(0);
+    expect(calls).toEqual(['create B', 'update A', 'delete B B-new']);
+  });
+
   it('records no moved value for a postponed survivor: its reader is sent the old copy, once', async () => {
     // B is a table replaced create-first whose old copy survived; A reads its
     // stream ARN, which a replacement moves. Postponing B's first step must

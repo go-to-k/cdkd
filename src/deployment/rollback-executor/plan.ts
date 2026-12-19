@@ -173,6 +173,11 @@ export function renamedReverseReplacement(
   for (const [logicalId, other] of Object.entries(stateResources)) {
     if (logicalId === op.logicalId || typeof other?.physicalId !== 'string') continue;
     if (releasing.has(logicalId)) continue;
+    // go-to-k/cdkd#8632: an old copy that may survive held its id until after
+    // the deploy, so only a record of its own type can name that resource; a
+    // same-named resource of another type (an instance profile named after its
+    // role) holds nothing it collides with.
+    if (op.oldResourceMaySurvive !== undefined && other.resourceType !== oldType) continue;
     if (
       other.physicalId === oldId ||
       (other.resourceType === oldType && samePhysicalId(oldType, other.physicalId, oldId))
