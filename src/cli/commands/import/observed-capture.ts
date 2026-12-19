@@ -490,7 +490,8 @@ export async function captureObservedForImportedResources(
               const rebuilt = rebuiltLogicalIds.has(logicalId);
               expected = await baselineHoldingExpected({
                 logicalId,
-                record: { ...resource, properties: claimed },
+                record: resource,
+                claimed,
                 read,
                 provider,
                 readContext,

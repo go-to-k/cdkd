@@ -189,18 +189,22 @@ export async function withRefreshedObservedBaseline(
       ],
       refresh.op.properties
     );
-    // go-to-k/cdkd#8661: a key the revert sent that AWS did not take.
-    observed = await withUnappliedRevertKeys({
-      logicalId: refresh.op.logicalId,
-      record,
-      proof: restored.observedProperties,
-      reverted: [refresh.op.properties, refresh.op.attemptedProperties],
-      read: observed,
-      provider,
-      readContext,
-      logger: refresh.logger,
-    });
   }
+  // go-to-k/cdkd#8661: an in-place revert keeps the restored value at a key it
+  // sent that AWS did not take; the read itself still feeds the stamps below.
+  const baselineRead =
+    refresh.recreated !== true && !isReplacedByRevert(record)
+      ? await withUnappliedRevertKeys({
+          logicalId: refresh.op.logicalId,
+          record,
+          proof: restored.observedProperties,
+          reverted: [refresh.op.properties, refresh.op.attemptedProperties],
+          read: observed,
+          provider,
+          readContext,
+          logger: refresh.logger,
+        })
+      : observed;
   // go-to-k/cdkd#8255: an undeclared key the restored record's baseline holds
   // unset and another writer set since is not compared (the deploy's
   // post-update capture's rule). The earlier capture is the RESTORED record's,
@@ -217,7 +221,7 @@ export async function withRefreshedObservedBaseline(
       properties: restored.properties,
       // The scrub builds a new bag, so the record never aliases the object the
       // provider returned (pinned by this module's suite).
-      observedProperties: observed,
+      observedProperties: baselineRead,
     },
     refresh.secrets,
     undefined,

@@ -80,6 +80,8 @@ interface ExpectedBaselineArgs {
   read: Record<string, unknown>;
   provider: ResourceProvider;
   readContext?: ReadCurrentStateContext;
+  /** What the record claims applied, where it is not yet its `properties` (the import's reconciled bag). */
+  claimed?: Record<string, unknown>;
   /** `'template'` compares `properties` even where the record holds a baseline. */
   against?: 'drift-baseline' | 'template';
   /** Only these top-level keys are seeded. */
@@ -94,7 +96,7 @@ export async function baselineHoldingExpected(
 ): Promise<ExpectedBaseline> {
   const { record, read } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
-  const declared = record.properties ?? {};
+  const declared = args.claimed ?? record.properties ?? {};
   const expected = prior ?? declared;
   const changes = await compare(args, expected, prior === undefined);
   const byKey = groupByKey(changes, args.keys, expected, read);
@@ -126,7 +128,7 @@ export async function baselineHoldingExpected(
     if (skipped.has(key)) continue;
     if (
       secretBearingKey(record, read, key) ||
-      (prior !== undefined && secretBearingKey({ properties: prior }, read, key))
+      (prior !== undefined && secretBearingKey(record, prior, key))
     ) {
       unseeded.push({ key, reason: 'secret' });
       continue;

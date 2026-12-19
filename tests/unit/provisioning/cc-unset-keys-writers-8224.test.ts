@@ -48,6 +48,8 @@ const LEAVES: Readonly<Record<string, string>> = {
     'a revert proof copying one restored snapshot member for a removal it kept unsettled; never on a Cloud Control record, which the proof skips (go-to-k/cdkd#8464)',
   'src/deployment/stack-records-scope.ts':
     'drops sibling-owned members; a dropped key the list names stays unset to this record',
+  'src/deployment/deploy-engine/observed-capture-expected.ts':
+    "the deploy-start refresh's install, called from the drain, which stamps the list right after it (go-to-k/cdkd#8661)",
   'src/deployment/rollback-executor/revision-readers.ts':
     'restores an older revision whole, its own list with it',
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts':
