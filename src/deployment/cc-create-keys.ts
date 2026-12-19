@@ -174,6 +174,8 @@ export class CcCreateKeys {
   private readonly gone = new Map<string, KeyRecord[]>();
   private readonly retained: Map<KeyRecord, string>;
   private readonly deleted = new Map<string, KeyRecord>();
+  /** go-to-k/cdkd#8642: live records whose own failed update removed their resource. */
+  private readonly ownRemoved = new Set<string>();
 
   private readonly records: Records;
   private readonly deletedBeforeCreate: ReadonlySet<string> | undefined;
@@ -199,6 +201,21 @@ export class CcCreateKeys {
   /** A reverse replacement confirmed its new copy deleted before re-creating the old one. */
   confirmDeleted(logicalId: string, current: KeyRecord): void {
     this.deleted.set(logicalId, current);
+  }
+
+  /**
+   * go-to-k/cdkd#8642: AWS reported gone the resource this logical id's live
+   * record names, after its own failed update removed it. The record holds no
+   * key while the rollback re-creates it from that record; another logical
+   * id's record still does.
+   */
+  confirmOwnRemoval(logicalId: string): void {
+    this.ownRemoved.add(logicalId);
+  }
+
+  /** The re-create {@link confirmOwnRemoval} allowed has run: the record holds its key again. */
+  endOwnRemoval(logicalId: string): void {
+    this.ownRemoved.delete(logicalId);
   }
 
   /** A rollback intentionally left this copy in AWS and removed its live row. */
@@ -422,7 +439,12 @@ export class CcCreateKeys {
       ) {
         return 'a prior copy of ' + logicalId;
       }
-      if (active && !beforeDelete && !this.deletedBeforeCreate?.has(logicalId)) {
+      if (
+        active &&
+        !beforeDelete &&
+        !this.deletedBeforeCreate?.has(logicalId) &&
+        !this.ownRemoved.has(logicalId)
+      ) {
         if (
           keysOf(resourceType, live.physicalId).length > 1 ||
           (alias !== undefined && keysOf(resourceType, alias).length > 1)

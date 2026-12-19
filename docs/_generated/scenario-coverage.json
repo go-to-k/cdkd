@@ -699,6 +699,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-failed-update-revert",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-final-snapshot-handlers",
       "annotated": false,
       "scenarios": []
@@ -5021,6 +5026,7 @@
     "cc-cognito-removals",
     "cc-ec2-volume-iops",
     "cc-elbv2-attributes",
+    "cc-failed-update-revert",
     "cc-final-snapshot-handlers",
     "cc-glue-catalog-encryption",
     "cc-handler-default-name",

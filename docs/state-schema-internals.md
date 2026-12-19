@@ -1637,7 +1637,8 @@ neither. `properties` keeps the recorded value.
 A provider calls `UpdateContext.markUnsettled(key)` immediately before such a
 call (Firehose: before `StartDeliveryStreamEncryption` /
 `StopDeliveryStreamEncryption`), never for a refusal or a failed read before
-it. The engine keeps only a key the update sends or the record holds. The marks are held on the engine (`DeployEngine.unsettledMarks`), outside
+it. The Cloud Control route marks each key of an accepted patch whose wait
+did not succeed (#8642). The engine keeps only a key the update sends or the record holds. The marks are held on the engine (`DeployEngine.unsettledMarks`), outside
 the provider's promise, so a mark survives the per-resource deadline's race,
 Ctrl-C and a retried attempt. A failed update's marks are written onto its
 record in `execute.ts` before any later save, unioned with the record's own; a

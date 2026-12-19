@@ -14,6 +14,8 @@ import { RESOURCE_NOT_FOUND } from '../types/resource.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import type { FailedOperation } from './rollback-executor/types.js';
+import type { ResourceState } from '../types/state.js';
+import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 
 /** How long one existence read may take before it counts as unanswered. */
 export const DELETED_OUTSIDE_READ_TIMEOUT_MS = 30_000;
@@ -72,15 +74,45 @@ export async function failedUpdateResourceIsGone(
 }
 
 /**
+ * go-to-k/cdkd#8642: whether the failed update whose pre-deploy record is
+ * `previous` reached AWS and did not settle: `record` (the record now) names
+ * an unsettled property `previous` did not. Such a resource found gone was
+ * removed by that update's own handler (an API Gateway method's handler
+ * deletes the method and then puts it back), not outside cdkd: the rollback
+ * re-creates it from the record, as CloudFormation's rollback re-runs the
+ * handler with the previous model. A name an EARLIER deploy left is no such
+ * evidence: the resource may have been deleted outside cdkd since. The
+ * provenance is the record's own marks, never the resource type. This is the
+ * reading of a LATER process (`cdkd rollback --revert-failed`); the deploy's
+ * own rollback reads its run's marks instead, which also count a name the
+ * earlier deploy left that this update marked again.
+ */
+export function removedByOwnUpdate(
+  record: ResourceState | undefined,
+  previous: ResourceState | undefined
+): boolean {
+  const before = unsettledPropertiesOf(previous);
+  return [...unsettledPropertiesOf(record)].some((name) => !before.has(name));
+}
+
+/**
  * Splits `ops` into those whose resource AWS reports gone (`gone`, failed
  * UPDATEs only) and the rest (`kept`), each in input order. The reads run
- * concurrently, on the failure path only.
+ * concurrently, on the failure path only. `removedByOwn` says whether the
+ * op's own update reached AWS and did not settle (go-to-k/cdkd#8642): such an
+ * op is kept unread, since its `--revert-failed` re-creates it. The deploy's
+ * rollback passes this run's own marks; without it, nothing is kept unread.
  */
 export async function partitionDeletedOutsideCdkd(
   deps: DeletedOutsideReadDeps,
-  ops: readonly FailedOperation[]
+  ops: readonly FailedOperation[],
+  removedByOwn?: (op: FailedOperation) => boolean
 ): Promise<{ gone: FailedOperation[]; kept: FailedOperation[] }> {
-  const verdicts = await Promise.all(ops.map((op) => failedUpdateResourceIsGone(deps, op)));
+  const verdicts = await Promise.all(
+    ops.map(async (op) =>
+      removedByOwn?.(op) === true ? false : failedUpdateResourceIsGone(deps, op)
+    )
+  );
   return {
     gone: ops.filter((_, i) => verdicts[i]),
     kept: ops.filter((_, i) => !verdicts[i]),

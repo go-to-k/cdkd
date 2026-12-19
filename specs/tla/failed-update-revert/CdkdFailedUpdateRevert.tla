@@ -1,0 +1,174 @@
+----------------------- MODULE CdkdFailedUpdateRevert -----------------------
+(* A Cloud Control update whose handler fails part-way (go-to-k/cdkd#8642).
+   A handler may make several service calls for one patch: SNS writes one
+   subscription attribute per call, and an API Gateway method's handler
+   deletes the method and then puts it back.  When a later call fails, AWS
+   keeps what the earlier calls did.  The automatic rollback must leave AWS
+   at the record, or say truthfully that it did not; a resource is "deleted
+   outside cdkd" only when something other than this update removed it.
+
+   Measured (us-east-1): an SNS subscription patch removing FilterPolicy and
+   FilterPolicyScope applied the first removal and failed on the second; an
+   API Gateway method patch removing AuthorizerId deleted the method and
+   failed.  CloudFormation rolls both back (UPDATE_ROLLBACK_COMPLETE, the
+   filter and the method read back as before).
+
+   Cited files (the tla-sync gate in .markgate.yml covers each):
+     src/provisioning/cloud-control/update.ts
+     src/provisioning/cloud-control/failed-update-marks.ts
+     src/deployment/deploy-engine/rollback/unsettled-revert.ts
+     src/deployment/rollback-executor/replay-deleted-outside.ts
+     src/deployment/deleted-outside-cdkd.ts
+     src/deployment/deploy-engine/rollback/settle.ts
+
+   Code map:
+     DeleteOutside  someone deletes the resource before the deploy.
+     Fail(k)        the deploy's Cloud Control update: the handler applies
+                    part of the patch (`partial`), deletes the resource
+                    (`delete`), applies nothing (`nothing`), or finds no
+                    resource (`notfound`, only when it is gone).  MarkSent
+                    (main): update.ts:688 -> markTouchedKeysOnFailure
+                    (failed-update-marks.ts:58) marks every key the accepted
+                    patch touched unsettled, except on the handler's own
+                    NotFound (failed-update-marks.ts:66).  The record keeps
+                    its values either way.
+     Rollback       the automatic rollback.  A failed update with this run's
+                    marks is reverted (unsettled-revert.ts:130, :251): AWS
+                    goes back to the record when the revert works
+                    (`revertOk`).  A revert that finds the resource gone:
+                    RecreateOwn (main) re-creates it on this run's marks
+                    (replay-deleted-outside.ts:132; a later process reads
+                    removedByOwnUpdate deleted-outside-cdkd.ts:90), else it
+                    is named deleted outside cdkd and dropped.  An op left
+                    over is split by the settle (settle.ts:384,
+                    deleted-outside-cdkd.ts:106): gone -> named deleted
+                    outside cdkd, else kept for `--revert-failed` with the
+                    settle line (settle.ts:426): TruthfulClaim (main) says the
+                    failed resource was NOT reverted; before #8642 it said
+                    "restored the pre-deploy state".
+
+     RevertFailed   `cdkd rollback --revert-failed` over the kept op, in a
+                    later process with no run marks: it re-creates a gone
+                    resource when the record names a key the pre-deploy
+                    record did not (OwnMarksOnly, main: removedByOwnUpdate
+                    deleted-outside-cdkd.ts:90); before the review of #8642,
+                    on any unsettled key, an earlier deploy's (`stale`)
+                    included.  The automatic rollback reads this run's marks
+                    (`uns`) instead, a re-marked earlier name (`remarked`)
+                    included.
+
+   ASSUMPTIONS: one resource, one property that moves; the record may
+   already carry an earlier deploy's unsettled name (`stale`); the deletion outside
+   cdkd happens before the deploy, never during it (cdkd holds the stack
+   lock, and a deletion racing the handler is indistinguishable from the
+   handler's own); a re-create from the record restores the record. *)
+EXTENDS Naturals
+
+CONSTANTS MarkSent, RecreateOwn, TruthfulClaim, OwnMarksOnly
+
+VARIABLES exists, val, uns, stale, remarked, phase, outside, verdict, ok
+
+vars == <<exists, val, uns, stale, remarked, phase, outside, verdict, ok>>
+
+Init ==
+  /\ exists = TRUE /\ val = "old" /\ uns = FALSE /\ stale \in BOOLEAN /\ remarked = FALSE
+  /\ phase = "idle" /\ outside = FALSE /\ verdict = "none" /\ ok = FALSE
+
+DeleteOutside ==
+  /\ phase = "idle" /\ exists
+  /\ exists' = FALSE /\ outside' = TRUE
+  /\ UNCHANGED <<val, uns, stale, remarked, phase, verdict, ok>>
+
+\* `remarked`: this run's marks name only the key the earlier deploy left.
+Fail(k) ==
+  /\ phase = "idle"
+  /\ IF exists THEN k \in {"partial", "delete", "nothing"} ELSE k = "notfound"
+  /\ val' = IF k = "partial" THEN "new" ELSE val
+  /\ exists' = (exists /\ k # "delete")
+  /\ uns' = (MarkSent /\ k # "notfound")
+  /\ remarked' \in (IF stale /\ uns' THEN BOOLEAN ELSE {FALSE})
+  /\ phase' = "failed"
+  /\ UNCHANGED <<stale, outside, verdict, ok>>
+
+\* The automatic rollback's evidence that this update removed the resource:
+\* this run's marks (main), or any unsettled name on the record (first design).
+RunProvenance == uns \/ (~OwnMarksOnly /\ stale)
+
+\* A later `--revert-failed`'s evidence: the record's names against the
+\* pre-deploy record's (main), or any name (first design).
+RecordProvenance ==
+  IF OwnMarksOnly THEN uns /\ ~remarked ELSE uns \/ stale
+
+\* The op kept for `--revert-failed`, and the settle line about it.
+Kept ==
+  /\ verdict' = (IF TruthfulClaim THEN "kept" ELSE "claimed-restored")
+  /\ UNCHANGED <<exists, val, uns>>
+
+Outside ==
+  /\ verdict' = "outside"
+  /\ UNCHANGED <<exists, val, uns>>
+
+Restored ==
+  /\ exists' = TRUE /\ val' = "old" /\ uns' = FALSE /\ verdict' = "reverted"
+
+\* `revertOk`: the revert's (or re-create's) own AWS call succeeds.  The
+\* automatic revert acts on this run's marks only (unsettled-revert.ts:130);
+\* the settle keeps a gone op unread on them (deleted-outside-cdkd.ts:106).
+Rollback(revertOk) ==
+  /\ phase = "failed"
+  /\ phase' = "rolledBack" /\ ok' = revertOk
+  /\ UNCHANGED <<outside, stale, remarked>>
+  /\ IF ~uns
+     THEN IF exists \/ RunProvenance THEN Kept ELSE Outside
+     ELSE IF exists
+     THEN IF revertOk THEN Restored ELSE Kept
+     ELSE IF RecreateOwn
+     THEN IF revertOk THEN Restored ELSE Kept
+     ELSE Outside
+
+\* `cdkd rollback --revert-failed` over a kept op whose resource is gone.
+RevertFailed ==
+  /\ phase = "rolledBack" /\ verdict \in {"kept", "claimed-restored"} /\ ~exists
+  /\ phase' = "revertFailed"
+  /\ UNCHANGED <<outside, stale, remarked, ok>>
+  /\ IF RecordProvenance /\ RecreateOwn THEN Restored ELSE Outside
+
+Next ==
+  \/ DeleteOutside
+  \/ \E k \in {"partial", "delete", "nothing", "notfound"} : Fail(k)
+  \/ \E r \in BOOLEAN : Rollback(r)
+  \/ RevertFailed
+
+Spec == Init /\ [][Next]_vars
+
+TypeOK ==
+  /\ exists \in BOOLEAN /\ val \in {"old", "new"} /\ uns \in BOOLEAN
+  /\ stale \in BOOLEAN /\ remarked \in BOOLEAN
+  /\ phase \in {"idle", "failed", "rolledBack", "revertFailed"} /\ outside \in BOOLEAN
+  /\ verdict \in {"none", "reverted", "kept", "claimed-restored", "outside"}
+  /\ ok \in BOOLEAN
+
+\* What the automatic rollback says is true: "reverted" and "restored the
+\* pre-deploy state" only over the record's resource; "deleted outside cdkd"
+\* only when something other than this update removed it.
+RollbackTruthful ==
+  phase = "rolledBack" =>
+    /\ (verdict \in {"reverted", "claimed-restored"} => (exists /\ val = "old"))
+    /\ (verdict = "outside" => outside)
+
+\* The same for a later `--revert-failed`.  Violated on main by #8662 (a
+\* re-marked earlier name, then a failed automatic re-create): the record
+\* alone cannot tell this update's removal from an outside one.
+RevertFailedTruthful ==
+  phase = "revertFailed" => (verdict = "outside" => outside)
+
+\* CloudFormation parity: a rollback whose AWS calls succeed leaves the
+\* resource at the record unless it was deleted outside cdkd.
+RevertsOwnFailure ==
+  (phase = "rolledBack" /\ ok /\ ~outside) => (exists /\ val = "old")
+
+\* A resource deleted outside cdkd is never re-created by a rollback (#6106):
+\* an earlier deploy's unsettled name is no evidence this update removed it.
+KeepsOutsideDeletion ==
+  outside => verdict # "reverted"
+=============================================================================

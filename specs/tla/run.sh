@@ -76,6 +76,9 @@ CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
 BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
 CI_CONFIGS="$CI_CONFIGS band-recreate/B"
 BUG_CONFIGS="$BUG_CONFIGS band-recreate/B-prefix:NoRegrownDetector"
+# failed-update-revert/CdkdFailedUpdateRevert.tla (#8642).
+CI_CONFIGS="$CI_CONFIGS failed-update-revert/FR"
+BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful"
 CI_CONFIGS="$CI_CONFIGS retained-reference/R retained-reference/Connect retained-reference/ApiGateway"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/ApiGateway-prefix:NoDeleteInUse"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/Connect-prefix:NoDeleteInUse"
@@ -153,6 +156,7 @@ module_for() {
     failed-create-recovery) echo CdkdFailedCreateRecovery.tla ;;
     topic-recreate) echo CdkdTopicRecreate.tla ;;
     band-recreate) echo CdkdBandRecreate.tla ;;
+    failed-update-revert) echo CdkdFailedUpdateRevert.tla ;;
     secret-attachment) echo CdkdSecretAttachment.tla ;;
     secret-slot) echo CdkdSecretSlot.tla ;;
     rule-revert) echo CdkdRuleRevert.tla ;;

@@ -67,7 +67,11 @@ deploy says it was deleted outside cdkd and keeps no entry for it, since
 forcing old properties onto a missing resource fails the same way. The warning
 gives the remedy `cdkd drift` gives: remove the resource from the app and
 deploy, then restore it and deploy again. A read that fails, or a type with no
-read, keeps the entry.
+read, keeps the entry. A resource whose failed update left properties
+unsettled is not treated this way: that update reached AWS and did not
+finish, so it removed the resource, and the rollback creates it again from
+its recorded properties. Properties an earlier deploy left unsettled do not
+count.
 
 An automatic rollback that failed or skipped an operation keeps the whole
 segment instead. If its failed update's resource is gone, the deploy names it
@@ -76,7 +80,8 @@ the same way and does not suggest `--revert-failed` for it.
 `--revert-failed` itself checks the same thing: when forcing a failed update
 back fails and AWS reports the resource gone, the operation is skipped with
 that warning (exit `2`) and leaves the journal, so a re-run does not try it
-again. A replacement that deleted the old resource itself is not treated this
+again, unless the failed update itself left properties unsettled: then it
+creates the resource again from its pre-deploy record. A replacement that deleted the old resource itself is not treated this
 way; see the edge cases below.
 
 ### Edge cases

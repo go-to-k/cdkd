@@ -356,7 +356,9 @@ export async function settleJournalAfterCleanRollback(
    * kept segment in the same write as the pop, so a later `cdkd rollback` of
    * that segment reads the copy this rollback re-created as its own.
    */
-  revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>
+  revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  /** go-to-k/cdkd#8642: whether an op's own update reached AWS, for `partitionDeletedOutsideCdkd`. */
+  removedByOwn?: (op: FailedOperation) => boolean
 ): Promise<boolean> {
   const carried = revisionMoves === undefined ? [] : [movesRecord(revisionMoves)];
   // go-to-k/cdkd#8256: a nested child's popped segment leaves its row nothing to revert.
@@ -377,10 +379,12 @@ export async function settleJournalAfterCleanRollback(
   }
   // go-to-k/cdkd#6106: a failed UPDATE of a resource AWS reports gone is no
   // `--revert-failed` target (the revert's update fails the same way), so it
-  // is named as deleted outside cdkd and not re-recorded.
+  // is named as deleted outside cdkd and not re-recorded; one its own update
+  // removed is kept, for `--revert-failed` to re-create (#8642).
   const { gone, kept: revertable } = await partitionDeletedOutsideCdkd(
     deletedOutsideReadDeps(deps),
-    failedOperations
+    failedOperations,
+    removedByOwn
   );
   try {
     await popAttempt();
@@ -418,8 +422,9 @@ export async function settleJournalAfterCleanRollback(
     return true;
   }
   deps.logger.info(
-    `The automatic rollback restored the pre-deploy state. The failed resource's pre-failure ` +
-      `record was kept — if it was left partially applied, revert it.` +
+    // go-to-k/cdkd#8642: a claim about what ran, never that the failed resource was restored.
+    `The automatic rollback did not revert the failed resource. ` +
+      `The failed resource's pre-failure record was kept — AWS may hold part of its update; revert it.` +
       safeMsg`\nRevert it with: ${
         pasteableCommand('cdkd rollback', [
           { value: stackName, hole: 'stack' },

@@ -72,13 +72,12 @@ import {
 } from '../../state/unsettled-properties.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
-import { skippedAsDeletedOutsideCdkd } from './replay-deleted-outside.js';
+import { settleFailedOpRevertError } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js';
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
-import { recordFailedOpRevertFailure } from './replay-failed-failure.js';
 
 /**
  * Revert a segment's FAILED in-flight operations (issue #1198). Opt-in via
@@ -942,17 +941,9 @@ export async function replayFailedOperationsUnbound(
         }
       }
     } catch (revertError) {
-      // go-to-k/cdkd#6106: a gone resource's force-revert is skipped, not failed.
-      if (!(await skippedAsDeletedOutsideCdkd(action, op, logger, skipScope))) {
-        recordFailedOpRevertFailure(
-          { ctx, stackName, result, mask },
-          op,
-          action,
-          revertError,
-          createRollbackRoute
-        );
-        pending.add(op);
-      }
+      // go-to-k/cdkd#6106 / #8642: a gone resource's force-revert is skipped or re-created.
+      const scope = { ...skipScope, secrets, resolver, options, createRollbackRoute };
+      await settleFailedOpRevertError(action, op, revertError, scope, pending);
     }
     if (result.skipped > skippedBefore) result.skippedOps!.push(op);
     newCopies.noteOutcome(op, action, result.skipped > skippedBefore);

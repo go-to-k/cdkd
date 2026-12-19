@@ -95,7 +95,7 @@
                       still names the deleted id, C never reached).  The
                       failed-op replay re-creates P from the journaled
                       record under a new id
-                      (replay-failed-replaced-deleted.ts:256), notes the move
+                      (replay-failed-replaced-deleted.ts:265), notes the move
                       (:349 `noteRecreatedOldMove`), and the reader sweep
                       re-points C (`rp`, replay-completed.ts:594, seeded by
                       `reversalUpstreams`).                 RepointRecreated
