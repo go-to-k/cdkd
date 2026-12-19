@@ -11,7 +11,7 @@ import {
   workloadIdentityTemplatePresenceToggled,
   eventInvokeConfigFunctionChanged,
   attributeTypeChangedForSharedAttribute,
-  globalTableLocalSecondaryIndexesRemoved,
+  dynamoDbLocalSecondaryIndexesRemoved,
   budgetNameChanged,
   iamRolePathChanged,
   glueTableNameChanged,
@@ -219,7 +219,7 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
   this.rules.set('AWS::DynamoDB::GlobalTable', {
     replacementProperties: new Set(),
     conditionalReplacements: new Map([
-      ['LocalSecondaryIndexes', globalTableLocalSecondaryIndexesRemoved],
+      ['LocalSecondaryIndexes', dynamoDbLocalSecondaryIndexesRemoved],
     ]),
   });
 
@@ -236,11 +236,6 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
       // (one GSI per call, async) — NOT a replacement. The provider's update()
       // applies these via GlobalSecondaryIndexUpdates.
       'GlobalSecondaryIndexes',
-      // NOT a replacement, matching CloudFormation (go-to-k/cdkd#5354): its
-      // change set reports `RequiresRecreation: Never` for an LSI change and
-      // the update then FAILS. So the diff routes it to the provider's
-      // update(), which refuses it the same way, before any call.
-      'LocalSecondaryIndexes',
       'StreamSpecification',
       'SSESpecification',
       'Tags',
@@ -256,6 +251,14 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
       // attribute that participates in the table key or an index. A key attribute
       // NAME change instead surfaces as a KeySchema diff (handled above).
       ['AttributeDefinitions', attributeTypeChangedForSharedAttribute],
+      // The same predicate as GlobalTable's (go-to-k/cdkd#8635): CloudFormation
+      // REPLACES the table when a declared list is removed (to absent or
+      // `[]`), but an added or changed list is NOT a replacement
+      // (go-to-k/cdkd#5354: `RequiresRecreation: Never`, then the update
+      // FAILS), so the diff routes that one to the provider's update(), which
+      // refuses it the same way, before any call. The type is stateful, so the
+      // replacement still needs `--force-stateful-recreation`.
+      ['LocalSecondaryIndexes', dynamoDbLocalSecondaryIndexesRemoved],
     ]),
   });
 

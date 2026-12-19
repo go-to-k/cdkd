@@ -62,6 +62,10 @@
 #      warm throughput raise read as declared while UPDATING (go-to-k/cdkd#5606),
 #      a destroy racing a building vector index (go-to-k/cdkd#5574), destroy.
 #      See that block.
+#   L1-L4. A removed LocalSecondaryIndexes list (go-to-k/cdkd#8635) on its OWN
+#      stack and table: the replacement is refused without
+#      --force-stateful-recreation and replaces the table with it, as
+#      CloudFormation does. See that block.
 #   3a. Race an out-of-band GSI CREATE into the table immediately before the
 #      destroy (issue #1931), so AWS refuses the DeleteTable with
 #      `Cannot delete table while indexes are being created, updated, or
@@ -128,6 +132,13 @@ INSIGHTS_TABLE="cdkd-gsi-insights-test-table"
 VECTOR_STACK="CdkdDynamodbVectorIndexExample"
 VECTOR_STATE_KEY="cdkd/${VECTOR_STACK}/${REGION}/state.json"
 VECTOR_TABLE="cdkd-vector-index-test-table"
+# go-to-k/cdkd#8635: the LocalSecondaryIndexes-removal arms, on their OWN stack
+# and table. The table name is generated (a replacement takes a new one) and
+# always starts with "<stack name>-", so the teardown sweep finds this stack's
+# tables by that prefix: a table a failed deploy created before any state
+# write is swept too.
+LSI_STACK="CdkdDynamodbLsiRemovalExample"
+LSI_STATE_KEY="cdkd/${LSI_STACK}/${REGION}/state.json"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -154,6 +165,8 @@ DESTROY_LOG="${TMPDIR:-/tmp}/cdkd-1931-destroy.$$.log"
 VECTOR_DESTROY_LOG="${TMPDIR:-/tmp}/cdkd-5574-vector-destroy.$$.log"
 # The Phase V3m deploy log, read by the go-to-k/cdkd#5606 assertion; removed by cleanup().
 VECTOR_MALFORMED_LOG="${TMPDIR:-/tmp}/cdkd-5606-vector-malformed.$$.log"
+# The Phase L2 refused deploy's log (go-to-k/cdkd#8635); removed by cleanup().
+LSI_LOG="${TMPDIR:-/tmp}/cdkd-8635-lsi-removal.$$.log"
 # Phase I3's revert log and identity snapshots (go-to-k/cdkd#6639); removed by cleanup().
 REVERT_LOG="${TMPDIR:-/tmp}/cdkd-6639-revert.$$.log"
 REVERT_IDS_BEFORE="${TMPDIR:-/tmp}/cdkd-6639-ids-before.$$.tsv"
@@ -189,8 +202,15 @@ reap_table() { # usage: reap_table <table-name>
     # `cdkd-gsi-*` table some other fixture owns.
     case "${1:-}" in
       cdkd-gsi-update-test-table | cdkd-gsi-insights-test-table | cdkd-vector-index-test-table) ;;
+      '')
+        echo "WARN: teardown sweep refused — no table name given" >&2
+        exit 0
+        ;;
+      # A generated LSI-arm table name (go-to-k/cdkd#8635): its prefix is this
+      # fixture's own stack name, which no other fixture deploys.
+      CdkdDynamodbLsiRemovalExample-?*) ;;
       *)
-        echo "WARN: teardown sweep refused — '${1:-}' is not one of this fixture's table names" >&2
+        echo "WARN: teardown sweep refused — '${1}' is not one of this fixture's table names" >&2
         exit 0
         ;;
     esac
@@ -222,7 +242,7 @@ cleanup() {
   CLEANED_UP=1
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  rm -f "${DEPLOY_LOG}" "${P1C_CONVERGE_LOG}" "${P1C_RETRY_LOG}" "${P1D_LOG}" "${STATE_JSON}" "${STATE_JSON}.stripped" "${STATE_JSON}.stale" "${STATE_JSON}.warm" "${DRIFT_JSON}" "${DESTROY_LOG}" "${VECTOR_DESTROY_LOG}" "${VECTOR_MALFORMED_LOG}" "${REVERT_LOG}" "${REVERT_IDS_BEFORE}" "${REVERT_IDS_AFTER}"
+  rm -f "${DEPLOY_LOG}" "${P1C_CONVERGE_LOG}" "${P1C_RETRY_LOG}" "${P1D_LOG}" "${STATE_JSON}" "${STATE_JSON}.stripped" "${STATE_JSON}.stale" "${STATE_JSON}.warm" "${DRIFT_JSON}" "${DESTROY_LOG}" "${VECTOR_DESTROY_LOG}" "${VECTOR_MALFORMED_LOG}" "${LSI_LOG}" "${REVERT_LOG}" "${REVERT_IDS_BEFORE}" "${REVERT_IDS_AFTER}"
   # The tables are swept BY NAME first and the state records dropped second, so
   # a `state destroy` that dies half way is never the only thing standing
   # between a table and a leak. (`state destroy` then finds the table already
@@ -230,10 +250,15 @@ cleanup() {
   reap_table "${TABLE_NAME}"
   reap_table "${INSIGHTS_TABLE}"
   reap_table "${VECTOR_TABLE}"
+  for LSI_T in $(aws dynamodb list-tables --region "${REGION}" \
+    --query "TableNames[?starts_with(@, '${LSI_STACK}-')]" --output text 2>/dev/null); do
+    reap_table "${LSI_T}"
+  done
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${INSIGHTS_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${VECTOR_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+    node "${LOCAL_DIST}" state destroy "${LSI_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -242,6 +267,8 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${INSIGHTS_STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/${VECTOR_STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${VECTOR_STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/${LSI_STATE_KEY}" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${LSI_STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
   set -eu
 }
@@ -1362,6 +1389,88 @@ echo "    vector-index table deleted (status: ${vector_table_status})"
 assert_gone "state file ${VECTOR_STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${VECTOR_STATE_KEY}"
 echo "    vector-index stack state removed"
 rm -f "${STATE_JSON}" "${DRIFT_JSON}"
+
+# --- Phases L1-L4: a removed LocalSecondaryIndexes list replaces the table (go-to-k/cdkd#8635)
+# CloudFormation REPLACES an AWS::DynamoDB::Table whose declared LSI list is
+# removed (new physical id, measured us-east-1, #8040 batch 10). cdkd used to
+# plan an in-place update that both routes refuse ("Cannot update LSI for the
+# table" on Cloud Control, the provider's LSI refusal on the SDK route), so
+# Phase L3's deploy is the arm that goes RED pre-fix.
+#
+#   L1. create: AWS holds exactly lsi1.
+#   L2. the removal without --force-stateful-recreation: refused by the
+#       stateful-replacement guard NAMING LocalSecondaryIndexes (pre-fix the
+#       refusal names no replacement), the table untouched.
+#   L3. the removal with the flag: a NEW table holds no LSI, the old one is gone.
+#   L4. destroy: the table is gone and the state removed.
+lsi_table_of_state() { # -> the stack's one table's physical id, from its state record
+  aws s3 cp "s3://${STATE_BUCKET}/${LSI_STATE_KEY}" "${STATE_JSON}" --region "${REGION}" >/dev/null
+  jq -r '[.resources[] | select(.resourceType == "AWS::DynamoDB::Table") | .physicalId] | first // ""' "${STATE_JSON}"
+}
+lsi_names() { # $1 = table -> its LSI names, sorted, space-joined
+  aws dynamodb describe-table --table-name "$1" --region "${REGION}" --output json \
+    | jq -r '[(.Table.LocalSecondaryIndexes // [])[] | .IndexName] | sort | join(" ")'
+}
+
+echo "==> Phase L1: deploy the LSI table (lsi1 created with the table)"
+env -u CDKD_TEST_LSI_REMOVED node "${LOCAL_DIST}" deploy "${LSI_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+LSI_TABLE_L1="$(lsi_table_of_state)"
+if [ -z "${LSI_TABLE_L1}" ]; then
+  echo "FAIL (go-to-k/cdkd#8635): no AWS::DynamoDB::Table in the LSI stack's state record" >&2
+  exit 1
+fi
+if [ "$(lsi_names "${LSI_TABLE_L1}")" != "lsi1" ]; then
+  echo "FAIL (go-to-k/cdkd#8635): ${LSI_TABLE_L1} holds LSIs '$(lsi_names "${LSI_TABLE_L1}")', expected 'lsi1'" >&2
+  exit 1
+fi
+echo "    ${LSI_TABLE_L1} holds lsi1"
+
+echo "==> Phase L2: removing the LSI list without --force-stateful-recreation is refused"
+set +e
+CDKD_TEST_LSI_REMOVED=true node "${LOCAL_DIST}" deploy "${LSI_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LSI_LOG}" 2>&1
+LSI_L2_EXIT=$?
+set -e
+cat "${LSI_LOG}"
+if [ "${LSI_L2_EXIT}" = "0" ]; then
+  echo "FAIL (go-to-k/cdkd#8635): the LSI removal deployed without --force-stateful-recreation, though it replaces a stateful table" >&2
+  exit 1
+fi
+if ! grep -qF "requires replacement (immutable property changed: LocalSecondaryIndexes" "${LSI_LOG}"; then
+  echo "FAIL (go-to-k/cdkd#8635): the deploy failed, but not on the stateful-replacement guard for LocalSecondaryIndexes (the removal was not planned as a replacement)" >&2
+  exit 1
+fi
+if [ "$(lsi_table_of_state)" != "${LSI_TABLE_L1}" ] || [ "$(lsi_names "${LSI_TABLE_L1}")" != "lsi1" ]; then
+  echo "FAIL (go-to-k/cdkd#8635): the refused deploy changed the table (state now names '$(lsi_table_of_state)')" >&2
+  exit 1
+fi
+echo "    refused by the stateful guard; ${LSI_TABLE_L1} untouched"
+
+echo "==> Phase L3: with --force-stateful-recreation the table is replaced, as CloudFormation does"
+CDKD_TEST_LSI_REMOVED=true node "${LOCAL_DIST}" deploy "${LSI_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
+LSI_TABLE_L3="$(lsi_table_of_state)"
+if [ -z "${LSI_TABLE_L3}" ] || [ "${LSI_TABLE_L3}" = "${LSI_TABLE_L1}" ]; then
+  echo "FAIL (go-to-k/cdkd#8635): the state record names '${LSI_TABLE_L3}' after the removal, expected a NEW table (was ${LSI_TABLE_L1})" >&2
+  exit 1
+fi
+if [ -n "$(lsi_names "${LSI_TABLE_L3}")" ]; then
+  echo "FAIL (go-to-k/cdkd#8635): the replacement ${LSI_TABLE_L3} holds LSIs '$(lsi_names "${LSI_TABLE_L3}")', expected none" >&2
+  exit 1
+fi
+aws dynamodb wait table-not-exists --table-name "${LSI_TABLE_L1}" --region "${REGION}"
+assert_gone "the replaced table ${LSI_TABLE_L1} still exists" aws dynamodb describe-table --table-name "${LSI_TABLE_L1}" --region "${REGION}"
+echo "    replaced: ${LSI_TABLE_L1} -> ${LSI_TABLE_L3} (no LSI); the old table is gone"
+
+echo "==> Phase L4: destroy the LSI stack"
+node "${LOCAL_DIST}" destroy "${LSI_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+aws dynamodb wait table-not-exists --table-name "${LSI_TABLE_L3}" --region "${REGION}"
+assert_gone "table ${LSI_TABLE_L3} still exists after destroy" aws dynamodb describe-table --table-name "${LSI_TABLE_L3}" --region "${REGION}"
+assert_gone "state file ${LSI_STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LSI_STATE_KEY}"
+echo "    LSI stack destroyed, state removed"
+rm -f "${STATE_JSON}" "${LSI_LOG}"
 
 # --- Phase 3a: issue #1931 — arm the index-busy DeleteTable refusal ------
 # `AWS::DynamoDB::Table`'s `delete()` had no retry for AWS's transient refusal

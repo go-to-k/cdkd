@@ -752,6 +752,7 @@
         "drift-cc-unset-keys",
         "drift-revert",
         "dynamodb-autoscaling",
+        "dynamodb-gsi-update",
         "dynamodb-streams",
         "ec2-instance-volume-attachment-drift",
         "ec2-vpc",
