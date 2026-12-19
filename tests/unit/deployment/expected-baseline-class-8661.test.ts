@@ -15,6 +15,9 @@
  *    defaults, leaves drift clean (no phantom).
  * The writer population itself is fenced by the observedProperties critic's
  * BASELINE_WRITERS table (`scripts/check-observed-properties-redaction.ts`).
+ *
+ * Property twin of `CdkdCaptureBaseline.tla:192` (NoLaunderedDeclared): its
+ * Import / Refresh / RevertNotTaken actions are the writers here.
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
 

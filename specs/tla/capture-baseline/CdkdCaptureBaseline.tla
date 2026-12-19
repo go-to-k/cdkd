@@ -1,7 +1,9 @@
 ------------------------ MODULE CdkdCaptureBaseline ------------------------
 (* The drift baseline a deploy captures right after its own write, and what
    `cdkd drift` may claim about a record that has none (go-to-k/cdkd#8569,
-   #8575).
+   #8575), and every later writer that installs a fresh read as the baseline
+   while AWS may already disagree with the record's claim (go-to-k/cdkd#8654,
+   #8661).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/s3-bucket/read-state.ts
@@ -9,6 +11,10 @@
      src/deployment/observed-capture-missed.ts
      src/deployment/rollback-executor/replay-observed-refresh.ts
      src/deployment/deploy-engine/create.ts
+     src/deployment/expected-baseline.ts
+     src/deployment/deploy-engine/observed-capture-expected.ts
+     src/deployment/rollback-executor/replay-revert-unapplied.ts
+     src/cli/commands/import/observed-capture.ts
 
    Code map:
      Head      read-state.ts:76 a read after own write takes up to
@@ -29,6 +35,18 @@
      Report    observed-capture-missed.ts:31 captureMissedOf: drift reports a
                marked record with no baseline as not compared (the drift
                command's compare step), never clean
+     Seed      expected-baseline.ts:92 baselineHoldingExpected: a fresh read
+               becomes the baseline with the record's claim at each
+               difference drift reports (SeedExpected).  Its writers:
+     Refresh   observed-capture.ts:315 the deploy-start refresh of a record
+               with no baseline (observed-capture-expected.ts), a NO_CHANGE
+               deploy after a missed or failed capture
+     Import    import/observed-capture.ts:491 a migrated row's deployed
+               properties (and a plain row's kept keys, a kept record's
+               earlier baseline) against the import's read
+     Revert    replay-observed-refresh.ts:193 a rollback in-place revert's
+               re-read; replay-revert-unapplied.ts:65 the keys it sent, :82 a
+               key AWS is still changing is no evidence
 
    AWS traits (per run):
      staleHead  the read client's kept-alive connection answers HEAD with 404
@@ -42,28 +60,43 @@
                 answers not-found for another reason (the class): no GET
                 helps.
    An out-of-band change to a key the template does not set (`oob`) is
-   visible only against a captured baseline. *)
+   visible only against a captured baseline.  A change to a key the record
+   DECLARES (`declOob`: AWS no longer holds the record's claim) is visible
+   against the template, and against a baseline only while that baseline
+   holds the claim (`baseClaim`). *)
 EXTENDS Naturals
 
 \* CanFail: whether a deploy may fail before its drain (FALSE keeps a #8569
 \* witness on its own read-miss counterexample).
-CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail
+\* SeedExpected: a writer installing a fresh read keeps the claim at each
+\* difference (#8661; FALSE is main before it).  Rewriters: whether the later
+\* writers run at all (FALSE keeps the #8569 / #8575 witnesses as they were).
+CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters
 
-VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed
+VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
+  declOob, baseClaim, rewritten
 
-vars == <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed>>
+vars == <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
+  declOob, baseClaim, rewritten>>
+
+\* What a writer installing a fresh read leaves at the declared key: the
+\* claim when it seeds, else whatever AWS holds then.
+Installed(awsDiffers) == SeedExpected \/ ~awsDiffers
 
 Init ==
   /\ staleHead \in BOOLEAN /\ readFails \in BOOLEAN
   /\ phase = "create" /\ tries = 0
   /\ baseline = FALSE /\ marker = FALSE /\ oob = FALSE /\ report = "none"
   /\ failed = FALSE
+  /\ declOob = FALSE /\ baseClaim = TRUE /\ rewritten = FALSE
+
+Fresh == UNCHANGED <<declOob, baseClaim, rewritten>>
 
 \* The write, and the record built with the pending marker (#8575).
 Create ==
   /\ phase = "create"
   /\ phase' = "capture" /\ marker' = PendingMark
-  /\ UNCHANGED <<staleHead, readFails, tries, baseline, oob, report, failed>>
+  /\ UNCHANGED <<staleHead, readFails, tries, baseline, oob, report, failed>> /\ Fresh
 
 \* One HEAD (plus the GET confirm when it answers 404).
 Head ==
@@ -77,34 +110,70 @@ Head ==
   \* The drain installs the baseline and clears the marker.
   /\ marker' = IF baseline' THEN FALSE ELSE marker
   /\ UNCHANGED <<readFails, oob, report, failed>>
+  \* The read right after the write: AWS holds what was just written.
+  /\ baseClaim' = TRUE /\ UNCHANGED <<declOob, rewritten>>
 
 \* Every attempt answered 404 / threw: the read is RESOURCE_NOT_FOUND.
 GiveUp ==
   /\ phase = "capture" /\ tries = Attempts
   /\ phase' = "saved" /\ marker' = MarkMissed
-  /\ UNCHANGED <<staleHead, readFails, tries, baseline, oob, report, failed>>
+  /\ UNCHANGED <<staleHead, readFails, tries, baseline, oob, report, failed>> /\ Fresh
 
 \* The deploy fails or is interrupted after the write, before the drain: the
 \* record is saved as built, whatever the read would have answered.
 FailBeforeDrain ==
   /\ CanFail /\ phase = "capture"
   /\ phase' = "saved" /\ failed' = TRUE
-  /\ UNCHANGED <<staleHead, readFails, tries, baseline, marker, oob, report>>
+  /\ UNCHANGED <<staleHead, readFails, tries, baseline, marker, oob, report>> /\ Fresh
 
 OutOfBand ==
   /\ phase = "saved" /\ ~oob
   /\ oob' = TRUE
-  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, report, failed>>
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, report, failed>> /\ Fresh
+
+\* AWS stops holding the record's claim at a declared key: out of band, or
+\* under CloudFormation before a migration (#8654).
+DeclaredOutOfBand ==
+  /\ Rewriters /\ phase \in {"create", "saved"} /\ ~declOob
+  /\ declOob' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
+                 baseClaim, rewritten>>
+
+\* `cdkd import --migrate-from-cloudformation` of the resource, instead of the
+\* create: the record claims the deployed properties, the read is AWS's.
+Import ==
+  /\ Rewriters /\ phase = "create"
+  /\ phase' = "saved" /\ baseline' = TRUE /\ marker' = FALSE
+  /\ baseClaim' = Installed(declOob) /\ rewritten' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, tries, oob, report, failed, declOob>>
+
+\* A later NO_CHANGE deploy's start-up refresh of a record with no baseline.
+Refresh ==
+  /\ Rewriters /\ phase = "saved" /\ ~baseline /\ ~rewritten
+  /\ baseline' = TRUE /\ marker' = FALSE
+  /\ baseClaim' = Installed(declOob) /\ rewritten' = TRUE
+  \* An undeclared change before the read is in it: never seen again.
+  /\ oob' = FALSE
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, report, failed, declOob>>
+
+\* A failed later deploy's rollback reverts the resource in place; the update
+\* reports success and AWS did not take it, and the replay re-reads.
+RevertNotTaken ==
+  /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten
+  /\ declOob' = TRUE /\ baseClaim' = Installed(TRUE) /\ rewritten' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed>>
 
 Drift ==
   /\ phase = "saved"
-  /\ report' = IF baseline THEN (IF oob THEN "drifted" ELSE "clean")
+  /\ report' = IF baseline THEN (IF oob \/ (declOob /\ baseClaim) THEN "drifted" ELSE "clean")
                ELSE IF marker THEN "partial"
-               ELSE "clean"   \* template-only: an undeclared change is unseen
+               \* template-only: an undeclared change is unseen, a declared one compared
+               ELSE IF declOob THEN "drifted" ELSE "clean"
   /\ phase' = "done"
-  /\ UNCHANGED <<staleHead, readFails, tries, baseline, marker, oob, failed>>
+  /\ UNCHANGED <<staleHead, readFails, tries, baseline, marker, oob, failed>> /\ Fresh
 
 Next == Create \/ Head \/ GiveUp \/ FailBeforeDrain \/ OutOfBand \/ Drift
+  \/ DeclaredOutOfBand \/ Import \/ Refresh \/ RevertNotTaken
 
 Spec == Init /\ [][Next]_vars
 
@@ -117,5 +186,8 @@ TypeOK ==
 NoSilentClean == report = "clean" => ~oob
 \* A bucket whose only trouble is the stale HEAD gets its baseline (on a
 \* deploy that reaches its drain).
-StaleHeadBaselined == (phase = "done" /\ ~readFails /\ ~failed) => baseline
+StaleHeadBaselined == (phase = "done" /\ ~readFails /\ ~failed /\ ~rewritten) => baseline
+\* A clean drift report never hides a declared key AWS no longer holds as the
+\* record claims (#8654, #8661).
+NoLaunderedDeclared == report = "clean" => ~declOob
 =============================================================================
