@@ -162,3 +162,19 @@ export function ingressRuleSourceKey(
   const keyed = key === 'CidrIp' || key === 'CidrIpv6' ? sgCidrKey(value) : value;
   return typeof keyed === 'string' ? `${key}=${keyed}` : undefined;
 }
+
+/**
+ * go-to-k/cdkd#8631: whether an `AWS::EC2::SecurityGroup` template declares
+ * egress rules, i.e. replaces AWS's default allow-all egress.
+ *
+ * CloudFormation reads `SecurityGroupEgress: []` as it reads an omitted key
+ * (measured us-east-1): a group created with it keeps the `0.0.0.0/0` default
+ * (and `::/0` in an IPv6 VPC), and an update from omitted to `[]` changes
+ * nothing. The default goes only when the list holds at least one rule; an
+ * update otherwise applies the difference of the two declared lists, so a
+ * declared rule list emptied to `[]` leaves no rule. Every reader asking "does
+ * the template replace the default egress" asks this, never `Array.isArray`.
+ */
+export function declaresEgressRules(value: unknown): value is unknown[] {
+  return Array.isArray(value) && value.length > 0;
+}

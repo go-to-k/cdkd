@@ -12,6 +12,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { declaresEgressRules } from '../../sg-rule-identity.js';
 import { definedAttributes } from '../../attribute-map.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type {
@@ -206,7 +207,7 @@ export async function createSecurityGroup(
       // CloudFormation's group does (measured).
       described = await this.describeSecurityGroupBestEffort(groupId);
       if (
-        Array.isArray(egressRules) &&
+        declaresEgressRules(egressRules) &&
         !egressRules.some(isAllTrafficIpv6EgressRule) &&
         holdsIpv6DefaultEgress(described) !== false
       ) {
@@ -291,17 +292,16 @@ export async function authorizeInlineIngress(
  * Apply a freshly-created security group's inline `SecurityGroupEgress`
  * rules.
  *
- * When a template specifies egress explicitly, CloudFormation replaces AWS's
+ * When a template specifies egress rules, CloudFormation replaces AWS's
  * default "allow all egress" rules (`-1` to `0.0.0.0/0`, and to `::/0` in a
  * VPC with an IPv6 block, go-to-k/cdkd#8533) with the supplied set, so cdkd
  * revokes the IPv4 default first and then authorizes the template's rules.
- * Both steps are preserved, including for an EMPTY `SecurityGroupEgress: []`
- * — that is a deliberate "no egress at all", which requires the revoke and no
- * authorize. The IPv6 default is revoked here only when the list declares a
- * `::/0` all-traffic rule of its own (authorizing it beside the default is a
- * duplicate); otherwise `createSecurityGroup` revokes it after the wiring,
- * only when its describe shows it, so a VPC without an IPv6 block pays no
- * call for it.
+ * An EMPTY `SecurityGroupEgress: []` keeps the defaults, as an omitted key
+ * does (go-to-k/cdkd#8631, measured). The IPv6 default is revoked here only
+ * when the list declares a `::/0` all-traffic rule of its own (authorizing it
+ * beside the default is a duplicate); otherwise `createSecurityGroup` revokes
+ * it after the wiring, only when its describe shows it, so a VPC without an
+ * IPv6 block pays no call for it.
  *
  * Two round trips are saved where they are provably redundant:
  *
@@ -323,7 +323,7 @@ export async function applyInlineEgress(
   groupId: string,
   egressRules: Array<Record<string, unknown>> | undefined
 ): Promise<void> {
-  if (!Array.isArray(egressRules)) return;
+  if (!declaresEgressRules(egressRules)) return;
 
   if (keepsIpv4DefaultEgress(egressRules)) {
     this.logger.debug(
@@ -340,7 +340,6 @@ export async function applyInlineEgress(
     await this.revokeDefaultEgress(groupId, 'ipv6');
   }
 
-  if (egressRules.length === 0) return;
   await this.ec2Client.send(
     new AuthorizeSecurityGroupEgressCommand({
       GroupId: groupId,
@@ -406,11 +405,14 @@ export async function updateSecurityGroup(
       logicalId
     );
 
-    // go-to-k/cdkd#8533: the update that first declares egress replaces
-    // AWS's default rules with the declared list, as CloudFormation does.
+    // go-to-k/cdkd#8533: the update that first declares egress rules replaces
+    // AWS's default rules with the declared list, as CloudFormation does; a
+    // previous `[]` declared none (go-to-k/cdkd#8631). A `drift --revert`'s
+    // previous side is the live read, not a declaration.
     if (
-      Array.isArray(properties['SecurityGroupEgress']) &&
-      !Array.isArray(previousProperties['SecurityGroupEgress'])
+      context?.desiredFromAwsReadback !== true &&
+      declaresEgressRules(properties['SecurityGroupEgress']) &&
+      !declaresEgressRules(previousProperties['SecurityGroupEgress'])
     ) {
       await this.revokeDefaultEgressFirstDeclared(physicalId);
     }

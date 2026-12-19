@@ -3,7 +3,8 @@
  * update is what CloudFormation leaves (measured us-east-1): a group whose
  * template declares `SecurityGroupEgress` holds exactly the declared rules —
  * neither AWS's IPv4 `0.0.0.0/0` default nor, in a VPC with an IPv6 block, its
- * `::/0` one — and a group that declares none keeps both defaults.
+ * `::/0` one — and a group that declares none, `[]` included
+ * (go-to-k/cdkd#8631), keeps both defaults.
  *
  * Generated over the input space: declared egress shape × VPC (IPv4 only /
  * IPv6 block) × the describe after the wiring (answers / fails / answers
@@ -212,10 +213,13 @@ const SHAPES: Record<string, Array<Record<string, unknown>> | undefined> = {
   httpsOnly: [{ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' }],
 };
 
+/** Whether a shape declares egress rules; `[]` declares none (go-to-k/cdkd#8631). */
+const declaresRules = (shape: string): boolean => (SHAPES[shape] ?? []).length > 0;
+
 /** What CloudFormation leaves on the group. */
 function expected(shape: string, vpcIpv6: boolean): string[] {
   const declared = SHAPES[shape];
-  if (declared === undefined) {
+  if (declared === undefined || declared.length === 0) {
     return [IPV4_DEFAULT, ...(vpcIpv6 ? [IPV6_DEFAULT] : [])].map(render).sort();
   }
   return entriesOf(declared.map((r) => provider.buildIpPermission(r, 'egress')) as IpPermission[])
@@ -289,8 +293,8 @@ describe('security group egress after a create (go-to-k/cdkd#8533)', () => {
   it.each(
     SHAPE_NAMES.filter(
       (s) =>
-        SHAPES[s] !== undefined &&
-        !SHAPES[s].some((r) => r['IpProtocol'] === '-1' && r['CidrIp'] === '0.0.0.0/0')
+        declaresRules(s) &&
+        !SHAPES[s]!.some((r) => r['IpProtocol'] === '-1' && r['CidrIp'] === '0.0.0.0/0')
     )
   )(
     '%s: an IPv6 block associated after the create adds no ::/0 rule',
@@ -314,9 +318,10 @@ describe('security group egress after an update (go-to-k/cdkd#8533)', () => {
       use(vpcIpv6, 'answers');
       const { physicalId } = await provider.create('Sg', TYPE, bag(from));
       await provider.update('Sg', physicalId, TYPE, bag(to), bag(from));
-      // A declared list removed leaves no egress at all (CloudFormation's
-      // documented and measured answer); otherwise the defaults or the list.
-      const want = SHAPES[to] === undefined && SHAPES[from] !== undefined ? [] : expected(to, vpcIpv6);
+      // A declared rule list removed or emptied leaves no egress at all, and
+      // omitted <-> `[]` changes nothing (CloudFormation's measured answers,
+      // go-to-k/cdkd#8631); otherwise the defaults or the list.
+      const want = !declaresRules(to) && declaresRules(from) ? [] : expected(to, vpcIpv6);
       expect(live(physicalId)).toEqual(want);
     }
   );
@@ -367,7 +372,7 @@ describe('drift of a group in an IPv6 VPC (go-to-k/cdkd#8533)', () => {
 
   it.each(
     SHAPE_NAMES.filter(
-      (s) => SHAPES[s] !== undefined && !SHAPES[s].some((r) => r['CidrIpv6'] !== undefined)
+      (s) => declaresRules(s) && !SHAPES[s]!.some((r) => r['CidrIpv6'] !== undefined)
     )
   )(
     '%s: a ::/0 allow-all egress added out of band is drift',
@@ -382,7 +387,7 @@ describe('drift of a group in an IPv6 VPC (go-to-k/cdkd#8533)', () => {
 describe('a group an earlier cdkd left holding the ::/0 default (go-to-k/cdkd#8533)', () => {
   it.each(
     SHAPE_NAMES.filter(
-      (s) => SHAPES[s] !== undefined && !SHAPES[s].some((r) => r['CidrIpv6'] !== undefined)
+      (s) => declaresRules(s) && !SHAPES[s]!.some((r) => r['CidrIpv6'] !== undefined)
     )
   )('%s: the drift revert (previous = the readback) revokes it', async (shape) => {
     use(true, 'answers');
@@ -454,7 +459,7 @@ describe('a baseline an earlier cdkd captured holding the ::/0 default (go-to-k/
     return { paths: (outcomes[0]!.changes ?? []).map((c) => c.path), physicalId, properties };
   };
 
-  it.each(['cdkNoTraffic', 'cdkAllowAll', 'httpsOnly', 'empty', 'exactIpv4Default'])(
+  it.each(['cdkNoTraffic', 'cdkAllowAll', 'httpsOnly', 'exactIpv4Default'])(
     '%s: the ::/0 default in baseline and live is reported',
     async (shape) => {
       expect((await driftWithBaseline(shape, [IPV6_DEFAULT])).paths).toContain(
@@ -470,9 +475,12 @@ describe('a baseline an earlier cdkd captured holding the ::/0 default (go-to-k/
     }
   );
 
-  it('no egress declared: both defaults in baseline and live read clean', async () => {
-    expect((await driftWithBaseline('undeclared', [])).paths).toEqual([]);
-  });
+  it.each(['undeclared', 'empty'])(
+    '%s (no egress rule declared): both defaults in baseline and live read clean',
+    async (shape) => {
+      expect((await driftWithBaseline(shape, [])).paths).toEqual([]);
+    }
+  );
 
   it('a described ::/0 rule in the baseline (not the default) reads clean', async () => {
     expect((await driftWithBaseline('cdkNoTraffic', [{ ...IPV6_DEFAULT, d: 'ops' }])).paths).toEqual(
@@ -532,4 +540,30 @@ describe('the pair canonicalizer is idempotent (go-to-k/cdkd#8533)', () => {
       expect(twice.aws).toEqual(once.aws);
     }
   );
+});
+
+describe('a drift revert of an emptied group (go-to-k/cdkd#8631)', () => {
+  // The revert's previous side is the live read, never a declaration: its
+  // `[]` is a group stripped out of band, and putting the defaults back is
+  // the rule diff's authorize alone, never a revoke first.
+  it.each(VPCS)('IPv6 VPC=%s: re-authorizes the defaults, revoking nothing', async (vpcIpv6) => {
+    use(vpcIpv6, 'answers');
+    const properties = bag('undeclared');
+    const { physicalId } = await provider.create('Sg', TYPE, properties);
+    const baseline = (await provider.readCurrentState(physicalId, 'Sg', TYPE, properties)) as Record<
+      string,
+      unknown
+    >;
+    fake.groups.set(physicalId, []);
+    const emptied = (await provider.readCurrentState(physicalId, 'Sg', TYPE, properties)) as Record<
+      string,
+      unknown
+    >;
+    fake.calls.length = 0;
+    await provider.update('Sg', physicalId, TYPE, baseline, emptied, {
+      desiredFromAwsReadback: true,
+    });
+    expect(fake.calls.filter((c) => c.startsWith('revoke'))).toEqual([]);
+    expect(live(physicalId)).toEqual(expected('undeclared', vpcIpv6));
+  });
 });

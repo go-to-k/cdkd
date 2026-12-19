@@ -357,9 +357,10 @@ export async function readSecurityGroupCurrentState(
  * rule at its recorded identity under another id stays the group's.
  *
  * Egress: AWS attaches an allow-all `-1` / `0.0.0.0/0` rule to every new
- * group, and a group whose template declares no `SecurityGroupEgress` keeps it
- * (CloudFormation's group carries it too). It is read back like any other
- * rule (go-to-k/cdkd#6761): it used to be filtered out when the record
+ * group, and a group whose template declares no `SecurityGroupEgress` rule
+ * (no list, or `[]`, go-to-k/cdkd#8631) keeps it (CloudFormation's group
+ * carries it too). It is read back like any other rule (go-to-k/cdkd#6761):
+ * it used to be filtered out when the record
  * declared no egress, so a group whose default rule was revoked out of band
  * (all outbound traffic blocked) read the same as one that still had it. The
  * deploy-time baseline now records the rule, so its removal is drift; a
