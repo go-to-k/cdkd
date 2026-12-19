@@ -157,16 +157,38 @@ export function normalizeAccessLogDestinationArn(arn: string): string {
 }
 
 /**
+ * Whether a `CanarySetting` block sets nothing: no scalar member and no
+ * override key. CloudFormation creates no canary for such a block, on create
+ * or on an update adding it (measured, us-east-1, go-to-k/cdkd#8647), and
+ * `updateStage` emits no `/canarySettings/*` op for it.
+ */
+export function isEmptyCanarySetting(setting: CfnStageCanarySetting): boolean {
+  return (
+    setting.PercentTraffic === undefined &&
+    setting.DeploymentId === undefined &&
+    setting.UseStageCache === undefined &&
+    Object.keys(setting.StageVariableOverrides ?? {}).length === 0
+  );
+}
+
+/**
  * Map the CFn `CanarySetting` block to the SDK `CreateStageCommand`
  * `canarySettings` shape (PascalCase -> camelCase member rename).
+ *
+ * go-to-k/cdkd#8647: an omitted `DeploymentId` is the stage's own deployment,
+ * as CloudFormation fills it; `CreateStage` refuses a canary without one
+ * ("Deployment id must be non-empty"). The fill reaches only the request: the
+ * record keeps the template's block, so diff and drift compare what was
+ * declared. A block setting nothing creates no canary, as in CloudFormation.
  */
 export function toSdkCanarySettings(
-  setting: CfnStageCanarySetting | undefined
+  setting: CfnStageCanarySetting | undefined,
+  stageDeploymentId: string
 ): CanarySettings | undefined {
-  if (setting == null) return undefined;
+  if (setting == null || isEmptyCanarySetting(setting)) return undefined;
   return {
     percentTraffic: setting.PercentTraffic,
-    deploymentId: setting.DeploymentId,
+    deploymentId: setting.DeploymentId ?? stageDeploymentId,
     stageVariableOverrides: setting.StageVariableOverrides,
     useStageCache: setting.UseStageCache,
   };

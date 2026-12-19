@@ -1479,7 +1479,8 @@ describe('ApiGatewayProvider', () => {
             cacheClusterEnabled: false,
             canarySettings: {
               percentTraffic: 0,
-              deploymentId: undefined,
+              // go-to-k/cdkd#8647: the omitted canary id is the stage's own.
+              deploymentId: 'deploy-123',
               stageVariableOverrides: undefined,
               useStageCache: false,
             },

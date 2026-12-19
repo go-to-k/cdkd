@@ -150,7 +150,8 @@ export async function createStage(
             : undefined,
         documentationVersion: properties['DocumentationVersion'] as string | undefined,
         canarySettings: toSdkCanarySettings(
-          properties['CanarySetting'] as CfnStageCanarySetting | undefined
+          properties['CanarySetting'] as CfnStageCanarySetting | undefined,
+          deploymentId
         ),
       })
     );
@@ -380,6 +381,13 @@ export async function updateStage(
   );
   patchOperations.push(...keptReferentDetachOps(desired, previousProperties, keep));
 
+  // go-to-k/cdkd#8647: a canary this update ADDS without a DeploymentId takes
+  // the stage's deployment from API Gateway, read when its first
+  // `/canarySettings/*` op applies, so this op goes BEFORE them: the canary
+  // starts on the stage's new deployment. CloudFormation leaves it on the
+  // stage's previous one (measured, us-east-1); cdkd does not follow, since
+  // a canary pinned there makes the delete of a Deployment this deploy
+  // replaces refused while the template declares the canary.
   const deploymentId = properties['DeploymentId'] as string | undefined;
   const prevDeploymentId = previousProperties['DeploymentId'] as string | undefined;
   if (deploymentId && deploymentId !== prevDeploymentId) {
