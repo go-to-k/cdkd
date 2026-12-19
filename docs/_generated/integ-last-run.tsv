@@ -192,7 +192,7 @@ drift-cross-stack-writers	2026-12-18T23:13:12Z	PASS	186	verify.sh	rc ok, orph cl
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
-drift-revert	2026-12-17T21:30:08Z	PASS	857	verify.sh	rc ok, orph clean
+drift-revert	2026-12-19T16:54:32Z	PASS	876	verify.sh	rc ok, orph clean; #8654/#8661
 drift-revert-arrays	2026-12-17T19:23:23Z	PASS	285	verify.sh	rc ok, orph clean
 drift-revert-autoscaling	2026-12-01T13:13:22Z	PASS	341	verify.sh	rc ok, orph clean; 4 phases, #7510 at cd8265bc1 (base not rebased onto origin/main)
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -205,7 +205,7 @@ drift-revert-readback-placeholders	2026-12-12T20:33:08Z	PASS	245	verify.sh	PR #8
 drift-revert-storage-lens	2026-12-18T01:45:04Z	PASS	70	verify.sh	rc ok
 drift-revert-vpc	2026-12-17T19:18:38Z	PASS	421	verify.sh	rc ok, orph clean
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-s3-fresh-bucket-baseline	2026-12-17T21:13:44Z	PASS	85	verify.sh	rc ok, orph clean
+drift-s3-fresh-bucket-baseline	2026-12-19T16:54:32Z	PASS	130	verify.sh	rc ok, orph clean; #8654/#8661
 drift-sdk-unset-keys	2026-12-17T20:39:47Z	PASS	476	verify.sh	rc ok, orph clean
 drift-sg-sibling-rules	2026-12-11T06:16:55Z	PASS	361	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
 drift-sibling-query-logging-archive-rule	2026-12-18T23:13:12Z	PASS	175	verify.sh	rc ok, orph clean
@@ -345,6 +345,7 @@ import-deployed-parameter-secret	2026-11-29T10:47:35Z	PASS	358	verify.sh	rc ok, 
 import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
+import-migrate-cfn-drift	2026-12-19T16:54:32Z	PASS	285	verify.sh	rc ok, orph clean; #8654/#8661
 import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#7478 PR #7485 at 2b7a87916 (adds the plain-import arm); own state bucket; rc ok, orph clean
 import-migrate-pending-change	2026-12-15T22:15:58Z	PASS	160	verify.sh	rc ok, orph clean; role and policy identity preserved
 import-migrate-removed-resource	2026-12-01T04:48:23Z	PASS	241	verify.sh	#7449 PR #7454 at 7b5a21571; own state bucket; rc ok, orph clean
@@ -370,6 +371,7 @@ kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orp
 kvs-import-source-replace	2026-12-15T07:58:30Z	PASS	75	verify.sh	us-east-1; ImportSource removal refused as replacement; destroy 0 errors, 0 orphans; bucket purged
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-19T17:19:32Z	PASS	125	verify.sh	#8674 sha 3a8b5c5f3; rc ok, orph clean
+lambda	2026-12-19T16:54:32Z	PASS	121	verify.sh	rc ok, orph clean; #8654/#8661
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
