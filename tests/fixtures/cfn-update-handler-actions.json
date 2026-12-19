@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-18",
+  "generatedAt": "2026-12-19",
   "updateActions": {
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:TagCertificateAuthority","acm-pca:UntagCertificateAuthority","acm-pca:UpdateCertificateAuthority"],
     "AWS::ACMPCA::CertificateAuthorityActivation": ["acm-pca:ImportCertificateAuthorityCertificate","acm-pca:UpdateCertificateAuthority"],
@@ -963,7 +963,6 @@
     "AWS::KinesisVideo::SignalingChannel": ["kinesisvideo:DescribeSignalingChannel","kinesisvideo:ListTagsForResource","kinesisvideo:TagResource","kinesisvideo:UntagResource","kinesisvideo:UpdateSignalingChannel"],
     "AWS::KinesisVideo::Stream": ["kinesisvideo:DescribeStream","kinesisvideo:ListTagsForStream","kinesisvideo:TagStream","kinesisvideo:UntagStream","kinesisvideo:UpdateDataRetention","kinesisvideo:UpdateStream"],
     "AWS::LakeFormation::DataLakeSettings": ["lakeformation:GetDataLakeSettings","lakeformation:PutDataLakeSettings"],
-    "AWS::LakeFormation::Permissions": ["glue:GetDatabase","glue:GetTable","lakeformation:GetDataLakeSettings","lakeformation:GrantPermissions","lakeformation:ListPermissions"],
     "AWS::LakeFormation::Resource": ["iam:CreateServiceLinkedRole","iam:GetRole","iam:GetRolePolicy","iam:PassRole","iam:PutRolePolicy","lakeformation:DeregisterResource","lakeformation:RegisterResource","lakeformation:UpdateResource"],
     "AWS::LakeFormation::Tag": ["lakeformation:GetLFTag","lakeformation:UpdateLFTag"],
     "AWS::Lambda::Alias": ["codedeploy:CreateDeployment","codedeploy:GetDeployment","codedeploy:GetDeploymentConfig","codedeploy:GetDeploymentGroup","codedeploy:StopDeployment","lambda:DeleteProvisionedConcurrencyConfig","lambda:GetAlias","lambda:GetProvisionedConcurrencyConfig","lambda:PutProvisionedConcurrencyConfig","lambda:UpdateAlias"],
@@ -1325,6 +1324,7 @@
     "AWS::ResilienceHubV2::Service": ["iam:PassRole","kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:Encrypt","kms:GenerateDataKey","kms:RetireGrant","resiliencehub:CreateAssertion","resiliencehub:CreateInputSource","resiliencehub:DeleteAssertion","resiliencehub:DeleteInputSource","resiliencehub:GetService","resiliencehub:ListAssertions","resiliencehub:ListInputSources","resiliencehub:ListTagsForResource","resiliencehub:TagResource","resiliencehub:UntagResource","resiliencehub:UpdateAssertion","resiliencehub:UpdateService"],
     "AWS::ResilienceHubV2::ServiceFunction": ["resiliencehub:ListServiceFunctions","resiliencehub:UpdateServiceFunction"],
     "AWS::ResilienceHubV2::System": ["kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:Encrypt","kms:GenerateDataKey","kms:RetireGrant","resiliencehub:GetSystem","resiliencehub:ListTagsForResource","resiliencehub:TagResource","resiliencehub:UntagResource","resiliencehub:UpdateSystem"],
+    "AWS::ResilienceHubV2::TestTemplate": ["resiliencehub:CreateTestTemplateVersion","resiliencehub:GetTestTemplate","resiliencehub:TagResource","resiliencehub:UntagResource","resiliencehub:UpdateTestTemplate"],
     "AWS::ResilienceHubV2::UserJourney": ["resiliencehub:GetUserJourney","resiliencehub:UpdateUserJourney"],
     "AWS::ResourceExplorer2::DefaultViewAssociation": ["resource-explorer-2:AssociateDefaultView","resource-explorer-2:GetDefaultView"],
     "AWS::ResourceExplorer2::Index": ["resource-explorer-2:GetIndex","resource-explorer-2:ListTagsForResource","resource-explorer-2:TagResource","resource-explorer-2:UntagResource","resource-explorer-2:UpdateIndexType"],

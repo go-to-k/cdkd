@@ -902,7 +902,6 @@ the create itself makes.
 | `AWS::Redshift::Cluster` | own-object | EnableLogging, ModifyClusterMaintenance, PutResourcePolicy act on the Cluster its own create makes (inferred) | redshift:EnableLogging, redshift:ModifyClusterMaintenance, redshift:PutResourcePolicy |
 | `AWS::Redshift::ClusterParameterGroup` | own-object | ModifyClusterParameterGroup act on the ClusterParameterGroup its own create makes (inferred) | redshift:ModifyClusterParameterGroup |
 | `AWS::ResilienceHub::App` | own-object | AddDraftAppVersionResourceMappings, PutDraftAppVersionTemplate act on the App its own create makes (inferred) | resiliencehub:AddDraftAppVersionResourceMappings, resiliencehub:PutDraftAppVersionTemplate |
-| `AWS::ResilienceHubV2::TestTemplate` | own-object | eu-central-1's live create handler sends CreateTestTemplate and TagResource, which tags the template its own create makes; Name is unique per account (documented); us-east-1 has no create-handler capture | (no create-handler capture) |
 | `AWS::ResourceExplorer2::Index` | own-object | DeleteIndex, UpdateIndexType act on the Index its own create makes (inferred) | resource-explorer-2:DeleteIndex, resource-explorer-2:UpdateIndexType |
 | `AWS::ResourceGroups::Group` | member | GroupResources adds resources to the new group; a resource can be in many groups (inferred) | resource-groups:GroupResources |
 | `AWS::ResourceGroups::TagSyncTask` | own-object | StartTagSyncTask act on the TagSyncTask its own create makes (inferred) | resource-groups:StartTagSyncTask |

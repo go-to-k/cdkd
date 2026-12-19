@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-18T10:44:37.927Z",
+  "generatedAt": "2026-12-19T10:16:08.394Z",
   "summary": {
     "tier1Count": 153,
-    "tier2Count": 1714,
+    "tier2Count": 1715,
     "tier3Count": 324,
-    "totalCount": 2191
+    "totalCount": 2192
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -1507,6 +1507,7 @@
     "AWS::ResilienceHubV2::Service",
     "AWS::ResilienceHubV2::ServiceFunction",
     "AWS::ResilienceHubV2::System",
+    "AWS::ResilienceHubV2::TestTemplate",
     "AWS::ResilienceHubV2::UserJourney",
     "AWS::ResourceExplorer2::DefaultViewAssociation",
     "AWS::ResourceExplorer2::Index",
