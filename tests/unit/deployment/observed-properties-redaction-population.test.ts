@@ -154,13 +154,18 @@ const OBSERVED_ASSIGNMENT = /(?<![\w$])observedProperties[ \t]*(?:\?\?|\|\||&&)?
 /** `path -> { sites, why }`. The COUNT is part of the contract, not just the file. */
 const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: string }>> = {
   'src/cli/commands/import/observed-capture.ts': {
-    sites: 2,
+    sites: 1,
     why:
       "`captureObservedForImportedResources` — the issue #2828 site. Serves BOTH " +
       'import call sites (the root walk and the recursive ' +
-      '`--migrate-from-cloudformation` child walk), which is why one row covers two. ' +
-      'go-to-k/cdkd#8654 added the second: a migrated row\'s baseline with the deployed ' +
-      'value at each leaf AWS holds differently, redacted at the site.',
+      '`--migrate-from-cloudformation` child walk). The read passes ' +
+      '`baselineHoldingExpected` (go-to-k/cdkd#8654 / #8661) before the redaction at the site.',
+  },
+  'src/deployment/deploy-engine/observed-capture-expected.ts': {
+    sites: 1,
+    why:
+      '`installRefreshedBaseline` (go-to-k/cdkd#8661) — the deploy-start refresh of a record ' +
+      'with no baseline, split out of `drainObservedCaptures`; see UNREDACTED_AT_SITE below.',
   },
   'src/cli/commands/state/refresh-observed-stack.ts': {
     sites: 1,
@@ -359,6 +364,10 @@ const UNREDACTED_AT_SITE: Readonly<Record<string, string>> = {
     'replacement / rollback / observed-capture. Redacting again here would be ' +
     'redundant, and — unlike import, which has no such choke point — the engine ' +
     'cannot persist an unredacted record at all.',
+  // go-to-k/cdkd#8661: the drain's refresh install, under the same choke point.
+  'src/deployment/deploy-engine/observed-capture-expected.ts':
+    'Called only from `drainObservedCaptures`, so the same engine persist choke point ' +
+    'redacts it.',
 };
 
 function walkTsFiles(dir: string, out: string[] = []): string[] {
@@ -442,9 +451,11 @@ describe('observedProperties write population (issue #2828)', () => {
     // go-to-k/cdkd#8464's kept-removal snapshot put-back added one: 33 across 23.
     // go-to-k/cdkd#8493's read-model key read (not a write) added one: 34 across 24.
     // go-to-k/cdkd#8654's migrated-row baseline with deployed leaves added one: 35 across 24.
+    // go-to-k/cdkd#8661 folded it back into the import's one site and moved the
+    // deploy-start refresh install into its own module: 35 across 25.
     const actual = scanPopulation();
     expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(35);
-    expect(Object.keys(EXPECTED)).toHaveLength(24);
+    expect(Object.keys(EXPECTED)).toHaveLength(25);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {
@@ -477,13 +488,20 @@ describe('observedProperties write population (issue #2828)', () => {
     expect(assignments.length).toBe(5);
   });
 
-  it('the allow-list stays at exactly one entry, and names a file that still exists', () => {
+  it('the allow-list stays at exactly its entries, and names files that still exist', () => {
     // The allow-list is the fence's own escape hatch, so it gets a cap. Growing
     // it is the edit that reopens the class, and a cap makes that edit red here
-    // rather than silent.
+    // rather than silent. go-to-k/cdkd#8661's entry is the drain's own install,
+    // moved to a module of its own: called only from `drainObservedCaptures`.
     expect(Object.keys(UNREDACTED_AT_SITE)).toEqual([
       'src/deployment/deploy-engine/observed-capture.ts',
+      'src/deployment/deploy-engine/observed-capture-expected.ts',
     ]);
+    const callers = readFileSync(
+      join(REPO_ROOT, 'src/deployment/deploy-engine/observed-capture.ts'),
+      'utf-8'
+    );
+    expect(callers).toContain('await installRefreshedBaseline(');
     // ...and the reason it gives must still be TRUE: the engine's persist choke
     // point is what makes the bare assignment safe, so assert the choke point
     // is still wired rather than trusting the paragraph.

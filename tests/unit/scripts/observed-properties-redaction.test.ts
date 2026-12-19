@@ -9,12 +9,16 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 
 import {
+  BASELINE_WRITERS,
   CARRIERS,
   EXEMPTIONS,
   REDACTORS,
   analyzeFiles,
   checkAll,
+  docsAnchorResolves,
+  judgeBaselineWriters,
   judgeSites,
+  type BaselineWriter,
   type Site,
 } from '../../../scripts/check-observed-properties-redaction.ts';
 import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.ts';
@@ -92,6 +96,7 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
   it('the drain exemption: the deploy engine still saves through the persist choke point', () => {
     expect(EXEMPTIONS.map((e) => `${e.file}#${e.fn}`)).toEqual([
       'src/deployment/deploy-engine/observed-capture.ts#drainObservedCaptures',
+      'src/deployment/deploy-engine/observed-capture-expected.ts#installRefreshedBaseline',
       'src/cli/commands/scrub/twin-references.ts#withObservedTwinsPositioned',
     ]);
     const engine = readFileSync(join(REPO_ROOT, 'src/deployment/deploy-engine.ts'), 'utf8');
@@ -529,6 +534,7 @@ declare function read(): unknown;`)
       text: 'x',
       roots: [],
       raw: ['why'],
+      provenance: [],
     });
     const exemption = { file: 'src/a.ts', fn: 'f', count: 1, reason: 'r' };
     expect(judgeSites([raw('f')], [exemption])).toEqual([]);
@@ -537,6 +543,102 @@ declare function read(): unknown;`)
     ]);
     expect(judgeSites([], [exemption])[0]).toMatch(/expects 1 raw site\(s\), found 0: remove or lower it/);
     expect(judgeSites([raw('g')], [exemption])).toHaveLength(2);
+  });
+
+  describe('baseline writers (go-to-k/cdkd#8661)', () => {
+    const SEEDER =
+      'export async function baselineHoldingExpected(args: { read: Record<string, unknown> }) {\n' +
+      '  const baseline = structuredClone(args.read);\n  return { baseline };\n}\n';
+    const provenanceOf = (body: string): string[][] =>
+      analyzeFiles(
+        new Map([
+          ['src/deployment/secret-redaction.ts', FAMILY],
+          ['src/deployment/expected-baseline.ts', SEEDER],
+          [
+            'src/x.ts',
+            IMPORT + "import { baselineHoldingExpected } from './deployment/expected-baseline.js';\n" + body,
+          ],
+        ])
+      )
+        .filter((s) => s.file === 'src/x.ts')
+        .map((s) => s.provenance);
+    const writer = (over: Partial<BaselineWriter> = {}): BaselineWriter => ({
+      file: 'src/x.ts',
+      fn: 'f',
+      count: 1,
+      kind: 'expected-seeded',
+      reason: 'r',
+      ...over,
+    });
+    const site = (provenance: Site['provenance'], fn = 'f'): Site => ({
+      file: 'src/x.ts',
+      line: 3,
+      fn,
+      kind: 'assignment',
+      text: 'rec.observedProperties = v',
+      roots: ['redactor'],
+      raw: [],
+      provenance,
+    });
+
+    it('follows a redacted value through the redactor to the read it redacts', () => {
+      expect(
+        provenanceOf(`
+export async function f(rec: any, provider: any) {
+  rec.observedProperties = redactForState(await provider.readCurrentState('id'), {});
+}`)
+      ).toEqual([['fresh-read']]);
+    });
+
+    it('names the seeder a value passes, and a stored bag reaches no read', () => {
+      expect(
+        provenanceOf(`
+export async function f(rec: any, provider: any) {
+  const read = await provider.readCurrentState('id');
+  const seeded = await baselineHoldingExpected({ read });
+  rec.observedProperties = redactForState(seeded.baseline, {});
+  rec.observedProperties = redactForState(rec.observedProperties, {});
+}`)
+      ).toEqual([['expected-seeded', 'fresh-read'], ['stored']]);
+    });
+
+    it('fails an unclassified fresh-read writer, naming it and the remedy', () => {
+      const failures = judgeBaselineWriters([site(['fresh-read'])], []);
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toMatch(/^src\/x\.ts:3 \(f\) writes observedProperties from a fresh AWS read/);
+      expect(failures[0]).toContain('baselineHoldingExpected');
+      // An untraced value needs a class too; a stored or redaction-family one does not.
+      expect(judgeBaselineWriters([site(['unproven'])], [])).toHaveLength(1);
+      expect(judgeBaselineWriters([site(['stored', 'literal'])], [])).toEqual([]);
+      expect(
+        judgeBaselineWriters([{ ...site(['unproven']), file: 'src/deployment/secret-redaction/x.ts' }], [])
+      ).toEqual([]);
+    });
+
+    it('proves expected-seeded, and counts every class exactly in both directions', () => {
+      expect(judgeBaselineWriters([site(['expected-seeded', 'fresh-read'])], [writer()])).toEqual([]);
+      expect(judgeBaselineWriters([site(['fresh-read'])], [writer()])[0]).toMatch(
+        /classified expected-seeded but its value never reaches baselineHoldingExpected/
+      );
+      expect(judgeBaselineWriters([site(['fresh-read']), site(['fresh-read'])], [writer({ kind: 'sent-value' })])).toEqual([
+        'baseline writer src/x.ts (f) expects 1 site(s), found 2',
+      ]);
+      expect(judgeBaselineWriters([], [writer({ kind: 'sent-value' })])).toEqual([
+        'baseline writer src/x.ts (f) expects 1 site(s), found 0',
+      ]);
+    });
+
+    it('an adopts-aws writer names a docs anchor that resolves', () => {
+      expect(docsAnchorResolves('docs/cli-drift.md#resolving-drift---accept-and---revert', REPO_ROOT)).toBe(true);
+      expect(docsAnchorResolves('docs/cli-drift.md#no-such-heading', REPO_ROOT)).toBe(false);
+      const adopts = writer({ kind: 'adopts-aws', docs: 'docs/cli-drift.md#no-such-heading' });
+      expect(judgeBaselineWriters([site(['fresh-read'])], [adopts], REPO_ROOT)).toEqual([
+        'baseline writer src/x.ts (f) is adopts-aws but its docs anchor docs/cli-drift.md#no-such-heading does not resolve',
+      ]);
+      for (const w of BASELINE_WRITERS.filter((e) => e.kind === 'adopts-aws')) {
+        expect(docsAnchorResolves(w.docs!, REPO_ROOT)).toBe(true);
+      }
+    });
   });
 
   describe('runtime twins: what the critic believes of each registered function', () => {

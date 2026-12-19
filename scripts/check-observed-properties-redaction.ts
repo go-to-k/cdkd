@@ -235,7 +235,23 @@ const PASS_THROUGH_STATICS = new Set([
   'Promise.resolve',
 ]);
 
-export type RootKind = 'redactor' | 'stored' | 'physical-id' | 'literal' | 'redaction-input';
+export type RootKind =
+  | 'redactor'
+  | 'stored'
+  | 'physical-id'
+  | 'literal'
+  | 'redaction-input'
+  // The provenance pass (go-to-k/cdkd#8661, see BASELINE_WRITERS) only:
+  | 'fresh-read'
+  | 'unproven'
+  | 'expected-seeded';
+/**
+ * The function that answers a fresh read with the record's expected value at
+ * each difference drift reports (go-to-k/cdkd#8661,
+ * `src/deployment/expected-baseline.ts`).
+ */
+export const EXPECTED_SEEDERS: ReadonlySet<string> = new Set(['baselineHoldingExpected']);
+
 export type SiteKind = 'property' | 'shorthand' | 'assignment' | 'interior' | 'computed-key';
 
 export interface Site {
@@ -247,6 +263,12 @@ export interface Site {
   roots: RootKind[];
   /** Each raw root, as `file:line text (why)`. Empty: the site passes. */
   raw: string[];
+  /**
+   * The provenance pass's roots (go-to-k/cdkd#8661): the value followed
+   * THROUGH the redaction to what it redacted. `fresh-read` / `unproven`
+   * name a site that must be classified in {@link BASELINE_WRITERS}.
+   */
+  provenance: RootKind[];
 }
 
 /**
@@ -273,6 +295,15 @@ export const EXEMPTIONS: readonly Exemption[] = [
       '`engine.stateBackend.saveState` wraps `withParentInfo`, the step that calls it)',
   },
   {
+    file: 'src/deployment/deploy-engine/observed-capture-expected.ts',
+    fn: 'installRefreshedBaseline',
+    count: 1,
+    reason:
+      'the deploy-start refresh (go-to-k/cdkd#8661) installs a drained readback, seeded by ' +
+      '`baselineHoldingExpected`, through the same persist choke point as `drainObservedCaptures` ' +
+      '(bound (5))',
+  },
+  {
     file: 'src/cli/commands/scrub/twin-references.ts',
     fn: 'withObservedTwinsPositioned',
     count: 1,
@@ -284,6 +315,173 @@ export const EXEMPTIONS: readonly Exemption[] = [
       '(`provenTemplateText`); every other leaf is the redacted one. The unit test reads that wiring',
   },
 ];
+
+// ---------------------------------------------------------------- baseline writers
+
+/**
+ * How a writer whose value reaches a fresh AWS read (`fresh-read`), or that the
+ * critic cannot trace (`unproven`), keeps `cdkd drift` honest (go-to-k/cdkd#8661,
+ * recurrence of #8212 / #8654): a read installed as the baseline while AWS
+ * already disagrees with the record makes drift compare AWS with itself.
+ *  - `expected-seeded`: the read passes `baselineHoldingExpected`, which puts
+ *    the expected value back at each difference drift reports (PROVEN: every
+ *    such site in the function reaches an {@link EXPECTED_SEEDERS} call);
+ *  - `adopts-aws`: the command's documented purpose is to take AWS's value
+ *    (`docs` names the page and anchor, which must resolve);
+ *  - `post-own-write`: the read right after cdkd's own create / update, whose
+ *    unapplied keys #8610's `markUnappliedSentKeys` names;
+ *  - `sent-value`: the value cdkd just sent, which is what AWS holds;
+ *  - `stored-rewrite`: a respelling or repositioning of a stored baseline's
+ *    own leaves, which reads nothing from AWS.
+ */
+export type BaselineWriterKind = 'expected-seeded' | 'adopts-aws' | 'post-own-write' | 'sent-value' | 'stored-rewrite';
+
+export interface BaselineWriter {
+  file: string;
+  fn: string;
+  /** EXACT count of classified sites in the function. */
+  count: number;
+  kind: BaselineWriterKind;
+  reason: string;
+  /** `adopts-aws` only: `docs/<page>.md#<anchor>`. */
+  docs?: string;
+}
+
+export const BASELINE_WRITERS: readonly BaselineWriter[] = [
+  {
+    file: 'src/cli/commands/import/observed-capture.ts',
+    fn: 'captureObservedForImportedResources',
+    count: 1,
+    kind: 'expected-seeded',
+    reason: 'cdkd import: a migrated row against its deployed properties (#8654), a plain row against its reconciled ones, a kept record against its earlier baseline',
+  },
+  {
+    file: 'src/deployment/deploy-engine/observed-capture-expected.ts',
+    fn: 'installRefreshedBaseline',
+    count: 1,
+    kind: 'expected-seeded',
+    reason: 'the deploy-start refresh of a record with no baseline (a missed capture)',
+  },
+  {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withRefreshedObservedBaseline',
+    count: 1,
+    kind: 'expected-seeded',
+    reason: 'a rollback in-place revert: each key it sent that AWS did not take (`replay-revert-unapplied.ts`); a re-created record reads its own new resource',
+  },
+  {
+    file: 'src/deployment/deploy-engine/observed-capture.ts',
+    fn: 'drainObservedCaptures',
+    count: 1,
+    kind: 'post-own-write',
+    reason: 'the read right after this deploy\'s create / update (#8610 names the unapplied keys); the refresh of a record with no baseline goes to `installRefreshedBaseline`, and a masked re-capture is the stored baseline',
+  },
+  {
+    file: 'src/cli/commands/state/refresh-observed-stack.ts',
+    fn: 'refreshObservedForStack',
+    count: 1,
+    kind: 'adopts-aws',
+    reason: 'cdkd state refresh-observed re-reads the baseline from AWS on request',
+    docs: 'docs/cli-state-writing.md#cdkd-state-refresh-observed',
+  },
+  {
+    file: 'src/cli/commands/drift/accept.ts',
+    fn: 'runAccept',
+    count: 1,
+    kind: 'adopts-aws',
+    reason: 'cdkd drift --accept records AWS\'s value as the baseline',
+    docs: 'docs/cli-drift.md#resolving-drift---accept-and---revert',
+  },
+  {
+    file: 'src/cli/commands/drift/revert.ts',
+    fn: 'runRevert',
+    count: 1,
+    kind: 'sent-value',
+    reason: 'cdkd drift --revert narrows the baseline to the value it just sent',
+  },
+  {
+    file: 'src/deployment/deploy-engine/update/compare-record.ts',
+    fn: 'compareWithRecord',
+    count: 2,
+    kind: 'stored-rewrite',
+    reason: 'a legacy spelling of today\'s secret reference in the stored baseline takes today\'s spelling (#4986 / #5056)',
+  },
+  {
+    file: 'src/cli/commands/scrub/twin-references.ts',
+    fn: 'withObservedTwinsPositioned',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'cdkd scrub re-positions a redacted stored leaf onto its expression (#7154)',
+  },
+];
+
+/** A heading's GitHub anchor. */
+function headingAnchor(heading: string): string {
+  return heading
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9 _-]/g, '')
+    .replace(/ /g, '-');
+}
+
+/** Whether `docs/<page>.md#<anchor>` resolves under `root`. */
+export function docsAnchorResolves(ref: string, root = REPO_ROOT): boolean {
+  const [page, anchor] = ref.split('#');
+  if (page === undefined || anchor === undefined || anchor === '') return false;
+  let text: string;
+  try {
+    text = readFileSync(join(root, page), 'utf8');
+  } catch {
+    return false;
+  }
+  return text.split('\n').some((line) => /^#{1,6} /.test(line) && headingAnchor(line.replace(/^#+ /, '')) === anchor);
+}
+
+/** Whether a site must be classified: its value reaches a fresh read or an untraced root. */
+export function needsBaselineClass(site: Site): boolean {
+  if (site.file.startsWith(`${REDACTION_DIR}/`)) return false;
+  return site.provenance.includes('fresh-read') || site.provenance.includes('unproven');
+}
+
+/** Failures of the baseline-writer classification, both directions, exact counts. */
+export function judgeBaselineWriters(
+  sites: readonly Site[],
+  writers: readonly BaselineWriter[] = BASELINE_WRITERS,
+  root = REPO_ROOT
+): string[] {
+  const failures: string[] = [];
+  const counts = new Map<string, number>();
+  for (const s of sites) {
+    if (!needsBaselineClass(s)) continue;
+    const w = writers.find((e) => e.file === s.file && e.fn === s.fn);
+    if (w === undefined) {
+      failures.push(
+        `${s.file}:${s.line} (${s.fn}) writes observedProperties from a fresh AWS read or an untraced value, ` +
+          `unclassified: \`${s.text}\` (provenance ${s.provenance.join(',')}).\n` +
+          '      A read installed while AWS disagrees with the record hides that drift for good (go-to-k/cdkd#8661): ' +
+          'pass it through baselineHoldingExpected (src/deployment/expected-baseline.ts), or add a BASELINE_WRITERS entry saying why not.'
+      );
+      continue;
+    }
+    counts.set(`${w.file}#${w.fn}`, (counts.get(`${w.file}#${w.fn}`) ?? 0) + 1);
+    if (w.kind === 'expected-seeded' && !s.provenance.includes('expected-seeded')) {
+      failures.push(
+        `${s.file}:${s.line} (${s.fn}) is classified expected-seeded but its value never reaches ` +
+          `${[...EXPECTED_SEEDERS].join(' / ')}: \`${s.text}\``
+      );
+    }
+  }
+  for (const w of writers) {
+    const n = counts.get(`${w.file}#${w.fn}`) ?? 0;
+    if (n !== w.count) {
+      failures.push(`baseline writer ${w.file} (${w.fn}) expects ${w.count} site(s), found ${n}`);
+    }
+    if (w.kind === 'adopts-aws' && (w.docs === undefined || !docsAnchorResolves(w.docs, root))) {
+      failures.push(`baseline writer ${w.file} (${w.fn}) is adopts-aws but its docs anchor ${w.docs ?? '(none)'} does not resolve`);
+    }
+  }
+  return failures;
+}
 
 // ---------------------------------------------------------------- files
 
@@ -737,6 +935,18 @@ function callsOf(name: string, declFile: ParsedFile, isMethod: boolean): { calls
 const MAX_DEPTH = 40;
 
 class Judge {
+  /**
+   * The provenance pass (go-to-k/cdkd#8661): a redactor call is followed into
+   * the value it redacts, a `readCurrentState` reached is `fresh-read`, any
+   * other raw root `unproven`, and a call of an {@link EXPECTED_SEEDERS}
+   * function adds `expected-seeded`.
+   */
+  private readonly provenance: boolean;
+
+  constructor(provenance = false) {
+    this.provenance = provenance;
+  }
+
   private stack = new Set<string>();
   private depth = 0;
   private memo = new Map<string, Judgement>();
@@ -792,6 +1002,7 @@ class Judge {
   }
 
   private raw(out: Judgement, node: ts.Node, why: string): void {
+    if (this.provenance) out.roots.add(/\breadCurrentState\b/.test(node.getText()) ? 'fresh-read' : 'unproven');
     const via = this.trail
       .slice(1)
       .map((n) => where(n))
@@ -1351,7 +1562,9 @@ class Judge {
     if (ts.isIdentifier(callee)) {
       const bare = callee.text;
       if (REDACTORS.has(bare) && familyCallee(callee)) {
-        this.root(out, 'redactor');
+        const redacted = call.arguments[0];
+        if (this.provenance && redacted !== undefined) this.into(redacted, env, out, path);
+        else this.root(out, 'redactor');
         return;
       }
       const carrier = CARRIERS[bare];
@@ -1435,6 +1648,7 @@ class Judge {
       }
       const target = this.functionNamed(callee, decl, file);
       if (target !== undefined) {
+        if (this.provenance && EXPECTED_SEEDERS.has(callee.text)) this.root(out, 'expected-seeded');
         this.inline(target, call, env, EMPTY_ENV, out, path);
         return;
       }
@@ -1848,10 +2062,11 @@ function isRedactionInput(lit: ts.ObjectLiteralExpression): boolean {
   );
 }
 
-function sitesOf(file: ParsedFile, judge: Judge): Site[] {
+function sitesOf(file: ParsedFile, judge: Judge, provenanceJudge: Judge): Site[] {
   const sites: Site[] = [];
   const add = (at: ts.Node, kind: SiteKind, value: ts.Node | undefined, roots?: RootKind[]): void => {
     const sf = file.source;
+    const provenance = value === undefined ? new Set<RootKind>(['unproven']) : provenanceJudge.judge(value, EMPTY_ENV, at).roots;
     const j: Judgement =
       roots !== undefined
         ? { roots: new Set(roots), raw: [] }
@@ -1867,11 +2082,12 @@ function sitesOf(file: ParsedFile, judge: Judge): Site[] {
       text: snippet(at),
       roots: [...j.roots].sort(),
       raw: j.raw,
+      provenance: [...provenance].sort(),
     });
   };
   const visit = (n: ts.Node): void => {
     if (ts.isPropertyAssignment(n) && isFieldName(n.name) && ts.isObjectLiteralExpression(n.parent)) {
-      if (isRedactionInput(n.parent)) add(n, 'property', undefined, ['redaction-input']);
+      if (isRedactionInput(n.parent)) add(n, 'property', n.initializer, ['redaction-input']);
       else add(n, 'property', n.initializer);
     } else if (ts.isShorthandPropertyAssignment(n) && n.name.text === FIELD) {
       add(n, 'shorthand', n.name);
@@ -1965,8 +2181,9 @@ export function analyzeFiles(sources: ReadonlyMap<string, string>): Site[] {
   writesCache.clear();
   for (const [rel, text] of sources) files.set(rel, parse(text, rel));
   const judge = new Judge();
+  const provenanceJudge = new Judge(true);
   const sites: Site[] = [];
-  for (const file of files.values()) sites.push(...sitesOf(file, judge));
+  for (const file of files.values()) sites.push(...sitesOf(file, judge, provenanceJudge));
   return sites;
 }
 
@@ -2028,9 +2245,16 @@ export const KIND_FLOORS: Readonly<Partial<Record<SiteKind | RootKind, number>>>
   'redaction-input': 1,
 };
 
+/** The provenance pass's roots that must still be seen (go-to-k/cdkd#8661). */
+export const PROVENANCE_FLOORS: Readonly<Partial<Record<RootKind, number>>> = {
+  'fresh-read': 2,
+  unproven: 3,
+  'expected-seeded': 3,
+};
+
 export function checkAll(root = REPO_ROOT): { failures: string[]; scan: Scan } {
   const scan = scanTree(root);
-  const failures = judgeSites(scan.sites);
+  const failures = [...judgeSites(scan.sites), ...judgeBaselineWriters(scan.sites, BASELINE_WRITERS, root)];
   if (scan.files < FLOORS.files) failures.push(`floor: ${scan.files} files scanned, expected >= ${FLOORS.files}`);
   if (scan.sites.length < FLOORS.sites) {
     failures.push(`floor: ${scan.sites.length} write sites, expected >= ${FLOORS.sites}: the scan stopped seeing them`);
@@ -2038,6 +2262,10 @@ export function checkAll(root = REPO_ROOT): { failures: string[]; scan: Scan } {
   for (const [kind, floor] of Object.entries(KIND_FLOORS)) {
     const n = scan.sites.filter((s) => s.kind === kind || s.roots.includes(kind as RootKind)).length;
     if (n < floor!) failures.push(`floor: ${n} sites of kind ${kind}, expected >= ${floor}: that shape stopped being read`);
+  }
+  for (const [kind, floor] of Object.entries(PROVENANCE_FLOORS)) {
+    const n = scan.sites.filter((s) => s.provenance.includes(kind as RootKind)).length;
+    if (n < floor!) failures.push(`floor: ${n} sites with provenance ${kind}, expected >= ${floor}: the provenance pass stopped reading it`);
   }
   return { failures, scan };
 }
@@ -2048,7 +2276,7 @@ function main(): number {
   console.log(`observedProperties writes: ${scan.sites.length} sites in ${scan.files} files (${raw} raw before exemptions)`);
   if (process.argv.includes('--list')) {
     for (const s of scan.sites) {
-      console.log(`  ${s.file}:${s.line} [${s.kind}] (${s.fn}) roots=${s.roots.join(',') || '-'}${s.raw.length > 0 ? ' RAW' : ''}`);
+      console.log(`  ${s.file}:${s.line} [${s.kind}] (${s.fn}) roots=${s.roots.join(',') || '-'} provenance=${s.provenance.join(',') || '-'}${s.raw.length > 0 ? ' RAW' : ''}`);
     }
   }
   for (const f of failures) console.log(`  ${f}`);

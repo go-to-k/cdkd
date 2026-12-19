@@ -731,6 +731,21 @@ export function writeOnlyDriftPaths(
 }
 
 /**
+ * {@link writeOnlyDriftPaths} without a `DescribeType` call
+ * (go-to-k/cdkd#8661): the paths a lookup this run already settled, else the
+ * committed snapshot's, `[]` for a type neither carries.
+ */
+export function settledWriteOnlyDriftPaths(
+  resourceType: string
+): Promise<ReadonlyArray<readonly string[]>> {
+  return Promise.resolve(
+    getSettledWriteOnlyPropertyPaths(resourceType).filter(
+      (segments) => segments.length > 0 && segments.every((segment) => segment !== '')
+    )
+  );
+}
+
+/**
  * One lookup per type for the run, an unreadable schema included: a denied
  * `cloudformation:DescribeType` is not retried for every record of the type.
  */

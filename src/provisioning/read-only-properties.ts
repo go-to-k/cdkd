@@ -288,6 +288,21 @@ export function getReadOnlyPropertyPaths(
 }
 
 /**
+ * {@link getReadOnlyPropertyPaths} without a `DescribeType` call
+ * (go-to-k/cdkd#8661): a lookup this run already made or started answers,
+ * else the committed snapshot. For a comparison on a path that must not add an
+ * AWS call (`deployment/expected-baseline.ts`). Never throws.
+ */
+export async function getReadOnlyPropertyPathsWithoutLookup(
+  resourceType: string
+): Promise<readonly string[] | undefined> {
+  if (hasNoRegistrySchema(resourceType)) return undefined;
+  const cached = readOnlyPropertiesCache.get(resourceType);
+  const live = cached === undefined ? undefined : await cached.catch(() => undefined);
+  return live?.paths ?? getSnapshotReadOnlyPropertyPaths(resourceType);
+}
+
+/**
  * The exact read-only drift paths cdkd's committed registry snapshot holds
  * for `resourceType` (go-to-k/cdkd#8009), or `undefined` when it does not
  * carry the type. The answer for a FAILED live lookup only. Read through the

@@ -23,7 +23,7 @@ import {
   captureObservedForImportedResources,
   ObservedBaselineRefusals,
 } from '../../../src/cli/commands/import.js';
-import { seedDeployedDifferences } from '../../../src/cli/commands/import/deployed-drift-baseline.js';
+import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -248,16 +248,17 @@ describe('a migrated record drifted under CloudFormation is reported by cdkd dri
     expect(state.resources['Queue']!.observedProperties).toEqual(live);
   });
 
-  it('seedDeployedDifferences with no baseline does nothing', () => {
+  it('nothing differing: the read itself is the baseline, by identity', async () => {
     const r = record({ VisibilityTimeout: 60 });
-    expect(
-      seedDeployedDifferences(r, {
-        recorded: ['VisibilityTimeout'],
-        unrecorded: [],
-        changes: [{ path: 'VisibilityTimeout', stateValue: 60, awsValue: 61 }],
-        properties: {},
-      })
-    ).toEqual({ seeded: [], unseeded: [], baseline: undefined });
+    const read = { VisibilityTimeout: 60, Arn: 'arn' };
+    const out = await baselineHoldingExpected({
+      logicalId: 'Queue',
+      record: r,
+      read,
+      provider: providerFor(() => read) as ResourceProvider,
+    });
+    expect(out).toEqual({ baseline: read, seeded: [], unseeded: [] });
+    expect(out.baseline).toBe(read);
     expect(r.observedProperties).toBeUndefined();
   });
 });

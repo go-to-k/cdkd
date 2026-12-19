@@ -49,6 +49,7 @@ import { DescribeImagesCommand, DescribeSnapshotsCommand } from '@aws-sdk/client
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { sameScalarText } from '../../../analyzer/drift-scalar-text.js';
+import { driftLookupsBarred } from '../../drift-lookup-scope.js';
 
 /**
  * Where the read-only lookups go: the EC2 client of the region the instance
@@ -140,7 +141,15 @@ async function readAmi(client: EC2Client, imageId: string): Promise<Map<string, 
  */
 const AMI_CACHE = new WeakMap<object, Map<string, Promise<Map<string, Bag> | undefined>>>();
 
-function launchSources(io: EbsLaunchLookupIo, imageId: unknown): LaunchSources {
+function launchSources(lookupIo: EbsLaunchLookupIo, imageId: unknown): LaunchSources {
+  // go-to-k/cdkd#8661: no lookup inside `withoutDriftLookups`: answered as failed.
+  const io: EbsLaunchLookupIo = {
+    debug: (m) => lookupIo.debug(m),
+    ec2: () =>
+      driftLookupsBarred()
+        ? Promise.reject(new Error('drift lookups are barred here'))
+        : lookupIo.ec2(),
+  };
   let ami: Promise<Map<string, Bag> | undefined> | undefined;
   const snapshots = new Map<string, Promise<number | undefined>>();
   // No id in the message: a declared snapshot may come from a resolved reference.

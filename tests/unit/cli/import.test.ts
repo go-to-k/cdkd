@@ -3485,11 +3485,13 @@ describe('cdkd import', () => {
       expect(observedDetails['client_secret']).toBe(SECRET_EXPR);
       // Over-redaction controls, one per arm the walk takes.
       expect(observedDetails['client_id'], 'a non-secret sibling is untouched').toBe('public-id');
-      expect(
-        observed['ProviderName'],
-        'a non-secret leaf that DIFFERS from the template keeps the AWS value — ' +
-          'the control that a writer discarding the readback cannot satisfy'
-      ).toBe('oidc-DRIFTED-IN-AWS');
+      // go-to-k/cdkd#8661: `ProviderName` is create-only, so the import keeps
+      // the template's value in `properties` (no replacement), and the
+      // baseline holds that value too, so `cdkd drift` reports the difference.
+      // The AWS-authored subtree below is the readback-reached control.
+      expect(observed['ProviderName'], 'a kept create-only difference is in the baseline').toBe(
+        'oidc'
+      );
       expect(
         observed['AttributeMapping'],
         'an AWS-authored subtree the source does not carry survives'
@@ -3550,6 +3552,7 @@ describe('cdkd import', () => {
           readCurrentState: vi.fn(async () => ({
             ProviderName: 'oidc-DRIFTED-IN-AWS',
             ProviderDetails: { client_id: 'public-id', client_secret: SECRET_PLAINTEXT },
+            AttributeMapping: { email: 'email' },
           })),
         });
         const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
@@ -3587,11 +3590,12 @@ describe('cdkd import', () => {
         const observedDetails = observed['ProviderDetails'] as Record<string, unknown>;
         expect(observedDetails['client_secret']).toBe(SECRET_EXPR);
         expect(observedDetails['client_id'], 'a non-secret sibling is untouched').toBe('public-id');
-        expect(
-          observed['ProviderName'],
-          "the CHILD record carries AWS's value, so this case pins the readback " +
-            'reaching the child save rather than the template being copied into it'
-        ).toBe('oidc-DRIFTED-IN-AWS');
+        // The CHILD record carries an AWS-authored subtree, so this case pins
+        // the readback reaching the child save rather than the template being
+        // copied into it; the drifted deployed value is the baseline's
+        // expected one (go-to-k/cdkd#8654).
+        expect(observed['AttributeMapping']).toEqual({ email: 'email' });
+        expect(observed['ProviderName']).toBe('oidc');
         expect(JSON.stringify(childState)).not.toContain(SECRET_PLAINTEXT);
       } finally {
         rmSync(tmpdirPath, { recursive: true, force: true });
@@ -3637,6 +3641,7 @@ describe('cdkd import', () => {
           ProviderDetails: {
             connection: `postgres://appuser:${SECRET_PLAINTEXT}@db.example.com:5432/app`,
           },
+          AttributeMapping: { email: 'email' },
         })),
       }));
 
@@ -3652,9 +3657,9 @@ describe('cdkd import', () => {
       expect(observed, 'the observed baseline was captured').toBeDefined();
       const observedDetails = observed['ProviderDetails'] as Record<string, unknown>;
       expect(observedDetails['connection']).toBe(mixedExpr);
-      expect(observed['ProviderName'], "the AWS-current value reached the record").toBe(
-        'oidc-DRIFTED-IN-AWS'
-      );
+      expect(observed['AttributeMapping'], 'the AWS-current value reached the record').toEqual({
+        email: 'email',
+      });
       expect(JSON.stringify(state)).not.toContain(SECRET_PLAINTEXT);
     });
 
@@ -6571,7 +6576,9 @@ describe('cdkd import', () => {
           Stacks: [{ Parameters: [{ ParameterKey: 'DbPassword', ParameterValue: 'CHANGEME' }] }],
         });
         await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
-        expect(savedResource().observedProperties).toEqual({ BucketName: LIVE });
+        // Captured, not refused; AWS differs from the deployed value, so the
+        // baseline holds the deployed one there (go-to-k/cdkd#8654).
+        expect(savedResource().observedProperties).toEqual({ BucketName: 'CHANGEME' });
       });
 
       it('ROOT migrate: a parameter only the DEPLOYED properties reference is still compared (#6840)', async () => {

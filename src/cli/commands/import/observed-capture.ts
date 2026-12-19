@@ -22,11 +22,11 @@ import {
   reportImportedPendingChanges,
   type PendingChangeOutcome,
 } from './pending-changes.js';
+import { reportDeployedDifferences } from './deployed-drift-baseline.js';
 import {
-  reportDeployedDifferences,
-  seedDeployedDifferences,
-  type DeployedDifferenceOutcome,
-} from './deployed-drift-baseline.js';
+  baselineHoldingExpected,
+  type ExpectedBaseline,
+} from '../../../deployment/expected-baseline.js';
 
 /**
  * The empty secrets map the observed-capture redaction below passes. Shared
@@ -114,7 +114,7 @@ export async function captureObservedForImportedResources(
     rebuiltLogicalIds.has(logicalId) &&
     reconcile !== 'reconcile-with-aws' &&
     !reconcile.has(logicalId);
-  const deployedComparisons = new Map<string, PendingChangeOutcome>();
+  const deployedOutcomes = new Map<string, { resourceType: string; outcome: ExpectedBaseline }>();
   // go-to-k/cdkd#8212: per rebuilt record, what the reconciliation did, and
   // the rebuilt records it could not compare (logical id -> type).
   const pendingOutcomes = new Map<
@@ -449,46 +449,30 @@ export async function captureObservedForImportedResources(
             });
             // Redacted again over the masked bag: the walk is idempotent on its own
             // output, and the write keeps the redaction at the site.
-            resource.observedProperties = redactForState(echoes.bag, {
+            const read = redactForState(echoes.bag, {
               provenance: 'state-baseline',
               secrets: NO_RECORDED_SECRETS,
               source: resource.properties ?? {},
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
-            // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it.
-            stampCcUnsetKeysAtCapture(resource, provider, routedTo);
-            if (seedsDeployed(logicalId)) {
-              // Its own catch, as below: a failed comparison leaves AWS's read
-              // as the baseline, as before go-to-k/cdkd#8654.
+            const readContext = buildReadCurrentStateContext(stackState, logicalId);
+            // go-to-k/cdkd#8212: against the REDACTED read, never the raw
+            // readback, so nothing reaches `properties` that
+            // `observedProperties` does not already persist. Its own catch: the
+            // baseline below stands whatever the comparison does.
+            let claimed = resource.properties ?? {};
+            if (reconciles(logicalId)) {
               try {
                 const outcome = await reconcileImportedProperties({
                   logicalId,
                   resource,
                   provider,
-                  observed: resource.observedProperties,
-                  readContext: buildReadCurrentStateContext(stackState, logicalId),
-                });
-                deployedComparisons.set(logicalId, outcome);
-              } catch (err) {
-                logger.debug(
-                  safeMsg`Comparing migrated ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}) with AWS failed: ${err instanceof Error ? err.name : typeof err} — its baseline is AWS's read.`
-                );
-              }
-            } else if (reconciles(logicalId)) {
-              // go-to-k/cdkd#8212: against the REDACTED baseline just written,
-              // never the raw readback, so nothing reaches `properties` that
-              // `observedProperties` does not already persist. Its own catch:
-              // the baseline above stands whatever the comparison does.
-              try {
-                const outcome = await reconcileImportedProperties({
-                  logicalId,
-                  resource,
-                  provider,
-                  observed: resource.observedProperties,
-                  readContext: buildReadCurrentStateContext(stackState, logicalId),
+                  observed: read,
+                  readContext,
                 });
                 pendingOutcomes.set(logicalId, { resourceType: resource.resourceType, outcome });
+                claimed = outcome.properties;
               } catch (err) {
                 logger.debug(
                   safeMsg`Comparing imported ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}) with AWS failed: ${err instanceof Error ? err.name : typeof err} — its template properties are recorded as they are.`
@@ -496,6 +480,42 @@ export async function captureObservedForImportedResources(
                 noteUncompared(logicalId, resource.resourceType);
               }
             }
+            // go-to-k/cdkd#8654 / #8661: the read becomes the baseline holding,
+            // at each difference drift reports, what the record claims: the
+            // properties a rebuilt record ends with (a migrated row's deployed
+            // ones, a plain row's with each key a replacement kept), or a kept
+            // record's earlier baseline. Its own catch: AWS's read, as before.
+            let expected: ExpectedBaseline | undefined;
+            try {
+              const rebuilt = rebuiltLogicalIds.has(logicalId);
+              expected = await baselineHoldingExpected({
+                logicalId,
+                record: { ...resource, properties: claimed },
+                read,
+                provider,
+                readContext,
+                against: rebuilt ? 'template' : 'drift-baseline',
+              });
+            } catch (err) {
+              logger.debug(
+                safeMsg`Comparing ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}) with its record failed: ${err instanceof Error ? err.name : typeof err} — its baseline is AWS's read.`
+              );
+            }
+            // The seeded values come from the record's own redacted bags; the
+            // bag goes back through the state redaction as the read did.
+            resource.observedProperties = redactForState(expected?.baseline ?? read, {
+              provenance: 'state-baseline',
+              secrets: NO_RECORDED_SECRETS,
+              source: resource.properties ?? {},
+            });
+            if (expected !== undefined && seedsDeployed(logicalId)) {
+              deployedOutcomes.set(logicalId, {
+                resourceType: resource.resourceType,
+                outcome: expected,
+              });
+            }
+            // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it.
+            stampCcUnsetKeysAtCapture(resource, provider, routedTo);
           } else {
             noteUncompared(logicalId, resource.resourceType);
           }
@@ -524,26 +544,6 @@ export async function captureObservedForImportedResources(
   for (const [logicalId, { outcome }] of pendingOutcomes) {
     const record = stackState.resources[logicalId];
     if (record !== undefined && outcome.recorded.length > 0) record.properties = outcome.properties;
-  }
-  // go-to-k/cdkd#8654: likewise written only now, for the same reason.
-  const deployedOutcomes = new Map<
-    string,
-    { resourceType: string; outcome: DeployedDifferenceOutcome }
-  >();
-  for (const [logicalId, outcome] of deployedComparisons) {
-    const record = stackState.resources[logicalId];
-    if (record === undefined) continue;
-    const seeded = seedDeployedDifferences(record, outcome);
-    // The deployed values come from the record's own redacted `properties`;
-    // the bag goes back through the state redaction as the capture's does.
-    if (seeded.baseline !== undefined && seeded.seeded.length > 0) {
-      record.observedProperties = redactForState(seeded.baseline, {
-        provenance: 'state-baseline',
-        secrets: NO_RECORDED_SECRETS,
-        source: record.properties ?? {},
-      });
-    }
-    deployedOutcomes.set(logicalId, { resourceType: record.resourceType, outcome: seeded });
   }
   if (deployedOutcomes.size > 0) {
     reportDeployedDifferences(logger, displayStackName(stackState.stackName), deployedOutcomes);

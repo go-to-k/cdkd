@@ -12,6 +12,7 @@ import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
+import { withUnappliedRevertKeys } from './replay-revert-unapplied.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import {
   maskedLeafCoordinatesOf,
@@ -45,7 +46,7 @@ export interface ObservedBaselineRefresh {
   noEcho: { readonly substituted: readonly unknown[] };
   /** The op's masker (`createOpMasker`). */
   mask: (text: string) => string;
-  logger: { debug(message: string): void };
+  logger: { debug(message: string): void; warn?(message: string): void };
   /** The scope the revert's `update()` ran in (`replayPrefixScope`). */
   inScope: <T>(fn: () => Promise<T>) => Promise<T>;
   /** `RollbackExecutorContext.captureObservedState`; only `false` skips. */
@@ -134,6 +135,12 @@ export async function withRefreshedObservedBaseline(
     return unread(record, refresh);
   }
   const readCurrentState = provider.readCurrentState.bind(provider);
+  // The record being restored stands for its own id, never the failed
+  // deploy's record the replay still holds there.
+  const readContext = buildReadCurrentStateContext(
+    { resources: { ...refresh.stateResources, [refresh.op.logicalId]: record } },
+    refresh.op.logicalId
+  );
   let observed: Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined;
   try {
     // Sink-masked with the op's bag, as the deploy's capture binds it
@@ -145,16 +152,8 @@ export async function withRefreshedObservedBaseline(
           refresh.op.logicalId,
           refresh.op.resourceType,
           refresh.desiredProps ?? {},
-          {
-            // The record being restored stands for its own id, never the
-            // failed deploy's record the replay still holds there.
-            ...buildReadCurrentStateContext(
-              { resources: { ...refresh.stateResources, [refresh.op.logicalId]: record } },
-              refresh.op.logicalId
-            ),
-            // The revert just wrote this bag, as the deploy's own update does.
-            afterOwnWrite: true,
-          }
+          // The revert just wrote this bag, as the deploy's own update does.
+          { ...readContext, afterOwnWrite: true }
         )
       )
     );
@@ -190,6 +189,17 @@ export async function withRefreshedObservedBaseline(
       ],
       refresh.op.properties
     );
+    // go-to-k/cdkd#8661: a key the revert sent that AWS did not take.
+    observed = await withUnappliedRevertKeys({
+      logicalId: refresh.op.logicalId,
+      record,
+      proof: restored.observedProperties,
+      reverted: [refresh.op.properties, refresh.op.attemptedProperties],
+      read: observed,
+      provider,
+      readContext,
+      logger: refresh.logger,
+    });
   }
   // go-to-k/cdkd#8255: an undeclared key the restored record's baseline holds
   // unset and another writer set since is not compared (the deploy's
