@@ -437,7 +437,7 @@ export function printRevertPlan(
       }
       const deletedRefRefusal = deletedRefRefusals?.get(o);
       if (deletedRefRefusal) {
-        out.write(`  ⊘ ${reportResource(o)}: NOT reverted — ${deletedRefRefusal}\n`);
+        out.write(safeMsg`  ⊘ ${reportResource(o)}: NOT reverted — ${deletedRefRefusal}` + '\n');
         continue;
       }
       const siblingRefusal = siblingRefusals?.get(o);

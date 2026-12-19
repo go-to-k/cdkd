@@ -5,6 +5,7 @@ import { renderLikeLogger } from '../../render-like-logger.js';
 import {
   deletedReferenceRefusals,
   deletedResourceIds,
+  revertTemplatePaths,
 } from '../../../src/cli/commands/drift/revert-deleted-refs.js';
 import type { DriftedOutcome, StackDriftReport } from '../../../src/cli/commands/drift/outcome.js';
 
@@ -76,9 +77,9 @@ const mockRegistryGetProvider = vi.fn<(resourceType: string) => unknown>();
 vi.mock('../../../src/provisioning/provider-registry.js', () => ({
   ProviderRegistry: vi.fn(() => ({
     getProvider: mockRegistryGetProvider,
-    getProviderFor: (input: { resourceType: string }) => ({
+    getProviderFor: (input: { resourceType: string; provisionedBy?: string }) => ({
       provider: mockRegistryGetProvider(input.resourceType),
-      provisionedBy: 'sdk',
+      provisionedBy: input.provisionedBy ?? 'sdk',
     }),
     shouldSkipResource: () => false,
     setCustomResourceResponseBucket: vi.fn(),
@@ -96,7 +97,28 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
   })),
 }));
 
+// The Cloud Control route reads schema lookups; none goes to AWS here.
+vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
+  getReadOnlyPropertyPaths: vi.fn(async () => []),
+}));
+vi.mock('../../../src/provisioning/create-only-properties.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  cachedCreateOnlyPropertyPaths: vi.fn(() => Promise.resolve([])),
+  getCreateOnlyPropertyPaths: vi.fn(async () => []),
+}));
+// A Cloud Control routed type's write-only names, without DescribeType.
+vi.mock('../../../src/provisioning/write-only-properties.js', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    tryGetLiveTopLevelWriteOnlyProperties: vi.fn(async (type: string) =>
+      type === 'AWS::Test::Writer' ? new Set(['Target']) : new Set<string>()
+    ),
+  };
+});
+
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+import { blockedOutcomes } from '../../../src/cli/commands/drift/revert-unapplied-mark.js';
 
 const POLICY_TYPE = 'AWS::CloudFront::ResponseHeadersPolicy';
 const DIST_TYPE = 'AWS::CloudFront::Distribution';
@@ -120,7 +142,10 @@ function record(type: string, physicalId: string, props: Record<string, unknown>
   return { physicalId, resourceType: type, properties: { ...props }, observedProperties: { ...props } };
 }
 
-function state(distRecorded: Record<string, unknown>): { state: StackState; etag: string } {
+function state(
+  distRecorded: Record<string, unknown>,
+  extra: Record<string, ResourceState> = {}
+): { state: StackState; etag: string } {
   return {
     state: {
       version: 3,
@@ -130,6 +155,7 @@ function state(distRecorded: Record<string, unknown>): { state: StackState; etag
         Policy: record(POLICY_TYPE, POLICY_ID, { ResponseHeadersPolicyConfig: { Name: 'p' } }),
         Dist: record(DIST_TYPE, 'E123', distRecorded),
         Sub: record(SUB_TYPE, 'sub-1', SUB),
+        ...extra,
       },
       outputs: {},
       lastModified: 0,
@@ -138,9 +164,14 @@ function state(distRecorded: Record<string, unknown>): { state: StackState; etag
   };
 }
 
+const stdout: string[] = [];
 async function runRevert(): Promise<void> {
   const original = process.stdout.write.bind(process.stdout);
-  process.stdout.write = (() => true) as typeof process.stdout.write;
+  stdout.length = 0;
+  process.stdout.write = ((chunk: unknown) => {
+    stdout.push(String(chunk));
+    return true;
+  }) as typeof process.stdout.write;
   try {
     const cmd = createDriftCommand();
     cmd.exitOverride();
@@ -218,7 +249,57 @@ describe('cdkd drift --revert refuses a revert naming a resource deleted in the 
     expect(text(infoSpy)).toContain('Revert summary: 1 reverted, 1 naming a resource deleted outside cdkd.');
     expect(errors).toContain('re-running --revert refuses them again until that resource is recovered');
     expect(errors).not.toContain('to retry');
+    expect(errors).not.toContain('secretsmanager:GetSecretValue');
     expect(errors).not.toContain('NoSuchResponseHeadersPolicy');
+    // The plan, printed before the confirmation, says the same.
+    expect(stdout.join('')).toContain(
+      `⊘ Dist (${DIST_TYPE}): NOT reverted — its revert would send the id of Policy (${POLICY_TYPE})`
+    );
+  });
+
+  it('a Cloud Control write-only key resent from the template counts: refused before any update', async () => {
+    const writerUpdate = vi.fn(async () => ({ physicalId: 'w', wasReplaced: false }));
+    const base = mockRegistryGetProvider.getMockImplementation()!;
+    mockRegistryGetProvider.mockImplementation((type: string) =>
+      type === 'AWS::Test::Writer'
+        ? { readCurrentState: vi.fn(async () => ({ Description: 'live' })), update: writerUpdate }
+        : base(type)
+    );
+    mockGetState.mockImplementation(async () =>
+      state(
+        { DistributionConfig: distConfig(MANAGED_ID, FN) },
+        {
+          Writer: {
+            physicalId: 'w',
+            resourceType: 'AWS::Test::Writer',
+            provisionedBy: 'cc-api',
+            properties: { Description: 'd', Target: POLICY_ID },
+            observedProperties: { Description: 'd' },
+          },
+        }
+      )
+    );
+
+    await runRevert();
+
+    expect(writerUpdate).not.toHaveBeenCalled();
+    expect(text(errorSpy)).toContain(
+      '✗ TestStack/Writer (AWS::Test::Writer): refused to revert — its revert would send the id of ' +
+        `Policy (${POLICY_TYPE})`
+    );
+  });
+
+  it('beside another error, the retry stays for that one and says the refused ones refuse again', async () => {
+    subUpdate.mockRejectedValue(new Error('Throttled'));
+    mockGetState.mockImplementation(async () =>
+      state({ DistributionConfig: distConfig(POLICY_ID, FN) })
+    );
+
+    await runRevert();
+
+    const errors = text(errorSpy);
+    expect(errors).toContain('to retry');
+    expect(errors).toContain('re-running --revert refuses them again until that resource is recovered');
   });
 
   it('a revert whose target does not name the deleted resource still goes through', async () => {
@@ -284,7 +365,7 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
       },
       [o]
     );
-    const refusals = deletedReferenceRefusals([parent, child], new Map(), () => false);
+    const refusals = deletedReferenceRefusals([parent, child], () => [], () => false);
     expect(refusals.get(o)).toContain('Queue (AWS::SQS::Queue) in Parent~Child (us-east-1)');
   });
 
@@ -295,7 +376,7 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     const sends = (value: unknown) => {
       const o = drifted('P', 'AWS::IAM::Policy', ['PolicyDocument'], { PolicyDocument: {} });
       const r = report('S2', { P: { physicalId: 'p', resourceType: 'AWS::IAM::Policy', properties: { PolicyDocument: value } } }, [o]);
-      return deletedReferenceRefusals([del, r], new Map(), () => false).has(o);
+      return deletedReferenceRefusals([del, r], () => [], () => false).has(o);
     };
     expect(sends({ Statement: [{ Resource: `${queueArn}/*` }] })).toBe(true);
     expect(sends(JSON.stringify({ Resource: queueArn }))).toBe(true);
@@ -310,7 +391,7 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     const sends = (value: unknown, region = 'us-east-1') => {
       const o = drifted('R', 'AWS::X::Z', ['Ref'], { Ref: 'other' });
       const r = report('S2', { R: { physicalId: 'r', resourceType: 'AWS::X::Z', properties: { Ref: value } } }, [o], region);
-      return deletedReferenceRefusals([del, r], new Map(), () => false).has(o);
+      return deletedReferenceRefusals([del, r], () => [], () => false).has(o);
     };
     expect(sends('42')).toBe(true);
     expect(sends('420')).toBe(false);
@@ -324,7 +405,7 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
       DeadLetterConfig: { TargetArn: queueArn, Extra: 1 },
     });
     const r = report('S2', { Fn: { physicalId: 'fn', resourceType: 'AWS::Lambda::Function', properties: { DeadLetterConfig: { TargetArn: queueArn } } } }, [o]);
-    expect(deletedReferenceRefusals([del, r], new Map(), () => false).has(o)).toBe(false);
+    expect(deletedReferenceRefusals([del, r], () => [], () => false).has(o)).toBe(false);
   });
 
   it("a Cloud Control write-only resend key sends the template's value, which counts", () => {
@@ -335,14 +416,80 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
       { C: { physicalId: 'c', resourceType: 'AWS::Pipes::Pipe', properties: { Description: 'd', Target: queueArn }, observedProperties: { Description: 'd' } } },
       [o]
     );
-    expect(deletedReferenceRefusals([del, r], new Map(), () => false).has(o)).toBe(false);
-    expect(deletedReferenceRefusals([del, r], new Map([[o, ['Target']]]), () => false).has(o)).toBe(true);
+    expect(deletedReferenceRefusals([del, r], () => [], () => false).has(o)).toBe(false);
+    expect(deletedReferenceRefusals([del, r], () => [['Target']], () => false).has(o)).toBe(true);
+  });
+
+  it("an id a live record also holds is the parent's, not the deleted resource's (bucket policy, Lambda URL)", () => {
+    const fnArn = 'arn:aws:lambda:us-east-1:123456789012:function:f';
+    const stack = report(
+      'S',
+      {
+        Bucket: { physicalId: 'my-bucket', resourceType: 'AWS::S3::Bucket', properties: {}, attributes: { Arn: 'arn:aws:s3:::my-bucket' } },
+        BucketPolicy: { physicalId: 'my-bucket', resourceType: 'AWS::S3::BucketPolicy', properties: { Bucket: 'my-bucket' } },
+        Fn: { physicalId: 'f', resourceType: 'AWS::Lambda::Function', properties: { Environment: { BUCKET: 'my-bucket' } }, attributes: { Arn: fnArn } },
+        Url: { physicalId: fnArn, resourceType: 'AWS::Lambda::Url', properties: { TargetFunctionArn: fnArn }, attributes: { FunctionArn: fnArn } },
+      },
+      [
+        { kind: 'deleted', logicalId: 'BucketPolicy', resourceType: 'AWS::S3::BucketPolicy' },
+        { kind: 'deleted', logicalId: 'Url', resourceType: 'AWS::Lambda::Url' },
+      ]
+    );
+    expect(deletedResourceIds([stack])).toEqual([]);
+    // A parent outside cdkd state: the id the deleted record was given is not its own.
+    const external = report(
+      'S',
+      { BucketPolicy: { physicalId: 'ext-bucket', resourceType: 'AWS::S3::BucketPolicy', properties: { Bucket: 'ext-bucket' } } },
+      [{ kind: 'deleted', logicalId: 'BucketPolicy', resourceType: 'AWS::S3::BucketPolicy' }]
+    );
+    expect(deletedResourceIds([external])).toEqual([]);
+  });
+
+  it('the baseline decides a drifted key: observedProperties over properties', () => {
+    const del = report('S', { Queue: queueRecord }, [deletedQueue]);
+    const sends = (observed: unknown, declared: unknown) => {
+      const o = drifted('Fn', 'AWS::Lambda::Function', ['DeadLetterConfig'], { DeadLetterConfig: {} });
+      const r = report('S2', { Fn: { physicalId: 'fn', resourceType: 'AWS::Lambda::Function', properties: { DeadLetterConfig: declared }, observedProperties: { DeadLetterConfig: observed } } }, [o]);
+      return deletedReferenceRefusals([del, r], () => [], () => false).has(o);
+    };
+    expect(sends({ TargetArn: queueArn }, { TargetArn: 'x' })).toBe(true);
+    expect(sends({ TargetArn: 'x' }, { TargetArn: queueArn })).toBe(false);
+  });
+
+  it('a grafted template path counts at its own position only, list items included', () => {
+    const del = report('S', { Queue: queueRecord }, [deletedQueue]);
+    const o = drifted('C', 'AWS::Pipes::Pipe', ['Description'], { Description: 'live', Targets: [{ Arn: 'other', Key: queueArn }] });
+    const r = report(
+      'S2',
+      { C: { physicalId: 'c', resourceType: 'AWS::Pipes::Pipe', properties: { Description: 'd', Targets: [{ Arn: queueArn, Key: 'k' }] }, observedProperties: { Description: 'd' } } },
+      [o]
+    );
+    const refuses = (paths: string[][]) => deletedReferenceRefusals([del, r], () => paths, () => false).has(o);
+    expect(refuses([['Targets', '*', 'Arn']])).toBe(true);
+    // AWS holds the reference at `Key`, not at `Arn`: only the same position exempts.
+    expect(refuses([['Targets', '*', 'Key']])).toBe(false);
+    expect(refuses([])).toBe(false);
+    expect(revertTemplatePaths(['W'], false, [['X', 'Y']])).toEqual([['W']]);
+    expect(revertTemplatePaths(['W'], true, [['X', 'Y']])).toEqual([['W'], ['X', 'Y']]);
+  });
+
+  it('blockedOutcomes counts a deleted-reference refusal as a whole-resource block', () => {
+    const o = drifted('Fn', 'AWS::Lambda::Function', ['X'], {});
+    const blocked = blockedOutcomes({
+      masked: new Map(),
+      deletedRef: new Map([[o, 'r']]),
+      sibling: new Map(),
+      writeOnlyUnknown: new Set(),
+      createOnly: new Map(),
+      unsetRefused: new Set(),
+    });
+    expect(blocked.has(o)).toBe(true);
   });
 
   it('an outcome another arm already refused is skipped', () => {
     const del = report('S', { Queue: queueRecord }, [deletedQueue]);
     const o = drifted('Fn', 'AWS::Lambda::Function', ['DeadLetterConfig'], { DeadLetterConfig: {} });
     const r = report('S2', { Fn: { physicalId: 'fn', resourceType: 'AWS::Lambda::Function', properties: { DeadLetterConfig: { TargetArn: queueArn } } } }, [o]);
-    expect(deletedReferenceRefusals([del, r], new Map(), () => true).size).toBe(0);
+    expect(deletedReferenceRefusals([del, r], () => [], () => true).size).toBe(0);
   });
 });

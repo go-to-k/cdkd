@@ -83,6 +83,7 @@ export function finishRevertRun(
         (resourceErrors > 0
           ? ` Other stacks also reported ${resourceErrors} resource error(s) above.`
           : '') +
+        (deletedRefSentence ? ` ${deletedRefSentence}` : '') +
         (notDoneSentence ? ` ${notDoneSentence}` : '')
     );
   }
@@ -101,9 +102,11 @@ export function finishRevertRun(
       `Revert completed with ${resourceErrors} resource ` +
         `error(s) (${totalFailed} AWS update failure(s), ${totalUnsupported} ` +
         `update-not-supported, ${refused} refused or unresolvable — those never ` +
-        `reached provider.update; each per-resource message above names its cause and remedy, ` +
-        `e.g. missing secretsmanager:GetSecretValue / ssm:GetParameter grants for an ` +
-        `unresolvable reference). ` +
+        `reached provider.update; each per-resource message above names its cause and remedy` +
+        (resourceErrors === deletedRefRefused
+          ? '). '
+          : `, e.g. missing secretsmanager:GetSecretValue / ssm:GetParameter grants for an ` +
+            `unresolvable reference). `) +
         // USAGE text in Commander's own spelling, matching the four sites in
         // `state.ts` and `destroy.ts` this PR converts for the same reason: the
         // reader supplies their own stack name, and `[stacks...]` is what

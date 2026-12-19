@@ -360,16 +360,18 @@ resources in place and cannot create one. `--accept` records changed values
 and does not remove a resource from state.
 
 A run that meets a deleted resource refuses it by name and still resolves
-every other drifted resource. It then exits `2`.
+every other drifted resource. It then exits `2`. With `--dry-run`, or when you
+answer no at the prompt, it exits `0`.
 
 `--revert` also refuses, before any AWS call, a drifted resource whose update
 would send the deleted resource's id, in any stack of the run, nested stacks
 included. A value counts when it equals the deleted resource's recorded
 physical id in the same region, or equals or contains one of its ARNs (its
-physical id or a recorded attribute starting with `arn:`). A property where AWS
-already holds that reference does not count. The plan marks such a resource
-`⊘ ... NOT reverted` and names the deleted one. With `--dry-run`, or when you
-answer no at the prompt, it exits `0`.
+physical id or a recorded attribute starting with `arn:`). An id another
+resource of the run still holds does not count, nor one the deleted resource
+was given in its own properties (a bucket policy records its bucket's name),
+and nor does a property where AWS already holds that reference. The plan marks
+such a resource `⊘ ... NOT reverted` and names the deleted one.
 
 A plain `cdkd deploy` does not bring the resource back either. A deploy
 compares your template with cdkd state, and neither of those changed when the

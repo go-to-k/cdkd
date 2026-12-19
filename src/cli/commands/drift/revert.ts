@@ -75,7 +75,7 @@ import {
 } from '../../../provisioning/write-only-properties.js';
 import { reportAwsEmulatorRegistryMiss } from '../../../provisioning/describe-type.js';
 import { finishRevertRun } from './revert-summary.js';
-import { deletedReferenceRefusals } from './revert-deleted-refs.js';
+import { deletedReferenceRefusals, revertTemplatePaths } from './revert-deleted-refs.js';
 import {
   humanTextSink,
   printRevertPlan,
@@ -297,7 +297,15 @@ export async function runRevert(
   // deleted; refused in the plan and before any update. No AWS call.
   const deletedRefRefusals = deletedReferenceRefusals(
     reports,
-    writeOnlyResend,
+    (o, report) =>
+      revertTemplatePaths(
+        writeOnlyResend.get(o) ?? [],
+        regionScope(report.region).registry.getProviderFor({
+          resourceType: o.resourceType,
+          provisionedBy: report.state.resources[o.logicalId]?.provisionedBy,
+        }).provisionedBy === 'cc-api',
+        [...getSettledWriteOnlyPropertyPaths(o.resourceType), ...maskedMemberPaths(o.resourceType)]
+      ),
     (o) => writeOnlyUnknown.has(o) || siblingRefusals.has(o) || maskedRefusals.has(o)
   );
 

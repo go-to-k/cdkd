@@ -32,7 +32,7 @@ function leaves(value: unknown): string[] {
 
 function oracleNames(
   value: unknown,
-  d: { physicalId: string; arn?: string; region: string },
+  d: { physicalId: string; arn?: string | undefined; region: string },
   region: string
 ): boolean {
   const arnRe =
@@ -96,8 +96,14 @@ describe('a revert never sends a new reference to a resource deleted in the same
         physicalId: fc.constant(physicalId),
         arnAttr: fc.boolean(),
         baseline: bag,
+        declared: bag,
         aws: bag,
         changed: fc.subarray([...KEYS], { minLength: 1 }),
+        resent: fc.subarray([...KEYS]),
+        // The deleted record was GIVEN its physical id (a bucket policy's bucket).
+        givenOwnId: fc.boolean(),
+        // A live record of the run holds the deleted record's physical id too.
+        liveHoldsId: fc.boolean(),
         sameRegion: fc.boolean(),
         where: fc.constantFrom('same', 'otherStack', 'nestedChild'),
       });
@@ -115,7 +121,7 @@ describe('a revert never sends a new reference to a resource deleted in the same
         const deletedRecord: ResourceState = {
           physicalId: s.physicalId,
           resourceType: 'AWS::X::Gone',
-          properties: {},
+          properties: s.givenOwnId ? { Parent: s.physicalId } : {},
           ...(arnAttr !== undefined && !s.physicalId.startsWith('arn:')
             ? { attributes: { Arn: arnAttr } }
             : {}),
@@ -131,26 +137,47 @@ describe('a revert never sends a new reference to a resource deleted in the same
         const readerRecord: ResourceState = {
           physicalId: 'reader',
           resourceType: 'AWS::X::Reader',
-          properties: s.baseline,
+          properties: s.declared,
           observedProperties: s.baseline,
         };
+        const liveRecords: Record<string, ResourceState> = s.liveHoldsId
+          ? { Parent: { physicalId: s.physicalId, resourceType: 'AWS::X::Parent', properties: {} } }
+          : {};
         const sameReport = s.where === 'same' && s.sameRegion;
         const reports = sameReport
-          ? [report('S', region, { Gone: deletedRecord, Reader: readerRecord }, [deletedRow, outcome])]
+          ? [
+              report('S', region, { Gone: deletedRecord, Reader: readerRecord, ...liveRecords }, [
+                deletedRow,
+                outcome,
+              ]),
+            ]
           : [
-              report('S', region, { Reader: readerRecord }, [outcome]),
+              report('S', region, { Reader: readerRecord, ...liveRecords }, [outcome]),
               report(s.where === 'nestedChild' ? 'S~Child' : 'T', deletedRegion, { Gone: deletedRecord }, [
                 deletedRow,
               ]),
             ];
 
-        const refused = deletedReferenceRefusals(reports, new Map(), () => false).has(outcome);
+        const refused = deletedReferenceRefusals(
+          reports,
+          () => s.resent.map((k) => [k]),
+          () => false
+        ).has(outcome);
 
+        // An id the deleted record was given, or a live record holds, is not its own.
+        const idIsOwn = !s.givenOwnId && !s.liveHoldsId;
+        const arnIsOwn = arnAttr !== undefined && (arnAttr !== s.physicalId || idIsOwn);
+        const d = {
+          physicalId: idIsOwn ? s.physicalId : '\u0000none',
+          ...(arnIsOwn ? { arn: arnAttr } : {}),
+          region: deletedRegion,
+        };
         const payload = buildRevertNewProperties(outcome.changes, s.baseline, s.aws);
-        const d = { physicalId: s.physicalId, arn: arnAttr, region: deletedRegion };
-        const addsReference = s.changed.some(
-          (k) => oracleNames(payload[k], d, region) && !oracleNames(s.aws[k], d, region)
-        );
+        const adds = (sent: unknown, k: string) =>
+          oracleNames(sent, d, region) && !oracleNames(s.aws[k as 'A'], d, region);
+        const addsReference =
+          s.changed.some((k) => adds(payload[k], k)) ||
+          s.resent.some((k) => adds(s.declared[k], k));
         expect(refused).toBe(addsReference);
       }),
       { seed: SEED, numRuns: NUM_RUNS }
