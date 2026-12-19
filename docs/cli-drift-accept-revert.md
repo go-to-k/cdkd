@@ -114,6 +114,7 @@ the resource:
 | `possible sibling writer` | Another resource, in this stack or in another stack of the same state bucket and region, may manage a property the update would change, or another stack's state could not be read. |
 | `reference-unresolvable` | cdkd could not work out a secret value to send. |
 | `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS; the revert sent nothing for it. cdkd still tries the resource's other drifted properties; a resource another row also refuses is counted there only. |
+| `naming a resource deleted outside cdkd` | The update would send the id or ARN of a resource the same run reports deleted; cdkd made no AWS call for it. |
 
 What to do for each:
 
@@ -149,6 +150,12 @@ What to do for each:
   Reverting would send AWS the value it already holds and hide the
   difference. Run `cdkd deploy` to send the value again, or
   `cdkd drift --accept` to keep what AWS holds.
+- **`naming a resource deleted outside cdkd`** is printed as
+  `✗ <stack>/<id> (<type>): refused to revert — its revert would send the id of ...`,
+  naming the deleted resource. AWS refuses an update that names a resource
+  that is gone, so running `--revert` again cannot help. Recover the deleted
+  resource as [Deleted resources](#deleted-resources) describes, then run
+  `cdkd drift` again.
 
 ### Types that cannot be reverted in place
 
@@ -353,7 +360,15 @@ resources in place and cannot create one. `--accept` records changed values
 and does not remove a resource from state.
 
 A run that meets a deleted resource refuses it by name and still resolves
-every other drifted resource. It then exits `2`. With `--dry-run`, or when you
+every other drifted resource. It then exits `2`.
+
+`--revert` also refuses, before any AWS call, a drifted resource whose update
+would send the deleted resource's id, in any stack of the run, nested stacks
+included. A value counts when it equals the deleted resource's recorded
+physical id in the same region, or equals or contains one of its ARNs (its
+physical id or a recorded attribute starting with `arn:`). A property where AWS
+already holds that reference does not count. The plan marks such a resource
+`⊘ ... NOT reverted` and names the deleted one. With `--dry-run`, or when you
 answer no at the prompt, it exits `0`.
 
 A plain `cdkd deploy` does not bring the resource back either. A deploy

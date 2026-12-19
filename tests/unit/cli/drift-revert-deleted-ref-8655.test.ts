@@ -1,0 +1,348 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+import { RESOURCE_NOT_FOUND } from '../../../src/types/resource/read-state.js';
+import { renderLikeLogger } from '../../render-like-logger.js';
+import {
+  deletedReferenceRefusals,
+  deletedResourceIds,
+} from '../../../src/cli/commands/drift/revert-deleted-refs.js';
+import type { DriftedOutcome, StackDriftReport } from '../../../src/cli/commands/drift/outcome.js';
+
+/**
+ * go-to-k/cdkd#8655: `cdkd drift --revert` reported a response headers policy
+ * DELETED outside cdkd, then still sent the distribution's revert naming that
+ * policy's id; AWS refused it (`NoSuchResponseHeadersPolicy`) and the summary
+ * advised a retry that can never succeed. The revert naming a deleted
+ * resource is refused in the plan and before any update, and the other
+ * drifted resources still revert.
+ */
+const errorSpy = vi.hoisted(() => vi.fn());
+const warnSpy = vi.hoisted(() => vi.fn());
+const infoSpy = vi.hoisted(() => vi.fn());
+
+vi.mock('../../../src/utils/logger.js', () => ({
+  reserveStdoutForPayload: vi.fn(),
+  getLogger: () => ({
+    setLevel: vi.fn(),
+    getLevel: () => 'info',
+    debug: vi.fn(),
+    info: infoSpy,
+    warn: warnSpy,
+    error: errorSpy,
+    child: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  }),
+}));
+
+vi.mock('../../../src/cli/config-loader.js', () => ({
+  resolveStateBucketWithDefault: vi.fn(async () => 'test-bucket'),
+}));
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  AwsClients: vi.fn(() => ({
+    get s3() {
+      return {};
+    },
+    get iam() {
+      return { send: vi.fn() };
+    },
+    destroy: vi.fn(),
+  })),
+  setAwsClients: vi.fn(),
+  runWithStackAwsClients: (_clients: unknown, fn: () => unknown) => fn(),
+  getAwsClients: () => ({}),
+}));
+
+const mockGetState =
+  vi.fn<(stackName: string, region: string) => Promise<{ state: StackState; etag: string } | null>>();
+const mockListStacks = vi.fn<() => Promise<Array<{ stackName: string; region?: string }>>>();
+vi.mock('../../../src/state/s3-state-backend.js', () => ({
+  S3StateBackend: vi.fn(() => ({
+    destroyClient: vi.fn(),
+    getState: mockGetState,
+    listStacks: mockListStacks,
+    verifyBucketExists: vi.fn(async () => undefined),
+    saveState: vi.fn(async () => '"etag-2"'),
+  })),
+}));
+
+vi.mock('../../../src/state/lock-manager.js', () => ({
+  LockManager: vi.fn(() => ({
+    acquireLock: vi.fn(async () => true),
+    releaseLock: vi.fn(async () => undefined),
+  })),
+}));
+
+const mockRegistryGetProvider = vi.fn<(resourceType: string) => unknown>();
+vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+  ProviderRegistry: vi.fn(() => ({
+    getProvider: mockRegistryGetProvider,
+    getProviderFor: (input: { resourceType: string }) => ({
+      provider: mockRegistryGetProvider(input.resourceType),
+      provisionedBy: 'sdk',
+    }),
+    shouldSkipResource: () => false,
+    setCustomResourceResponseBucket: vi.fn(),
+  })),
+}));
+
+vi.mock('../../../src/provisioning/register-providers.js', () => ({
+  loadProviderClasses: vi.fn(async () => ({})),
+  registerAllProviders: vi.fn(),
+}));
+
+vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
+  CloudControlProvider: vi.fn(() => ({
+    readCurrentState: vi.fn(async () => undefined),
+  })),
+}));
+
+import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+
+const POLICY_TYPE = 'AWS::CloudFront::ResponseHeadersPolicy';
+const DIST_TYPE = 'AWS::CloudFront::Distribution';
+const SUB_TYPE = 'AWS::SNS::Subscription';
+const POLICY_ID = '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+const MANAGED_ID = '67f7725c-6f97-4210-82d7-5512b31e9d03';
+
+const distConfig = (policyId: string, fns: unknown[]) => ({
+  Enabled: true,
+  DefaultCacheBehavior: {
+    TargetOriginId: 'o1',
+    ViewerProtocolPolicy: 'allow-all',
+    ResponseHeadersPolicyId: policyId,
+    FunctionAssociations: fns,
+  },
+});
+const FN = [{ EventType: 'viewer-request', FunctionARN: 'arn:aws:cloudfront::123456789012:function/f' }];
+const SUB = { TopicArn: 'arn:aws:sns:us-east-1:123456789012:t', Protocol: 'sqs', RawMessageDelivery: 'false' };
+
+function record(type: string, physicalId: string, props: Record<string, unknown>): ResourceState {
+  return { physicalId, resourceType: type, properties: { ...props }, observedProperties: { ...props } };
+}
+
+function state(distRecorded: Record<string, unknown>): { state: StackState; etag: string } {
+  return {
+    state: {
+      version: 3,
+      stackName: 'TestStack',
+      region: 'us-east-1',
+      resources: {
+        Policy: record(POLICY_TYPE, POLICY_ID, { ResponseHeadersPolicyConfig: { Name: 'p' } }),
+        Dist: record(DIST_TYPE, 'E123', distRecorded),
+        Sub: record(SUB_TYPE, 'sub-1', SUB),
+      },
+      outputs: {},
+      lastModified: 0,
+    },
+    etag: '"etag-1"',
+  };
+}
+
+async function runRevert(): Promise<void> {
+  const original = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (() => true) as typeof process.stdout.write;
+  try {
+    const cmd = createDriftCommand();
+    cmd.exitOverride();
+    const done = cmd.parseAsync(['TestStack', '--revert', '--yes'], { from: 'user' }).catch(() => undefined);
+    for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(5_000);
+    await done;
+  } catch {
+    // The command exits through the stubbed `process.exit`.
+  } finally {
+    process.stdout.write = original;
+  }
+}
+
+const text = (spy: ReturnType<typeof vi.fn>): string =>
+  spy.mock.calls.map((c) => renderLikeLogger(c)).join('\n');
+
+describe('cdkd drift --revert refuses a revert naming a resource deleted in the same run (go-to-k/cdkd#8655)', () => {
+  let exitSpy: ReturnType<typeof vi.spyOn>;
+  let distUpdate: ReturnType<typeof vi.fn>;
+  let subUpdate: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mockGetState.mockReset();
+    mockListStacks.mockReset();
+    mockRegistryGetProvider.mockReset();
+    errorSpy.mockReset();
+    warnSpy.mockReset();
+    infoSpy.mockReset();
+    mockListStacks.mockResolvedValue([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    distUpdate = vi.fn(async () => ({ physicalId: 'E123', wasReplaced: false }));
+    subUpdate = vi.fn(async () => ({ physicalId: 'sub-1', wasReplaced: false }));
+    let subReads = 0;
+    mockRegistryGetProvider.mockImplementation((type: string) => {
+      if (type === POLICY_TYPE) return { readCurrentState: vi.fn(async () => RESOURCE_NOT_FOUND) };
+      if (type === DIST_TYPE) {
+        return {
+          readCurrentState: vi.fn(async () => ({ DistributionConfig: distConfig(MANAGED_ID, []) })),
+          update: distUpdate,
+        };
+      }
+      return {
+        // Drifted at detection, reverted on the re-read.
+        readCurrentState: vi.fn(async () =>
+          subReads++ === 0 ? { ...SUB, RawMessageDelivery: 'true' } : { ...SUB }
+        ),
+        update: subUpdate,
+      };
+    });
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('__exit__');
+    }) as never);
+  });
+
+  afterEach(() => {
+    exitSpy.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it('refuses the distribution before any update, reverts the other resource, and offers no retry', async () => {
+    mockGetState.mockImplementation(async () =>
+      state({ DistributionConfig: distConfig(POLICY_ID, FN) })
+    );
+
+    await runRevert();
+
+    expect(distUpdate).not.toHaveBeenCalled();
+    expect(subUpdate).toHaveBeenCalledTimes(1);
+    expect(exitSpy).toHaveBeenCalledWith(2);
+    const errors = text(errorSpy);
+    expect(errors).toContain(
+      `✗ TestStack/Dist (${DIST_TYPE}): refused to revert — its revert would send the id of ` +
+        `Policy (${POLICY_TYPE}) in TestStack (us-east-1), which this run found deleted outside cdkd`
+    );
+    expect(text(infoSpy)).toContain('Revert summary: 1 reverted, 1 naming a resource deleted outside cdkd.');
+    expect(errors).toContain('re-running --revert refuses them again until that resource is recovered');
+    expect(errors).not.toContain('to retry');
+    expect(errors).not.toContain('NoSuchResponseHeadersPolicy');
+  });
+
+  it('a revert whose target does not name the deleted resource still goes through', async () => {
+    // The recorded distribution already used the managed policy: only its
+    // function association drifted, and nothing it sends names the policy.
+    mockGetState.mockImplementation(async () =>
+      state({ DistributionConfig: distConfig(MANAGED_ID, FN) })
+    );
+
+    await runRevert();
+
+    expect(distUpdate).toHaveBeenCalledTimes(1);
+    expect(text(errorSpy)).not.toContain('refused to revert');
+  });
+});
+
+// The same record, seen by the selection `runRevert` calls (route-agnostic).
+const report = (
+  stackName: string,
+  resources: Record<string, ResourceState>,
+  outcomes: unknown[],
+  region = 'us-east-1'
+): StackDriftReport =>
+  ({
+    stackName,
+    region,
+    state: { version: 3, stackName, region, resources, outputs: {}, lastModified: 0 },
+    outcomes,
+  }) as unknown as StackDriftReport;
+
+const drifted = (logicalId: string, resourceType: string, paths: string[], aws: Record<string, unknown>) =>
+  ({
+    kind: 'drifted',
+    logicalId,
+    resourceType,
+    changes: paths.map((path) => ({ path, stateValue: 'x', awsValue: 'y' })),
+    awsProperties: aws,
+  }) as unknown as DriftedOutcome;
+
+describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
+  const queueArn = 'arn:aws:sqs:us-east-1:123456789012:q';
+  const deletedQueue = { kind: 'deleted', logicalId: 'Queue', resourceType: 'AWS::SQS::Queue' };
+  const queueRecord: ResourceState = {
+    physicalId: 'https://sqs.us-east-1.amazonaws.com/123456789012/q',
+    resourceType: 'AWS::SQS::Queue',
+    properties: {},
+    attributes: { Arn: queueArn, QueueName: 'q' },
+  };
+
+  it('a nested stack row deleted in the same run refuses the parent revert naming its ARN', () => {
+    const child = report('Parent~Child', { Queue: queueRecord }, [deletedQueue]);
+    const o = drifted('Fn', 'AWS::Lambda::Function', ['DeadLetterConfig.TargetArn'], {
+      DeadLetterConfig: { TargetArn: 'arn:aws:sqs:us-east-1:123456789012:other' },
+    });
+    const parent = report(
+      'Parent',
+      {
+        Fn: {
+          physicalId: 'fn',
+          resourceType: 'AWS::Lambda::Function',
+          properties: { DeadLetterConfig: { TargetArn: queueArn } },
+        },
+      },
+      [o]
+    );
+    const refusals = deletedReferenceRefusals([parent, child], new Map(), () => false);
+    expect(refusals.get(o)).toContain('Queue (AWS::SQS::Queue) in Parent~Child (us-east-1)');
+  });
+
+  it('an ARN embedded in a longer value counts; one followed by an identifier character does not', () => {
+    const del = report('S', { Queue: queueRecord }, [deletedQueue]);
+    const [d] = deletedResourceIds([del]);
+    expect(d!.arns).toEqual([queueArn]);
+    const sends = (value: unknown) => {
+      const o = drifted('P', 'AWS::IAM::Policy', ['PolicyDocument'], { PolicyDocument: {} });
+      const r = report('S2', { P: { physicalId: 'p', resourceType: 'AWS::IAM::Policy', properties: { PolicyDocument: value } } }, [o]);
+      return deletedReferenceRefusals([del, r], new Map(), () => false).has(o);
+    };
+    expect(sends({ Statement: [{ Resource: `${queueArn}/*` }] })).toBe(true);
+    expect(sends(JSON.stringify({ Resource: queueArn }))).toBe(true);
+    expect(sends({ Resource: `${queueArn}2` })).toBe(false);
+    expect(sends({ Resource: `${queueArn}-dlq` })).toBe(false);
+  });
+
+  it('a bare physical id matches exactly and in its own region only', () => {
+    const del = report('S', { Rule: { physicalId: '42', resourceType: 'AWS::X::Y', properties: {} } }, [
+      { kind: 'deleted', logicalId: 'Rule', resourceType: 'AWS::X::Y' },
+    ]);
+    const sends = (value: unknown, region = 'us-east-1') => {
+      const o = drifted('R', 'AWS::X::Z', ['Ref'], { Ref: 'other' });
+      const r = report('S2', { R: { physicalId: 'r', resourceType: 'AWS::X::Z', properties: { Ref: value } } }, [o], region);
+      return deletedReferenceRefusals([del, r], new Map(), () => false).has(o);
+    };
+    expect(sends('42')).toBe(true);
+    expect(sends('420')).toBe(false);
+    expect(sends('id-42')).toBe(false);
+    expect(sends('42', 'eu-west-1')).toBe(false);
+  });
+
+  it('a key AWS already holds the reference under is no new reference', () => {
+    const del = report('S', { Queue: queueRecord }, [deletedQueue]);
+    const o = drifted('Fn', 'AWS::Lambda::Function', ['DeadLetterConfig'], {
+      DeadLetterConfig: { TargetArn: queueArn, Extra: 1 },
+    });
+    const r = report('S2', { Fn: { physicalId: 'fn', resourceType: 'AWS::Lambda::Function', properties: { DeadLetterConfig: { TargetArn: queueArn } } } }, [o]);
+    expect(deletedReferenceRefusals([del, r], new Map(), () => false).has(o)).toBe(false);
+  });
+
+  it("a Cloud Control write-only resend key sends the template's value, which counts", () => {
+    const del = report('S', { Queue: queueRecord }, [deletedQueue]);
+    const o = drifted('C', 'AWS::Pipes::Pipe', ['Description'], { Description: 'live' });
+    const r = report(
+      'S2',
+      { C: { physicalId: 'c', resourceType: 'AWS::Pipes::Pipe', properties: { Description: 'd', Target: queueArn }, observedProperties: { Description: 'd' } } },
+      [o]
+    );
+    expect(deletedReferenceRefusals([del, r], new Map(), () => false).has(o)).toBe(false);
+    expect(deletedReferenceRefusals([del, r], new Map([[o, ['Target']]]), () => false).has(o)).toBe(true);
+  });
+
+  it('an outcome another arm already refused is skipped', () => {
+    const del = report('S', { Queue: queueRecord }, [deletedQueue]);
+    const o = drifted('Fn', 'AWS::Lambda::Function', ['DeadLetterConfig'], { DeadLetterConfig: {} });
+    const r = report('S2', { Fn: { physicalId: 'fn', resourceType: 'AWS::Lambda::Function', properties: { DeadLetterConfig: { TargetArn: queueArn } } } }, [o]);
+    expect(deletedReferenceRefusals([del, r], new Map(), () => true).size).toBe(0);
+  });
+});

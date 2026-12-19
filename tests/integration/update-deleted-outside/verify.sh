@@ -10,15 +10,22 @@
 #
 # Phases:
 #   1. Deploy Target (VisibilityTimeout 30) and Survivor.
-#   2. Delete Target with `aws sqs delete-queue` and wait until SQS reports it gone.
+#   2. Clear Reader's RedrivePolicy (dead-letter queue: Target) out of band,
+#      then delete Target with `aws sqs delete-queue` and wait until SQS
+#      reports it gone.
+#   2b. `cdkd drift --revert` (issue #8655): Target is refused as deleted, and
+#      Reader's revert, which would send the deleted Target's ARN, is refused
+#      before any AWS call, naming Target, with no `to retry` advice; Reader's
+#      RedrivePolicy stays empty in AWS.
 #   3. CDKD_TEST_UPDATE=update (Target 30 -> 60): the deploy FAILS; its output
 #      names Target as deleted outside cdkd, prints the remedy and never names
 #      `--revert-failed`; no rollback-journal.json is left; Survivor is intact.
 #   4. The printed remedy, step one: CDKD_TEST_UPDATE=removed (Target leaves the
 #      app) deploys clean and drops Target's record.
 #   5. Step two: CDKD_TEST_UPDATE=update (Target restored) deploys clean and
-#      creates a new Target with VisibilityTimeout 60.
-#   6. Destroy, assert both queues and the state file are gone.
+#      creates a new Target with VisibilityTimeout 60; Reader's dead-letter
+#      queue is the new Target.
+#   6. Destroy, assert every queue and the state file are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -153,8 +160,15 @@ env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
 
 TARGET_URL="$(state_field Target '.physicalId')"
 SURVIVOR_URL="$(state_field Survivor '.physicalId')"
-if [ -z "${TARGET_URL}" ] || [ -z "${SURVIVOR_URL}" ]; then
-  echo "FAIL: no recorded physicalId for Target ('${TARGET_URL}') or Survivor ('${SURVIVOR_URL}')" >&2
+READER_URL="$(state_field Reader '.physicalId')"
+if [ -z "${TARGET_URL}" ] || [ -z "${SURVIVOR_URL}" ] || [ -z "${READER_URL}" ]; then
+  echo "FAIL: no recorded physicalId for Target ('${TARGET_URL}'), Survivor ('${SURVIVOR_URL}') or Reader ('${READER_URL}')" >&2
+  exit 1
+fi
+TARGET_ARN="$(queue_attr "${TARGET_URL}" QueueArn)"
+READER_REDRIVE="$(queue_attr "${READER_URL}" RedrivePolicy)"
+if [[ "${READER_REDRIVE}" != *"\"${TARGET_ARN}\""* ]]; then
+  echo "FAIL: Reader's dead-letter queue is not Target (${TARGET_ARN})" >&2
   exit 1
 fi
 if [ "$(queue_attr "${TARGET_URL}" VisibilityTimeout)" != "30" ]; then
@@ -164,7 +178,9 @@ fi
 echo "    OK: Target ${TARGET_URL##*/} and Survivor ${SURVIVOR_URL##*/} deployed"
 
 # --- Phase 2: delete Target outside cdkd ------------------------------------
-echo "==> Phase 2: delete Target out of band"
+echo "==> Phase 2: clear Reader's RedrivePolicy, then delete Target out of band"
+aws sqs set-queue-attributes --queue-url "${READER_URL}" --attributes '{"RedrivePolicy":""}' \
+  --region "${REGION}"
 aws sqs delete-queue --queue-url "${TARGET_URL}" --region "${REGION}"
 # SQS documents up to 60s before a deleted queue stops answering; wait for the
 # not-found the deploy's update and cdkd's read will both meet.
@@ -183,6 +199,47 @@ if [ -z "${GONE}" ]; then
   exit 1
 fi
 echo "    OK: SQS reports Target gone"
+
+# --- Phase 2b: drift --revert refuses a revert naming the deleted Target -------
+# Issue #8655: Reader's revert would send Target's ARN, which SQS refuses
+# (`Dead letter target does not exist`); re-running can never succeed while
+# Target is gone, so cdkd must refuse it before any AWS call.
+echo "==> Phase 2b: cdkd drift --revert with Target deleted and Reader drifted"
+REVERT_LOG="${LOG_DIR}/phase2b.log"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${REVERT_LOG}" 2>&1
+RC=$?
+set -e
+cat "${REVERT_LOG}"
+if [ "${RC}" -ne 2 ]; then
+  echo "FAIL (#8655): drift --revert exited ${RC}, expected 2" >&2
+  exit 1
+fi
+# Sentinel: Target's own refusal, so the Reader line below is judged in a run
+# that saw Target deleted.
+if ! grep -qF 'Target (AWS::SQS::Queue): NOT reverted' "${REVERT_LOG}"; then
+  echo "FAIL: drift --revert did not refuse Target as deleted" >&2
+  exit 1
+fi
+if ! grep -qF 'Reader (AWS::SQS::Queue): refused to revert — its revert would send the id of Target (AWS::SQS::Queue)' "${REVERT_LOG}"; then
+  echo "FAIL (#8655): Reader's revert naming the deleted Target was not refused by name" >&2
+  exit 1
+fi
+if grep -qF 'Dead letter target does not exist' "${REVERT_LOG}"; then
+  echo "FAIL (#8655): Reader's revert reached SQS with the deleted Target's ARN" >&2
+  exit 1
+fi
+if grep -qF 'to retry' "${REVERT_LOG}"; then
+  echo "FAIL (#8655): drift --revert still advises a retry that cannot succeed while Target is gone" >&2
+  exit 1
+fi
+READER_REDRIVE="$(queue_attr "${READER_URL}" RedrivePolicy)"
+if [ "${READER_REDRIVE}" != "None" ] && [ -n "${READER_REDRIVE}" ]; then
+  echo "FAIL (#8655): Reader's RedrivePolicy changed in AWS: '${READER_REDRIVE}'" >&2
+  exit 1
+fi
+echo "    OK: Reader's revert refused naming the deleted Target, no retry advice, Reader unchanged"
 
 # --- Phase 3: the update of the deleted Target -------------------------------
 echo "==> Phase 3: redeploy with Target's VisibilityTimeout 30 -> 60 (CDKD_TEST_UPDATE=update)"
@@ -249,16 +306,23 @@ if [ "${NEW_VT}" != "60" ]; then
   exit 1
 fi
 echo "    OK: Target re-created as ${NEW_TARGET_URL##*/} with VisibilityTimeout 60"
+NEW_TARGET_ARN="$(queue_attr "${NEW_TARGET_URL}" QueueArn)"
+READER_REDRIVE="$(queue_attr "${READER_URL}" RedrivePolicy)"
+if [[ "${READER_REDRIVE}" != *"\"${NEW_TARGET_ARN}\""* ]]; then
+  echo "FAIL (#8655): after the remedy, Reader's dead-letter queue is not the new Target" >&2
+  exit 1
+fi
+echo "    OK: Reader's dead-letter queue is the new Target"
 
 # --- Phase 6: destroy ---------------------------------------------------------
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-for url in "${NEW_TARGET_URL}" "${SURVIVOR_URL}"; do
+for url in "${NEW_TARGET_URL}" "${SURVIVOR_URL}" "${READER_URL}"; do
   assert_gone "queue ${url##*/} still exists after destroy" aws sqs get-queue-url --queue-name "${url##*/}" --region "${REGION}"
 done
-echo "    OK: both queues are gone"
+echo "    OK: every queue is gone"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 

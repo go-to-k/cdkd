@@ -145,6 +145,8 @@ export async function refuseUnappliedMarkChanges(
  */
 export function blockedOutcomes(refusals: {
   masked: ReadonlyMap<DriftedOutcome, unknown>;
+  /** go-to-k/cdkd#8655: the revert names a resource deleted outside cdkd. */
+  deletedRef?: ReadonlyMap<DriftedOutcome, unknown>;
   sibling: ReadonlyMap<DriftedOutcome, unknown>;
   writeOnlyUnknown: ReadonlySet<DriftedOutcome>;
   createOnly: ReadonlyMap<DriftedOutcome, readonly string[]>;
@@ -152,6 +154,7 @@ export function blockedOutcomes(refusals: {
 }): Set<DriftedOutcome> {
   return new Set([
     ...refusals.masked.keys(),
+    ...(refusals.deletedRef?.keys() ?? []),
     ...refusals.sibling.keys(),
     ...refusals.writeOnlyUnknown,
     ...[...refusals.createOnly].filter(([, paths]) => paths.length > 0).map(([o]) => o),
