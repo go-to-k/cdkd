@@ -220,6 +220,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       IssuerConfiguration: KEPT_10,
       KeyConfiguration: RESET_10,
       LambdaConfig: RESET_10,
+      // Removed together with a declared EnabledMfas, CloudFormation turns MFA
+      // OFF (#8672 shapes it, `withCognitoMfaOff`). With no EnabledMfas declared
+      // before either (an SMS pool's default factor), both engines keep MFA ON /
+      // OPTIONAL (us-east-1 2026-12-20, #8681), so cdkd sends the plain removal.
       MfaConfiguration: refusedViaCc10(
         'Cognito cannot turn MFA off while EnabledMfas configures a factor',
         'remove EnabledMfas as well, or keep MfaConfiguration',

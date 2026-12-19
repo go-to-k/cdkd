@@ -276,6 +276,10 @@ describe('email-OTP message without EMAIL_OTP is inert (#8646)', () => {
           !hasMfaConfigProps(desired) &&
           // The #1160 arm already sends the one reset when the previous pool had MFA on.
           plain.calls.filter(isReset).length === 0 &&
+          // A removed ON / OPTIONAL with no factor keeps MFA, and an OFF reset
+          // would turn it off (#8681).
+          (desired['MfaConfiguration'] !== undefined ||
+            (previous['MfaConfiguration'] !== 'ON' && previous['MfaConfiguration'] !== 'OPTIONAL')) &&
           removed.error === undefined;
         expect(resets, where).toBe(expectsReset ? 2 : 0);
         expect(removed.turnedOff, where).toBe(plain.turnedOff);

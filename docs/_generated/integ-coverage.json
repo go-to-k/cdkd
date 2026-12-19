@@ -8681,6 +8681,7 @@
         "budgets-action",
         "cc-api-fallback",
         "cc-cleared-sibling-resend",
+        "cc-cognito-removals",
         "cc-getatt-readback",
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
@@ -8892,6 +8893,9 @@
         ],
         "cc-cleared-sibling-resend": [
           "l1"
+        ],
+        "cc-cognito-removals": [
+          "literal"
         ],
         "cc-getatt-readback": [
           "l2"

@@ -57,7 +57,7 @@ cc-api-fallback	2026-12-19T17:44:29Z	PASS	285	verify.sh	rc ok, orph clean (#8677
 cc-api-fallback-transitions	2026-12-19T17:44:29Z	PASS	103	verify.sh	rc ok, orph clean (#8677)
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
-cc-cognito-removals	2026-12-19T18:57:05Z	PASS	602	verify.sh	rc ok, orph clean (#8672 PR #8682, MFA arm)
+cc-cognito-removals	2026-12-19T20:22:46Z	PASS	988	verify.sh	rc ok, orph clean (#8681 PR #8684, SmsRole + SdkPool sms arms, rollback-sms)
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone
 cc-elbv2-attributes	2026-12-16T03:18:24Z	PASS	696	verify.sh	dc8dcfbd7 plus final snapshot, us-east-1, SDK/CC/template all 48 attributes and 3 identities unchanged per arm, template unmanaged HTTP2=false kept, 7 deleted, 0 errors, 0 orphans
 cc-failed-update-revert	2026-12-19T17:50:13Z	PASS	286	verify.sh	rc ok, orph clean, phase 4b ok (e317f2311)

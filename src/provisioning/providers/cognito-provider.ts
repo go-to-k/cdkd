@@ -49,6 +49,7 @@ import {
   restoreMfaConfig,
   retryOnTransientControlPlane,
   turnOffRemovedMfa,
+  removedMfaToTurnOff,
   resetMfaConfigOff,
 } from './cognito/mfa-apply.js';
 import {
@@ -456,9 +457,27 @@ export class CognitoUserPoolProvider implements ResourceProvider {
   turnOffRemovedMfa(
     logicalId: string,
     physicalId: string,
-    previousMfaConfiguration: string
+    previousMfaConfiguration: string,
+    restoring?: boolean
   ): Promise<void> {
-    return turnOffRemovedMfa.call(this, logicalId, physicalId, previousMfaConfiguration);
+    return turnOffRemovedMfa.call(this, logicalId, physicalId, previousMfaConfiguration, restoring);
+  }
+
+  removedMfaToTurnOff(
+    logicalId: string,
+    physicalId: string,
+    properties: Record<string, unknown>,
+    previousProperties: Record<string, unknown>,
+    context: UpdateContext | undefined
+  ): { level: string; restoring: boolean; kept: boolean } {
+    return removedMfaToTurnOff.call(
+      this,
+      logicalId,
+      physicalId,
+      properties,
+      previousProperties,
+      context
+    );
   }
 
   resetMfaConfigOff(

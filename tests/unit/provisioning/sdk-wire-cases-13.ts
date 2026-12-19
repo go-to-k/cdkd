@@ -1011,6 +1011,7 @@ const USER_POOL_CASE: TypeCase = {
       expectedSilent: {
         'update-remove:SmsConfiguration': cognitoKept('SmsConfiguration'),
         'update-remove:UserPoolName': COGNITO_NAME_KEPT,
+        'update-remove:MfaConfiguration': `MFA on with no factor declared (an SMS pool's default) is kept on removal: UpdateUserPool keeps an omitted MfaConfiguration and CloudFormation keeps it on the same edit (real CloudFormation A/B, #8681), so update() only warns (${COGNITO_SRC}mfa-apply.ts removedMfaToTurnOff)`,
       },
     },
     {
