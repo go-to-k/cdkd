@@ -11,7 +11,6 @@ import {
   declaresMember,
   sendsKeptMember,
   createTimeOnlyChanges,
-  previousMfaOn,
   isEmptyObjectPlaceholder,
   withPreviousCreateTimeOnly,
   STANDARD_USER_POOL_ATTRIBUTES,
@@ -27,7 +26,6 @@ import {
   clearsRemovedMfaConfig,
   withoutOffFactorEchoes,
   withOffEmailOtpCleared,
-  withoutIgnoredEmailOtpMessage,
 } from './mfa-request.js';
 import {
   ProvisioningError,
@@ -491,14 +489,15 @@ export async function update(
   );
 
   // A template that drops `MfaConfiguration` and every factor property sends
-  // no MFA member, which leaves MFA on; CloudFormation turns it OFF (issue
-  // #1160, measured at `turnOffRemovedMfa`).
-  const removedMfa =
-    classifyDeclaredMfaConfiguration(properties['MfaConfiguration']) === 'absent' &&
-    !hasMfaConfigProps(properties)
-      ? // A previous message / subject without EMAIL_OTP left MFA OFF (#8646).
-        previousMfaOn(withoutIgnoredEmailOtpMessage(previousProperties))
-      : '';
+  // no MFA member, which leaves MFA on; CloudFormation turns it OFF only after
+  // a declared factor (#1160, #8681, measured at `removedMfaToTurnOff`).
+  const removedMfa = this.removedMfaToTurnOff(
+    logicalId,
+    physicalId,
+    properties,
+    previousProperties,
+    context
+  );
   // A template that drops every factor under OFF leaves the factor blocks on
   // the pool (issue #7128). Both arms send the same reset; the `else if`
   // below sends it once.
@@ -719,9 +718,9 @@ export async function update(
     // LAST, after the untag: a failed untag (a role without
     // cognito-idp:UntagResource) then fails the update with MFA still on,
     // rather than leaving a recorded MFA the pool no longer has.
-    if (removedMfa !== '') {
-      await this.turnOffRemovedMfa(logicalId, physicalId, removedMfa);
-    } else if (clearRemovedMfa) {
+    if (removedMfa.level !== '') {
+      await this.turnOffRemovedMfa(logicalId, physicalId, removedMfa.level, removedMfa.restoring);
+    } else if (clearRemovedMfa && !removedMfa.kept) {
       // A skipped reset leaves the email block, so the record keeps it.
       const reset = await this.resetMfaConfigOff(logicalId, physicalId, 'skip');
       if (!reset) recordedProperties = receivedProperties;

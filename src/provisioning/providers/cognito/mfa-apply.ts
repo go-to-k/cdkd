@@ -3,9 +3,13 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import {
   type DeclaredMfaConfigurationKind,
   buildMfaConfigRequest,
+  classifyDeclaredMfaConfiguration,
+  hasMfaConfigProps,
+  withoutIgnoredEmailOtpMessage,
   WEB_AUTHN_MULTI_FACTOR,
 } from './mfa-request.js';
-import type { SecretMasker } from '../../../types/resource.js';
+import { previousDeclaresMfaFactor, previousMfaOn } from './shared.js';
+import type { SecretMasker, UpdateContext } from '../../../types/resource.js';
 import {
   SetUserPoolMfaConfigCommand,
   type SetUserPoolMfaConfigCommandInput,
@@ -552,20 +556,93 @@ export async function retryOnTransientControlPlane<T>(
  * block: the shape measured to be accepted and to leave the pool
  * MFA-disabled (issue #1968, at `buildMfaConfigRequest`), where a factor
  * block beside OFF is refused.
+ *
+ * Only after a declared factor: {@link removedMfaToTurnOff} decides.
  */
 export async function turnOffRemovedMfa(
   this: CognitoUserPoolProvider,
   logicalId: string,
   physicalId: string,
-  previousMfaConfiguration: string
+  previousMfaConfiguration: string,
+  restoring = false
 ): Promise<void> {
   await this.resetMfaConfigOff(logicalId, physicalId, 'bare');
   this.logger.warn(
-    safeMsg`Cognito User Pool ${logicalId} (${physicalId}): the template no longer declares ` +
-      safeMsg`MfaConfiguration or an MFA factor, so cdkd turned MFA OFF (it was ` +
-      safeMsg`${previousMfaConfiguration}), as CloudFormation does on the same edit. Declare ` +
-      safeMsg`MfaConfiguration and EnabledMfas to keep MFA on.`
+    restoring
+      ? safeMsg`Cognito User Pool ${logicalId} (${physicalId}): cdkd turned MFA OFF (it was ` +
+          safeMsg`${previousMfaConfiguration}), the setting observed before the failed deploy.`
+      : safeMsg`Cognito User Pool ${logicalId} (${physicalId}): the template no longer declares ` +
+          safeMsg`MfaConfiguration or an MFA factor, so cdkd turned MFA OFF (it was ` +
+          safeMsg`${previousMfaConfiguration}), as CloudFormation does on the same edit. Declare ` +
+          safeMsg`MfaConfiguration and EnabledMfas to keep MFA on.`
   );
+}
+
+/**
+ * The `MfaConfiguration` to turn OFF ({@link turnOffRemovedMfa}) when the
+ * template drops `MfaConfiguration` and every MFA factor property, or `''`.
+ *
+ * go-to-k/cdkd#8681: CloudFormation turns MFA OFF only when the previous
+ * template declared a factor (#1160, and `SMS_MFA` alone, us-east-1
+ * 2026-12-20). A pool with MFA `ON` / `OPTIONAL` and no declared factor (an
+ * SMS pool's default) keeps MFA as it is: measured the same day for both
+ * levels, with `SmsConfiguration` kept or removed beside it.
+ * `UpdateUserPool` keeps an omitted `MfaConfiguration` too, so cdkd sends
+ * nothing and says so. A rollback replay instead puts back an `OFF`
+ * observed before the failed deploy (`restoredObservedProperties`), and
+ * keeps MFA on when it has no such snapshot.
+ */
+export function removedMfaToTurnOff(
+  this: CognitoUserPoolProvider,
+  logicalId: string,
+  physicalId: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  context: UpdateContext | undefined
+): { level: string; restoring: boolean; kept: boolean } {
+  if (
+    classifyDeclaredMfaConfiguration(properties['MfaConfiguration']) !== 'absent' ||
+    hasMfaConfigProps(properties)
+  ) {
+    return { level: '', restoring: false, kept: false };
+  }
+  // A previous message / subject without EMAIL_OTP left MFA OFF (#8646).
+  const previous = withoutIgnoredEmailOtpMessage(previousProperties);
+  const level = previousMfaOn(previous);
+  if (level === '' || previousDeclaresMfaFactor(previous)) {
+    return { level, restoring: false, kept: false };
+  }
+  if (
+    context?.replayingState === true &&
+    context.restoredObservedProperties?.['MfaConfiguration'] === 'OFF'
+  ) {
+    return { level, restoring: true, kept: false };
+  }
+  if (context?.replayingState === true) {
+    this.logger.warn(
+      safeMsg`Cognito User Pool ${logicalId} (${physicalId}): the restored record observed no ` +
+        safeMsg`MfaConfiguration OFF before the failed deploy, so the rollback leaves it and the ` +
+        safeMsg`pool keeps MFA ${level}. If MFA was off before, turn it off with ` +
+        safeMsg`SetUserPoolMfaConfig (MfaConfiguration OFF) on this pool, in its region.`
+    );
+  } else {
+    this.logger.warn(
+      safeMsg`Cognito User Pool ${logicalId} (${physicalId}): the template no longer declares ` +
+        safeMsg`MfaConfiguration, and with no MFA factor declared before, the pool keeps MFA ` +
+        safeMsg`${level}, as CloudFormation does on the same edit. To turn MFA off, declare ` +
+        safeMsg`MfaConfiguration: OFF.`
+    );
+  }
+  // A message an earlier release sent as an email-OTP factor (#8646) stays:
+  // the factor reset would send OFF.
+  if (previous !== previousProperties) {
+    this.logger.warn(
+      safeMsg`Cognito User Pool ${logicalId} (${physicalId}): an email-OTP factor an earlier ` +
+        safeMsg`cdkd release enabled from the removed email message stays on the pool.`
+    );
+  }
+  // The caller sends no factor reset either: its OFF would turn MFA off.
+  return { level: '', restoring: false, kept: true };
 }
 
 /**

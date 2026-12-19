@@ -237,7 +237,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::Cognito::UserPool': {
     DcrConfiguration: '#7538',
-    MfaConfiguration: '#7538',
     UserPoolTags: '#7538',
   },
   'AWS::Connect::Instance': {

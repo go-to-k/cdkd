@@ -290,7 +290,7 @@ describe('removal guards defer to a measured completing row (go-to-k/cdkd#8672)'
     for (const [prev, desired] of [
       [previous, { EnabledMfas: ['SOFTWARE_TOKEN_MFA'] }],
       [previous, { MfaConfiguration: 'ON' }],
-      // MFA on with no factor recorded (SMS by default): unmeasured, go-to-k/cdkd#8681.
+      // MFA on with no factor recorded (SMS by default): both engines keep MFA, go-to-k/cdkd#8681.
       [{ MfaConfiguration: 'OPTIONAL' }, {}],
     ] as const) {
       expect(withCognitoMfaOff([removal], prev, desired)).toEqual([removal]);

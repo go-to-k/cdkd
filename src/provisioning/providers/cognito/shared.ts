@@ -546,11 +546,22 @@ export function previousMfaOn(previous: Record<string, unknown>): string {
   if (declared === 'ON' || declared === 'OPTIONAL') return declared;
   if (
     (declared === undefined || declared === null || declared === '') &&
-    (readEnabledMfas(previous).declaresFactor ||
-      !!(previous['EmailAuthenticationMessage'] as string | undefined) ||
-      !!(previous['EmailAuthenticationSubject'] as string | undefined))
+    previousDeclaresMfaFactor(previous)
   ) {
     return 'OPTIONAL';
   }
   return '';
+}
+
+/**
+ * Whether a previous property bag declared an MFA factor: an `EnabledMfas`
+ * factor or an email-OTP message / subject. A pool with MFA on and none of
+ * them (an SMS pool's default factor) has none.
+ */
+export function previousDeclaresMfaFactor(previous: Record<string, unknown>): boolean {
+  return (
+    readEnabledMfas(previous).declaresFactor ||
+    !!(previous['EmailAuthenticationMessage'] as string | undefined) ||
+    !!(previous['EmailAuthenticationSubject'] as string | undefined)
+  );
 }

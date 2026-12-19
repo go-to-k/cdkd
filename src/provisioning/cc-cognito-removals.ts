@@ -24,10 +24,14 @@ function validSetting(value: unknown): value is 'required' | 'preferred' {
   return value === 'required' || value === 'preferred';
 }
 
-function observedSetting(model: Bag | undefined, physicalId: string): unknown {
+function observedSetting(
+  model: Bag | undefined,
+  physicalId: string,
+  key: string = verification
+): unknown {
   if (model && Object.hasOwn(model, 'UserPoolId') && model['UserPoolId'] !== physicalId)
     return undefined;
-  return model?.[verification];
+  return model?.[key];
 }
 
 /** A rollback restores the last observed setting even when it was kept
@@ -86,7 +90,10 @@ export async function withCognitoRemovals(
   read: () => Promise<Bag | undefined>,
   context?: UpdateContext
 ): Promise<JsonPatchOp[]> {
-  patch = withCognitoMfaOff(patch, previous, desired);
+  const restoreOff =
+    context?.replayingState === true &&
+    observedSetting(context.restoredObservedProperties, physicalId, 'MfaConfiguration') === 'OFF';
+  patch = withCognitoMfaOff(patch, previous, desired, restoreOff);
   const observed = observedSetting(context?.observedBeforeUpdate, physicalId);
   // A later deploy can introduce a factor after the template dropped the
   // setting. CloudFormation clears even a setting first observed during a
@@ -147,19 +154,33 @@ export async function withCognitoRemovals(
  * software-token factor enabled. Only that shape: the previous side held
  * both, the desired side holds neither, and the patch removes
  * `MfaConfiguration` (the write-only guard refuses the `EnabledMfas` removal
- * otherwise, `cc-write-only-removals.ts`). Measured with `SOFTWARE_TOKEN_MFA`;
- * an `SMS_MFA` factor takes the same explicit request, unmeasured. A pool
- * with MFA on and no `EnabledMfas` (SMS by default) still sends the plain
- * removal: go-to-k/cdkd#8681.
+ * otherwise, `cc-write-only-removals.ts`). Measured with `SOFTWARE_TOKEN_MFA`
+ * and with `SMS_MFA` (#8681: both engines ended at `OFF`, the pool's
+ * `SmsConfiguration` kept).
+ *
+ * go-to-k/cdkd#8681: MFA `ON` / `OPTIONAL` with no `EnabledMfas` (an SMS
+ * pool's default factor) keeps the plain removal. CloudFormation keeps MFA
+ * there, and so does Cloud Control's `remove` (both levels measured
+ * us-east-1 2026-12-20, with `SmsConfiguration` kept or removed beside it).
+ * A rollback replay (`restoreOff`) instead puts back the `OFF` observed
+ * before the failed deploy, sent alone (measured the same day: MFA `OFF`,
+ * `SmsConfiguration` kept).
  */
 export function withCognitoMfaOff(
   patch: JsonPatchOp[],
   previous: Bag,
-  desired: Bag
+  desired: Bag,
+  restoreOff = false
 ): JsonPatchOp[] {
   const removed = patch.some((op) => op.op === 'remove' && op.path === '/MfaConfiguration');
   if (!removed || has(desired, 'MfaConfiguration') || has(desired, 'EnabledMfas')) return patch;
-  if (!has(previous, 'EnabledMfas')) return patch;
+  if (!has(previous, 'EnabledMfas')) {
+    if (!restoreOff) return patch;
+    return [
+      ...patch.filter((op) => op.path !== '/MfaConfiguration'),
+      { op: 'add', path: '/MfaConfiguration', value: 'OFF' },
+    ];
+  }
   return [
     ...patch.filter((op) => op.path !== '/MfaConfiguration' && op.path !== '/EnabledMfas'),
     { op: 'add', path: '/MfaConfiguration', value: 'OFF' },

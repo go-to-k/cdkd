@@ -66,7 +66,8 @@ cleanup() { (
       CdkdCcCognitoRemovalsExample-?*) ;;
       *) echo "WARN: teardown sweep refused for '${NAME}'" >&2; return 1 ;;
     esac
-    if state | jq -e --arg name "${NAME}" '.properties.UserPoolName == $name' >/dev/null; then
+    # The per-run prefix scopes the record, which may hold SmsRole without Pool.
+    if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
       node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
         --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
     fi
@@ -77,10 +78,10 @@ cleanup() { (
     while :; do
       page="$(aws cognito-idp list-user-pools --region "${REGION}" --max-results 60 \
         --no-paginate "${args[@]}" --output json)" || break
-      jq -r --arg name "${NAME}" '.UserPools[] | select(.Name == $name) | .Id' <<<"${page}" |
+      jq -r --arg name "${NAME}" '.UserPools[] | select(.Name == $name or .Name == $name + "-sdk") | .Id' <<<"${page}" |
         while read -r id; do
           if aws cognito-idp describe-user-pool --region "${REGION}" --user-pool-id "${id}" --output json |
-            jq -e --arg name "${NAME}" --arg id "${id}" '.UserPool | .Id == $id and .Name == $name' >/dev/null; then
+            jq -e --arg name "${NAME}" --arg id "${id}" '.UserPool | .Id == $id and (.Name == $name or .Name == $name + "-sdk")' >/dev/null; then
             aws cognito-idp delete-user-pool --region "${REGION}" --user-pool-id "${id}"
           fi
         done
@@ -243,10 +244,52 @@ assert_webauthn '[null,"SINGLE_FACTOR"]'
 state | jq -e '.properties | (has("EmailVerificationSubject") or has("VerificationMessageTemplate")) | not' \
   >/dev/null || fail "rollback kept the verification subject in state"
 
+# #8681: MFA levels of the Cloud Control pool and the SDK pool.
+mfa_levels() { # usage: mfa_levels <expected pool level> [expected SDK pool level]
+  local id level i=0
+  local -a want=("$@")
+  for id in "${POOL}" ${SDK_MFA_POOL:+"${SDK_MFA_POOL}"}; do
+    [ "${i}" -lt "${#want[@]}" ] || break
+    level="$(aws cognito-idp get-user-pool-mfa-config --user-pool-id "${id}" --region "${REGION}" --output json |
+      jq -r '.MfaConfiguration')"
+    [ "${level}" = "${want[${i}]}" ] || fail "#8681: pool ${id} MFA is ${level}, expected ${want[${i}]}"
+    i=$((i + 1))
+  done
+}
+SDK_MFA_POOL=""
+echo "==> #8681: SMS MFA with no factor, then MfaConfiguration removed: both routes keep MFA, as CloudFormation"
+update_pool sms-mfa
+assert_pool
+SDK_MFA_POOL="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  jq -er '.resources.SdkPool | select(.provisionedBy != "cc-api") | .physicalId')" || fail "SdkPool is not on the SDK route"
+mfa_levels OPTIONAL OPTIONAL
+out="$(update_pool sms 2>&1)" || fail "removing MfaConfiguration failed: ${out}"
+grep -qF 'the pool keeps MFA OPTIONAL' <<<"${out}" || fail "expected the SDK kept-MFA warning: ${out}"
+mfa_levels OPTIONAL OPTIONAL
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  jq -e '[.resources.Pool, .resources.SdkPool] | all(.properties | has("MfaConfiguration") | not)' >/dev/null ||
+  fail "removed MfaConfiguration still recorded"
+
+echo "==> #8681: SMS_MFA declared, then removed with MfaConfiguration: both routes turn MFA OFF"
+update_pool sms-factor
+mfa_levels OPTIONAL OPTIONAL
+update_pool sms
+mfa_levels OFF OFF
+
+echo "==> #8681: fail a deploy turning SMS MFA on with no factor, then roll back to the observed OFF"
+fail_after_update rollback-sms
+mfa_levels OPTIONAL OPTIONAL
+rollback_pool
+mfa_levels OFF OFF
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  jq -e '[.resources.Pool, .resources.SdkPool] | all(.properties | has("MfaConfiguration") | not)' >/dev/null ||
+  fail "rollback kept MfaConfiguration in state"
+
 echo "==> Destroy the pool and verify cleanup"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
 assert_gone "Cloud Control pool still exists" aws cognito-idp describe-user-pool --user-pool-id "${POOL}" --region "${REGION}"
+assert_gone "SDK pool still exists" aws cognito-idp describe-user-pool --user-pool-id "${SDK_MFA_POOL}" --region "${REGION}"
 assert_no_state
 trap - EXIT INT TERM
 echo "[verify] PASS — Cognito verification removals, drift revert, rollback and clean destroy"
