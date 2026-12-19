@@ -280,6 +280,16 @@ export class ApigwStagePropsStack extends cdk.Stack {
     memberStage.addDependency(logGroup);
     memberStage.addDependency(account);
 
+    // go-to-k/cdkd#8647: a canary declaring no DeploymentId takes the stage's
+    // own deployment, as CloudFormation fills it; cdkd's CreateStage was
+    // refused ("Deployment id must be non-empty") before the fix.
+    new apigateway.CfnStage(this, 'CanaryFillStage', {
+      restApiId: api.ref,
+      stageName: 'canaryfill',
+      deploymentId: deployment.ref,
+      canarySetting: { percentTraffic: 10 },
+    });
+
     new cdk.CfnOutput(this, 'RestApiId', { value: api.ref });
     new cdk.CfnOutput(this, 'StageName', { value: stage.ref });
     new cdk.CfnOutput(this, 'UnnamedStageName', { value: unnamedStage.ref });

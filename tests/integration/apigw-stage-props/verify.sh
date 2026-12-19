@@ -44,6 +44,9 @@
 #   1b. A stage declaring no StageName (#7366) is created under a name
 #      generated from the stack name and logical id, through the SDK
 #      provider; phase 2 asserts the redeploy keeps that name.
+#   1d. A canary declaring no DeploymentId (#8647) is created on the stage's
+#      own deployment, as CloudFormation fills it; the record keeps the
+#      template's block (no DeploymentId), and every drift read stays clean.
 #   1c/2/2c-2e. The phase-1 Description embeds a generated secret's
 #      `{{resolve:secretsmanager:...}}` reference; phase 2 removes it and AWS
 #      keeps the plaintext. No version of any object under the stack's state
@@ -361,6 +364,28 @@ case "${MEMBER_LOG_P1}" in
     echo "    member stage access log delivered (issue #7943 baseline)" ;;
   *) echo "FAIL: issue #7943 baseline — the member stage's accessLogSettings is '${MEMBER_LOG_P1}', expected destinationArn and format" >&2; exit 1 ;;
 esac
+
+# --- Phase 1d: a canary without DeploymentId (#8647) --------------------------
+# A pre-fix run fails at the phase-1 deploy: CreateStage refused the canary
+# ("Deployment id must be non-empty").
+FILL_LIVE="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name canaryfill | jq -c '{stage: .deploymentId, canary: .canarySettings.deploymentId, pct: .canarySettings.percentTraffic}')" \
+  || { echo "FAIL: issue #8647 — get-stage canaryfill failed" >&2; exit 1; }
+FILL_STAGE_DEP="$(printf '%s' "${FILL_LIVE}" | jq -r '.stage // empty')"
+if [ -z "${FILL_STAGE_DEP}" ] \
+  || [ "$(printf '%s' "${FILL_LIVE}" | jq -r '.canary // empty')" != "${FILL_STAGE_DEP}" ] \
+  || [ "$(printf '%s' "${FILL_LIVE}" | jq -r '.pct // empty | floor')" != "10" ]; then
+  echo "FAIL: issue #8647 — the canaryfill stage reads ${FILL_LIVE}, expected its canary at 10% on the stage's own deployment" >&2
+  exit 1
+fi
+FILL_RECORD="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet \
+  | jq -c '.resources.CanaryFillStage.properties.CanarySetting')" \
+  || { echo "FAIL: issue #8647 — could not read the state file ${STATE_KEY}" >&2; exit 1; }
+if [ "$(printf '%s' "${FILL_RECORD}" | jq -r 'if type == "object" then has("DeploymentId") else "absent" end')" != "false" ]; then
+  echo "FAIL: issue #8647 — the CanaryFillStage record's CanarySetting is ${FILL_RECORD}, expected the template's block without DeploymentId" >&2
+  exit 1
+fi
+echo "    canaryfill stage's canary created on the stage's deployment ${FILL_STAGE_DEP}; record keeps the template's block (issue #8647)"
 
 echo "==> Phase 1: drift read-back (expect no drift)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
