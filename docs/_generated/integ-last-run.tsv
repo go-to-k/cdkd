@@ -493,6 +493,7 @@ opaque-fresh-role	2026-12-12T04:43:24Z	PASS	95	verify.sh	rc ok, orph clean, fres
 opensearch-application-tags	2026-12-20T06:37:59Z	PASS	360	verify.sh	rc ok, orph clean
 opensearch-domain-aiml	2026-12-20T07:01:31Z	PASS	1999	verify.sh	rc ok, orph clean
 opensearch-domain-getatt	2026-12-20T07:24:27Z	PASS	2114	verify.sh	us-east-1, Step 2c arm OK (#8716), rc ok, orph clean
+opensearch-domain-removal-replace	2026-12-20T07:44:12Z	PASS	3717	verify.sh	us-east-1, rc ok, orph clean (#8709)
 orphan-getatt-takeover	2026-12-15T05:30:30Z	PASS	146	verify.sh	us-east-1, no orphans, dedicated bucket removed
 orphan-resource	2026-11-29T12:45:19Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 output-never-resolved-diff	2026-11-29T11:31:06Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -506,6 +507,7 @@ profile-region-default	2026-11-29T11:45:02Z	PASS	167	verify.sh	rc ok, orph clean
 propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 raw-cfn-conditions-params	2026-12-13T17:47:08Z	PASS	84	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
 rds-aurora	2026-12-17T11:16:21Z	PASS	4533	verify.sh	rc ok, orph clean, re-run after #8537
+rds-cluster-az-removal	2026-12-20T07:44:12Z	PASS	260	verify.sh	us-east-1, new fixture, rc ok, orph clean (#8709)
 rds-dbcluster-pitr-restore	2026-11-29T10:32:03Z	PASS	716	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-backfill	2026-12-11T04:31:04Z	PASS	4999	verify.sh	rc ok, orph clean (#8023 EngineLifecycleSupport reset)

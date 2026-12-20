@@ -49,6 +49,12 @@ export interface RemovalReplacement {
   readonly measured: string;
   /** A disabled flag has a different removal verdict. */
   readonly onlyWhenEnabled?: true;
+  /**
+   * Only a removal of a set value replaces: a `true` flag (CFn boolean
+   * spelling) or a non-empty list, at the removed value itself (`true`) or at
+   * this member of the removed block. Removing an unset one changes nothing.
+   */
+  readonly onlyWhenSet?: true | string;
 }
 
 /** `<Type>#<dotted path>` -> the measurement that its removal replaces. */
@@ -100,6 +106,32 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
       refs: [8081, 8116],
       measured:
         'CloudFormation replaces the group (fails the update on a named one: "a custom-named resource requires replacing"); a change is in place',
+    },
+  ],
+  // Cloud Control refused each in-place removal (NotUpdatable; "Domain is not
+  // updated to desired config" for VPCOptions). Stateful: the replacement
+  // stays behind --force-stateful-recreation.
+  ...(
+    [
+      ['NodeToNodeEncryptionOptions', 'Enabled', 'node-to-node encryption off'],
+      ['EncryptionAtRestOptions', 'Enabled', 'encryption at rest off'],
+      ['VPCOptions', 'SubnetIds', 'a public endpoint'],
+    ] as const
+  ).map(([prop, member, result]): [string, RemovalReplacement] => [
+    ['AWS::OpenSearchService::Domain', prop].join('#'),
+    {
+      refs: [8709],
+      onlyWhenSet: member,
+      measured: `CloudFormation replaced the domain (new domain with ${result}, old one deleted).`,
+    },
+  ]),
+  [
+    'AWS::RDS::DBCluster#AvailabilityZones',
+    {
+      refs: [8709],
+      onlyWhenSet: true,
+      measured:
+        'CloudFormation replaced the cluster (new physical id, two pairs); Cloud Control refused the in-place update as "Resource is immutable"',
     },
   ],
   // Both conditional create-only fields were removed independently.
@@ -235,7 +267,18 @@ export function removalMeasuredToReplace(
 ): boolean {
   const row = MEASURED_REMOVAL_REPLACEMENTS.get([resourceType, path.join('.')].join('#'));
   // Without an old value, only unconditional replacements leave the audit.
-  return row !== undefined && (!row.onlyWhenEnabled || coerceCfnBoolean(oldValue) === true);
+  if (row === undefined) return false;
+  if (row.onlyWhenEnabled && coerceCfnBoolean(oldValue) !== true) return false;
+  if (row.onlyWhenSet === undefined) return true;
+  if (row.onlyWhenSet === true) return isSet(oldValue);
+  const block = oldValue;
+  if (block === null || typeof block !== 'object' || Array.isArray(block)) return false;
+  return isSet((block as Record<string, unknown>)[row.onlyWhenSet]);
+}
+
+/** A `true` flag or a non-empty list. */
+function isSet(value: unknown): boolean {
+  return Array.isArray(value) ? value.length > 0 : coerceCfnBoolean(value) === true;
 }
 
 type Equal = (a: unknown, b: unknown) => boolean;

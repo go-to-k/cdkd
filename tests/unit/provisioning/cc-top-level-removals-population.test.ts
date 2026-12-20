@@ -138,13 +138,10 @@ const replacementRules = new ReplacementRulesRegistry();
  * removal row (`removal-arm.ts`) that no conditional predicate decides.
  */
 function alwaysReplacedOnRemoval(type: string, key: string): boolean {
-  // The diff consults the removal arm for an unclassified key or a hand
-  // replacement property (`analyzer/diff-calculator/compare.ts`).
+  // The diff consults the removal arm for every key but one a conditional
+  // predicate decides (`analyzer/diff-calculator/compare.ts`, #8709).
   const rule = replacementRules.rules.get(type);
-  return (
-    removalMeasuredToReplace(type, [key]) &&
-    (!replacementRules.isClassified(type, key) || rule?.replacementProperties.has(key) === true)
-  );
+  return removalMeasuredToReplace(type, [key]) && rule?.conditionalReplacements?.has(key) !== true;
 }
 
 /** Per Cloud Control type, its updatable top-level properties. */

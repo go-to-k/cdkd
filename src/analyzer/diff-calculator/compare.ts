@@ -194,7 +194,13 @@ export async function compareProperties(
             oldValue,
             equal
           );
-        } else if (!classified && removalMeasuredToReplace(resourceType, [key], oldValue)) {
+        } else if (
+          !requiresReplacement &&
+          // #8709: an `updateableProperties` verdict judged a change, never a
+          // removal; only a conditional predicate decides its own removal.
+          !this.replacementRules.rules.get(resourceType)?.conditionalReplacements?.has(key) &&
+          removalMeasuredToReplace(resourceType, [key], oldValue)
+        ) {
           requiresReplacement = true;
         }
       }
