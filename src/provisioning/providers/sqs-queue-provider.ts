@@ -119,7 +119,10 @@ function serializeRedriveAllowPolicy(value: unknown): string {
  *   - `KmsMasterKeyId` is cleared with the empty string (removes a custom
  *     CMK; SQS falls back to its own default encryption behavior).
  *   - Numeric attributes reset to their documented `SetQueueAttributes`
- *     defaults (see the SQS API reference).
+ *     defaults (see the SQS API reference). `MaximumMessageSize` resets to
+ *     1048576, the value a queue created without it gets, where
+ *     CloudFormation (and the Cloud Control handler) still send the old
+ *     262144 default (go-to-k/cdkd#8686).
  *   - `ContentBasedDeduplication` resets to `'false'` (the CFn default —
  *     omitting the property means disabled). FIFO-only, but the reset only
  *     fires when the PREVIOUS properties carried the key, and only a FIFO
@@ -147,13 +150,36 @@ const SQS_ATTRIBUTE_REMOVAL_RESET: Record<string, string> = {
   RedriveAllowPolicy: '',
   KmsMasterKeyId: '',
   VisibilityTimeout: '30',
-  MaximumMessageSize: '262144',
+  MaximumMessageSize: '1048576',
   MessageRetentionPeriod: '345600',
   DelaySeconds: '0',
   ReceiveMessageWaitTimeSeconds: '0',
   KmsDataKeyReusePeriodSeconds: '300',
   ContentBasedDeduplication: 'false',
 };
+
+/**
+ * The value a removal resets `cdkKey` to. A rollback replay puts back the
+ * `MaximumMessageSize` observed before the failed deploy instead: a queue
+ * created before SQS raised the default to 1048576 holds 262144 natively, and
+ * the reset would raise it (go-to-k/cdkd#8686). The snapshot is persisted
+ * state, so only an integer SQS accepts is taken.
+ */
+function removalResetValue(cdkKey: string, context: UpdateContext | undefined): string {
+  if (cdkKey === 'MaximumMessageSize' && context?.replayingState === true) {
+    const raw = context.restoredObservedProperties?.['MaximumMessageSize'];
+    const observed =
+      typeof raw === 'number'
+        ? raw
+        : typeof raw === 'string' && /^\d+$/.test(raw)
+          ? Number(raw)
+          : NaN;
+    if (Number.isInteger(observed) && observed >= 1024 && observed <= 1048576) {
+      return String(observed);
+    }
+  }
+  return SQS_ATTRIBUTE_REMOVAL_RESET[cdkKey]!;
+}
 
 /**
  * CDK property name to SQS attribute name mapping
@@ -438,7 +464,7 @@ export class SQSQueueProvider implements ResourceProvider {
           // diff fires a change, but the provider must explicitly reset the
           // attribute to its default — otherwise the stale value lingers on
           // AWS. (See `SQS_ATTRIBUTE_REMOVAL_RESET`.)
-          attributes[sqsKey] = SQS_ATTRIBUTE_REMOVAL_RESET[cdkKey]!;
+          attributes[sqsKey] = removalResetValue(cdkKey, context);
         }
       }
 

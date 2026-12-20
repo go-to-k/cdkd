@@ -361,40 +361,53 @@ if [ "${BASE_LIMIT}" != "perMessageGroupId" ]; then
   echo "FAIL: baseline FifoThroughputLimit expected 'perMessageGroupId', got '${BASE_LIMIT}'" >&2
   exit 1
 fi
-BASE_CREATED="$(aws sqs get-queue-attributes --queue-url "${URL}" \
-  --attribute-names CreatedTimestamp --region "${REGION}" \
-  --query 'Attributes.CreatedTimestamp' --output text)"
+BASE_JSON="$(aws sqs get-queue-attributes --queue-url "${URL}" \
+  --attribute-names MaximumMessageSize CreatedTimestamp --region "${REGION}" \
+  --query 'Attributes' --output json)"
+BASE_SIZE="$(printf '%s' "${BASE_JSON}" | jq -r '.MaximumMessageSize // "None"')"
+BASE_CREATED="$(printf '%s' "${BASE_JSON}" | jq -r '.CreatedTimestamp // "None"')"
+if [ "${BASE_SIZE}" != "100000" ]; then
+  echo "FAIL: baseline MaximumMessageSize expected '100000', got '${BASE_SIZE}'" >&2
+  exit 1
+fi
 
 echo "==> Phase 1b: redeploy with contentBasedDeduplication + deduplicationScope + fifoThroughputLimit DROPPED (CDKD_TEST_REMOVAL=true)"
 CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 # SetQueueAttributes documents up to 60s propagation for attribute reads, so
-# poll bounded (~60s budget) until ContentBasedDeduplication reads its default.
+# poll bounded (~70s budget) until ContentBasedDeduplication and
+# MaximumMessageSize read their reset values (false / 1048576, issue #8686).
 # DeduplicationScope / FifoThroughputLimit must read their BASELINE values
-# throughout (retained, issue #5004), so the loop only waits on CBD.
+# throughout (retained, issue #5004), so the loop does not wait on them.
 # The if/then/break form (not `[ ... ] && break`) keeps a failed test from
 # ever being the loop body's trailing && list.
 CBD_AFTER=""
 SCOPE_AFTER=""
 LIMIT_AFTER=""
-for i in $(seq 1 6); do
-  # One API call per poll, one consistent snapshot for all three reads.
+SIZE_AFTER=""
+for i in $(seq 1 8); do
+  # One API call per poll, one consistent snapshot for all four reads.
   ATTRS_JSON="$(aws sqs get-queue-attributes --queue-url "${URL}" \
-    --attribute-names ContentBasedDeduplication DeduplicationScope FifoThroughputLimit \
+    --attribute-names ContentBasedDeduplication DeduplicationScope FifoThroughputLimit MaximumMessageSize \
     --region "${REGION}" --query 'Attributes' --output json)"
   CBD_AFTER="$(printf '%s' "${ATTRS_JSON}" | jq -r '.ContentBasedDeduplication // "None"')"
   SCOPE_AFTER="$(printf '%s' "${ATTRS_JSON}" | jq -r '.DeduplicationScope // "None"')"
   LIMIT_AFTER="$(printf '%s' "${ATTRS_JSON}" | jq -r '.FifoThroughputLimit // "None"')"
-  echo "    poll ${i}: ContentBasedDeduplication=${CBD_AFTER} DeduplicationScope=${SCOPE_AFTER} FifoThroughputLimit=${LIMIT_AFTER}"
-  if [ "${CBD_AFTER}" = "false" ]; then
+  SIZE_AFTER="$(printf '%s' "${ATTRS_JSON}" | jq -r '.MaximumMessageSize // "None"')"
+  echo "    poll ${i}: ContentBasedDeduplication=${CBD_AFTER} DeduplicationScope=${SCOPE_AFTER} FifoThroughputLimit=${LIMIT_AFTER} MaximumMessageSize=${SIZE_AFTER}"
+  if [ "${CBD_AFTER}" = "false" ] && [ "${SIZE_AFTER}" = "1048576" ]; then
     break
   fi
   # No sleep after the final poll — it would only delay the failure report.
-  if [ "${i}" -lt 6 ]; then sleep 10; fi
+  if [ "${i}" -lt 8 ]; then sleep 10; fi
 done
 if [ "${CBD_AFTER}" != "false" ]; then
   echo "FAIL: ContentBasedDeduplication expected 'false' after removal redeploy, got '${CBD_AFTER}'" >&2
+  exit 1
+fi
+if [ "${SIZE_AFTER}" != "1048576" ]; then
+  echo "FAIL: MaximumMessageSize expected '1048576' (a new queue's value, issue #8686) after removal redeploy, got '${SIZE_AFTER}'" >&2
   exit 1
 fi
 if [ "${SCOPE_AFTER}" != "messageGroup" ]; then
