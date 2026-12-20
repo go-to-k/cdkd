@@ -1,4 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../../src/provisioning/resource-timeout-registry.js';
 import { DescribeTableCommand, DeleteTableCommand, UpdateTableCommand } from '@aws-sdk/client-dynamodb';
 
 /**
@@ -112,6 +116,7 @@ import { InterruptedWaitError } from '../../../../src/provisioning/interrupt-wat
 import type { DeleteContext } from '../../../../src/provisioning/region-check.js';
 import {
   DYNAMODB_DELETE_MIN_RESOURCE_TIMEOUT_MS as DELETE_BUDGET_REUSE_WINDOW_MS,
+  DYNAMODB_DELETE_DEADLINE_MARGIN_MS,
   dynamoDbDeleteBudgetOverride,
 } from '../../../../src/provisioning/providers/dynamodb-delete-budget.js';
 
@@ -410,6 +415,56 @@ describe.each(PROVIDERS)(
       expect(reEnableCalls()).toHaveLength(0);
       // ...and this delete's own fresh record was released by the fix above.
       expect(registrySize(instance)).toBe(0);
+    }, 120_000);
+
+    it('holds the record for the window an explicit larger --resource-timeout raised (#8742)', async () => {
+      // The same sequence as above, under a 2 h value: past the DEFAULT window
+      // the record is still inside the raised one, so the later delete inherits
+      // it and, on its terminal failure, restores the guard the earlier
+      // attempts turned off.
+      setResolvedResourceTimeouts({ perTypeMs: { [provider.resourceType]: 2 * 3_600_000 } });
+      try {
+        let now = 0;
+        dynamoDbDeleteBudgetOverride.clock = (): number => now;
+        install({
+          protectionOn: true,
+          onDelete: (attempt) =>
+            Promise.reject(attempt <= 1 ? throttleRefusal() : terminalDeleteRefusal()),
+        });
+        const instance = provider.make();
+        await expect(
+          instance.delete(LOGICAL_ID, TABLE_NAME, provider.resourceType, {}, REMOVE_PROTECTION)
+        ).rejects.toThrow(/Rate exceeded/);
+        expect(registrySize(instance)).toBe(1);
+        now += DELETE_BUDGET_REUSE_WINDOW_MS + 1;
+        await expect(
+          instance.delete(LOGICAL_ID, TABLE_NAME, provider.resourceType, {}, PLAIN_DELETE)
+        ).rejects.toThrow(/Attempt to change a resource which is still in use/);
+        expect(reEnableCalls()).toHaveLength(1);
+      } finally {
+        clearResolvedResourceTimeouts();
+      }
+    }, 120_000);
+
+    it('sizes the delete allowance and its reuse window from an explicit larger --resource-timeout (#8742)', async () => {
+      setResolvedResourceTimeouts({ perTypeMs: { [provider.resourceType]: 2 * 3_600_000 } });
+      try {
+        install({ protectionOn: false, onDelete: () => Promise.reject(throttleRefusal()) });
+        const instance = provider.make();
+        const acquire = vi.spyOn(
+          (instance as unknown as { deleteBudgets: { acquire: (...a: unknown[]) => unknown } })
+            .deleteBudgets,
+          'acquire'
+        );
+        await expect(
+          instance.delete(LOGICAL_ID, TABLE_NAME, provider.resourceType, {}, PLAIN_DELETE)
+        ).rejects.toThrow(/Rate exceeded/);
+        const [, totalMs, , reuseWithinMs] = acquire.mock.calls[0] ?? [];
+        expect(totalMs).toBe(2 * 3_600_000 - DYNAMODB_DELETE_DEADLINE_MARGIN_MS);
+        expect(reuseWithinMs).toBe(2 * 3_600_000);
+      } finally {
+        clearResolvedResourceTimeouts();
+      }
     }, 120_000);
 
     it('releases it on the Ctrl-C route as well, which is the one that most needs it', async () => {

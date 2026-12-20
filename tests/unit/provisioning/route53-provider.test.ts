@@ -1,4 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
 
 // Mock AWS clients before importing the provider
 const mockSend = vi.fn();
@@ -812,6 +816,58 @@ describe('Route53Provider', () => {
         } finally {
           delete process.env['CDKD_R53_ACCEL_RECOVERY_POLL_INTERVAL_MS'];
           delete process.env['CDKD_R53_ACCEL_RECOVERY_POLL_TIMEOUT_MS'];
+        }
+      });
+
+      // go-to-k/cdkd#8742: the delete-side wait takes an explicit larger
+      // --resource-timeout. Each read costs 10 ms of a stubbed clock against a
+      // 50 ms environment cap, so the cap, not the runner, decides.
+      async function deleteDisablingFor(reads: number): Promise<unknown> {
+        process.env['CDKD_R53_ACCEL_RECOVERY_POLL_INTERVAL_MS'] = '1';
+        process.env['CDKD_R53_ACCEL_RECOVERY_POLL_TIMEOUT_MS'] = '50';
+        let polls = 0;
+        let now = Date.now();
+        const spy = vi.spyOn(Date, 'now').mockImplementation(() => (now += 10));
+        mockSend.mockImplementation((command: { constructor: { name: string } }) => {
+          switch (command.constructor.name) {
+            case 'ListQueryLoggingConfigsCommand':
+              return Promise.resolve({ QueryLoggingConfigs: [] });
+            case 'GetHostedZoneCommand':
+              polls++;
+              return Promise.resolve({
+                HostedZone: {
+                  Id: '/hostedzone/Z1234567890',
+                  Features: {
+                    AcceleratedRecoveryStatus:
+                      polls > reads ? 'DISABLED' : 'DISABLING_HOSTED_ZONE_LOCKED',
+                  },
+                },
+              });
+            default:
+              return Promise.resolve({});
+          }
+        });
+        try {
+          return await provider
+            .delete('MyZone', 'Z1234567890', 'AWS::Route53::HostedZone')
+            .then(() => 'deleted', (e: unknown) => e);
+        } finally {
+          spy.mockRestore();
+          delete process.env['CDKD_R53_ACCEL_RECOVERY_POLL_INTERVAL_MS'];
+          delete process.env['CDKD_R53_ACCEL_RECOVERY_POLL_TIMEOUT_MS'];
+        }
+      }
+
+      it('the delete-side Accelerated Recovery wait stops at its own cap with no flag (#8742)', async () => {
+        expect(await deleteDisablingFor(20)).not.toBe('deleted');
+      });
+
+      it('the delete-side Accelerated Recovery wait waits on under an explicit larger value (#8742)', async () => {
+        setResolvedResourceTimeouts({ perTypeMs: { 'AWS::Route53::HostedZone': 60_000 } });
+        try {
+          expect(await deleteDisablingFor(20)).toBe('deleted');
+        } finally {
+          clearResolvedResourceTimeouts();
         }
       });
 

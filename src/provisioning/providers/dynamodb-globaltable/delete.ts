@@ -1,4 +1,5 @@
 import { RecordedIdentityError } from '../../recorded-identity.js';
+import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import { confirmTableForRetry } from '../../dynamodb-retry-identity.js';
 import {
   DeleteTableCommand,
@@ -22,7 +23,7 @@ import {
   maskedLogger,
 } from '../../dynamodb-index-busy-delete.js';
 import {
-  DYNAMODB_DELETE_MIN_RESOURCE_TIMEOUT_MS as DELETE_BUDGET_REUSE_WINDOW_MS,
+  deleteBudgetReuseWindowMs,
   compensateRemovedDeletionProtection,
   deleteBudgetKey,
   isTerminalDeleteFailure,
@@ -101,12 +102,12 @@ export async function deleteResource(
   // (issue #2211) while `ElapsedBudgetRegistry` still measures from creation.
   const flip: ProtectionFlipRecord = this.protectionFlips.acquire(
     deleteBudgetKey(physicalId, context?.expectedRegion),
-    DELETE_BUDGET_REUSE_WINDOW_MS,
+    deleteBudgetReuseWindowMs('AWS::DynamoDB::GlobalTable'),
     // The same injected clock the allowance below gets. Production-identical
     // either way (both default to the monotonic clock). It is threaded so the
     // reuse window can be driven THROUGH `delete()`, which is what fences the
     // SLIDING window go-to-k/cdkd#2211 fixed: the suite's three-attempt case
-    // advances this clock past `DELETE_BUDGET_REUSE_WINDOW_MS` in total while
+    // advances this clock past `deleteBudgetReuseWindowMs` in total while
     // keeping every gap inside it, and asserts the latch survived.
     resolveDynamoDbDeleteBudgetClock()
   );
@@ -298,7 +299,7 @@ export async function deleteGlobalTableResource(
   // `./dynamodb-delete-budget.ts`.
   const budget = this.deleteBudgets.acquire(
     deleteBudgetKey(physicalId, context?.expectedRegion),
-    resolveDynamoDbDeleteBudgetMs(),
+    resolveDynamoDbDeleteBudgetMs('AWS::DynamoDB::GlobalTable'),
     resolveDynamoDbDeleteBudgetClock(),
     // Entries are retained on a throw so the outer loop's re-entry keeps
     // spending this clock — but "retained" must not mean "forever". Past the
@@ -307,7 +308,7 @@ export async function deleteGlobalTableResource(
     // new allowance. Without this, a provider instance shared across
     // operations (the deploy engine hands the same registry to
     // `rollback-executor.ts`) could hand a fresh delete a spent budget.
-    DELETE_BUDGET_REUSE_WINDOW_MS
+    deleteBudgetReuseWindowMs('AWS::DynamoDB::GlobalTable')
   );
 
   let beforeFlipId: string | undefined;
@@ -875,7 +876,11 @@ export async function deleteGlobalTableResource(
           },
           logger: loopLogger,
           pollIntervalMs: replicaDeleteGoneWait.pollIntervalMs,
-          maxWaitMs: Math.min(replicaDeleteGoneWait.maxWaitMs, budget.remainingMs()),
+          // go-to-k/cdkd#8742: raised by an explicit --resource-timeout, within the allowance.
+          maxWaitMs: Math.min(
+            halfTimeoutWaitCapMs('AWS::DynamoDB::GlobalTable', replicaDeleteGoneWait.maxWaitMs),
+            budget.remainingMs()
+          ),
         })
       )
     );

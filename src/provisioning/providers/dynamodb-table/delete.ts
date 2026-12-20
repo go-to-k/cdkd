@@ -5,6 +5,7 @@ import {
   UpdateTableCommand,
   ResourceNotFoundException,
 } from '@aws-sdk/client-dynamodb';
+import { halfTimeoutWaitCapMs, sdkWaitPolls } from '../../resource-timeout-registry.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
@@ -21,7 +22,7 @@ import {
   waitForIndexesSettled,
 } from '../../dynamodb-index-busy-delete.js';
 import {
-  DYNAMODB_DELETE_MIN_RESOURCE_TIMEOUT_MS as DELETE_BUDGET_REUSE_WINDOW_MS,
+  deleteBudgetReuseWindowMs,
   type ProtectionCompensationOutcome,
   type ProtectionFlipRecord,
   beginDeleteWait,
@@ -30,6 +31,7 @@ import {
   isTerminalDeleteFailure,
   resolveDynamoDbDeleteBudgetClock,
   resolveDynamoDbDeleteBudgetMs,
+  DYNAMODB_DELETE_POLL_COST_MS,
 } from '../dynamodb-delete-budget.js';
 import { confirmTableForRetry } from '../../dynamodb-retry-identity.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
@@ -76,7 +78,14 @@ export async function waitForNameReleased(
   this.logger.info(
     mask(`  Waiting for the deleted DynamoDB table ${physicalId} to release its name...`)
   );
-  for (let poll = 0; poll < tableNameReleaseWait.maxPolls; poll++) {
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
+  const maxPolls = sdkWaitPolls(
+    'AWS::DynamoDB::Table',
+    tableNameReleaseWait.maxPolls,
+    // A poll's measured cost (the sleep plus the read), not the sleep alone.
+    DYNAMODB_DELETE_POLL_COST_MS
+  );
+  for (let poll = 0; poll < maxPolls; poll++) {
     if (context.isInterrupted()) return;
     try {
       await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: physicalId }));
@@ -134,12 +143,12 @@ export async function deleteResource(
   // (issue #2211) while `ElapsedBudgetRegistry` still measures from creation.
   const flip: ProtectionFlipRecord = this.protectionFlips.acquire(
     deleteBudgetKey(physicalId, context?.expectedRegion),
-    DELETE_BUDGET_REUSE_WINDOW_MS,
+    deleteBudgetReuseWindowMs('AWS::DynamoDB::Table'),
     // The same injected clock the allowance below gets. Production-identical
     // either way (both default to the monotonic clock). It is threaded so the
     // reuse window can be driven THROUGH `delete()`, which is what fences the
     // SLIDING window go-to-k/cdkd#2211 fixed: the suite's three-attempt case
-    // advances this clock past `DELETE_BUDGET_REUSE_WINDOW_MS` in total while
+    // advances this clock past `deleteBudgetReuseWindowMs` in total while
     // keeping every gap inside it, and asserts the latch survived.
     resolveDynamoDbDeleteBudgetClock()
   );
@@ -311,13 +320,13 @@ export async function deleteTableResource(
   const loopLogger = maskedLogger(this.logger, context?.maskSecrets, physicalId);
   const budget = this.deleteBudgets.acquire(
     deleteBudgetKey(physicalId, context?.expectedRegion),
-    resolveDynamoDbDeleteBudgetMs(),
+    resolveDynamoDbDeleteBudgetMs('AWS::DynamoDB::Table'),
     resolveDynamoDbDeleteBudgetClock(),
     // Entries are retained on a throw so the outer loop's re-entry keeps
     // spending this clock — but "retained" must not mean "forever". Past the
     // deadline the allowance is sized against, that deadline has certainly
     // fired, so any caller arriving now belongs to a NEW operation.
-    DELETE_BUDGET_REUSE_WINDOW_MS
+    deleteBudgetReuseWindowMs('AWS::DynamoDB::Table')
   );
 
   try {
@@ -444,7 +453,11 @@ export async function deleteTableResource(
       // go-to-k/cdkd#5574: granted the LONG vector-index cap, which the
       // wait uses only while a vector index alone is building; a GSI still
       // stops at the short re-arm. The shared allowance bounds either.
-      const wait = beginDeleteWait(VECTOR_INDEX_BUSY_REARM_MAX_ATTEMPTS, budget);
+      const wait = beginDeleteWait(
+        VECTOR_INDEX_BUSY_REARM_MAX_ATTEMPTS,
+        budget,
+        'AWS::DynamoDB::Table'
+      );
       return {
         maxAttempts: wait.grantedPolls,
         budgetWait: wait,
@@ -594,7 +607,11 @@ export async function deleteTableResource(
       },
       logger: loopLogger,
       pollIntervalMs: tableDeleteGoneWait.pollIntervalMs,
-      maxWaitMs: Math.min(tableDeleteGoneWait.maxWaitMs, budget.remainingMs()),
+      // go-to-k/cdkd#8742: raised by an explicit --resource-timeout, within the allowance.
+      maxWaitMs: Math.min(
+        halfTimeoutWaitCapMs('AWS::DynamoDB::Table', tableDeleteGoneWait.maxWaitMs),
+        budget.remainingMs()
+      ),
     });
     this.logger.debug(`Successfully deleted DynamoDB table ${logicalId}`);
     // TERMINAL success — the allowance has no second pass to fund, and the

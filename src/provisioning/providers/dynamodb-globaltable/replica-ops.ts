@@ -550,7 +550,11 @@ export async function waitForGlobalTableSettled(
     interruptible?: boolean;
   } = {}
 ): Promise<TableDescription> {
-  const wait = beginDeleteWait(opts.maxPolls ?? GLOBAL_TABLE_ACTIVE_WAIT_ATTEMPTS, opts.budget);
+  const wait = beginDeleteWait(
+    opts.maxPolls ?? GLOBAL_TABLE_ACTIVE_WAIT_ATTEMPTS,
+    opts.budget,
+    'AWS::DynamoDB::GlobalTable'
+  );
   const watch = startInterruptWatch(
     maskSecrets(`DynamoDB global table ${tableName} settling after an update`)
   );

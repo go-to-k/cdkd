@@ -54,7 +54,7 @@ export async function rollBackCreatedTable(
 ): Promise<void> {
   const logger = maskedLogger(this.logger, maskSecrets, tableName);
   const allowanceMs = Math.min(
-    resolveDynamoDbDeleteBudgetMs(),
+    resolveDynamoDbDeleteBudgetMs('AWS::DynamoDB::GlobalTable'),
     enclosingDeadlineRemainingMs() - DYNAMODB_DELETE_DEADLINE_MARGIN_MS
   );
   const budget =

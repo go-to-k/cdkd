@@ -1,6 +1,7 @@
 import { DescribeTableCommand, type TableDescription } from '@aws-sdk/client-dynamodb';
+import { sdkWaitPolls } from '../../resource-timeout-registry.js';
 import { INDEX_SETTLE_POLL_INTERVAL_MS } from '../../dynamodb-index-busy-delete.js';
-import { beginDeleteWait } from '../dynamodb-delete-budget.js';
+import { beginDeleteWait, DYNAMODB_DELETE_POLL_COST_MS } from '../dynamodb-delete-budget.js';
 import { ElapsedBudget } from '../../../utils/elapsed-budget.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
@@ -26,12 +27,18 @@ export async function waitForTableActive(
   tableName: string,
   // The caller's masker: the table name is a RESOLVED template value.
   maskSecrets: SecretMasker,
-  maxAttempts = 60
+  ownMaxAttempts = 60
 ): Promise<{
   tableArn: string | undefined;
   tableId: string | undefined;
   streamArn: string | undefined;
 }> {
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
+  const maxAttempts = sdkWaitPolls(
+    'AWS::DynamoDB::Table',
+    ownMaxAttempts,
+    DYNAMODB_DELETE_POLL_COST_MS
+  );
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: tableName })
@@ -92,7 +99,7 @@ export async function waitForTableActiveAfterUpdate(
   // with the index-busy retry loop that follows it, so it takes the smaller
   // of its own cap and what the shared budget can still afford. Every
   // CREATE / UPDATE caller passes no budget and keeps the full cap.
-  const wait = beginDeleteWait(maxAttempts, budget);
+  const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::Table');
   while (wait.nextPoll()) {
     const response = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: tableName })
@@ -218,11 +225,17 @@ export async function waitForTableSseSettled(
 export async function waitForTableAndIndexesActive(
   this: DynamoDBTableProvider,
   tableName: string,
-  maxAttempts = 1800,
+  ownMaxAttempts = 1800,
   // go-to-k/cdkd#2762: the call the wait follows (create() waits too), and
   // the caller's masker for the table name in the timeout text.
   opts: { after?: string; maskSecrets?: SecretMasker } = {}
 ): Promise<void> {
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
+  const maxAttempts = sdkWaitPolls(
+    'AWS::DynamoDB::Table',
+    ownMaxAttempts,
+    DYNAMODB_DELETE_POLL_COST_MS
+  );
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: tableName })
