@@ -63,12 +63,34 @@ import { displayDriftPath } from './report.js';
 export function getAtPath(source: unknown, path: string): unknown {
   if (path.length === 0) return source;
   let cursor: unknown = source;
-  for (const segment of path.split('.')) {
+  const segments = path.split('.');
+  for (let i = 0; i < segments.length;) {
     if (cursor === null || typeof cursor !== 'object' || Array.isArray(cursor)) return undefined;
-    if (!hasOwnKey(cursor, segment)) return undefined;
-    cursor = (cursor as Record<string, unknown>)[segment];
+    const [key, next] = pathKeyAt(segments, i, cursor);
+    if (!hasOwnKey(cursor, key)) return undefined;
+    cursor = (cursor as Record<string, unknown>)[key];
+    i = next;
   }
   return cursor;
+}
+
+/**
+ * The key a dotted path names at `segments[i]`, and the index after it
+ * (go-to-k/cdkd#8692). The comparator joins keys with `.` unescaped, so a map
+ * key holding dots (API Gateway's `method.request.header.X`) spans several
+ * segments: the LONGEST run of segments that is an own key of one of `bags`
+ * at this level is the key, else the single segment.
+ */
+function pathKeyAt(segments: readonly string[], i: number, ...bags: unknown[]): [string, number] {
+  for (let end = segments.length; end > i + 1; end--) {
+    const candidate = segments.slice(i, end).join('.');
+    if (bags.some((bag) => isRecord(bag) && hasOwnKey(bag, candidate))) return [candidate, end];
+  }
+  return [segments[i]!, i + 1];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**
@@ -83,14 +105,27 @@ export function getAtPath(source: unknown, path: string): unknown {
  * counts it recorded. Defining it makes it the own data property the record
  * round-trips through `JSON.stringify`.
  */
-export function setAtPath(target: Record<string, unknown>, path: string, value: unknown): void {
+export function setAtPath(
+  target: Record<string, unknown>,
+  path: string,
+  value: unknown,
+  shape?: unknown
+): void {
   if (path.length === 0) {
     return;
   }
   const segments = path.split('.');
   let cursor: Record<string, unknown> = target;
-  for (let i = 0; i < segments.length - 1; i++) {
-    const key = segments[i]!;
+  // `shape` (the read-back the change came from) names a dotted key the
+  // target does not hold yet: one added out of band (go-to-k/cdkd#8692).
+  let model: unknown = shape;
+  for (let i = 0; ;) {
+    const [key, after] = pathKeyAt(segments, i, cursor, model);
+    model = isRecord(model) && hasOwnKey(model, key) ? model[key] : undefined;
+    if (after >= segments.length) {
+      defineOwnKey(cursor, key, value);
+      return;
+    }
     const next = ownValue(cursor, key);
     if (next === undefined || next === null || typeof next !== 'object' || Array.isArray(next)) {
       const fresh: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
@@ -99,8 +134,8 @@ export function setAtPath(target: Record<string, unknown>, path: string, value: 
     } else {
       cursor = next as Record<string, unknown>;
     }
+    i = after;
   }
-  defineOwnKey(cursor, segments[segments.length - 1]!, value);
 }
 
 // `hasOwnKey` / `ownValue` / `defineOwnKey` / `hasPlainPrototype` were
@@ -397,7 +432,12 @@ export async function runAccept(
           // go-to-k/cdkd#8444: a path whose read side the comparison projected
           // records the raw read (the bag is redacted as a whole below).
           const raw = acceptRawReadValue(outcome.resourceType, change.path, outcome.awsProperties);
-          setAtPath(newBaseline, change.path, raw === undefined ? change.awsValue : raw.value);
+          setAtPath(
+            newBaseline,
+            change.path,
+            raw === undefined ? change.awsValue : raw.value,
+            outcome.awsProperties
+          );
           accepted.push(change);
         }
         // Issue #1914: `--accept` is a WRITE-TO-STATE surface fed by a live AWS
