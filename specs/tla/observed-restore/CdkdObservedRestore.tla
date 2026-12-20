@@ -48,6 +48,8 @@
      src/provisioning/providers/pipes/removal-restore.ts
      src/provisioning/providers/pipes/key-referent-detach.ts
      src/provisioning/providers/dynamodb-globaltable/billing-removal.ts
+     src/provisioning/cloud-control/update.ts
+     src/provisioning/cc-kept-removal-revert.ts
 
    ONE resource, ONE keep-on-removal property P.  Values Vals, AWS's default
    Default (Kinesis 24 h, acceleration off, no cluster setting, IAM path /,
@@ -299,6 +301,22 @@
    reads the declared value unless drifted, so the preference changes
    nothing there.
 
+   FIXED IN ITS PR (#8765; RX.cfg holds, RX-prefix.cfg is the witness with
+   SkipUnsentReadd = FALSE): a Cloud Control keep-on-removal property (an
+   `omitRemoval` row of cc-top-level-removals.ts, which the forward update
+   leaves out of its patch: cloud-control/update.ts:201) whose handler
+   refuses ANY re-send of P once created (ImmutableReadd: an RDS instance's
+   restore input DBClusterSnapshotIdentifier, "Resource is immutable").  A
+   template can then only keep or remove P (a changed P is a replacement,
+   the stateful guard's, outside the model).  Remove P while a later
+   resource fails: the revert's desired side declares P, the failed side
+   omits it, so the revert re-sent `add /P`; the handler refused it and the
+   rollback failed -- RevertCompletes.  The fix (cc-kept-removal-revert.ts,
+   called at cloud-control/update.ts:230) leaves P out of the revert when
+   the failed side omits it and left it settled: its deploy sent nothing,
+   AWS holds the pre-deploy value, the record is restored only.  It is the
+   Kinesis skip (LiveReadOnAbsent) on the Cloud Control route.
+
    ASSUMPTION CONFIG (not a finding): L.cfg, Lag = TRUE.  A readback taken
    right after a write may still show the old value.  Counterexample: an
    unsettled P (a deadline left the attempted w applied, the record keeps v's
@@ -318,7 +336,7 @@
          in the journal and is left alone.
      A2  A provider write applies atomically; the deadline outcome applies all
          or nothing.  The revert itself never fails (a failed rollback is not
-         "completed" and is out of scope).
+         "completed" and is out of scope), except under ImmutableReadd below.
      A3  `cdkd rollback` replays one segment; a redeploy after a
          `--no-rollback` failure supersedes it (#7524's StampSuperseded).
      A4  An out-of-band change happens only between commands.
@@ -332,7 +350,7 @@ EXTENDS Naturals
 
 CONSTANTS Vals, Default, MaxDeploys, MaxOob, DeclareDefault, Lag,
           BlindRollbackReset, BlindUnsettledReset, LiveReadOnAbsent,
-          LegacyLevelLess, LevelLessPrefersSnapshot
+          LegacyLevelLess, LevelLessPrefersSnapshot, ImmutableReadd, SkipUnsentReadd
 
 None == "none"
 Decl == IF DeclareDefault THEN Vals ELSE Vals \ {Default}
@@ -348,7 +366,7 @@ vars == <<live, rec, phase, seg, n, oob, drift, preAttempt, ev>>
 Ev(k) == [k |-> k, t |-> None, unsBefore |-> FALSE, before |-> Default, mid |-> Default,
           fwdDone |-> FALSE, fwdWarned |-> FALSE, rb |-> FALSE, rbFrom |-> Default,
           after |-> Default, rbWarned |-> FALSE, prevUns |-> FALSE, prevDecl |-> None, drift |-> FALSE,
-          preAttempt |-> None]
+          preAttempt |-> None, rbRefused |-> FALSE]
 NoSeg == [prev |-> Rec(None, None, FALSE), failedDecl |-> None, failedUns |-> FALSE,
           pre |-> Default, pa |-> None]
 
@@ -382,14 +400,17 @@ RevTarget(prev, failedDecl, u) ==
   ELSE IF BlindRollbackReset THEN <<Default, FALSE>>
   ELSE IF prev.obs # None THEN <<prev.obs, FALSE>>     \* restoredObservedProperties
   ELSE <<None, TRUE>>
-\* Returns <<live after, warned, record after>>.
+\* Returns <<live after, warned, record after, refused>>.
 Revert(prev, failedDecl, u, cur) ==
   LET x == RevTarget(prev, failedDecl, u)
       \* kinesis/update.ts:247 (revertOverRemoval): the failed record omits P
       \* and left it settled, so its deploy sent nothing for P.
-      skip == LiveReadOnAbsent /\ prev.decl # None /\ failedDecl = None /\ ~u
+      \* cc-kept-removal-revert.ts (#8765): the same skip on Cloud Control.
+      skip == (LiveReadOnAbsent \/ SkipUnsentReadd) /\ prev.decl # None /\ failedDecl = None /\ ~u
       sent == ~skip /\ x[1] # None /\ x[1] # EffOld(failedDecl, cur)
-      after == IF sent THEN x[1] ELSE cur
+      \* ImmutableReadd: the handler refuses the re-send; the revert fails, AWS unchanged.
+      refused == ImmutableReadd /\ sent
+      after == IF sent /\ ~refused THEN x[1] ELSE cur
       \* unsettled-convergence.ts (#8464): an undeclared P stays unsettled
       \* while the read still shows the forward value and not the restored
       \* snapshot; any other read is proven by the call.
@@ -404,7 +425,7 @@ Revert(prev, failedDecl, u, cur) ==
        Rec(prev.decl,
            IF prev.obs = None THEN None
            ELSE IF uns /\ prev.decl = None THEN prev.obs ELSE after,
-           uns)>>
+           uns), refused>>
 
 \* A capture clears the out-of-band flag only when AWS holds what the record
 \* declares: a reading of a drifted declared value keeps it (drift, which
@@ -433,6 +454,8 @@ Outcomes == {"ok", "failRb", "failNoRb", "dlRb", "dlNoRb"}
 Deploy(t, touched, out, applied, lagged) ==
   /\ n < MaxDeploys
   /\ n' = n + 1
+  \* ImmutableReadd: a changed P is a replacement (outside the model).
+  /\ ImmutableReadd => t \in {rec.decl, None}
   /\ phase' = IF out \in {"failNoRb", "dlNoRb"} THEN "noRb" ELSE "idle"
   /\ UNCHANGED oob
   /\ LET r == rec
@@ -485,7 +508,7 @@ Deploy(t, touched, out, applied, lagged) ==
                     /\ preAttempt' = IF rv[3].uns THEN preAttempt ELSE None
                     /\ seg' = NoSeg
                     /\ ev' = [fwd EXCEPT !.rb = TRUE, !.rbFrom = mid, !.after = rv[1],
-                                         !.rbWarned = rv[2], !.prevUns = r.uns,
+                                         !.rbWarned = rv[2], !.rbRefused = rv[4], !.prevUns = r.uns,
                                          !.prevDecl = r.decl]
      ELSE \* dlRb / dlNoRb: R's own update was sent and failed at the deadline
           /\ sends
@@ -508,7 +531,7 @@ Deploy(t, touched, out, applied, lagged) ==
                   /\ preAttempt' = IF rv[3].uns THEN pa ELSE None
                   /\ seg' = NoSeg
                   /\ ev' = [base EXCEPT !.mid = L1, !.rb = TRUE, !.rbFrom = L1, !.after = rv[1],
-                                        !.rbWarned = rv[2], !.prevUns = r.uns,
+                                        !.rbWarned = rv[2], !.rbRefused = rv[4], !.prevUns = r.uns,
                                         !.prevDecl = r.decl, !.preAttempt = pa]
 
 \* `cdkd rollback` of the segment a --no-rollback failure left (completed op).
@@ -521,7 +544,7 @@ ManualRollback ==
      /\ drift' = IF seg.prev.obs # None THEN Captured(seg.prev, rv[1]) ELSE drift
      /\ preAttempt' = IF rv[3].uns THEN seg.pa ELSE None
      /\ ev' = [Ev("rollback") EXCEPT !.rb = TRUE, !.before = seg.pre, !.rbFrom = live,
-                                     !.after = rv[1], !.rbWarned = rv[2],
+                                     !.after = rv[1], !.rbWarned = rv[2], !.rbRefused = rv[4],
                                      !.prevUns = seg.prev.uns, !.prevDecl = seg.prev.decl,
                                      !.drift = drift,
                                      !.preAttempt = seg.pa]
@@ -566,6 +589,9 @@ RollbackRestoresPreDeploy ==
 \* K2.cfg: the same without the warned exemption (parity, model header).
 RollbackRestoresPreDeployStrict ==
   (ev.rb /\ ~ev.prevUns /\ ~ev.drift) => ev.after = ev.before
+
+\* RX.cfg (#8765): a rollback revert completes.
+RevertCompletes == ~ev.rbRefused
 
 UnsettledRetryNeverInvents ==
   /\ (ev.k = "deploy" /\ ev.fwdDone /\ ev.t = None /\ ev.unsBefore /\ ~ev.drift)

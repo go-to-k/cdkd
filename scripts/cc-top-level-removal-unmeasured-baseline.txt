@@ -429,7 +429,7 @@ AWS::EMRServerless::Application AutoStartConfiguration IdentityCenterConfigurati
 AWS::EVS::Environment Tags
 AWS::ElastiCache::CacheCluster AZMode IpDiscovery LogDeliveryConfigurations NotificationTopicArn PreferredAvailabilityZones
 AWS::ElastiCache::GlobalReplicationGroup Engine GlobalReplicationGroupDescription Tags
-AWS::ElastiCache::ReplicationGroup ClusterMode Durability Engine IpDiscovery LogDeliveryConfigurations NumCacheClusters ReplicasPerNodeGroup SnapshottingClusterId
+AWS::ElastiCache::ReplicationGroup ClusterMode Durability IpDiscovery LogDeliveryConfigurations NumCacheClusters ReplicasPerNodeGroup
 AWS::ElastiCache::ServerlessCache CacheUsageLimits DailySnapshotTime Description Endpoint MajorEngineVersion ReaderEndpoint SecurityGroupIds SnapshotRetentionLimit Tags UserGroupId
 AWS::ElastiCache::ServerlessCacheSnapshot Tags
 AWS::ElastiCache::Snapshot Tags
@@ -868,7 +868,7 @@ AWS::RAM::ResourceShare ResourceShareConfiguration
 AWS::RDS::CustomDBEngineVersion Description Status Tags
 AWS::RDS::DBCluster AvailabilityZones BacktrackWindow EnableGlobalWriteForwarding EnableInternetAccessGateway EnableVPCNetworking GlobalClusterIdentifier NetworkType ScalingConfiguration
 AWS::RDS::DBClusterEndpoint ExcludedMembers StaticMembers
-AWS::RDS::DBInstance AdditionalStorageVolumes AutomaticBackupReplicationRegion AutomaticBackupReplicationRetentionPeriod AvailabilityZone DBClusterSnapshotIdentifier DBSecurityGroups Domain DomainAuthSecretArn DomainDnsIps DomainFqdn DomainIAMRoleName DomainOu LicenseModel ProcessorFeatures PubliclyAccessible ReplicaMode SourceDBClusterIdentifier TdeCredentialArn
+AWS::RDS::DBInstance AdditionalStorageVolumes AutomaticBackupReplicationRegion AutomaticBackupReplicationRetentionPeriod AvailabilityZone DBSecurityGroups Domain DomainAuthSecretArn DomainDnsIps DomainFqdn DomainOu LicenseModel ProcessorFeatures PubliclyAccessible ReplicaMode TdeCredentialArn
 AWS::RDS::DBProxyTargetGroup ConnectionPoolConfigurationInfo DBClusterIdentifiers DBInstanceIdentifiers Tags
 AWS::RDS::GlobalCluster EngineLifecycleSupport
 AWS::RDS::Integration DataRules

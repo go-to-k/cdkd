@@ -307,14 +307,31 @@ describe('Customer Profiles tag-only updates (#8242)', () => {
     expect(result.effectiveProperties).toEqual({ ...base, ...settings, Tags: [change] });
     expect(tags.get('managed')).toBe('updated');
   });
-  it('refuses a rollback that cannot restore the setting', async () => {
+  // #8765: the failed deploy's removal of the settings was never sent (an
+  // omitRemoval row), so the revert re-adds nothing and restores the tags
+  // only. The live model lacking the settings is a record/AWS disagreement
+  // older than this deploy (an unsent removal cannot cause it), not one this
+  // revert creates.
+  it('a rollback restores the tags without re-adding settings the removal never sent', async () => {
+    const result = await provider.update(
+      'Segment',
+      id,
+      type,
+      { ...base, ...settings, Tags: [change] },
+      { ...base, Tags: [oldTag] },
+      { replayingState: true }
+    );
+    expect(result.sentTopLevelKeys).toEqual(['Tags']);
+    expect(tags.get('managed')).toBe('updated');
+  });
+  it('refuses a rollback that cannot restore a setting the failed deploy changed', async () => {
     await expect(
       provider.update(
         'Segment',
         id,
         type,
         { ...base, ...settings, Tags: [change] },
-        { ...base, Tags: [oldTag] },
+        { ...base, Description: 'changed', Tags: [oldTag] },
         { replayingState: true }
       )
     ).rejects.toThrow('keeps Description');

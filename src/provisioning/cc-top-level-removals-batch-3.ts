@@ -522,6 +522,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     'AWS::EKS::Addon',
     { AddonVersion: KEPT, ConfigurationValues: RESET, ServiceAccountRoleArn: RESET, Tags: RESET },
   ],
+  // An ARGOCD capability's removal changes create-only Configuration.ArgoCd
+  // members, so both engines plan a replacement (CloudFormation's create then
+  // fails, cdkd's stateful guard refuses it): outside this in-place row (#8040 batch 11).
   ['AWS::EKS::Capability', { Configuration: KEPT, Tags: RESET }],
   [
     'AWS::EKS::Cluster',

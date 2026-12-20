@@ -380,6 +380,7 @@ gates:
       - "src/provisioning/providers/appconfig-environment-restore.ts"
       - "src/provisioning/providers/create-token-ledger.ts"
       - "src/provisioning/providers/dynamodb-globaltable/billing-removal.ts"
+      - "src/provisioning/cc-kept-removal-revert.ts"
       - "src/provisioning/providers/dynamodb-globaltable/autoscaling.ts"
       - "src/provisioning/providers/dynamodb-globaltable/update-table.ts"
       - "src/provisioning/providers/dynamodb-globaltable/replica-ops.ts"

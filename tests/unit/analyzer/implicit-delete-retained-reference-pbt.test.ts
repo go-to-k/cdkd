@@ -165,6 +165,8 @@ describe('delete a retained reference before its target (#8260)', () => {
       ['AWS::RDS::DBProxyEndpoint.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
       ['AWS::RedshiftServerless::Namespace.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
       ['AWS::Transfer::Profile.CertificateIds', ['AWS::Transfer::Certificate', 'cert-0abcd1234', 'cert-0abcd1234']],
+      // A member node of the replication group itself, not another stack resource.
+      ['AWS::ElastiCache::ReplicationGroup.SnapshottingClusterId', undefined],
       // Names a cluster, parameter group, snapshot or security group by SourceType.
       ['AWS::Redshift::EventSubscription.SourceIds', undefined],
     ]);

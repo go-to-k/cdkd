@@ -52,7 +52,7 @@ LOCK_KEY="${STATE_PREFIX}lock.json"
 
 echo "==> Testing ${STACK} with state prefix ${STATE_PREFIX}"
 test -f "${LOCAL_DIST}"
-unset CDKD_TEST_REMOVAL
+unset CDKD_TEST_REMOVAL CDKD_TEST_FAIL
 
 assert_empty() {
   assert_gone "state still present" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
@@ -123,6 +123,38 @@ case "${URI1}" in
   */cdkd-integ-bucket/cdkd-sub/) echo "    OK: ${URI1}" ;;
   *) echo "FAIL: phase 1 LocationUri is '${URI1}', expected the subdirectory" >&2; exit 1 ;;
 esac
+
+echo "==> Phase 1b: remove Subdirectory beside a failing queue: the rollback reverts it"
+if CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true deploy >"${WORK}/rollback.log" 2>&1; then
+  cat "${WORK}/rollback.log" >&2
+  echo "FAIL: phase 1b: the deploy succeeded, but the failing queue should have failed it" >&2
+  exit 1
+fi
+RB_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${WORK}/rollback.log")"
+# Sentinel: the location's update must have run and been reverted, or the
+# negative grep below proves nothing.
+if ! grep -qE 'Rollback: .*Loc' <<<"${RB_PLAIN}"; then
+  printf '%s\n' "${RB_PLAIN}" >&2
+  echo "FAIL: phase 1b: no rollback line naming Loc; the arm did not run (or the wording drifted)" >&2
+  exit 1
+fi
+if grep -qF 'Rollback failed for Loc' <<<"${RB_PLAIN}"; then
+  printf '%s\n' "${RB_PLAIN}" >&2
+  echo "FAIL: phase 1b: the rollback of the omitted Subdirectory removal failed" >&2
+  exit 1
+fi
+if ! grep -qF 'Rollback: Loc restored successfully' <<<"${RB_PLAIN}"; then
+  printf '%s\n' "${RB_PLAIN}" >&2
+  echo "FAIL: phase 1b: the rollback did not report Loc restored" >&2
+  exit 1
+fi
+RB="$(inspect)"
+test "$(jq -r .arn <<<"${RB}")" = "${ARN}" || { echo "FAIL: phase 1b replaced the location" >&2; exit 1; }
+test "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.Loc.properties.Subdirectory')" = /cdkd-sub ||
+  { echo "FAIL: phase 1b: the record does not hold Subdirectory /cdkd-sub after the rollback" >&2; exit 1; }
+URI_RB="$(location_uri "${ARN}")"
+test "${URI_RB}" = "${URI1}" || { echo "FAIL: phase 1b LocationUri is '${URI_RB}', expected '${URI1}'" >&2; exit 1; }
+echo "    OK: rolled back; AWS and the record hold the subdirectory"
 
 echo "==> Phase 2: remove Subdirectory (the write-only removal completes; AWS keeps it)"
 if ! CDKD_TEST_REMOVAL=true deploy --verbose >"${WORK}/removal.log" 2>&1; then
