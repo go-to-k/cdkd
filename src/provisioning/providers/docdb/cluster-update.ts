@@ -209,7 +209,10 @@ export async function updateDBCluster(
     // status fails at once. One exception to "same end state": when the SDK's
     // own retry replays an ACCEPTED request whose response was lost and AWS
     // refuses the replay as busy, a RotateMasterUserPassword request is sent
-    // again and the managed secret rotates twice (still a valid secret).
+    // again and the managed secret rotates twice (still a valid secret). The
+    // engine's transient retry re-running this whole update after an accepted
+    // modify (a later describe, wait or tag call failing) does the same, on any
+    // update keeping RotateMasterUserPassword true (#8775).
     const modifyInput: ModifyDBClusterCommandInput = {
       DBClusterIdentifier: physicalId,
       EngineVersion: docdbEngineVersionToSend(properties, previousProperties, context),
@@ -229,8 +232,8 @@ export async function updateDBCluster(
       MasterUserPassword: credentials.password,
       Port: portToSend,
       CopyTagsToSnapshot: properties['CopyTagsToSnapshot'] as boolean | undefined,
-      // #2762: a request for this update, never a setting to repeat.
-      ...(rotateMasterUserPassword(properties, previousProperties, context) && {
+      // #2762, #8775: a request on every update that keeps it declared.
+      ...(rotateMasterUserPassword(properties, context) && {
         RotateMasterUserPassword: true,
       }),
       ...(credentials.managed !== undefined && {

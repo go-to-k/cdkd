@@ -188,7 +188,7 @@ diff-superseded-old-copy	2026-12-20T11:58:08Z	PASS	130	verify.sh	rc ok, orph cle
 dlm-lifecycle-policy	2026-12-18T03:21:30Z	PASS	236	verify.sh	rc ok, orph clean; multi-AZ policy + 2 copy rules (#8474)
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-17T08:31:04Z	PASS	316	verify.sh	Issue 8510 (PR 8520): rc ok, orph clean
-docdb-neptune	2026-12-20T16:11:35Z	PASS	5186	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
+docdb-neptune	2026-12-20T20:51:44Z	PASS	4446	verify.sh	PR #8776 298e73158 us-east-1 rc ok, orph clean
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean

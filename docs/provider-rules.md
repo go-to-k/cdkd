@@ -2266,9 +2266,11 @@ Checklist when writing or reviewing an `update()`:
   beside a password sends that password whether or not it changed, since AWS
   refuses `false` without one. A rollback with no password to send, and any
   `drift --revert` changing `ManageMasterUserPassword`, send nothing and warn. `RotateMasterUserPassword` is a request, not a
-  setting: cdkd sends it when the template turns it to `true`, never again while
-  it stays `true`, and never from a rollback or `drift --revert`. To rotate
-  again, deploy `false`, then `true`.
+  setting: cdkd sends it on every update while the template declares `true`, as
+  CloudFormation does (its `ModifyDBCluster` carried it on a tags-only update,
+  go-to-k/cdkd#8775), and never from a rollback or `drift --revert`. To stop
+  rotating on each update, declare `false` or remove it. Kept without a managed
+  password, it is sent on every update too, and AWS refuses each one.
   Real CloudFormation A/B, go-to-k/cdkd#5628 (us-east-1, engine 5.0.0): an
   `AWS::DocDB::DBCluster` whose `GlobalClusterIdentifier` is removed, or set to
   `""`, is updated in place: the cluster is detached from its global cluster

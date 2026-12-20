@@ -66,22 +66,19 @@ export const DOCDB_DEFAULT_STORAGE_TYPE = 'standard';
 
 /**
  * go-to-k/cdkd#2762: whether a `ModifyDBCluster` carries
- * `RotateMasterUserPassword: true`. It is a request, not a setting: a template
- * keeping `true` must not rotate the secret on every update, so it goes out only
- * when the previous side does not already hold `true`. A rollback or
- * `drift --revert` restores a bag and never asks for a rotation. CreateDBCluster
- * has no such member.
+ * `RotateMasterUserPassword: true`. It is a request, not a setting, and it goes
+ * out on every update while the template declares `true`, as CloudFormation
+ * sends it: a tags-only stack update of a cluster keeping `true` rotated the
+ * managed secret (measured, us-east-1, go-to-k/cdkd#8775). A rollback or
+ * `drift --revert` restores a bag and never asks for a rotation.
+ * CreateDBCluster has no such member.
  */
 export function rotateMasterUserPassword(
   properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
   context: UpdateContext | undefined
 ): boolean {
   if (context?.replayingState === true || context?.desiredFromAwsReadback === true) return false;
-  return (
-    coerceCfnBoolean(properties['RotateMasterUserPassword']) === true &&
-    coerceCfnBoolean(previousProperties['RotateMasterUserPassword']) !== true
-  );
+  return coerceCfnBoolean(properties['RotateMasterUserPassword']) === true;
 }
 
 /** A KMS key id without its ARN prefix or `key/` segment: an alias keeps its whole name. */

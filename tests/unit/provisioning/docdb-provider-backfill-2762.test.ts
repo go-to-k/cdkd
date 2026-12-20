@@ -594,7 +594,8 @@ describe('DocDBProvider backfilled properties (go-to-k/cdkd#2762)', () => {
     it.each([
       ['newly true', { RotateMasterUserPassword: true }, {}, true],
       ['false to true', { RotateMasterUserPassword: 'true' }, { RotateMasterUserPassword: false }, true],
-      ['kept true', { RotateMasterUserPassword: true }, { RotateMasterUserPassword: true }, false],
+      // #8775: CloudFormation rotates on every update that keeps it true.
+      ['kept true', { RotateMasterUserPassword: true }, { RotateMasterUserPassword: true }, true],
       ['declared false', { RotateMasterUserPassword: false }, {}, false],
       ['removed', {}, { RotateMasterUserPassword: true }, false],
     ])('RotateMasterUserPassword %s', async (_name, next, previous, rotates) => {
@@ -614,14 +615,31 @@ describe('DocDBProvider backfilled properties (go-to-k/cdkd#2762)', () => {
       expect(sent('ModifyDBClusterCommand')[0]!['RotateMasterUserPassword']).toBeUndefined();
     });
 
-    it('a repeated update of a kept true does not rotate either', async () => {
+    it('rotates on a tags-only update that keeps true, as CloudFormation did (#8775)', async () => {
+      armCluster();
+      const bag = { RotateMasterUserPassword: true, ManageMasterUserPassword: true };
+      await updateCluster(
+        { ...bag, Tags: [{ Key: 'k', Value: 'b' }] },
+        { ...bag, Tags: [{ Key: 'k', Value: 'a' }] }
+      );
+      expect(sent('ModifyDBClusterCommand')[0]!['RotateMasterUserPassword']).toBe(true);
+    });
+
+    it('sends a kept rotation without a managed password too, which AWS refuses (#8775)', async () => {
+      armCluster();
+      const bag = { RotateMasterUserPassword: true, MasterUserPassword: 'pw' };
+      await updateCluster({ ...bag, BackupRetentionPeriod: 3 }, { ...bag, BackupRetentionPeriod: 2 });
+      expect(sent('ModifyDBClusterCommand')[0]!['RotateMasterUserPassword']).toBe(true);
+    });
+
+    it('rotates on each update that keeps true, as CloudFormation does (#8775)', async () => {
       armCluster();
       const bag = { RotateMasterUserPassword: true, ManageMasterUserPassword: true };
       await updateCluster({ ...bag, BackupRetentionPeriod: 3 }, { ...bag, BackupRetentionPeriod: 2 });
       await updateCluster({ ...bag, BackupRetentionPeriod: 4 }, { ...bag, BackupRetentionPeriod: 3 });
-      for (const input of sent('ModifyDBClusterCommand')) {
-        expect(input['RotateMasterUserPassword']).toBeUndefined();
-      }
+      const inputs = sent('ModifyDBClusterCommand');
+      expect(inputs).toHaveLength(2);
+      for (const input of inputs) expect(input['RotateMasterUserPassword']).toBe(true);
     });
 
     it('reads whether a secret is managed, and nothing of the secret', async () => {
