@@ -2,7 +2,7 @@
   "_comment": ["Per type of tests/fixtures/cfn-registry-top-level-properties.json: whether a CREATE change set","(never executed) refused an undeclared top-level key (`Unsupported property`), and per closed","nested object path of tests/fixtures/cfn-registry-closed-objects.json whether it refused an","undeclared member there. Written by scripts/measure-undeclared-and-nested-required.ts","(go-to-k/cdkd#8099); read by scripts/gen-top-level-required.ts and gen-closed-object-members.ts."],
   "region": "us-east-1",
   "measuredOn": "2026-12-15",
-  "evidence": "#8099",
+  "evidence": "#8099, #8747",
   "types": {
     "Alexa::ASK::Skill": {"refused":false,"nested":{"refused":[],"accepted":["AuthenticationConfiguration","SkillPackage","SkillPackage.Overrides"]},"notValidated":true},
     "AWS::AccessAnalyzer::Analyzer": {"refused":true,"nested":{"refused":["AnalyzerConfiguration","AnalyzerConfiguration.InternalAccessConfiguration","AnalyzerConfiguration.InternalAccessConfiguration.InternalAccessAnalysisRule","AnalyzerConfiguration.InternalAccessConfiguration.InternalAccessAnalysisRule.Inclusions","AnalyzerConfiguration.UnusedAccessConfiguration","AnalyzerConfiguration.UnusedAccessConfiguration.AnalysisRule","AnalyzerConfiguration.UnusedAccessConfiguration.AnalysisRule.Exclusions","AnalyzerConfiguration.UnusedAccessConfiguration.AnalysisRule.Exclusions.ResourceTags","ArchiveRules","ArchiveRules.Filter","Tags"],"accepted":[]}},

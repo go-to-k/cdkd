@@ -2,7 +2,7 @@
   "_comment": ["Per type of tests/fixtures/cfn-registry-nested-required.json with a nested required list: per","path, the members a CREATE change set (never executed) named as missing (`Required property","[X] not found`) when the object declared none of them. Written by","scripts/measure-undeclared-and-nested-required.ts (go-to-k/cdkd#8099); read by","scripts/gen-nested-required.ts."],
   "region": "us-east-1",
   "measuredOn": "2026-12-15",
-  "evidence": "#8099",
+  "evidence": "#8099, #8747",
   "types": {
     "Alexa::ASK::Skill": {"paths":{"AuthenticationConfiguration":{"required":["ClientId","ClientSecret","RefreshToken"],"refused":[]},"SkillPackage":{"required":["S3Bucket","S3Key"],"refused":[]}}},
     "AWS::AccessAnalyzer::Analyzer": {"paths":{"ArchiveRules":{"required":["Filter","RuleName"],"refused":["Filter","RuleName"]},"Tags":{"required":["Key"],"refused":["Key"]},"ArchiveRules.Filter":{"required":["Property"],"refused":["Property"]},"AnalyzerConfiguration.UnusedAccessConfiguration.AnalysisRule.Exclusions.ResourceTags":{"required":["Key"],"refused":["Key"]}}},
