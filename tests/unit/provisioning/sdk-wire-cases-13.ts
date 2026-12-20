@@ -536,11 +536,22 @@ const APIGW_METHOD_CASE: TypeCase = {
         'update-add:Integration.Type': APIGW_INTEGRATION_WITHOUT_TYPE,
         'update-remove:Integration.Type': APIGW_INTEGRATION_WITHOUT_TYPE,
       },
-      expectedRemovalThrows: apigwRequired(
-        ['RestApiId', 'ResourceId', 'HttpMethod'],
-        'method.ts',
-        /RestApiId, ResourceId, and HttpMethod are required for API Gateway Method/
-      ),
+      expectedRemovalThrows: {
+        ...apigwRequired(
+          ['RestApiId', 'ResourceId', 'HttpMethod'],
+          'method.ts',
+          /RestApiId, ResourceId, and HttpMethod are required for API Gateway Method/
+        ),
+        ...Object.fromEntries(['MethodResponses', 'Integration.IntegrationResponses'].flatMap((list) =>
+          [0, 1].flatMap((index) => ['update-add', 'update-remove'].map((direction) => [
+            `${direction}:${list}.${index}.StatusCode`,
+            {
+              why: 'The reduced previous list lacks a DELETE target and the GetMethod stub supplies no replacement (#8698).',
+              says: /Cannot identify API Gateway Method responses from the stored status codes/,
+            },
+          ]))
+        )),
+      },
     },
   ],
 };

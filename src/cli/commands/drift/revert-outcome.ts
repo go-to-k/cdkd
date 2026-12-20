@@ -20,7 +20,7 @@ import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import type { StackDriftReport, DriftedOutcome } from './outcome.js';
 import { resolveStateSecretExpressions, isDriftSecretRefusal } from './secret-resolution.js';
-import { revertPathSegments } from './redaction.js';
+import { driftBaselineOf, revertPathSegments } from './redaction.js';
 import { otherPhysicalIds, stripDerivedEchoMembers } from './baseline-keys.js';
 import {
   collectUnresolvedIntrinsicObjectPaths,
@@ -254,7 +254,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   for (const id of otherPhysicalIds(report.state.resources, outcome.logicalId)) {
     recordPhysicalNameCopy(secrets, id);
   }
-  const revertBaseline = stateResource.observedProperties ?? stateResource.properties ?? {};
+  const revertBaseline = driftBaselineOf(stateResource);
   // No `secretPaths` here, deliberately: nothing on this path masks by
   // position. What a revert PRINTS comes from `outcome.changes`, redacted
   // once at detection, and what it WRITES is redacted by value + position

@@ -20,6 +20,11 @@ import {
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import { canonicalJson } from '../secret-redaction/noecho-leaves.js';
+import {
+  METHOD_RESPONSE_PATHS,
+  hasResponseIdentities,
+  statusCodeKeyedListAt,
+} from '../secret-redaction/identity-keys.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { shownLogicalId } from './messages.js';
 import { type ReadDenial, grantSentence, readDenialOf } from '../deploy-value-equality.js';
@@ -62,7 +67,7 @@ export interface NoEchoReplaySubstitution {
   /** The desired bag with AWS's value at every marked coordinate it masked. */
   readonly desired: Record<string, unknown> | undefined;
   /**
-   * Put the same value at the same coordinates of the OTHER side of the diff
+   * Put the same value at the corresponding coordinates of the OTHER side of the diff
    * (`previousProperties`), where that side holds the mask, so a patch
    * provider sees no change there and writes nothing to the leaf.
    */
@@ -248,7 +253,8 @@ async function readLive(
   const handed = maskReadbackAtCoordinates(
     maskAtCoordinates(live.properties ?? {}, [...marked, ...(noEchoLeavesOf(live) ?? [])]),
     baseline.properties,
-    marked
+    marked,
+    baseline.resourceType
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
   // go-to-k/cdkd#7269: a throttle is re-asked inside the deadline, never the
@@ -310,9 +316,34 @@ export async function substituteMarkedNoEchoLeaves(input: {
   stackName: string;
 }): Promise<NoEchoReplaySubstitution> {
   const { desired, baseline, live, logicalId, ctx, secrets, routedVia, stackName } = input;
+  // The Method provider derives DELETE targets from previousProperties,
+  // even if the desired side has no NoEcho leaf to substitute. Never let a
+  // masked or ambiguous code reach the first child operation.
+  const checkedResponses = (
+    bag: Record<string, unknown> | undefined,
+    replacing: readonly NoEchoCoordinate[] = []
+  ) => {
+    if (bag === undefined || live.resourceType !== 'AWS::ApiGateway::Method') return bag;
+    for (const path of METHOD_RESPONSE_PATHS) {
+      const list = valueAtCoordinate(bag, path);
+      if (
+        !isMarkedCoordinate(path, replacing) &&
+        (list === undefined || hasResponseIdentities(list))
+      )
+        continue;
+      throw markNonRetryable(
+        new CdkdError(
+          `Cannot roll ${shownLogicalId(logicalId)} back: ${path.join('.')} has no unambiguous StatusCode for each response. ` +
+            `cdkd sent no update. Restore the responses with ${proseQuoted(cdkdRemedy('cdkd deploy'))} using distinct, unmasked status codes.`,
+          'ROLLBACK_REDACTED_BASELINE'
+        )
+      );
+    }
+    return bag;
+  };
   const identity: NoEchoReplaySubstitution = {
     desired,
-    onPreviousSide: (bag) => bag,
+    onPreviousSide: checkedResponses,
     inert: [],
     substituted: [],
   };
@@ -321,6 +352,9 @@ export async function substituteMarkedNoEchoLeaves(input: {
     holdsMaskLeaf(valueAtCoordinate(desired, coordinate))
   );
   if (pending.length === 0) return identity;
+  // Substituting a whole list would copy the *current* set of response
+  // codes over the old one, silently keeping additions and removals.
+  checkedResponses(desired, pending);
   // Not on a Cloud Control route, which WOULD send the row's properties:
   // neither the record's nor the one the update is routed on.
   if (
@@ -338,7 +372,7 @@ export async function substituteMarkedNoEchoLeaves(input: {
   const values: Array<{ coordinate: NoEchoCoordinate; value: unknown }> = [];
   const unreadable: NoEchoCoordinate[] = [];
   for (const coordinate of pending) {
-    const path = readbackPathFor(read.live, baseline.properties, coordinate);
+    const path = readbackPathFor(read.live, baseline.properties, coordinate, baseline.resourceType);
     const value =
       path !== undefined && path.length === coordinate.length
         ? valueAtCoordinate(read.live, path)
@@ -374,12 +408,24 @@ export async function substituteMarkedNoEchoLeaves(input: {
     inert: [],
     substituted: values,
     desired: substituted,
-    onPreviousSide: (bag) => {
+    onPreviousSide: (previous) => {
+      const bag = checkedResponses(previous);
       if (bag === undefined) return bag;
+      const masked = maskedLeafCoordinatesOf(bag);
+      if (!masked.length) return bag;
       let out = bag;
       for (const { coordinate, value } of values) {
-        if (holdsMaskLeaf(valueAtCoordinate(out, coordinate))) {
-          out = replaceAtCoordinate(out, coordinate, value);
+        const list = coordinate.findIndex((part) => typeof part === 'number');
+        const target =
+          list >= 0 &&
+          statusCodeKeyedListAt(baseline.resourceType, coordinate.slice(0, list)).length
+            ? readbackPathFor(bag, baseline.properties, coordinate, baseline.resourceType)
+            : coordinate;
+        if (
+          target?.length === coordinate.length &&
+          masked.some((leaf) => isMarkedCoordinate(leaf, [target]))
+        ) {
+          out = replaceAtCoordinate(out, target, value);
         }
       }
       return out;
@@ -412,7 +458,8 @@ function declaredNoEchoAttributeNames(record: ResourceState): string[] {
  * value's type or length. The value arm (`redactRollbackRecord`) cannot mask a
  * number or a value under `MIN_NEEDLE_LENGTH`, and a provider's
  * `effectiveProperties` / returned attributes can carry what AWS holds. The
- * record keeps `baseline`'s `noEchoLeaves`.
+ * record keeps `baseline`'s `noEchoLeaves`, following a Method response to
+ * its new position when the provider returned it under the same status code.
  */
 export function maskRestoredNoEchoRecord(
   record: ResourceState,
@@ -441,12 +488,27 @@ export function maskRestoredNoEchoRecord(
       attributes = replaceAtCoordinate(attributes, [name], maskWholeValue(value));
     }
   }
-  // By index; and, for a coordinate whose LIST differs from the baseline's
+  // Follow a Method response when its status code proves a move. Otherwise
+  // mask by index first. For a list that differs from the baseline's
   // after that (a provider's `effectiveProperties` returned it in another
   // order or shape), through the identity pairing too, which masks that whole
   // list where nothing pairs. Decided per coordinate, so a difference
   // elsewhere in the bag never masks a list that kept its order.
-  const byIndex = maskAtCoordinates(record.properties, marked);
+  const positioned = marked.map((coordinate) => {
+    const list = coordinate.findIndex((segment) => typeof segment === 'number');
+    if (list < 0 || !statusCodeKeyedListAt(baseline.resourceType, coordinate.slice(0, list)).length)
+      return coordinate;
+    const target = readbackPathFor(
+      record.properties,
+      baseline.properties,
+      coordinate,
+      baseline.resourceType
+    );
+    // A shorter path would mask the entire list even on a byte-identical
+    // replay. Only the reshaped-list arm below may widen a mask.
+    return target && target.length === coordinate.length ? target : coordinate;
+  });
+  const byIndex = maskAtCoordinates(record.properties, positioned);
   const reshaped = marked.filter((coordinate) => {
     const list = coordinate.findIndex((segment) => typeof segment === 'number');
     if (list < 0) return false;
@@ -459,17 +521,21 @@ export function maskRestoredNoEchoRecord(
   const properties =
     reshaped.length === 0
       ? byIndex
-      : maskReadbackAtCoordinates(byIndex, baseline.properties, reshaped);
+      : maskReadbackAtCoordinates(byIndex, baseline.properties, reshaped, baseline.resourceType);
   // A list masked WHOLE (nothing paired an element) is named by its own path,
   // so every `***` the record holds stays a coordinate it lists: drift and
   // export read an unlisted mask as another population's.
   const widened = reshaped
-    .map((coordinate) => readbackPathFor(byIndex, baseline.properties, coordinate))
+    .map((coordinate) =>
+      readbackPathFor(byIndex, baseline.properties, coordinate, baseline.resourceType)
+    )
     .filter(
       (path, i): path is NoEchoCoordinate => path !== undefined && path.length < reshaped[i]!.length
     );
   const leaves =
-    widened.length === 0 ? baseline.noEchoLeaves : canonicalCoordinates([...marked, ...widened]);
+    widened.length === 0 && positioned.every((leaf, i) => leaf === marked[i])
+      ? baseline.noEchoLeaves
+      : canonicalCoordinates([...positioned, ...widened]);
   return {
     ...record,
     properties,

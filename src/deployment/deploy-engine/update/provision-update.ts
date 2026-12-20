@@ -418,7 +418,9 @@ export async function provisionUpdate(
         } else if (!Object.prototype.hasOwnProperty.call(read.live, pc.path)) {
           verdict = 'not-readable';
         } else {
-          verdict = liveHoldsFreshLeaves(read.live[pc.path], freshLeaves) ? 'held' : 'differs';
+          verdict = liveHoldsFreshLeaves(read.live, resolved, pc.path, freshLeaves)
+            ? 'held'
+            : 'differs';
         }
         // A mixed path whose custom-resource leaves AWS holds, and whose only
         // unconfirmed leaves are a `NoEcho` PARAMETER's: the parameter class's
@@ -429,7 +431,7 @@ export async function provisionUpdate(
           verdict === 'differs' &&
           parameterLeaves.length > 0 &&
           !('failure' in read) &&
-          liveHoldsFreshLeaves(read.live[pc.path], otherFreshAt(pc.path))
+          liveHoldsFreshLeaves(read.live, resolved, pc.path, otherFreshAt(pc.path))
         ) {
           engine.logger.warn(
             safeMsg`${logicalId}.${pc.path} is a create-only property fed by a NoEcho parameter, and cdkd cannot confirm AWS holds its current value (differs). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
@@ -493,7 +495,7 @@ export async function provisionUpdate(
       if (read === undefined) return 'not-readable';
       if ('failure' in read) return read.failure;
       if (!Object.prototype.hasOwnProperty.call(read.live, key)) return 'not-readable';
-      return liveHoldsFreshLeaves(read.live[key], pendingParameterLeaves.get(key) ?? [])
+      return liveHoldsFreshLeaves(read.live, resolved, key, pendingParameterLeaves.get(key) ?? [])
         ? 'held'
         : 'differs';
     };

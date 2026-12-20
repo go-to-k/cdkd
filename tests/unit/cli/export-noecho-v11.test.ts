@@ -292,6 +292,64 @@ describe('cdkd export of a NoEcho-parameter-fed property (schema v11)', () => {
     expect(param?.reason).toMatch(/four ways a record comes to hold it/);
   });
 
+  it.each(['reordered', 'unpairable'])('recognizes an embedded attribute in a %s Method response list', async (order) => {
+    const type = 'AWS::ApiGateway::Method';
+    const response = (StatusCode: string, body: unknown) => ({ StatusCode, ResponseTemplates: { 'application/json': body } });
+    const secret = { 'Fn::Join': ['', ['prefix-', { 'Fn::GetAtt': ['Cr', 'Secret'] }]] };
+    const bag = (...items: unknown[]) => ({ Integration: { IntegrationResponses: items } });
+    const path = ['Integration', 'IntegrationResponses'];
+    const state = order === 'reordered'
+      ? stateWith(bag(response('500', 'public'), response('200', '***')), [[...path, 1, 'ResponseTemplates', 'application/json']])
+      : stateWith(bag(response('***', '***')), [path]);
+    state.resources['Param']!.resourceType = type;
+    state.resources['Cr'] = {
+      physicalId: 'cr', resourceType: 'Custom::Thing', properties: {},
+      attributes: { Secret: '***' }, noEchoAttributeNames: ['Secret'],
+    };
+    const plan = await buildImportPlan(state, { Resources: {
+      Cr: { Type: 'Custom::Thing' },
+      Param: { Type: type, Properties: bag(response('200', secret), response('500', 'public')) },
+    } }, cfnClientStub, 'Root');
+    expect(plan.blocked.find((b) => b.logicalId === 'Param')?.reason).toMatch(/four ways a record comes to hold it/);
+  });
+
+  it.each(['ResponseModels', 'ResponseTemplates'])('checks partially masked %s under a Ref status before exempting a NoEcho parameter', async (member) => {
+    const method = member === 'ResponseModels';
+    const path = method ? ['MethodResponses'] : ['Integration', 'IntegrationResponses'];
+    const bag = (code: unknown, value: unknown) => {
+      const items = [{ StatusCode: code, [member]: { 'application/json': value } }, { StatusCode: '500' }];
+      return method ? { MethodResponses: items } : { Integration: { IntegrationResponses: items } };
+    };
+    const type = 'AWS::ApiGateway::Method';
+    const state = stateWith(bag('200', '***'), [[...path, 0, member, 'application/json']]);
+    state.resources['Param']!.resourceType = type;
+    state.resources['Param']!.physicalId = 'api|root|POST';
+    state.resources['Cr'] = {
+      physicalId: 'cr', resourceType: 'Custom::Thing', properties: {},
+      attributes: { Secret: '***' }, noEchoAttributeNames: ['Secret'],
+    };
+    for (const attribute of [false, true]) {
+      const read = attribute ? { 'Fn::GetAtt': ['Cr', 'Secret'] } : { Ref: 'Token' };
+      const source = { 'Fn::Join': ['', ['prefix-', read]] };
+      const raw = bag({ Ref: 'Code' }, source);
+      const conditional = (value: unknown) => ({ 'Fn::If': ['Show', value, { Ref: 'AWS::NoValue' }] });
+      const variants = method ? [{ MethodResponses: conditional(raw.MethodResponses) }] : [
+        { Integration: conditional(raw.Integration) },
+        { Integration: { IntegrationResponses: conditional(raw.Integration?.IntegrationResponses) } },
+      ];
+      const mixed = [read, { Ref: 'Token' }].map((fallback) =>
+        bag('200', { 'Fn::If': ['Show', source, fallback] }));
+      for (const Properties of [raw, ...variants, ...mixed]) {
+        const plan = await buildImportPlan(state, {
+          Parameters: { Code: { Type: 'String' }, ...template.Parameters },
+          Resources: { Cr: { Type: 'Custom::Thing' }, Param: { Type: type, Properties } },
+        }, cfnClientStub, 'Root');
+        const reason = plan.blocked.find((b) => b.logicalId === 'Param')?.reason ?? '';
+        expect(reason.includes('four ways a record comes to hold it')).toBe(attribute);
+      }
+    }
+  });
+
   it('still lets through a record whose embedded leaf reads a NoEcho PARAMETER', async () => {
     const result = await buildImportPlan(
       stateWith({ Name: '/app/token', Value: '***' }, [['Value']]),

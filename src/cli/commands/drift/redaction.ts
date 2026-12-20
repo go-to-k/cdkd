@@ -17,8 +17,14 @@ import {
   equalModuloMarkedMask,
   equalModuloMask,
 } from '../../../analyzer/drift-calculator.js';
+import { METHOD_RESPONSE_PATHS } from '../../../deployment/secret-redaction/identity-keys.js';
+import { canonicalJson } from '../../../deployment/secret-redaction/noecho-leaves.js';
 import { displaySafe } from '../../../utils/display-safe.js';
 import {
+  readbackIdentityKeyFor,
+  isWhollyMask,
+  maskWholeValue,
+  replaceAtCoordinates,
   noEchoLeavesOf,
   observedMaskedLeavesOf,
   maskOffTemplateEchoes,
@@ -683,6 +689,41 @@ export function redactDriftChanges(
 }
 
 /**
+ * An older capture erased even the status codes of an entire Method response
+ * list (#8698). For that list alone use the recorded template as drift's
+ * fallback, both to compare and to revert. Never infer the old values from
+ * today's AWS read. Require a matching shape (in any order), unambiguous
+ * template codes and the original NoEcho masks. Keep any more recent partial
+ * baseline, including an accepted public change, intact.
+ */
+export function driftBaselineOf(record: ResourceState): Record<string, unknown> {
+  const observed = record.observedProperties;
+  if (observed === undefined) return record.properties ?? {};
+  if (record.resourceType !== 'AWS::ApiGateway::Method') return observed;
+  const marked = noEchoLeavesOf(record);
+  if (!marked?.length) return observed;
+  let baseline = observed;
+  for (const path of METHOD_RESPONSE_PATHS) {
+    const original = valueAtCoordinate(observed, path);
+    if (!Array.isArray(original) || !isWhollyMask(original)) continue;
+    const under = (leaf: readonly (string | number)[]) => path.every((key, i) => key === leaf[i]);
+    const leaves = marked.filter(under);
+    if (!leaves.length || observedMaskedLeavesOf(record)?.some(under)) continue;
+    const declared = valueAtCoordinate(record.properties, path);
+    if (
+      !Array.isArray(declared) ||
+      readbackIdentityKeyFor(declared, declared, ['StatusCode']) !== 'StatusCode' ||
+      !leaves.every((leaf) => isWhollyMask(valueAtCoordinate(record.properties, leaf))) ||
+      canonicalJson(original.map(canonicalJson).sort()) !==
+        canonicalJson(declared.map((item) => canonicalJson(maskWholeValue(item))).sort())
+    )
+      continue;
+    baseline = replaceAtCoordinates(baseline, [{ coordinate: path, value: declared }]);
+  }
+  return baseline;
+}
+
+/**
  * A drift baseline about to be written, masked at every coordinate the record
  * marks as served by a `NoEcho` source (go-to-k/cdkd#4043, Phase C, design
  * section 4.3): the `--accept` and `--revert` writers carry a LIVE value, and
@@ -708,7 +749,12 @@ export function maskMarkedNoEchoBaseline(
     const positioned =
       coordinates.length === 0
         ? baseline
-        : maskReadbackAtCoordinates(baseline, record.properties ?? {}, coordinates);
+        : maskReadbackAtCoordinates(
+            baseline,
+            record.properties ?? {},
+            coordinates,
+            record.resourceType
+          );
     // go-to-k/cdkd#7158 / #7152: a readback-only coordinate the record holds
     // as the mask stays masked in the baseline written over it, so a changed
     // parent path never brings the live secret into state.
@@ -785,5 +831,5 @@ export function maskMarkedNoEchoBaseline(
   // that replaced a list on this arm was `--accept` writing `properties`,
   // which it no longer does (go-to-k/cdkd#6125); `--revert` only DROPS keys
   // from `properties`.
-  return maskReadbackAtCoordinates(byIndex, recorded, replaced);
+  return maskReadbackAtCoordinates(byIndex, recorded, replaced, record.resourceType);
 }

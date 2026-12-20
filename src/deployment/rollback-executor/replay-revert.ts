@@ -620,17 +620,17 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const desiredProps = noEcho.desired;
   // Issue #2274: the DESIRED side only — that is the bag `update()`
   // writes. `currentProps` below becomes `previousProperties`, where a
-  // mask is harmless. Any mask left is not a marked NoEcho leaf.
+  // masked response identifier must also be refused before announcing the update.
   refuseMaskedReplayBaseline(desiredProps, op.logicalId, noEcho.inert);
+  const currentProps = noEcho.onPreviousSide(
+    await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
+  );
   // Announced only once nothing above refused (go-to-k/cdkd#3203's rule):
   // the NoEcho readback and the masked-baseline refusal run first.
   logger.info(
     `  Rollback: Restoring ${safe(op.logicalId)} (${safe(op.resourceType)}) to previous state`
   );
   for (const message of keptWarnings) logger.warn(mask(message));
-  const currentProps = noEcho.onPreviousSide(
-    await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
-  );
   // Issue #2291, the UPDATE twin of the reverse-replacement re-create
   // arm's recording, whose note says why a CHILD engine seeded from this
   // bag needs the per-parameter table. Since issue #3754 no child engine

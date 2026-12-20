@@ -11,6 +11,7 @@ import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import { type ResourceState, type StackState } from '../../../types/state.js';
 import { type CloudFormationTemplate } from '../../../types/resource.js';
 import {
+  isMarkedCoordinate,
   noEchoCoordinatesOf,
   noEchoLeavesOf,
   type NoEchoCoordinate,
@@ -862,6 +863,7 @@ function withoutEmbeddedAttributeLeaves(
     properties,
     record.properties,
     {
+      resourceType: record.resourceType,
       parameters: noEchoParameterNamesOf(
         isPlainRecord(template['Parameters'])
           ? {
@@ -877,9 +879,11 @@ function withoutEmbeddedAttributeLeaves(
     },
     undefined,
     { maskedAt: record.properties, only: true }
-  ).map((coordinate) => JSON.stringify(coordinate));
+  );
   if (embedded.length === 0) return leaves;
-  return leaves.filter((coordinate) => !embedded.includes(JSON.stringify(coordinate)));
+  // When the response identity cannot be recovered, an embedded attribute
+  // anywhere in the list rules out exempting a masked descendant.
+  return leaves.filter((coordinate) => !isMarkedCoordinate(coordinate, embedded));
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

@@ -4,6 +4,8 @@ import {
   isSingleDynamicReferenceToken,
   noEchoCoordinatesOf,
   noEchoLeavesOf,
+  readbackPathFor,
+  statusCodeKeyedListAt,
   valueAtCoordinate,
   type NoEchoCoordinate,
   type NoEchoPositionSources,
@@ -166,14 +168,43 @@ export function planScrubStoredNoEcho(
       leaves = canonicalCoordinates(own);
     } else if (definition?.Type === record.resourceType) {
       leaves = canonicalCoordinates(
-        noEchoCoordinatesOf(definition.Properties, record.properties, sources, undefined, {
-          maskedAt: record.properties,
+        noEchoCoordinatesOf(
+          definition.Properties,
+          record.properties,
+          { ...sources, resourceType: record.resourceType },
+          undefined,
+          {
+            maskedAt: record.properties,
+          }
+        )
+      );
+      const needles = needleCoordinatesOf(definition.Properties, record.properties, {
+        ...needleSources,
+        resourceType: record.resourceType,
+      });
+      needleAt = (coordinate) => needles.has(JSON.stringify(coordinate));
+    } else if (live && liveLeaves !== undefined && liveLeaves.length > 0) {
+      // The superseded record may order its Method responses differently
+      // from the live one. An ambiguous list is masked, but its public
+      // members are not evidence for masking copies elsewhere by value.
+      const widened = new Set<string>();
+      leaves = canonicalCoordinates(
+        liveLeaves.flatMap((leaf) => {
+          const list = leaf.findIndex((segment) => typeof segment === 'number');
+          if (list < 0 || !statusCodeKeyedListAt(record.resourceType, leaf.slice(0, list)).length)
+            return [leaf];
+          const target = readbackPathFor(
+            record.properties,
+            live.properties,
+            leaf,
+            record.resourceType
+          );
+          if (target === undefined) return [];
+          if (target.length < leaf.length) widened.add(JSON.stringify(target));
+          return [target];
         })
       );
-      const needles = needleCoordinatesOf(definition.Properties, record.properties, needleSources);
-      needleAt = (coordinate) => needles.has(JSON.stringify(coordinate));
-    } else if (liveLeaves !== undefined && liveLeaves.length > 0) {
-      leaves = canonicalCoordinates(liveLeaves);
+      needleAt = (coordinate) => !widened.has(JSON.stringify(coordinate));
     } else if (own !== undefined) {
       leaves = [];
     }
@@ -208,7 +239,9 @@ export function planScrubStoredNoEcho(
       stored.push({
         coordinate,
         value,
-        needle: needleAt === undefined || needleAt(coordinate),
+        needle:
+          !statusCodeKeyedListAt(record.resourceType, coordinate).length &&
+          (needleAt === undefined || needleAt(coordinate)),
       });
     }
     byKey.set(row.key, { leaves, stored, attributeNames });

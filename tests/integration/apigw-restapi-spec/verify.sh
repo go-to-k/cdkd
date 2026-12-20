@@ -8,6 +8,7 @@
 # Description is kept, and the endpoint type switches in place. Phase 3
 # (go-to-k/cdkd#6638) renames the plain API's /items OUT OF BAND and asserts
 # `cdkd drift --revert -y` exits 2 refusing to replace the Resource.
+# Phase 2e calls rollback. Use a dedicated state bucket for this fixture.
 
 set -euo pipefail
 
@@ -256,6 +257,155 @@ expect_eq "phase 2c: accepted request parameters" "$(jq -cS --arg l "${ITEMS_GET
 expect_eq "phase 2c: properties keep the template's parameters" "$(jq -cS --arg l "${ITEMS_GET_LID}" \
   '.resources[$l].properties.RequestParameters' <<<"${STATE_NOW}")" '{"method.request.header.X-Id8692":false}'
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+
+echo "==> Phase 2d: drift compares the public response beside NoEcho templates (#8698)"
+post_response() {
+  aws apigateway get-integration-response --rest-api-id "${PLAIN_ID}" --resource-id "${PLAIN_ROOT}" \
+    --http-method POST --status-code "$1" --region "${REGION}" --query "$2" --output text
+}
+check_post_responses() {
+  local state
+  state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+  if grep -qF 'fixture-response-8698' <<<"${state}"; then
+    echo "FAIL: phase 2d: NoEcho value in state" >&2; exit 1
+  fi
+  # A failed deploy has written the updated properties but has not yet
+  # captured a successful observed baseline. Always check AWS below too.
+  jq -e --arg bag "${1:-observedProperties}" '.resources.ResponseMethod |
+    (.noEchoLeaves | length == 2) and
+    (.[$bag].Integration.IntegrationResponses | sort_by(.StatusCode) |
+      map([.StatusCode, .SelectionPattern, .ResponseTemplates["application/json"]]) ==
+      [["200", null, "***"], ["400", "4..", "***"], ["500", "5..", null]])' <<<"${state}" >/dev/null || {
+    echo "FAIL: phase 2d: expected exactly the two templates masked" >&2; exit 1; }
+  expect_eq "phase 2d: public pattern" "$(post_response 500 selectionPattern)" "5.."
+  [ "$(post_response 200 'responseTemplates."application/json"')" = "ok-fixture-response-8698" ] &&
+    [ "$(post_response 400 'responseTemplates."application/json"')" = "error-fixture-response-8698" ] || {
+    echo "FAIL: phase 2d: AWS templates missing or exchanged" >&2; exit 1; }
+}
+check_post_responses
+aws apigateway update-integration-response --rest-api-id "${PLAIN_ID}" --resource-id "${PLAIN_ROOT}" --http-method POST \
+  --status-code 500 --region "${REGION}" --patch-operations op=replace,path=/selectionPattern,value=5x >/dev/null
+expect_eq "phase 2d premise: public pattern changed" "$(post_response 500 selectionPattern)" "5x"
+DRIFT_RC=0
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || DRIFT_RC=$?
+expect_eq "phase 2d: cdkd drift exit code" "${DRIFT_RC}" "1"
+grep -qF 'Integration.IntegrationResponses' <<<"${DRIFT_OUT}" || { echo "FAIL: phase 2d: missing response drift" >&2; exit 1; }
+revert_identity_snapshot "${REVERT_WORK}/revert-ids-2d-before" "${STACK}" ResponseMethod || exit 1
+REVERT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert -y \
+  >"${REVERT_WORK}/revert-2d.log" 2>&1 || REVERT_RC=$?
+revert_identity_verify "${REVERT_WORK}/revert-ids-2d-before" "${REVERT_WORK}/revert-ids-2d-after" 1 "${REVERT_WORK}/revert-2d.log" || exit 1
+if grep -qF 'fixture-response-8698' <<<"${DRIFT_OUT}" || grep -qF 'fixture-response-8698' "${REVERT_WORK}/revert-2d.log"; then
+  echo "FAIL: phase 2d: NoEcho value in drift output" >&2; exit 1
+fi
+cat "${REVERT_WORK}/revert-2d.log"
+expect_eq "phase 2d: cdkd drift --revert exit code" "${REVERT_RC}" "0"
+check_post_responses
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+
+echo "==> Phase 2e: scrub and roll back reordered responses (#8698)"
+check_output() {
+  if grep -qF 'fixture-response-8698' <<<"$1"; then
+    echo "FAIL: phase 2e: NoEcho value in $2" >&2; exit 1
+  fi
+}
+ARGS=("${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}")
+SCRUB_RC=0
+SCRUB_OUT="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" scrub "${ARGS[@]}" --dry-run --fail 2>&1)" || SCRUB_RC=$?
+check_output "${SCRUB_OUT}" scrub
+echo "${SCRUB_OUT}"
+expect_eq "phase 2e: scrub finds no unmasked property" "${SCRUB_RC}" 0
+for mode in explicit automatic; do
+  echo "==> Phase 2e: ${mode} rollback"
+  DEPLOY_RC=0
+  FLAGS=(--yes)
+  [ "${mode}" != explicit ] || FLAGS+=(--no-rollback)
+  OUT="$(CDKD_TEST_UPDATE=true CDKD_TEST_RESPONSE_FAIL=true node "${LOCAL_DIST}" deploy "${ARGS[@]}" "${FLAGS[@]}" 2>&1)" || DEPLOY_RC=$?
+  check_output "${OUT}" deploy
+  echo "${OUT}"
+  if [ "${DEPLOY_RC}" -eq 0 ] || ! grep -qF InvalidResponsePath <<<"${OUT}"; then
+    echo "FAIL: phase 2e: expected InvalidResponsePath to fail after ResponseMethod" >&2; exit 1
+  fi
+  if [ "${mode}" = explicit ]; then
+    expect_eq "phase 2e: changed before rollback" "$(post_response 500 selectionPattern)" "5x"
+    JOURNAL="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}rollback-journal.json" - --region "${REGION}")"
+    check_output "${JOURNAL}" journal
+    jq -e '[.segments[].operations[] | select(.logicalId == "ResponseMethod") |
+      .properties.Integration.IntegrationResponses | map([.StatusCode, .ResponseTemplates["application/json"]])] ==
+      [[["200","***"],["500",null],["400","***"]]]' <<<"${JOURNAL}" >/dev/null || {
+        echo "FAIL: phase 2e: journal did not mask the reordered update" >&2; exit 1; }
+    RC=0
+    OUT="$(node "${LOCAL_DIST}" rollback "${ARGS[@]}" --force 2>&1)" || RC=$?
+    check_output "${OUT}" rollback
+    echo "${OUT}"
+    expect_eq "phase 2e: explicit rollback exit code" "${RC}" 0
+  fi
+  grep -qF 'ResponseMethod restored successfully' <<<"${OUT}" || {
+    echo "FAIL: phase 2e: ${mode} rollback did not restore ResponseMethod" >&2; exit 1; }
+  check_post_responses
+done
+# A successful deploy clears the automatic rollback's failed-only journal.
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${ARGS[@]}" --yes
+assert_gone "phase 2e: journal remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}rollback-journal.json"
+check_post_responses
+
+echo "==> Phase 2f: redeploy after a response list loses an AWS::NoValue member (#8698)"
+CDKD_TEST_UPDATE=true CDKD_TEST_RESPONSE_SHORT=true node "${LOCAL_DIST}" deploy "${ARGS[@]}" --yes
+expect_eq "phase 2f: shortened list reached AWS" "$(post_response 500 selectionPattern)" "5x"
+SHORT_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+check_output "${SHORT_STATE}" state
+jq -e '.resources.ResponseMethod |
+  (.noEchoLeaves | sort) == [["Integration","IntegrationResponses"],["MethodResponses"]] and
+  (.properties.MethodResponses | map(.StatusCode) == ["***","***","***"]) and
+  (.properties.Integration.IntegrationResponses | map(.StatusCode) == ["***","***","***"])' <<<"${SHORT_STATE}" >/dev/null || {
+    echo "FAIL: phase 2f: expected the shortened list to be masked" >&2; exit 1; }
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${ARGS[@]}" --yes
+check_post_responses
+
+echo "==> Phase 2g: swap only the NoEcho parameter values (#8698)"
+for mode in original swap; do
+  CDKD_TEST_UPDATE=true CDKD_TEST_RESPONSE_SWAP="${mode}" node "${LOCAL_DIST}" deploy "${ARGS[@]}" --yes
+  if [ "${mode}" = original ]; then
+    check_post_responses
+  else
+    [ "$(post_response 200 'responseTemplates."application/json"')" = "error-fixture-response-8698" ] &&
+      [ "$(post_response 400 'responseTemplates."application/json"')" = "ok-fixture-response-8698" ] || {
+      echo "FAIL: phase 2g: swapped NoEcho values did not reach both responses" >&2; exit 1; }
+  fi
+done
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${ARGS[@]}" --yes
+check_post_responses
+
+echo "==> Phase 2h: rollback cannot prove the previous response set (#8698)"
+CDKD_TEST_UPDATE=true CDKD_TEST_RESPONSE_SHORT=true node "${LOCAL_DIST}" deploy "${ARGS[@]}" --yes
+expect_eq "phase 2h: pre-update pattern" "$(post_response 500 selectionPattern)" "5x"
+RC=0
+OUT="$(CDKD_TEST_UPDATE=true CDKD_TEST_RESPONSE_FAIL=true CDKD_TEST_RESPONSE_SWAP=original \
+  node "${LOCAL_DIST}" deploy "${ARGS[@]}" --yes --no-rollback 2>&1)" || RC=$?
+check_output "${OUT}" deploy
+if [ "${RC}" = 0 ] || ! grep -qF InvalidResponsePath <<<"${OUT}"; then
+  echo "FAIL: phase 2h: expected the dependent resource to fail" >&2; exit 1
+fi
+check_post_responses properties
+RC=0
+OUT="$(node "${LOCAL_DIST}" rollback "${ARGS[@]}" --force 2>&1)" || RC=$?
+check_output "${OUT}" rollback
+echo "${OUT}"
+expect_eq "phase 2h: rollback refused" "${RC}" 2
+grep -qF 'has no unambiguous StatusCode' <<<"${OUT}" || {
+  echo "FAIL: phase 2h: missing response identity refusal" >&2; exit 1; }
+check_post_responses properties
+# Keep the successful UPDATE in state, then deploy the normal template.
+RC=0
+OUT="$(node "${LOCAL_DIST}" rollback "${ARGS[@]}" --force --orphan ResponseMethod 2>&1)" || RC=$?
+check_output "${OUT}" rollback
+echo "${OUT}"
+expect_eq "phase 2h: keep updated method" "${RC}" 0
+grep -qF 'Leaving ResponseMethod at its new state' <<<"${OUT}" || {
+  echo "FAIL: phase 2h: did not keep the updated method" >&2; exit 1; }
+assert_gone "phase 2h: journal remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}rollback-journal.json"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${ARGS[@]}" --yes
+check_post_responses
 
 echo "==> Phase 3: drift --revert refuses to replace a Resource (go-to-k/cdkd#6638)"
 # UpdateResource renames /items OUT OF BAND under the same resource id. The SDK

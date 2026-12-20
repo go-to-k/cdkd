@@ -30,6 +30,53 @@ import { associationForSource, certifiedListForLeaf } from './certified-position
  */
 const ARRAY_IDENTITY_KEYS = ['Name', 'Key'] as const;
 
+export const METHOD_RESPONSE_PATHS = [
+  ['MethodResponses'],
+  ['Integration', 'IntegrationResponses'],
+] as const;
+
+/** A previous-side Method response list supplies the provider's DELETE targets. */
+export function hasResponseIdentities(list: unknown): boolean {
+  // The SDK converts a numeric CFn override to a string. Validate the same
+  // DELETE targets, but never grant numeric values readback identity.
+  return Array.isArray(list) && (list.length === 0 || isUniquelyKeyedBy(list, 'StatusCode', true));
+}
+
+/** Index each template response in a possibly reordered bag. Require a bijection. */
+export function responsePositionsFor(
+  value: unknown,
+  source: readonly unknown[]
+): number[] | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.length !== source.length ||
+    !readbackIdentityKeyFor(value, source, ['StatusCode'])
+  )
+    return undefined;
+  const positions = new Map(value.map((item, i) => [item.StatusCode, i]));
+  const result: number[] = [];
+  for (const item of source) {
+    const index = positions.get((item as Record<string, unknown>)['StatusCode']);
+    if (index === undefined) return undefined;
+    result.push(index);
+  }
+  return result;
+}
+
+/** API Gateway keys only these two Method lists by status code (#8693, #8698).
+ * Keep the segments separate: a single dotted JSON key is not a nested list. */
+export function statusCodeKeyedListAt(
+  resourceType: string | undefined,
+  path: readonly (string | number)[]
+): readonly string[] {
+  return resourceType === 'AWS::ApiGateway::Method' &&
+    METHOD_RESPONSE_PATHS.some(
+      (keys) => keys.length === path.length && keys.every((key, i) => path[i] === key)
+    )
+    ? ['StatusCode']
+    : [];
+}
+
 /**
  * Is every element of `items` a plain object carrying a NON-EMPTY OWN string at
  * `key`, with no two elements sharing a value?
@@ -44,13 +91,16 @@ const ARRAY_IDENTITY_KEYS = ['Name', 'Key'] as const;
  * the same reason the value scan refuses it as a needle. Two elements both
  * carrying `Name: ''` would otherwise pair on "equality" that means nothing.
  */
-function isUniquelyKeyedBy(items: readonly unknown[], key: string): boolean {
+function isUniquelyKeyedBy(items: readonly unknown[], key: string, coerceNumber = false): boolean {
   if (items.length === 0) return false;
   const seen = new Set<string>();
   for (const item of items) {
     if (!isPlainObject(item) || !Object.hasOwn(item, key)) return false;
-    const id = item[key];
+    const raw = item[key];
+    const id = coerceNumber && typeof raw === 'number' ? String(raw) : raw;
     if (typeof id !== 'string' || id === '') return false;
+    // Neither a persisted mask nor an unresolved expression is a status code.
+    if (key === 'StatusCode' && !/^[1-5]\d{2}$/.test(id)) return false;
     if (seen.has(id)) return false;
     seen.add(id);
   }
@@ -112,7 +162,29 @@ export function identityKeyFor(
   // in the shared list above.
   scopedKeys: readonly string[] = []
 ): string | undefined {
-  for (const key of [...ARRAY_IDENTITY_KEYS, ...scopedKeys]) {
+  return firstIdentityKey(
+    bag,
+    source,
+    scopedKeys.length ? [...ARRAY_IDENTITY_KEYS, ...scopedKeys] : ARRAY_IDENTITY_KEYS
+  );
+}
+
+/** A service-defined readback identity is exclusive. An extra Name or Key
+ * must not make two ambiguous Method responses look safe to pair. */
+export function readbackIdentityKeyFor(
+  bag: readonly unknown[],
+  source: readonly unknown[],
+  scopedKeys: readonly string[]
+): string | undefined {
+  return firstIdentityKey(bag, source, scopedKeys.length ? scopedKeys : ARRAY_IDENTITY_KEYS);
+}
+
+function firstIdentityKey(
+  bag: readonly unknown[],
+  source: readonly unknown[],
+  keys: readonly string[]
+): string | undefined {
+  for (const key of keys) {
     if (isUniquelyKeyedBy(bag, key) && isUniquelyKeyedBy(source, key)) return key;
   }
   return undefined;

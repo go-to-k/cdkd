@@ -1,4 +1,6 @@
 import type { FreshNoEchoLeaf } from './secret-redaction.js';
+import { statusCodeKeyedListAt } from './secret-redaction/identity-keys.js';
+import { readbackPathFor } from './secret-redaction/noecho-leaves.js';
 import type { PropertyChange } from '../types/state.js';
 
 /**
@@ -125,16 +127,33 @@ export function grantSentence(denied: ReadDenial): string {
 
 /**
  * Does `live` hold every fresh leaf's plaintext at that leaf's position, with
- * strict string equality (go-to-k/cdkd#3729)? `live` is the readback's value for
- * one top-level property; each leaf's path is relative to it. ALL must hold.
+ * strict string equality (go-to-k/cdkd#3729)? Each leaf's path is relative
+ * to one top-level property of the resolved template. ALL must hold.
  * Anything this walk cannot follow counts as a difference: a missing key, an
  * index past the end of an array, a container where a string should be. That
  * is the direction that keeps the replacement, which is today's behaviour.
  */
-export function liveHoldsFreshLeaves(live: unknown, leaves: readonly FreshNoEchoLeaf[]): boolean {
+export function liveHoldsFreshLeaves(
+  live: Record<string, unknown>,
+  { resourceType, resolvedProps }: { resourceType: string; resolvedProps: Record<string, unknown> },
+  key: string,
+  leaves: readonly FreshNoEchoLeaf[]
+): boolean {
   for (const leaf of leaves) {
-    let node: unknown = live;
-    for (const segment of leaf.path) {
+    let path = leaf.path;
+    // GetMethod orders responses by code. A positional comparison could
+    // confirm two swapped values and skip the very update that swaps them.
+    const index =
+      resourceType === 'AWS::ApiGateway::Method'
+        ? path.findIndex((part) => typeof part === 'number')
+        : -1;
+    if (index >= 0 && statusCodeKeyedListAt(resourceType, [key, ...path.slice(0, index)]).length) {
+      const mapped = readbackPathFor(live, resolvedProps, [key, ...path], resourceType);
+      if (mapped?.length !== path.length + 1) return false;
+      path = mapped.slice(1);
+    }
+    let node: unknown = live[key];
+    for (const segment of path) {
       if (typeof segment === 'number') {
         if (!Array.isArray(node) || segment >= node.length) return false;
         node = node[segment];

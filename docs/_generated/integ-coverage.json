@@ -390,6 +390,7 @@
           "literal"
         ],
         "apigw-restapi-spec": [
+          "l1",
           "literal"
         ],
         "apigw-stage-throttling": [

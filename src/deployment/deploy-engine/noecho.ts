@@ -13,6 +13,7 @@ import {
   MIN_NEEDLE_LENGTH,
   noEchoComparison,
   canonicalCoordinates,
+  isSameGenerationBag,
   maskAtCoordinates,
   maskReadbackAtCoordinates,
   maskWholeValue,
@@ -296,7 +297,11 @@ export function noEchoLeavesFor(
     noEchoCoordinatesOf(
       template,
       record.properties,
-      sources,
+      {
+        ...sources,
+        resourceType: record.resourceType,
+        resolverOrder: isSameGenerationBag(record.properties),
+      },
       undefined,
       persisted === undefined ? undefined : { maskedAt: persisted, only }
     );
@@ -610,7 +615,8 @@ export function applyNoEchoPersist(
         observedProperties: maskReadbackAtCoordinates(
           scrubbed.observedProperties,
           record.properties,
-          leaves
+          leaves,
+          record.resourceType
         ),
       });
     }

@@ -98,6 +98,7 @@
     {
       "flag": "--dry-run",
       "integs": [
+        "apigw-restapi-spec",
         "appsync",
         "cc-update-read-back-defaults",
         "cross-stack-secret-import",
@@ -888,6 +889,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "alb",
+        "apigw-restapi-spec",
         "appsync",
         "cc-cognito-removals",
         "cc-failed-update-revert",

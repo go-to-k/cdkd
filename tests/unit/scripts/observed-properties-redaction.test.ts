@@ -694,7 +694,7 @@ export async function f(rec: any, provider: any, ok: boolean) {
         return markSameGenerationBag({ Auth: EXPR });
       },
       carryRedactionMarks: () => carryRedactionMarks(markSameGenerationBag({ Auth: PLAIN }), { A: 'kept' }),
-      maskReadbackAtCoordinates: () => maskReadbackAtCoordinates({ A: 'kept' }, { Auth: PLAIN, A: '***' }, [['A']]),
+      maskReadbackAtCoordinates: () => maskReadbackAtCoordinates({ A: 'kept' }, { Auth: PLAIN, A: '***' }, [['A']], 'Custom::Test'),
       keepTemplateLiteralLeaves: () =>
         // The template spells the reference: the readback's plaintext stays out.
         keepTemplateLiteralLeaves({ Auth: EXPR }, { Auth: PLAIN }, { Auth: EXPR }, secrets()),
