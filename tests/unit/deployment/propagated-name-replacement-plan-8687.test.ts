@@ -358,7 +358,11 @@ function run(opts: {
         Type: opts.producerType,
         Properties: {
           [NAME_DERIVED_READS[opts.producerType]?.name ?? 'Name']:
-            'producerTemplateName' in opts ? opts.producerTemplateName : 'new-name',
+            'producerTemplateName' in opts
+              ? opts.producerTemplateName
+              : (opts.producer?.propertyChanges?.find(
+                  (row) => row.path === (NAME_DERIVED_READS[opts.producerType]?.name ?? 'Name')
+                )?.newValue ?? 'new-name'),
         },
       },
     },
@@ -515,6 +519,38 @@ describe('isNameDerivedPropagatedReplacement - reader shapes (go-to-k/cdkd#8687)
   ])('leaves a producer whose template name is %s (the plan read a resolved value) to the deploy', (_label, name) => {
     expect(
       run({ producerType: BUS_TYPE, producer: renamedBus, readerValue: { Ref: 'P' }, producerTemplateName: name })
+    ).toEqual({ certain: false, refused: false });
+  });
+
+  it.each([
+    ['an underscore', 'old-name', 'new_name'],
+    ['a dot', 'old-name', 'new.name'],
+    ['a slash', 'old-name', '/new/name'],
+    ['a doubled hyphen', 'old-name', 'new--name'],
+    ['a leading hyphen', 'old-name', '-new-name'],
+    ['a trailing hyphen', 'old-name', 'new-name-'],
+    ['a name past 63 characters', 'old-name', `n${'x'.repeat(63)}`],
+    ['an underscore in the old name', 'old_name', 'new-name'],
+  ])('leaves a name cdkd may rewrite (%s) to the deploy', (_label, oldName, newName) => {
+    expect(
+      run({
+        producerType: BUS_TYPE,
+        producer: producerChange(BUS_TYPE, 'Name', { oldValue: oldName, newValue: newName }),
+        readerValue: { Ref: 'P' },
+        row: readerRow({}, `prefix/${oldName}`),
+      })
+    ).toEqual({ certain: false, refused: false });
+  });
+
+  it('does not take an old name matching the ARN head for the name segment', () => {
+    // Recorded with a stack prefix: the role is `S-aws`, not `aws`.
+    expect(
+      run({
+        producerType: 'AWS::IAM::Role',
+        producer: producerChange('AWS::IAM::Role', 'RoleName', { oldValue: 'aws', newValue: 'aws2' }),
+        readerValue: { 'Fn::GetAtt': ['P', 'Arn'] },
+        row: readerRow({}, 'arn:aws:iam::123456789012:role/S-aws'),
+      })
     ).toEqual({ certain: false, refused: false });
   });
 

@@ -100,8 +100,12 @@ export function isNameDerivedPropagatedReplacement(
   if (
     typeof oldName !== 'string' ||
     typeof newName !== 'string' ||
-    oldName === '' ||
-    newName === '' ||
+    // cdkd may rewrite a declared name (`generateResourceName` replaces
+    // characters a type refuses, collapses hyphens, truncates past the
+    // limit), so two different literals can name one physical resource. Only
+    // names that rewriting leaves as they are count.
+    !SETTLED_NAME.test(oldName) ||
+    !SETTLED_NAME.test(newName) ||
     // A case-only rename is left to the deploy: some services fold the case.
     oldName.toLowerCase() === newName.toLowerCase() ||
     // One name ending the other may be the same physical name once a stack
@@ -126,19 +130,23 @@ export function isNameDerivedPropagatedReplacement(
 }
 
 /**
- * Whether `value` holds `name` as a whole segment, the way each read in
- * {@link NAME_DERIVED_READS} places it: the whole value, or after a `/` or `:`
- * and before the end or a `:` (a log group ARN's `:*`). A substring inside
- * another segment (a one-letter name in `arn:aws`) does not count.
+ * A name no rewriting changes: letters and digits in single-hyphen-separated
+ * runs, within the shortest name limit of the listed types (63).
+ */
+const SETTLED_NAME = /^(?=.{1,63}$)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
+
+/**
+ * Whether `value` holds `name` as its last segment, where each read in
+ * {@link NAME_DERIVED_READS} places it: the whole value, or after a `/` or
+ * `:` at the end (a log group ARN may add `:*`). The name elsewhere (`aws` in
+ * an ARN's head) or inside a longer segment does not count.
  */
 function holdsNameSegment(value: string, name: string): boolean {
-  for (let i = value.indexOf(name); i !== -1; i = value.indexOf(name, i + 1)) {
-    const end = i + name.length;
-    const before = i === 0 || value[i - 1] === '/' || value[i - 1] === ':';
-    const after = end === value.length || value[end] === ':';
-    if (before && after) return true;
-  }
-  return false;
+  const body = value.endsWith(':*') ? value.slice(0, -2) : value;
+  if (body === name) return true;
+  if (!body.endsWith(name)) return false;
+  const before = body[body.length - name.length - 1];
+  return before === '/' || before === ':';
 }
 
 /** A mask, a masked id segment or a dynamic reference: a value the plan cannot compare. */
