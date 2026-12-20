@@ -266,3 +266,27 @@ describe('cdkd drift compares a Method like with like (go-to-k/cdkd#8690)', () =
     expect(drift(a, b)).toEqual([]);
   });
 });
+
+describe('the deploy own-write capture reads Method responses by status code (go-to-k/cdkd#8690 review)', () => {
+  it('does not name a reordered MethodResponses list unapplied', async () => {
+    const { unappliedSentKeys } = await import(
+      '../../../src/deployment/deploy-engine/observed-capture-unapplied.js'
+    );
+    const base = { RestApiId: 'api-1', ResourceId: 'res-1', HttpMethod: 'GET', AuthorizationType: 'NONE' };
+    const ordered = [{ StatusCode: '200' }, { StatusCode: '400' }];
+    const record = (responses: unknown[]): Record<string, unknown> => ({
+      resourceType: 'AWS::ApiGateway::Method',
+      physicalId: 'api-1|res-1|GET',
+      provisionedBy: 'sdk',
+      properties: { ...base, MethodResponses: responses },
+      observedProperties: { ...base, MethodResponses: ordered },
+    });
+    const keys = await unappliedSentKeys({
+      provider: new ApiGatewayProvider(),
+      prior: record(ordered) as never,
+      record: record([{ StatusCode: '400' }, { StatusCode: '200' }]) as never,
+      readback: { ...base, MethodResponses: ordered },
+    });
+    expect(keys).toEqual([]);
+  });
+});

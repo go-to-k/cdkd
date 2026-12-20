@@ -453,6 +453,16 @@ export function putIntegrationInput(
   ids: MethodAddress,
   integration: Record<string, unknown>
 ): ConstructorParameters<typeof PutIntegrationCommand>[0] {
+  // `PutIntegration` replaces the whole integration, so an empty map or list
+  // and an absent one set the same thing. The empty one is what a read-back
+  // reports for an unset member, and `drift --revert` must not send a
+  // read-back placeholder (go-to-k/cdkd#7025, #8690).
+  const nonEmpty = <T>(value: T): T | undefined =>
+    value !== null &&
+    typeof value === 'object' &&
+    Object.keys(value as Record<string, unknown>).length === 0
+      ? undefined
+      : value;
   return {
     ...ids,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
@@ -463,14 +473,18 @@ export function putIntegrationInput(
     connectionType: integration['ConnectionType'] as any,
     connectionId: integration['ConnectionId'] as string | undefined,
     credentials: integration['Credentials'] as string | undefined,
-    requestParameters: integration['RequestParameters'] as Record<string, string> | undefined,
-    requestTemplates: integration['RequestTemplates'] as Record<string, string> | undefined,
+    requestParameters: nonEmpty(
+      integration['RequestParameters'] as Record<string, string> | undefined
+    ),
+    requestTemplates: nonEmpty(
+      integration['RequestTemplates'] as Record<string, string> | undefined
+    ),
     passthroughBehavior: integration['PassthroughBehavior'] as string | undefined,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
     contentHandling: integration['ContentHandling'] as any,
     timeoutInMillis: integration['TimeoutInMillis'] as number | undefined,
     cacheNamespace: integration['CacheNamespace'] as string | undefined,
-    cacheKeyParameters: integration['CacheKeyParameters'] as string[] | undefined,
+    cacheKeyParameters: nonEmpty(integration['CacheKeyParameters'] as string[] | undefined),
     // CFn emits TlsConfig.InsecureSkipVerification (PascalCase) but the
     // SDK input shape is { insecureSkipVerification } (camelCase);
     // passing the CFn object verbatim would silently drop the field.
