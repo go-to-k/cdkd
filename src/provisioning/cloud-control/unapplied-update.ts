@@ -4,6 +4,7 @@ import {
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { accountKey } from '../policy-document-content.js';
 import type { JsonPatchGenerator, JsonPatchOp } from '../json-patch-generator.js';
+import type { UpdateContext } from '../../types/resource/contexts.js';
 /**
  * Cloud Control can answer an update with SUCCESS while the live value stays
  * what it was (go-to-k/cdkd#7099). Measured in us-east-1 on 2026-11-27:
@@ -132,16 +133,20 @@ function collectUnapplied(
 /**
  * `properties` with the PREVIOUS value put back at each named path, copying
  * only the objects on the way, so the record holds what AWS holds and the
- * next diff plans the change again. The paths come from the cleaned bags the
+ * next diff plans the change again. An unsettled name the engine replaced by
+ * AWS's read takes the record's own value instead ({@link recordedPreviousOf},
+ * go-to-k/cdkd#8724). The paths come from the cleaned bags the
  * detector compared; the cleaning (null stripping, JSON stringifying, the
  * secret-name substitution) never changes an object the detector descended
  * into, so each path addresses the same member here.
  */
 export function withPreviousAtPaths(
   properties: Readonly<Record<string, unknown>>,
-  previous: Readonly<Record<string, unknown>>,
-  paths: readonly UnappliedPath[]
+  previousSide: Readonly<Record<string, unknown>>,
+  paths: readonly UnappliedPath[],
+  context?: Pick<UpdateContext, 'unsettledRecordedValues'>
 ): Record<string, unknown> {
+  const previous = recordedPreviousOf(previousSide, context);
   const out: Record<string, unknown> = { ...properties };
   for (const path of paths) {
     let target: Plain = out;
@@ -163,6 +168,24 @@ export function withPreviousAtPaths(
 }
 
 /**
+ * go-to-k/cdkd#8724: the previous bag a record writer puts back at a path the
+ * update left unapplied ({@link withPreviousAtPaths}, {@link keepStepUnapplied}),
+ * with each unsettled name the engine replaced by AWS's read
+ * (`settleUnsettledPrevious`) restored to the record's own value
+ * (`UpdateContext.unsettledRecordedValues`). Otherwise the record would keep
+ * the read, members AWS filled in included, and the next re-send would remove
+ * them as members the template dropped. `previous` itself when none applies.
+ */
+export function recordedPreviousOf(
+  previous: Readonly<Record<string, unknown>>,
+  context: Pick<UpdateContext, 'unsettledRecordedValues'> | undefined
+): Readonly<Record<string, unknown>> {
+  const recorded = context?.unsettledRecordedValues;
+  if (recorded === undefined || Object.keys(recorded).length === 0) return previous;
+  return { ...previous, ...recorded };
+}
+
+/**
  * go-to-k/cdkd#8180: the record keeps the PREVIOUS value at each path a
  * post-update step (`runUpdateSteps`) left as AWS holds it, so the next deploy
  * plans the change again. Never marked unsettled: these keys are absent from
@@ -172,13 +195,15 @@ export function keepStepUnapplied(
   result: { effectiveProperties?: Record<string, unknown> | undefined },
   properties: Readonly<Record<string, unknown>>,
   previous: Readonly<Record<string, unknown>>,
-  paths: readonly UnappliedPath[]
+  paths: readonly UnappliedPath[],
+  context?: Pick<UpdateContext, 'unsettledRecordedValues'>
 ): void {
   if (paths.length === 0) return;
   result.effectiveProperties = withPreviousAtPaths(
     result.effectiveProperties ?? properties,
     previous,
-    paths
+    paths,
+    context
   );
 }
 
@@ -211,14 +236,22 @@ export function unappliedTopLevelNames(paths: readonly UnappliedPath[]): string[
  * value AWS holds. A name no op writes is appended whole: its previous side
  * shows no member beside the declared ones, and a read that lagged a forward
  * write may not hold the objects a leaf `add` needs (`noSuchPath`). Any other
- * change keeps the generator's op. A nested member the template dropped
- * cannot be told from one AWS filled in, so it stays (go-to-k/cdkd#8724).
+ * change keeps the generator's op.
+ *
+ * go-to-k/cdkd#8724: the live read cannot tell a nested member the template
+ * dropped from one AWS filled in, but the record can: it holds what the
+ * template declared (`unsettledRecordedValues`). The leaves go with a
+ * `remove` of each member the record declares, `desired` omits and the read
+ * holds ({@link droppedMemberRemovals}). A name the record's value cannot
+ * speak for (no value handed, or one copied from an AWS read) removes none.
  */
 export function resender(
   generator: Pick<JsonPatchGenerator, 'generatePatch'>,
   desired: Readonly<Record<string, unknown>>,
-  names: ReadonlySet<string> | undefined
+  unsettled: Pick<UpdateContext, 'unsettledProperties' | 'unsettledRecordedValues'> | undefined
 ): (previous: Record<string, unknown>) => JsonPatchOp[] {
+  const names = unsettled?.unsettledProperties;
+  const recorded = unsettled?.unsettledRecordedValues;
   return (previous) => {
     let patch = generator.generatePatch(previous, desired as Record<string, unknown>);
     for (const name of names ?? []) {
@@ -238,7 +271,10 @@ export function resender(
         !holdsStandIn(previous[name]) &&
         showsDesired(value, previous[name])
       ) {
-        const leaves = declaredLeafOps([name], value, previous[name]);
+        const leaves = [
+          ...droppedMemberRemovals([name], recorded?.[name], value, previous[name]),
+          ...declaredLeafOps([name], value, previous[name]),
+        ];
         patch = patch.flatMap((op) => (op === own[0] ? leaves : [op]));
       }
     }
@@ -272,6 +308,30 @@ export function declaredLeafOps(path: UnappliedPath, value: unknown, base: unkno
   return Object.keys(value)
     .filter((member) => value[member] !== undefined)
     .flatMap((member) => declaredLeafOps([...path, member], value[member], base[member]));
+}
+
+/**
+ * go-to-k/cdkd#8724: a `remove` of each member under `path` the record's
+ * value (`recorded`, what the template declared) holds, `value` (the
+ * template's now) omits and `live` (what AWS holds) still holds, at the
+ * shallowest such member, descending only where all three hold an object.
+ * A member only AWS filled in is never in the record, so it stays. A list is
+ * a leaf, as in {@link declaredLeafOps}: the template's list replaces it.
+ */
+export function droppedMemberRemovals(
+  path: UnappliedPath,
+  recorded: unknown,
+  value: unknown,
+  live: unknown
+): JsonPatchOp[] {
+  if (!isObject(recorded) || !isObject(value) || !isObject(live)) return [];
+  return Object.keys(recorded).flatMap((member) => {
+    if (recorded[member] === undefined || live[member] === undefined) return [];
+    if (value[member] === undefined) {
+      return [{ op: 'remove' as const, path: [...path, member].map(pointerSegment).join('') }];
+    }
+    return droppedMemberRemovals([...path, member], recorded[member], value[member], live[member]);
+  });
 }
 
 /** `/name` with JSON Pointer escaping (RFC 6901). */

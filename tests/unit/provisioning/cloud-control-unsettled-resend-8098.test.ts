@@ -487,13 +487,13 @@ describe('resender', () => {
 
   it('appends an add of each declared unsettled name; skips an undeclared one and leaves the previous bag', () => {
     const previous: Bag = { A: 1, B: 2, C: 3 };
-    const patch = resender(generator, { A: 1, C: 3 }, new Set(['A', 'B']))(previous);
+    const patch = resender(generator, { A: 1, C: 3 }, { unsettledProperties: new Set(['A', 'B']) })(previous);
     expect(patch).toEqual([{ op: 'add', path: '/A', value: 1 }]);
     expect(previous).toEqual({ A: 1, B: 2, C: 3 });
   });
 
   it('adds nothing for a name an op already writes, or under it; escapes a pointer segment', () => {
-    const patch = resender(generator, { A: { x: 2 }, 'a/b~c': 1 }, new Set(['A', 'a/b~c']))({
+    const patch = resender(generator, { A: { x: 2 }, 'a/b~c': 1 }, { unsettledProperties: new Set(['A', 'a/b~c']) })({
       A: { x: 1 },
       'a/b~c': 1,
     });
@@ -505,7 +505,7 @@ describe('resender', () => {
 
   it('no names: the generator\'s patch as it is', () => {
     expect(resender(generator, { A: 1 }, undefined)({ A: 1 })).toEqual([]);
-    expect(resender(generator, { A: 1 }, new Set())({ A: 1 })).toEqual([]);
+    expect(resender(generator, { A: 1 }, { unsettledProperties: new Set() })({ A: 1 })).toEqual([]);
   });
 
   it('an ordinary update (no unsettled names) sends the same patch and no extra call', async () => {

@@ -66,6 +66,16 @@ export class OpenSearchDomainStack extends cdk.Stack {
     // domain declares neither `AdvancedOptions` nor `AIMLOptions`, and Cloud
     // Control reads back defaults for both that `UpdateDomainConfig` refuses
     // unless the update drops them (issue #6676).
+    // Step 2d (issue #8724): `advanced-two` declares two advanced options,
+    // `advanced-one` drops one of them; AWS also fills its own defaults into
+    // `AdvancedOptions` beside them.
+    if (updates.includes('advanced-two') || updates.includes('advanced-one')) {
+      cfnDomain.advancedOptions = {
+        'indices.query.bool.max_clause_count': '1024',
+        ...(updates.includes('advanced-two') && { 'indices.fielddata.cache.size': '20' }),
+      };
+    }
+
     if (updates.includes('policy')) {
       cfnDomain.accessPolicies = {
         Version: '2012-10-17',

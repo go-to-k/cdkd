@@ -255,7 +255,7 @@ export async function applyUpdateInIdLogScope(
       }
     }
     // go-to-k/cdkd#8098: every patch sends an unsettled name again; see the helper.
-    const gen = resender(this.patchGenerator, cleanProperties, context?.unsettledProperties);
+    const gen = resender(this.patchGenerator, cleanProperties, context);
 
     // go-to-k/cdkd#6437: under `--update-policy`, an alias's `FunctionVersion`
     // change goes through CodeDeploy first; the patch then leaves it alone
@@ -333,11 +333,7 @@ export async function applyUpdateInIdLogScope(
         const desired = { ...cleanProperties };
         const paths = getSettledWriteOnlyPropertyPaths(resourceType).map((path) => path.join('.'));
         if (dropDeclaredReadOnlyPaths([previous, desired], paths)) {
-          changesBeforeReplay = resender(
-            this.patchGenerator,
-            desired,
-            context.unsettledProperties
-          )(previous);
+          changesBeforeReplay = resender(this.patchGenerator, desired, context)(previous);
         }
       }
       const keptWhileUnchanged = new Set([
@@ -883,7 +879,7 @@ export async function applyUpdateInIdLogScope(
         idLog.warn(
           `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value and marks it unsettled, so the next deploy, or a rollback, sends it again (AWS may still apply this change after the read; go-to-k/cdkd#8098). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
         );
-        result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied);
+        result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied, context); // prettier-ignore
         result.leftUnsettled = unappliedTopLevelNames(unapplied);
       }
       // go-to-k/cdkd#8175: AFTER the update succeeded and the #7099 check, so
@@ -925,7 +921,7 @@ export async function applyUpdateInIdLogScope(
       });
       applyClearedSiblings(result, sent, cleared);
     }
-    keepStepUnapplied(result, properties, previousProperties, stepUnapplied);
+    keepStepUnapplied(result, properties, previousProperties, stepUnapplied, context);
 
     // See `create()`: only the MODEL keys are narrowed (issue #2925).
     const modelKeys = Object.keys(result.attributes);

@@ -58,13 +58,13 @@
 
    CODE MAP (main):
      CREATE   Init.  The create's capture (create.ts:483) is drained on the
-              success path (deploy-flow.ts:777, observed-capture.ts:252-320),
+              success path (deploy-flow.ts:777, observed-capture.ts:257-325),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
               is the record at deploy start (provision-node.ts:90, :465).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
-              (deploy-flow.ts:398, observed-capture.ts:398) and drained on
+              (deploy-flow.ts:398, observed-capture.ts:403) and drained on
               success only.
        UPDATE  (update-in-place.ts:429) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
@@ -124,7 +124,7 @@
           unapplied, update-in-place.ts:702; no provider here routes through
           Cloud Control, so that write is modelled in late-apply/.  The
           success drain likewise marks a declared P the update changed when
-          its read still shows the previous snapshot, observed-capture.ts:339,
+          its read still shows the previous snapshot, observed-capture.ts:344,
           #8610; here every update lands (A6), so it never fires: late-apply/.)
        outcomes
           ok        success: the capture is drained into the record
@@ -141,12 +141,12 @@
                     marked unsettled (kinesis/update.ts:263,
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
-                    dlRb: the failed op is reverted (replay-failed.ts:597).
-     Revert   (replay-revert.ts:741, replay-failed.ts:784): desired = the
+                    dlRb: the failed op is reverted (replay-failed.ts:598).
+     Revert   (replay-revert.ts:741, replay-failed.ts:785): desired = the
               restored record (journal previousState), previous side = the
-              failed record or the attempted bag (replay-failed.ts:710),
+              failed record or the attempted bag (replay-failed.ts:711),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:793, replay-failed.ts:807):
+              (replay-revert.ts:793, replay-failed.ts:808):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56, login-profile-restore.ts:70-77).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
@@ -231,7 +231,7 @@
           when it has one (replay-observed-refresh.ts:115-122); P stays
           unsettled only if declared and not shown, or undeclared while the
           read still shows the forward value, not the snapshot
-          (replay-revert.ts:864, #8464).
+          (replay-revert.ts:870, #8464).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:754 passes the
@@ -500,7 +500,7 @@ Deploy(t, touched, out, applied, lagged) ==
                   /\ preAttempt' = pa
                   /\ seg' = NoSeg                            \* a plain rollback skips it
                   /\ ev' = [base EXCEPT !.mid = L1]
-             ELSE \* replay-failed.ts:597: this run's marks (P), attempted bag t
+             ELSE \* replay-failed.ts:598: this run's marks (P), attempted bag t
                   LET rv == Revert(r, t, TRUE, L1) IN
                   /\ live' = rv[1]
                   /\ rec' = rv[3]

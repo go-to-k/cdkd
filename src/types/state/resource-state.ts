@@ -54,6 +54,21 @@ export interface ResourceState {
    */
   unsettledItems?: Record<string, string[]>;
 
+  /**
+   * go-to-k/cdkd#8724: the top-level keys whose `properties` value
+   * `cdkd import` recorded from AWS's read rather than the template
+   * (go-to-k/cdkd#8212), sorted. Such a value can hold members AWS filled in
+   * that no template declared, so a Cloud Control re-send of an unsettled
+   * key never removes a nested member on its strength
+   * (`recordedUnsettledValues`). Written by the import's pending-change
+   * recording and a rollback keeping a live value; the record a successful
+   * deploy rebuilds from the template drops it, except for a key that stays
+   * unsettled (`stillUnsettledFields`), and every other writer carries it.
+   * Key names only. No schema bump: an older binary drops it, which only lets
+   * a re-send remove a member the read had filled in.
+   */
+  awsReadRecordedKeys?: string[];
+
   /** CloudFormation resource type (e.g., AWS::Lambda::Function) */
   resourceType: string;
 

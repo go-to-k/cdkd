@@ -62,7 +62,7 @@ import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { keepRecordedCcRemovals } from './replay-cc-removal-keep.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
-import { unsettledContextOf } from '../../state/unsettled-properties.js';
+import { recordedUnsettledValues, unsettledContextOf } from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 
@@ -798,6 +798,12 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           // go-to-k/cdkd#5380: what either record names unsettled is
           // converged against AWS, since the record built below clears it.
           ...converge,
+          // go-to-k/cdkd#8724: the forward record's values, for nested removals.
+          unsettledRecordedValues: recordedUnsettledValues(
+            current.properties,
+            converge.unsettledProperties,
+            current.awsReadRecordedKeys
+          ),
           // go-to-k/cdkd#6309: each side typed by the record that wrote it.
           typedPayloadLeaves: restored.typedPayloadLeaves,
           previousTypedPayloadLeaves: current.typedPayloadLeaves,

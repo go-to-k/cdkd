@@ -22,8 +22,8 @@
                is RESOURCE_NOT_FOUND
      Confirm   read-state.ts:96 a 404 HEAD is confirmed by one GET
                (ConfirmByGet)
-     Miss      observed-capture.ts:201 (not found) and :206 (threw) mark the
-               read missed; observed-capture.ts:276 settleOwnWriteRead stamps
+     Miss      observed-capture.ts:201 (not found) and :211 (threw) mark the
+               read missed; observed-capture.ts:281 settleOwnWriteRead stamps
                the record (MarkMissed); the rollback replay's re-create takes
                the same stamp (replay-observed-refresh.ts:164, :167)
      Pending   create.ts:447 the record is BUILT with the marker
@@ -38,12 +38,12 @@
      Seed      expected-baseline.ts:103 baselineHoldingExpected: a fresh read
                becomes the baseline with the record's claim at each
                difference drift reports (SeedExpected).  Its writers:
-     Refresh   observed-capture.ts:317 the deploy-start refresh of a record
+     Refresh   observed-capture.ts:322 the deploy-start refresh of a record
                with no baseline (observed-capture-expected.ts), a NO_CHANGE
                deploy after a missed or failed capture
      Update    the same install for the read after an in-place update, at
                the keys it left unchanged (UpdateOther)
-     Import    import/observed-capture.ts:489 a migrated row's deployed
+     Import    import/observed-capture.ts:490 a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read
      Revert    replay-observed-refresh.ts:198 a rollback in-place revert's

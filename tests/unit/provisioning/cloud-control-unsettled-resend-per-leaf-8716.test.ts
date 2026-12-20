@@ -109,30 +109,26 @@ describe('resender over a block AWS filled in', () => {
   it('previous side equal to the declared value: appends the whole value', () => {
     // A revert to `{A: 1, Sub: {b: 1}}` read before the forward `{A: 2}` landed.
     const reverted = { X: { A: 1, Sub: { b: 1 } } };
-    const patch = resender(generator, reverted, new Set(['X']))(clone(reverted));
+    const patch = resender(generator, reverted, { unsettledProperties: new Set(['X']) })(clone(reverted));
     expect(patch).toEqual([{ op: 'add', path: '/X', value: { A: 1, Sub: { b: 1 } } }]);
     expect(applyStrict({ X: { A: 2 } }, patch)).toEqual(reverted);
   });
 
   it('previous side the engine\'s live read: the generator\'s whole add becomes the declared leaf', () => {
-    const patch = resender(generator, declared, names)(clone(live));
+    const patch = resender(generator, declared, { unsettledProperties: names })(clone(live));
     expect(patch).toEqual([{ op: 'add', path: '/EncryptionAtRestOptions/Enabled', value: true }]);
     expect(applyStrict(live, patch)).toEqual(live);
   });
 
   it('a declared value AWS does not show keeps the generator\'s own op', () => {
-    const patch = resender(
-      generator,
-      { ...declared, EncryptionAtRestOptions: { Enabled: false } },
-      names
-    )(clone(live));
+    const patch = resender(generator, { ...declared, EncryptionAtRestOptions: { Enabled: false } }, { unsettledProperties: names })(clone(live));
     expect(patch).toEqual([
       { op: 'add', path: '/EncryptionAtRestOptions', value: { Enabled: false } },
     ]);
   });
 
   it('a name that is not unsettled keeps the generator\'s own op', () => {
-    expect(resender(generator, declared, new Set())(clone(live))).toEqual([
+    expect(resender(generator, declared, { unsettledProperties: new Set() })(clone(live))).toEqual([
       { op: 'add', path: '/EncryptionAtRestOptions', value: { Enabled: true } },
     ]);
   });
@@ -187,7 +183,7 @@ describe('resender over a block AWS filled in', () => {
           const unsettled = new Set(Object.keys(declared));
           // The engine's live read, which may lack a declared nested object.
           const live = fill(declared, extra, drop) as Bag;
-          const fromLive = resender(generator, declared, unsettled)(clone(live));
+          const fromLive = resender(generator, declared, { unsettledProperties: unsettled })(clone(live));
           expect(applyStrict(live, fromLive)).toEqual(landed(live, declared));
         }
       )

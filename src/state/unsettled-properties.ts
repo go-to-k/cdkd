@@ -164,6 +164,25 @@ export function unsettledItemsField(
 }
 
 /**
+ * {@link unsettledItemsField} plus `awsReadRecordedKeys` restricted to `keys`
+ * (go-to-k/cdkd#8724): a key that stays unsettled keeps the record's value,
+ * or AWS's read of it when the record's was a read, so a rebuilt record keeps
+ * the stamp saying so.
+ */
+export function stillUnsettledFields(
+  source: Pick<ResourceState, 'awsReadRecordedKeys'> & object,
+  keys: readonly string[],
+  added?: ReadonlyMap<string, Iterable<string>>
+): { unsettledItems?: Record<string, string[]>; awsReadRecordedKeys?: string[] } {
+  const stamped = Array.isArray(source.awsReadRecordedKeys) ? source.awsReadRecordedKeys : [];
+  const kept = stamped.filter((key) => keys.includes(key)).sort();
+  return {
+    ...unsettledItemsField(source, keys, added),
+    ...(kept.length > 0 && { awsReadRecordedKeys: kept }),
+  };
+}
+
+/**
  * go-to-k/cdkd#8098: `names` plus the names an `update()` result reports it
  * sent without seeing them applied (`ResourceUpdateResult.leftUnsettled`),
  * sorted and deduplicated. A replacement's result names none: its record
@@ -205,4 +224,42 @@ export function unsettledContextOf(...records: unknown[]): {
   }
   if (names.size === 0) return {};
   return { unsettledProperties: names, ...(items.size > 0 && { unsettledItems: items }) };
+}
+
+/**
+ * go-to-k/cdkd#8724: the record's value of each unsettled name in `names`
+ * (`UpdateContext.unsettledRecordedValues`), read before the convergence step
+ * replaces the previous side with AWS's, from the record's `properties`. A
+ * name in `awsReadKeys` (the record's `awsReadRecordedKeys`: its value was
+ * copied from AWS's read) is left out: its members are not what a template
+ * declared. Undefined when none is left.
+ */
+export function recordedUnsettledValues(
+  properties: Readonly<Record<string, unknown>> | undefined,
+  names: ReadonlySet<string> | undefined,
+  awsReadKeys: unknown
+): Readonly<Record<string, unknown>> | undefined {
+  if (properties === undefined || names === undefined || names.size === 0) return undefined;
+  const imported = new Set(Array.isArray(awsReadKeys) ? awsReadKeys : []);
+  const out: Record<string, unknown> = {};
+  for (const name of names) {
+    if (imported.has(name) || !Object.hasOwn(properties, name)) continue;
+    out[name] = properties[name];
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * go-to-k/cdkd#8724: `record` with `keys` unioned into
+ * `awsReadRecordedKeys`, for a writer that recorded those keys' `properties`
+ * values from AWS's read. Returns `record` itself when nothing is added.
+ */
+export function withAwsReadRecordedKeys<R extends Pick<ResourceState, 'awsReadRecordedKeys'>>(
+  record: R,
+  keys: Iterable<string>
+): R {
+  const before = Array.isArray(record.awsReadRecordedKeys) ? record.awsReadRecordedKeys : [];
+  const merged = [...new Set([...before, ...keys])].sort();
+  if (merged.length === before.length) return record;
+  return { ...record, awsReadRecordedKeys: merged };
 }

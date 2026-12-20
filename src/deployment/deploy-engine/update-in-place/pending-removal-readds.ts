@@ -23,18 +23,35 @@
 import type { ResourceState } from '../../../types/state.js';
 import { MERGE_SEMANTICS_KEYS } from '../../unsettled-convergence.js';
 import { snapshotReadModelKeys } from '../../rollback-executor/forward-removals.js';
+import { recordedUnsettledValues } from '../../../state/unsettled-properties.js';
 
 /**
  * `unsettled` plus each such re-added key on a Cloud Control update, and the
  * context naming the keys whose absence is not held. Unchanged otherwise.
+ * The context also carries the record's value of each unsettled name
+ * (go-to-k/cdkd#8724, `recordedUnsettledValues`), which the Cloud Control
+ * re-send reads to remove a nested member the template dropped.
  */
 export function withPendingRemovalReadds(
   unsettled: ReadonlySet<string>,
   record: ResourceState,
   desired: Readonly<Record<string, unknown>>,
   route: string | undefined
-): { unsettled: ReadonlySet<string>; context: { restoredReadModelKeys?: ReadonlySet<string> } } {
+): {
+  unsettled: ReadonlySet<string>;
+  context: {
+    restoredReadModelKeys?: ReadonlySet<string>;
+    unsettledRecordedValues?: Readonly<Record<string, unknown>> | undefined;
+  };
+} {
   if (route !== 'cc-api') return { unsettled, context: {} };
+  const recordedValues = recordedUnsettledValues(
+    record.properties,
+    unsettled,
+    record.awsReadRecordedKeys
+  );
+  const valuesContext =
+    recordedValues === undefined ? {} : { unsettledRecordedValues: recordedValues };
   const recorded = record.properties ?? {};
   const readKeys = snapshotReadModelKeys(record);
   const shown = new Set(record.ccRemovalShownKeys ?? []);
@@ -45,9 +62,9 @@ export function withPendingRemovalReadds(
       desired[name] != null &&
       recorded[name] == null
   );
-  if (readds.length === 0) return { unsettled, context: {} };
+  if (readds.length === 0) return { unsettled, context: valuesContext };
   return {
     unsettled: new Set([...unsettled, ...readds]),
-    context: { restoredReadModelKeys: new Set(readds) },
+    context: { ...valuesContext, restoredReadModelKeys: new Set(readds) },
   };
 }
