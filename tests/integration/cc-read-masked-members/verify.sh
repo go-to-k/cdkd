@@ -22,7 +22,14 @@
 #      #8506), and the next `cdkd drift` reports nothing. 3b: with the
 #      observed baseline dropped, `cdkd drift` against the template must be
 #      clean (a pre-fix run reported the secret against REDACTED).
-#   4. Destroy; assert the provider and the state file are gone.
+#   3c. (go-to-k/cdkd#8729) CDKD_TEST_SSE_STEP adds a second provider with
+#      SseSpecification (customer managed key), then removes SseSpecification
+#      (AWS keeps the key), then removes OidcOptions. A pre-fix run fails the
+#      last deploy with "Invalid value for parameter KmsKeyArn" (the #8165
+#      re-send removed only KmsKeyArn, leaving the undeclared SseSpecification
+#      half there). Assert the deploy succeeds and AWS keeps both members, as
+#      CloudFormation does.
+#   4. Destroy; assert the providers, the key and the state file are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -70,6 +77,10 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 # The stack's policy reference name: the one deterministic handle on the
 # provider (its id is AWS-generated).
 POLICY_REFERENCE_NAME="cdkdreadmasked"
+# The #8729 arm's provider and its key's alias (lib/cc-read-masked-members-stack.ts).
+SSE_POLICY_REFERENCE_NAME="cdkdreadmaskedsse"
+SSE_KEY_ALIAS="alias/cdkd-integ-read-masked-sse"
+SSE_LOG="${TMPDIR:-/tmp}/cdkd-8729-sse.$$.log"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 UPDATE_LOG="${TMPDIR:-/tmp}/cdkd-8504-update.$$.log"
 DRIFT_LOG="${TMPDIR:-/tmp}/cdkd-8506-drift.$$.log"
@@ -80,9 +91,9 @@ DECLARED_DESCRIPTION="cdkd integ cc-read-masked-members"
 CLEANED_UP=0
 
 # The ids of every trust provider carrying this fixture's policy reference name.
-provider_ids() {
+provider_ids() { # usage: provider_ids [<policy reference name>]
   aws ec2 describe-verified-access-trust-providers --region "${REGION}" \
-    --query "VerifiedAccessTrustProviders[?PolicyReferenceName=='${POLICY_REFERENCE_NAME}'].VerifiedAccessTrustProviderId" \
+    --query "VerifiedAccessTrustProviders[?PolicyReferenceName=='${1:-${POLICY_REFERENCE_NAME}}'].VerifiedAccessTrustProviderId" \
     --output text
 }
 
@@ -93,12 +104,12 @@ cleanup() {
   CLEANED_UP=1
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  rm -f "${UPDATE_LOG}" "${DRIFT_LOG}" "${REVERT_LOG}"
+  rm -f "${UPDATE_LOG}" "${DRIFT_LOG}" "${REVERT_LOG}" "${SSE_LOG}"
   # Accepting arm first: the name is a literal, but the guard keeps an edit
   # that empties it from sweeping every trust provider in the account.
   case "${POLICY_REFERENCE_NAME}" in
     cdkdreadmasked)
-      for id in $(provider_ids); do
+      for id in $(provider_ids) $(provider_ids "${SSE_POLICY_REFERENCE_NAME}"); do
         aws ec2 delete-verified-access-trust-provider --region "${REGION}" \
           --verified-access-trust-provider-id "${id}" >/dev/null 2>&1 || true
       done
@@ -107,6 +118,14 @@ cleanup() {
       echo "WARN: teardown sweep refused — '${POLICY_REFERENCE_NAME}' is not this fixture's policy reference name" >&2
       ;;
   esac
+  # The #8729 arm's key, found by its literal alias (deleted after the providers).
+  SSE_KEY_ID="$(aws kms describe-key --region "${REGION}" --key-id "${SSE_KEY_ALIAS}" \
+    --query KeyMetadata.KeyId --output text 2>/dev/null)"
+  if [ -n "${SSE_KEY_ID}" ] && [ "${SSE_KEY_ID}" != "None" ]; then
+    aws kms delete-alias --region "${REGION}" --alias-name "${SSE_KEY_ALIAS}" >/dev/null 2>&1 || true
+    aws kms schedule-key-deletion --region "${REGION}" --key-id "${SSE_KEY_ID}" \
+      --pending-window-in-days 7 >/dev/null 2>&1 || true
+  fi
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
@@ -288,12 +307,81 @@ if [ "${DRIFT_EXIT}" -ne 0 ]; then
 fi
 echo "    drift against the template baseline is clean"
 
+# --- Phase 3c: an update beside an undeclared SseSpecification (go-to-k/cdkd#8729)
+sse_of() { # usage: sse_of <id> -> "<CustomerManagedKeyEnabled> <KmsKeyArn>"
+  aws ec2 describe-verified-access-trust-providers --region "${REGION}" \
+    --verified-access-trust-provider-ids "$1" \
+    --query "VerifiedAccessTrustProviders[0].[SseSpecification.CustomerManagedKeyEnabled, SseSpecification.KmsKeyArn]" \
+    --output text
+}
+client_id_of() { # usage: client_id_of <id>
+  aws ec2 describe-verified-access-trust-providers --region "${REGION}" \
+    --verified-access-trust-provider-ids "$1" \
+    --query "VerifiedAccessTrustProviders[0].OidcOptions.ClientId" --output text
+}
+echo "==> Phase 3c: a customer-managed-key provider, SseSpecification dropped, then OidcOptions dropped"
+for step in declared sse-dropped oidc-dropped; do
+  set +e
+  CDKD_TEST_UPDATE=true CDKD_TEST_SSE_STEP="${step}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${SSE_LOG}" 2>&1
+  STEP_EXIT=$?
+  set -e
+  cat "${SSE_LOG}"
+  if [ "${STEP_EXIT}" -ne 0 ]; then
+    if grep -q 'Invalid value for parameter KmsKeyArn' "${SSE_LOG}"; then
+      echo "FAIL (issue #8729): step ${step}: the re-send removed only SseSpecification.KmsKeyArn; the whole undeclared SseSpecification must go" >&2
+    else
+      echo "FAIL: step ${step} deploy failed (exit ${STEP_EXIT})" >&2
+    fi
+    exit 1
+  fi
+  if [ "${step}" = "declared" ]; then
+    SSE_PROVIDER_ID="$(provider_ids "${SSE_POLICY_REFERENCE_NAME}")"
+    case "${SSE_PROVIDER_ID}" in
+      vatp-*) case "${SSE_PROVIDER_ID}" in *[[:space:]]*) echo "FAIL: several providers named ${SSE_POLICY_REFERENCE_NAME}: ${SSE_PROVIDER_ID}" >&2; exit 1 ;; esac ;;
+      *) echo "FAIL: expected one provider named ${SSE_POLICY_REFERENCE_NAME}, got '${SSE_PROVIDER_ID}'" >&2; exit 1 ;;
+    esac
+    SSE_ROUTE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+      | jq -r '.resources.SseTrustProvider.provisionedBy // empty')"
+    if [ "${SSE_ROUTE}" != "cc-api" ]; then
+      echo "FAIL: SseTrustProvider provisionedBy is '${SSE_ROUTE}', expected 'cc-api' (the premise of the #8729 arm)" >&2
+      exit 1
+    fi
+    SSE_HELD="$(sse_of "${SSE_PROVIDER_ID}")"
+    case "${SSE_HELD}" in
+      True*arn:aws:kms:*) : ;;
+      *) echo "FAIL: provider ${SSE_PROVIDER_ID} SseSpecification is '${SSE_HELD}', expected a customer managed key" >&2; exit 1 ;;
+    esac
+    SSE_KEY_ARN="${SSE_HELD##*[[:space:]]}"
+  elif [ "$(provider_ids "${SSE_POLICY_REFERENCE_NAME}")" != "${SSE_PROVIDER_ID}" ]; then
+    echo "FAIL: step ${step} replaced the provider (${SSE_PROVIDER_ID} -> '$(provider_ids "${SSE_POLICY_REFERENCE_NAME}")')" >&2
+    exit 1
+  fi
+done
+# CloudFormation's measured end state: both removals keep what AWS holds.
+if [ "$(sse_of "${SSE_PROVIDER_ID}")" != "${SSE_HELD}" ]; then
+  echo "FAIL (issue #8729): SseSpecification is '$(sse_of "${SSE_PROVIDER_ID}")', expected the kept '${SSE_HELD}'" >&2
+  exit 1
+fi
+if [ "$(client_id_of "${SSE_PROVIDER_ID}")" != "cdkd-integ-read-masked-sse" ]; then
+  echo "FAIL (issue #8729): OidcOptions.ClientId is '$(client_id_of "${SSE_PROVIDER_ID}")', expected the kept 'cdkd-integ-read-masked-sse'" >&2
+  exit 1
+fi
+echo "    OidcOptions removed beside the undeclared SseSpecification; AWS keeps both, as CloudFormation"
+
 # --- Phase 4: destroy --------------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "trust provider ${PROVIDER_ID} still exists after destroy" \
   aws ec2 describe-verified-access-trust-providers --region "${REGION}" --verified-access-trust-provider-ids "${PROVIDER_ID}"
+assert_gone "trust provider ${SSE_PROVIDER_ID} still exists after destroy" \
+  aws ec2 describe-verified-access-trust-providers --region "${REGION}" --verified-access-trust-provider-ids "${SSE_PROVIDER_ID}"
+SSE_KEY_STATE="$(aws kms describe-key --region "${REGION}" --key-id "${SSE_KEY_ARN}" --query KeyMetadata.KeyState --output text)"
+if [ "${SSE_KEY_STATE}" != "PendingDeletion" ]; then
+  echo "FAIL: key ${SSE_KEY_ARN} is '${SSE_KEY_STATE}' after destroy, expected PendingDeletion" >&2
+  exit 1
+fi
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
-echo "[verify] PASS — a Cloud Control trust provider with OidcOptions updated in place on a Tags-only deploy (#8504), drift --revert restored an out-of-band change (#8506), and it was destroyed"
+echo "[verify] PASS — a Cloud Control trust provider with OidcOptions updated in place on a Tags-only deploy (#8504), drift --revert restored an out-of-band change (#8506), OidcOptions was removed beside an undeclared SseSpecification (#8729), and both were destroyed"

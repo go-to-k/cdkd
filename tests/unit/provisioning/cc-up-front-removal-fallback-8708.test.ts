@@ -213,7 +213,8 @@ describe('an unnamed refusal re-sends once without the up-front removals (go-to-
     });
     await expect(result).rejects.toBe(second);
     expect(sends).toHaveLength(2);
-    expect(sends[1]).toContainEqual({ op: 'remove', path: '/Config/ExtraSetting' });
+    // The whole undeclared Config goes (go-to-k/cdkd#8729).
+    expect(sends[1]).toContainEqual({ op: 'remove', path: '/Config' });
   });
 
   it('never re-sends after an empty-member refusal the empty retry declined', async () => {
