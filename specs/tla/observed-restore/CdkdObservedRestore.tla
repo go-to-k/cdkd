@@ -61,7 +61,7 @@
               success path (deploy-flow.ts:777, observed-capture.ts:252-320),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
-              is the record at deploy start (provision-node.ts:89, :455).
+              is the record at deploy start (provision-node.ts:90, :465).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
               (deploy-flow.ts:398, observed-capture.ts:398) and drained on
@@ -142,11 +142,11 @@
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
                     dlRb: the failed op is reverted (replay-failed.ts:595).
-     Revert   (replay-revert.ts:742, replay-failed.ts:782): desired = the
+     Revert   (replay-revert.ts:741, replay-failed.ts:782): desired = the
               restored record (journal previousState), previous side = the
               failed record or the attempted bag (replay-failed.ts:708),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:794, replay-failed.ts:805):
+              (replay-revert.ts:793, replay-failed.ts:805):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56, login-profile-restore.ts:70-77).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
@@ -231,7 +231,7 @@
           when it has one (replay-observed-refresh.ts:115-122); P stays
           unsettled only if declared and not shown, or undeclared while the
           read still shows the forward value, not the snapshot
-          (replay-revert.ts:865, #8464).
+          (replay-revert.ts:864, #8464).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:754 passes the

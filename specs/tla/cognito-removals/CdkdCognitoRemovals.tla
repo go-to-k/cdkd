@@ -18,7 +18,7 @@
                   apply the same Cloud Control patch. The caller chooses
                   the previous/desired pair; replay may read the live
                   model. Cloud Control generates operations from that
-                  pair (cloud-control/update.ts:276).
+                  pair (cloud-control/update.ts:277).
      TextPatch    Before #8325, removes only the paths the previous side
                   names. ClearAliases adds both paths for a removed text
                   field when neither is declared on the desired side
@@ -40,7 +40,7 @@
                   adding the factor, or the explicitly written value
                   (cc-cognito-removals.ts:39). A factor added by the
                   update remains an addition if replay copied it into
-                  the restored bag (replay-revert.ts:795, replay-failed.ts:806).
+                  the restored bag (replay-revert.ts:794, replay-failed.ts:806).
 
    ASSUMPTIONS: model an accepted patch and its immediate read-back. The
    single-update cases and the retained-verification sequence are separate
