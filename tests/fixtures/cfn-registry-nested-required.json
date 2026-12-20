@@ -556,7 +556,7 @@
     "AWS::DataZone::GroupProfile": {},
     "AWS::DataZone::Owner": {},
     "AWS::DataZone::PolicyGrant": {},
-    "AWS::DataZone::Project": {"MembershipAssignments":["Designation","Member"],"ResourceTags":["Key","Value"]},
+    "AWS::DataZone::Project": {"MembershipAssignments":["Designation","Member"],"ResourceTags":["Key","Value"],"UserParameters.EnvironmentResolvedAccount":["AwsAccountId","RegionName"]},
     "AWS::DataZone::ProjectMembership": {},
     "AWS::DataZone::ProjectProfile": {"EnvironmentConfigurations":["AwsRegion","EnvironmentBlueprintId","Name"],"EnvironmentConfigurations.AwsAccount":["AwsAccountId"],"EnvironmentConfigurations.AwsRegion":["RegionName"],"ProjectResourceTags":["IsValueEditable","Key","Value"]},
     "AWS::DataZone::SubscriptionTarget": {"SubscriptionTargetConfig":["Content","FormName"]},

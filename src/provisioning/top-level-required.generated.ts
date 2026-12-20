@@ -20030,6 +20030,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'InputAttachments',
       'InputSpecification',
       'Inputs',
+      'JpegXsInputSpecification',
       'LinkedChannelSettings',
       'LogLevel',
       'Maintenance',

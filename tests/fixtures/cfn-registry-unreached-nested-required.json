@@ -556,7 +556,7 @@
     "AWS::DataZone::GroupProfile": {"combinator":{},"orphan":{}},
     "AWS::DataZone::Owner": {"combinator":{},"orphan":{}},
     "AWS::DataZone::PolicyGrant": {"combinator":{"Principal.Project.ProjectGrantFilter.DomainUnitFilter":["DomainUnit"]},"orphan":{}},
-    "AWS::DataZone::Project": {"combinator":{},"orphan":{"EnvironmentResolvedAccount":["AwsAccountId","RegionName","SourceAccountPoolId"]}},
+    "AWS::DataZone::Project": {"combinator":{},"orphan":{}},
     "AWS::DataZone::ProjectMembership": {"combinator":{},"orphan":{}},
     "AWS::DataZone::ProjectProfile": {"combinator":{},"orphan":{"DesignationConfiguration":["DesignationId"],"ProjectScope":["Name"]}},
     "AWS::DataZone::SubscriptionTarget": {"combinator":{},"orphan":{}},

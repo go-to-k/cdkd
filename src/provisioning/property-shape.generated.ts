@@ -1829,7 +1829,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::DataZone::Project',
-    '{"GlossaryTerms":{"$":"array"},"MembershipAssignments":{"$":"array","[]":{"$":"object","Member":{"$":"object"}}},"ResourceTags":{"$":"array","[]":{"$":"object"}},"UserParameters":{"$":"array","[]":{"$":"object","EnvironmentParameters":{"$":"array","[]":{"$":"object"}}}}}',
+    '{"GlossaryTerms":{"$":"array"},"MembershipAssignments":{"$":"array","[]":{"$":"object","Member":{"$":"object"}}},"ResourceTags":{"$":"array","[]":{"$":"object"}},"UserParameters":{"$":"array","[]":{"$":"object","EnvironmentParameters":{"$":"array","[]":{"$":"object"}},"EnvironmentResolvedAccount":{"$":"object"}}}}',
   ],
   ['AWS::DataZone::ProjectMembership', '{"Member":{"$":"object"}}'],
   [

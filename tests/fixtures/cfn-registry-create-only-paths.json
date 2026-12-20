@@ -556,7 +556,7 @@
     "AWS::DataZone::GroupProfile": [["DomainIdentifier"],["GroupIdentifier"],["RolePrincipalArn"]],
     "AWS::DataZone::Owner": [["DomainIdentifier"],["EntityIdentifier"],["EntityType"],["Owner"]],
     "AWS::DataZone::PolicyGrant": [["Detail"],["DomainIdentifier"],["EntityIdentifier"],["EntityType"],["PolicyType"],["Principal"]],
-    "AWS::DataZone::Project": [["DomainIdentifier"],["MembershipAssignments"],["ProjectCategory"],["ProjectExecutionRole"],["ProjectProfileId"]],
+    "AWS::DataZone::Project": [["DomainIdentifier"],["MembershipAssignments"],["ProjectCategory"],["ProjectExecutionRole"]],
     "AWS::DataZone::ProjectMembership": [["DomainIdentifier"],["Member"],["ProjectIdentifier"]],
     "AWS::DataZone::ProjectProfile": [["DomainIdentifier"],["UseDefaultConfigurations"]],
     "AWS::DataZone::SubscriptionTarget": [["DomainIdentifier"],["EnvironmentIdentifier"],["Type"]],
