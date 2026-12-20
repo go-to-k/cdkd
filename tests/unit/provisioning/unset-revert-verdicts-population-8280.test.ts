@@ -61,9 +61,11 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8040 batch 10: -183 cc-api pairs measured to reset on removal.
 // #8643: -2 cc-api Glue Job MaxCapacity / AllocatedCapacity, measured to reset
 // with their read-back group.
-const BASELINE_PAIRS = 12006;
+// #8747: +1 cc-api MediaLive Channel JpegXsInputSpecification, a schema refresh added it
+// beside unmeasured siblings (Cloud Control refuses CREATE for the type).
+const BASELINE_PAIRS = 12007;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '5c6895e259a5c27fab2855377ee21678a6b9d56eaea9ec10845f89bbc0332cc3';
+const BASELINE_DIGEST = '4af1e547e83e1a9582b56a2befef68200e934479ae385161b5104aa5a4ac3e2b';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
