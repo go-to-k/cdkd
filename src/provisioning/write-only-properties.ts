@@ -66,6 +66,15 @@ import { getLogger } from '../utils/logger.js';
 import { parseJsonNamingNoBody } from '../utils/json-parse-failure.js';
 import { displaySafe, safeMsg } from '../utils/display-safe.js';
 import { maskCallerIdentity } from './cloud-control/caller-identity.js';
+import {
+  WRITE_ONLY_KEYS_REFUSED_ON_UPDATE,
+  isWriteOnlyKeyRefusedOnUpdate,
+} from './write-only-refused-on-update.js';
+
+export {
+  isWriteOnlyKeyRefusedOnUpdate,
+  movedReferencesRefusedOnUpdate,
+} from './write-only-refused-on-update.js';
 
 /**
  * Per-type cache of SUCCESSFUL lookups only. The value is the in-flight (or
@@ -517,7 +526,18 @@ const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
   // Re-send called ModifyReplicationGroup with the token (67 s vs 35 s).
   // Beside the other write-only keys re-added (their own ModifyReplicationGroup),
   // it only adds `authToken`; omitted, AuthTokenLastModifiedDate stayed.
-  ['AWS::ElastiCache::ReplicationGroup', new Map([['AuthToken', []]])],
+  // `NumNodeGroups` / `NodeGroupConfiguration` (#8739): re-sent UNCHANGED on a
+  // cluster-mode-enabled group, either alone FAILED NotUpdatable ("Immutable");
+  // omitted, a `ReplicasPerNodeGroup` removal beside the other write-only keys
+  // re-added succeeded and the shards stayed.
+  [
+    'AWS::ElastiCache::ReplicationGroup',
+    new Map([
+      ['AuthToken', []],
+      ['NumNodeGroups', []],
+      ['NodeGroupConfiguration', []],
+    ]),
+  ],
   // Re-send called ModifyUser.
   [
     'AWS::ElastiCache::User',
@@ -607,7 +627,9 @@ const WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED: ReadonlyMap<string, ReadonlySet<s
   ['AWS::Synthetics::Canary', new Set(['RunConfig', 'StartCanaryAfterCreation'])],
   // All five re-sent beside an omitted `AuthToken` on a cluster-mode-disabled
   // group: succeeded in 126 s, AuthTokenLastModifiedDate unchanged (us-east-1,
-  // go-to-k/cdkd#8085).
+  // go-to-k/cdkd#8085). Each of CacheParameterGroupName, EngineVersion and
+  // SecurityGroupIds, re-sent beside an omitted `NumNodeGroups` on a
+  // cluster-mode-enabled group, succeeded too (#8739).
   [
     'AWS::ElastiCache::ReplicationGroup',
     new Set([
@@ -641,6 +663,9 @@ const ROW_KEYS_MEASURED_APART: ReadonlyMap<string, ReadonlySet<string>> = new Ma
   // `AuthenticationMode` sent alone (a password change): succeeded, access
   // string kept (us-east-1, go-to-k/cdkd#8085).
   ['AWS::MemoryDB::User', new Set(['AccessString'])],
+  // Re-sent unchanged, either FAILED NotUpdatable alone and beside the other
+  // keys re-added (#8739); a sibling row key's change (unmeasured) never re-adds them.
+  ['AWS::ElastiCache::ReplicationGroup', new Set(['NumNodeGroups', 'NodeGroupConfiguration'])],
   ...NESTED_MEMBER_MEASURED_APART,
 ]);
 
@@ -721,30 +746,6 @@ function isFargateComputeEnvironment(properties: Record<string, unknown>): boole
   return type === 'FARGATE' || type === 'FARGATE_SPOT';
 }
 
-/**
- * Keys of {@link WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED} whose handler refuses ANY
- * value on update, changed or not (go-to-k/cdkd#6820): a Connect user's
- * `Password` fails with "Password cannot be updated." whether re-sent or
- * changed (measured, us-east-1). State keeps a secret-derived one as its
- * `{{resolve:...}}` expression while the desired bag holds the resolved value,
- * so the two never compare equal; `CloudControlProvider.update` reads a
- * difference in secret references alone as unchanged for these keys, so a
- * rotated secret (same reference) is not re-sent, as CloudFormation sends
- * nothing for an unchanged template. A RE-POINTED reference is told apart one
- * layer up: the deploy engine compares the as-written values and refuses it
- * before any call ({@link movedReferencesRefusedOnUpdate}). A path without that
- * comparison (a rollback replay, `drift --revert`) keeps the omission.
- * Listing a key not also in `WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED` is inert.
- */
-const WRITE_ONLY_KEYS_REFUSED_ON_UPDATE: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['AWS::Connect::User', new Set(['Password'])],
-]);
-
-/** Whether the handler of `resourceType` refuses `key` on every update. */
-export function isWriteOnlyKeyRefusedOnUpdate(resourceType: string, key: string): boolean {
-  return WRITE_ONLY_KEYS_REFUSED_ON_UPDATE.get(resourceType)?.has(key) === true;
-}
-
 /** `<type>:<key>` pairs refused on update but not kept when omitted (inert rows). */
 export function refusedOnUpdateKeysNotKeptWhenOmitted(): string[] {
   return [...WRITE_ONLY_KEYS_REFUSED_ON_UPDATE].flatMap(([type, keys]) =>
@@ -752,34 +753,6 @@ export function refusedOnUpdateKeysNotKeptWhenOmitted(): string[] {
       .filter((key) => WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED.get(type)?.has(key) !== true)
       .map((key) => `${type}:${key}`)
   );
-}
-
-/**
- * The keys of {@link WRITE_ONLY_KEYS_REFUSED_ON_UPDATE} whose AS-WRITTEN value
- * (the `{{resolve:...}}` spelling state records) differs between the template
- * and the record while either side holds a dynamic reference: the template
- * points at another secret, which no update can apply and which
- * `CloudControlProvider.update` would otherwise leave out silently (the record
- * would name the new secret while AWS keeps the old password). A changed
- * literal is not returned: it is sent, and AWS refuses it visibly. Nor is a key
- * absent from either side.
- */
-export function movedReferencesRefusedOnUpdate(
-  resourceType: string,
-  desiredAsWritten: Record<string, unknown>,
-  recordedAsWritten: Record<string, unknown>
-): string[] {
-  const keys = WRITE_ONLY_KEYS_REFUSED_ON_UPDATE.get(resourceType);
-  if (keys === undefined) return [];
-  const holdsReference = (value: unknown): boolean =>
-    JSON.stringify(value)?.includes('{{resolve:') === true;
-  return [...keys].filter((key) => {
-    const desired = desiredAsWritten[key];
-    const recorded = recordedAsWritten[key];
-    if (desired === undefined || recorded === undefined) return false;
-    if (isDeepStrictEqual(desired, recorded)) return false;
-    return holdsReference(desired) || holdsReference(recorded);
-  });
 }
 
 /**

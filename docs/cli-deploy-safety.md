@@ -288,6 +288,10 @@ For a stateful resource it adds that replacing it deletes its data; the
 deploy then asks for `--force-stateful-recreation`. The link carries only the
 resource type, the property and the error code, and is printed only for an
 `AWS::` or `Alexa::` type: a private or third-party registry type gets none.
+When the refused patch also re-sent keys the template left unchanged (write-only
+keys Cloud Control never reads back), the refusal names them instead of saying
+CloudFormation replaces the resource, since the handler may have refused one of
+them; it offers `--replace-resource` only for the case where CloudFormation does.
 
 `--replace-resource <LogicalId>` (repeatable, one logical id per flag) plans
 that resource's update as a replacement, exactly as a template change to a

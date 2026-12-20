@@ -277,8 +277,7 @@ export async function updateInPlace(
       noEchoOnlyForProvider.delete(key);
     }
   }
-  // go-to-k/cdkd#5380: the names an earlier failed update left unsettled (counted in
-  // `changedProperties`), plus a Cloud Control re-add a pending removal may undo (#8509).
+  // go-to-k/cdkd#5380 / #8509: names a failed update left unsettled (in `changedProperties`), plus a re-add a pending removal may undo.
   // prettier-ignore
   const { unsettled, context: readdContext } = withPendingRemovalReadds(unsettledPropertiesOf(currentResource), currentResource, updateProps, updateDecision.provisionedBy);
   // go-to-k/cdkd#5498: what the failed update had been accepted for adding.
@@ -664,14 +663,15 @@ export async function updateInPlace(
               currentResource.physicalId !== recordedResource.physicalId
             )
           : '';
-      // go-to-k/cdkd#7079: a NotUpdatable answer names the property and the
-      // plan-time `--replace-resource` way out.
+      // go-to-k/cdkd#7079 / #8739: a NotUpdatable answer names the property, the keys re-sent beside it, and `--replace-resource`.
       const notUpdatable = isNotUpdatableError(updateError, logicalId)
         ? notUpdatableRemedy({
             logicalId,
             resourceType,
             stackName,
             changedProperties,
+            touchedKeys: engine.unsettledMarks.get(logicalId),
+            providerChanged: changedForProvider,
             record: currentResource,
             desiredProperties: resolvedProps,
             updatePolicy: template?.Resources[logicalId]?.UpdatePolicy,

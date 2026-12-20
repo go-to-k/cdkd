@@ -80,6 +80,27 @@ export class ElastiCacheRgStack extends cdk.Stack {
     });
     rg.addDependency(subnetGroup);
 
+    // go-to-k/cdkd#8739: a cluster-mode-enabled group declaring NumNodeGroups.
+    // Cloud Control refused every update that re-sent the unchanged (write-only)
+    // NumNodeGroups NotUpdatable "Immutable". CDKD_TEST_DROP_CLUSTER_REPLICAS=true
+    // removes ReplicasPerNodeGroup, which CloudFormation applies in place.
+    const clusterRg = new elasticache.CfnReplicationGroup(this, 'ClusterRedis', {
+      replicationGroupDescription: 'cdkd ecrg-getatt cluster-mode group (#8739)',
+      engine: 'redis',
+      engineVersion: '7.0',
+      cacheNodeType: 'cache.t3.micro',
+      // CDKD_TEST_DROP_CLUSTER_MODE=true removes ClusterMode alone (#8739); CloudFormation keeps it enabled.
+      ...(process.env.CDKD_TEST_DROP_CLUSTER_MODE !== 'true' && { clusterMode: 'enabled' }),
+      cacheParameterGroupName: 'default.redis7.cluster.on',
+      automaticFailoverEnabled: true,
+      numNodeGroups: 1,
+      ...(process.env.CDKD_TEST_DROP_CLUSTER_REPLICAS !== 'true' && { replicasPerNodeGroup: 1 }),
+      cacheSubnetGroupName: subnetGroup.ref,
+      securityGroupIds: [sg.securityGroupId],
+    });
+    clusterRg.addDependency(subnetGroup);
+    new cdk.CfnOutput(this, 'ClusterReplicationGroupId', { value: clusterRg.ref });
+
     // The LOAD-BEARING assertions: these SSM Parameters' Value is a
     // Fn::GetAtt against the RG's computed endpoint attributes. Pre-fix these
     // resolved to the RG id (garbage); post-fix they hold the real hostname/port.

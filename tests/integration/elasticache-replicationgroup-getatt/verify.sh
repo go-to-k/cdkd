@@ -108,12 +108,18 @@ if ! gone_probe aws elasticache describe-replication-groups --replication-group-
   echo "FAIL: replication group ${RG_NAME} already exists — clean up first." >&2
   exit 1
 fi
+CLUSTER_LEFT=$(aws elasticache describe-replication-groups --region "${REGION}" \
+  --query "ReplicationGroups[?Description=='cdkd ecrg-getatt cluster-mode group (#8739)'] | length(@)" --output text)
+if [ "${CLUSTER_LEFT}" != "0" ]; then
+  echo "FAIL: a cluster-mode group from an earlier run (#8739) still exists — clean up first." >&2
+  exit 1
+fi
 aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" \
   --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
 
 echo "==> Step 1: deploy (ElastiCache ReplicationGroup via Cloud Control)"
 set +e
-env -u CDKD_TEST_RESHARD -u CDKD_TEST_DROP_AUTH_TOKEN node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_RESHARD -u CDKD_TEST_DROP_AUTH_TOKEN -u CDKD_TEST_DROP_CLUSTER_REPLICAS -u CDKD_TEST_DROP_CLUSTER_MODE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
 DEPLOY_RC=$?
 set -e
@@ -154,6 +160,73 @@ case "${PORT}" in
     echo "    OK: PrimaryEndPoint.Port is numeric (${PORT})"
     ;;
 esac
+
+echo "==> Step 2a (#8739): removing ReplicasPerNodeGroup from the cluster-mode group updates it in place"
+CLUSTER_RG_ID=$( (aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null || true) | jq -r '.resources.ClusterRedis.physicalId // "None"')
+cluster_members() {
+  aws elasticache describe-replication-groups --replication-group-id "${CLUSTER_RG_ID}" --region "${REGION}" \
+    --query 'ReplicationGroups[0].[length(NodeGroups), length(MemberClusters)]' --output text
+}
+if [ -z "${CLUSTER_RG_ID}" ] || [ "${CLUSTER_RG_ID}" = "None" ]; then
+  echo "FAIL: #8739 premise: no cluster-mode replication group after Step 1" >&2
+  exit 1
+fi
+MEMBERS_BEFORE="$(cluster_members)"
+set +e
+env -u CDKD_TEST_RESHARD -u CDKD_TEST_DROP_AUTH_TOKEN CDKD_TEST_DROP_CLUSTER_REPLICAS=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
+DROP_RC=$?
+set -e
+if [ "${DROP_RC}" -ne 0 ]; then
+  echo "FAIL: #8739: the ReplicasPerNodeGroup removal exited ${DROP_RC} (pre-fix: UPDATE failed ... Immutable, from the re-sent NumNodeGroups)" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+if ! grep -qE 'ClusterRedis.*updated' "${DEPLOY_LOG}"; then
+  echo "FAIL: #8739: the deploy did not update ClusterRedis (premise: the removal reaches the group)" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+CLUSTER_RG_AFTER=$( (aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null || true) | jq -r '.resources.ClusterRedis.physicalId // "None"')
+MEMBERS_AFTER="$(cluster_members)"
+if [ "${CLUSTER_RG_AFTER}" != "${CLUSTER_RG_ID}" ] || [ "${MEMBERS_AFTER}" != "${MEMBERS_BEFORE}" ]; then
+  echo "FAIL: #8739: expected the same group (${CLUSTER_RG_ID}) with its shards and members kept (${MEMBERS_BEFORE}), got ${CLUSTER_RG_AFTER} (${MEMBERS_AFTER})" >&2
+  exit 1
+fi
+# Every later deploy keeps the removal, so the group sees no further change.
+export CDKD_TEST_DROP_CLUSTER_REPLICAS=true
+echo "    OK: ReplicasPerNodeGroup removed in place (${CLUSTER_RG_ID}: ${MEMBERS_AFTER})"
+
+echo "==> Step 2a2 (#8739): removing ClusterMode alone updates the cluster-mode group in place"
+set +e
+env -u CDKD_TEST_RESHARD -u CDKD_TEST_DROP_AUTH_TOKEN CDKD_TEST_DROP_CLUSTER_MODE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
+MODE_RC=$?
+set -e
+if [ "${MODE_RC}" -ne 0 ]; then
+  echo "FAIL: #8739: the ClusterMode removal exited ${MODE_RC}; if the patch below holds only 'remove /ClusterMode', Cloud Control refuses that removal itself and the type needs a kept-cfn-parity omitRemoval row" >&2
+  grep -F 'patch operations for ClusterRedis' "${DEPLOY_LOG}" >&2 || true
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+MODE_PATCH="$(grep -F 'patch operations for ClusterRedis' "${DEPLOY_LOG}" || true)"
+case "${MODE_PATCH}" in
+  *'"op":"remove","path":"/ClusterMode"'*) ;;
+  *) echo "FAIL: #8739 premise: no ClusterRedis patch removing /ClusterMode in the --verbose log ('${MODE_PATCH}')" >&2; exit 1 ;;
+esac
+case "${MODE_PATCH}" in
+  *'"/NumNodeGroups"'*|*'"/NodeGroupConfiguration"'*)
+    echo "FAIL: #8739: the patch re-sent an unchanged shard key: ${MODE_PATCH}" >&2; exit 1 ;;
+esac
+MODE_ID=$( (aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null || true) | jq -r '.resources.ClusterRedis.physicalId // "None"')
+read -r MODE_LIVE MODE_STATUS <<<"$(aws elasticache describe-replication-groups --replication-group-id "${CLUSTER_RG_ID}" --region "${REGION}" \
+  --query 'ReplicationGroups[0].[ClusterMode,Status]' --output text)"
+if [ "${MODE_ID}" != "${CLUSTER_RG_ID}" ] || [ "${MODE_LIVE}" != "enabled" ]; then
+  echo "FAIL: #8739: expected ${CLUSTER_RG_ID} kept with ClusterMode enabled (as CloudFormation keeps it), got ${MODE_ID} '${MODE_LIVE}' (${MODE_STATUS})" >&2
+  exit 1
+fi
+export CDKD_TEST_DROP_CLUSTER_MODE=true
+echo "    OK: ClusterMode removed from the template; ${CLUSTER_RG_ID} kept, ClusterMode still enabled"
 
 echo "==> Step 2b (#7100): a NumNodeGroups change must be refused before any call (stateful replacement)"
 rg_ids() {
@@ -335,7 +408,7 @@ if [ "${SECRET_DELETED_DATE}" != "GONE" ]; then
     || echo "    NOTE: force-delete of ${SECRET_NAME} refused (a deletion already in progress); the next run's pre-flight retries it"
 fi
 RG_LEFT=$(aws elasticache describe-replication-groups --region "${REGION}" \
-  --query "ReplicationGroups[?contains(Description, 'cdkd elasticache-rg getatt fixture')] | length(@)" \
+  --query "ReplicationGroups[?contains(Description, 'cdkd elasticache-rg getatt fixture') || contains(Description, 'cdkd ecrg-getatt cluster-mode group')] | length(@)" \
   --output text)
 if [ "${RG_LEFT}" != "0" ]; then
   echo "FAIL: ${RG_LEFT} ElastiCache ReplicationGroup(s) still exist after destroy (orphan)" >&2
