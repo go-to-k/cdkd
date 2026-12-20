@@ -40,6 +40,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IdLogSink } from './id-log.js';
+import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifier.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { sameUncutValue, showsDesired } from './unapplied-update.js';
@@ -366,15 +367,35 @@ export async function confirmedUpdate(
     context: UpdateContext | undefined;
     log: IdLogSink;
   },
-  run: (previous?: Record<string, unknown>) => Promise<ResourceUpdateResult>
+  run: (previous?: Record<string, unknown>, physicalId?: string) => Promise<ResourceUpdateResult>
 ): Promise<ResourceUpdateResult> {
-  return confirmLateApplyRevert({
-    ...ids,
-    first: await run(),
-    read: () => provider.readCcResourceModel(ids.resourceType, ids.physicalId, ids.log),
-    resend: run,
-    sleep: (ms) => provider.sleep(ms),
-    debug: (message) => ids.log.debug(message),
-    warn: (message) => ids.log.warn(message),
-  });
+  // go-to-k/cdkd#8695: an update can move the identifier; the read and a re-send follow it.
+  let current = ids.physicalId;
+  const tracked = async (previous?: Record<string, unknown>) => {
+    const moved = current !== ids.physicalId;
+    const base = previous ?? (moved ? ids.previous : undefined);
+    const result = await run(
+      moved && base ? previousAtMovedIdentifier(ids.resourceType, base, ids.desired) : previous,
+      current
+    );
+    current = result.physicalId;
+    return result;
+  };
+  try {
+    return await confirmLateApplyRevert({
+      ...ids,
+      first: await tracked(),
+      read: () => provider.readCcResourceModel(ids.resourceType, current, ids.log),
+      resend: tracked,
+      sleep: (ms) => provider.sleep(ms),
+      debug: (message) => ids.log.debug(message),
+      warn: (message) => ids.log.warn(message),
+    });
+  } catch (error) {
+    // go-to-k/cdkd#8701: a failure after an earlier send moved it carries the moved id.
+    if (current === ids.physicalId) throw error;
+    markMovedIdentifier(error, ids.logicalId, ids.resourceType, current);
+    // A retry would address the id it moved off.
+    throw error instanceof Error ? markNonRetryable(error) : error;
+  }
 }

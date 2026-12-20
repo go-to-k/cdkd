@@ -22,6 +22,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  * - HostedZoneFeatures.EnableAcceleratedRecovery enable on create, disable on
  *   removal, each waited for (#5465)
  * - RecordSet renames (Name / Type / SetIdentifier) under CDKD_TEST_RENAME (#3741)
+ * - A Cloud Control-routed record dropping its SetIdentifier under CDKD_TEST_CC_RECORD (#8695)
  * - A RecordSet whose name contains `|`, its `Ref`, and an in-place update (#3890)
  * - AWS::Route53::RecordSetGroup: create, add / change / remove / type-swap
  *   updates, `Ref` and drift (#6530)
@@ -194,6 +195,22 @@ export class Route53Stack extends cdk.Stack {
       setIdentifier: renameGeo ? 'geo-use1-renamed' : 'geo-use1',
     });
     geoRecord.addPropertyOverride('GeoProximityLocation', { AWSRegion: 'us-east-1', Bias: 10 });
+
+    // go-to-k/cdkd#8695, Phase 2.8 only: a weighted record verify.sh moves onto
+    // Cloud Control, then turns into a simple record by dropping SetIdentifier
+    // and Weight. Cloud Control's identifier carries the SetIdentifier, so the
+    // update moves it; the record must follow it (read-back, drift, destroy).
+    const ccRecordMode = process.env.CDKD_TEST_CC_RECORD;
+    if (ccRecordMode === 'weighted' || ccRecordMode === 'simple') {
+      new route53.CfnRecordSet(this, 'CcWeightedRecord', {
+        hostedZoneId: zone.hostedZoneId,
+        name: `ccw.cdkd-test-${this.account}.internal.`,
+        type: 'A',
+        ttl: '60',
+        resourceRecords: ['192.0.2.1'],
+        ...(ccRecordMode === 'weighted' && { setIdentifier: 'ccw-1', weight: 10 }),
+      });
+    }
 
     // Issue #3741: a TYPE change on one name. Route 53 refuses a CNAME beside
     // any other record of the same name, so this swap only succeeds when the

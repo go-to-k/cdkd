@@ -63,6 +63,7 @@ import {
   getTopLevelDeployAttributeNames,
 } from '../read-only-properties.js';
 import { getCreateOnlyPropertyPaths } from '../create-only-properties.js';
+import { identifierMover, markMovedIdentifier } from './moved-identifier.js';
 import {
   nestedCreateOnlyGaps,
   nestedReadOnlyGaps,
@@ -145,16 +146,8 @@ export async function update(
         context,
         log: idLog,
       },
-      (previous = previousProperties) =>
-        this.updateInIdLogScope(
-          logicalId,
-          physicalId,
-          resourceType,
-          properties,
-          previous,
-          context,
-          idLog
-        )
+      (previous = previousProperties, id = physicalId) =>
+        this.updateInIdLogScope(logicalId, id, resourceType, properties, previous, context, idLog)
     )
   );
 }
@@ -192,6 +185,9 @@ export async function applyUpdateInIdLogScope(
     previousProperties,
   });
 
+  // #8695: `target.physicalId` follows a send that moved the identifier; every read after it uses
+  // it, and a failure after such a send carries the moved id (#8701).
+  const [sentTo, target] = [physicalId, { logicalId, physicalId, resourceType }];
   try {
     // Strip nulls, stringify JSON (fresh bags the #4275 loop may rewrite). Both sides drop
     // a key CloudFormation ignores (#7594) and a removal CloudFormation keeps that Cloud
@@ -210,8 +206,9 @@ export async function applyUpdateInIdLogScope(
       withoutKeys(stripNullValues(properties) as Record<string, unknown>, omit)
     );
 
+    const moveTarget = identifierMover(target, cleanPreviousProperties, cleanProperties, idLog);
     // Lazy and shared by replay and patch corrections below.
-    const live = updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog);
+    const live = updateLiveModelOf(this, target, idLog);
     if (resourceType === 'AWS::Cognito::UserPool') {
       await restoreCognitoVerification(
         previousProperties,
@@ -295,20 +292,12 @@ export async function applyUpdateInIdLogScope(
     }
 
     let changesBeforeReplay = patch;
-    // Issue #809: Cloud Control applies the patch read-modify-write, and
-    // the type's read handler cannot return write-only properties — so any
-    // write-only property absent from the patch document silently vanishes
-    // from the desired state on every UPDATE (e.g. AWS::ECS::Service loses
-    // VolumeConfigurations and the update hard-fails). Mirror
-    // terraform-provider-awscc: strip every write-only property from the
-    // PREVIOUS side so the patch generator naturally emits `add` ops for
-    // all write-only properties present in the desired properties. Only
-    // write-only properties are force-included — blanket-upserting ALL
-    // desired properties would risk false replacement signals on
-    // createOnlyProperties whose read-back form differs from the stored
-    // form. The DescribeType lookup is cached per type; when the API is
-    // unavailable it answers from cdkd's committed registry snapshot (with a
-    // warning), and refuses a type the snapshot lacks (go-to-k/cdkd#7253).
+    // Issue #809: Cloud Control patches read-modify-write over a read model that
+    // holds no write-only property, so one absent from the patch vanishes on every
+    // UPDATE. As terraform-provider-awscc does, strip each write-only property from
+    // the PREVIOUS side so the patch `add`s every desired one; only those, since
+    // re-sending everything would flag create-only keys AWS re-spells. The cached
+    // DescribeType falls back to the committed snapshot, refusing a type it lacks (#7253).
     //
     // go-to-k/cdkd#4416: a write-only key whose value holds a create-only
     // path overlapping a write-only one (Cognito ManagedLoginBranding
@@ -668,7 +657,7 @@ export async function applyUpdateInIdLogScope(
       const updateResponse = await this.cloudControlClient.send(
         new UpdateResourceCommand({
           TypeName: resourceType,
-          Identifier: physicalId,
+          Identifier: target.physicalId,
           PatchDocument: JSON.stringify(ops),
         })
       );
@@ -686,7 +675,9 @@ export async function applyUpdateInIdLogScope(
       const token = updateResponse.ProgressEvent.RequestToken;
       // #8642: the handler ran, so a failure may have applied part of `ops`.
       const wait = this.waitForOperation(token, logicalId, 'UPDATE', resourceType);
-      return markTouchedKeysOnFailure(wait, ops, context);
+      const event = await markTouchedKeysOnFailure(wait, ops, context);
+      await moveTarget();
+      return event;
     };
     // Steps around the send (#8080/#8138, #7121, #8180; see the helper; a reimport may skip it).
     const sent: string[] = []; // #8171: the LAST send's written keys (under-counts: safe).
@@ -776,6 +767,7 @@ export async function applyUpdateInIdLogScope(
     );
 
     this.logger.debug(`Updated resource ${logicalId}`);
+    physicalId = target.physicalId; // #8695: the reads and the result below address the moved id.
 
     // The engine handles a replacement before this method: never replaced here.
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
@@ -958,7 +950,14 @@ export async function applyUpdateInIdLogScope(
 
     return recordAllocations(result);
   } catch (error) {
-    this.handleError(error, 'UPDATE', resourceType, logicalId, physicalId);
+    if (target.physicalId === sentTo)
+      this.handleError(error, 'UPDATE', resourceType, logicalId, sentTo);
+    markMovedIdentifier(error, logicalId, resourceType, target.physicalId);
+    try {
+      this.handleError(error, 'UPDATE', resourceType, logicalId, target.physicalId);
+    } catch (wrapped) {
+      throw wrapped instanceof Error ? markNonRetryable(wrapped) : wrapped; // #8701: no retry at the old id
+    }
   }
 }
 

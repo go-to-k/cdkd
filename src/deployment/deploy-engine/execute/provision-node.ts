@@ -7,6 +7,7 @@ import {
 import { timePhase } from '../../../utils/phase-timings.js';
 import { type ResourceChange } from '../../../types/state.js';
 import { DagExecutor } from '../../dag-executor.js';
+import { recordAfterMovedFailure } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { extractTemplateAttributes } from '../record-shape.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import {
@@ -190,6 +191,15 @@ export async function provisionCreateUpdateNode(
     // per-resource save already persists what this update left
     // unsettled. Only the in-place UPDATE path marks.
     if (change.changeType === 'UPDATE') recordUnsettledMarks(engine, newResources, logicalId);
+    // go-to-k/cdkd#8701: an update whose send moved the identifier and then failed.
+    if (change.changeType === 'UPDATE' && newResources[logicalId] !== undefined) {
+      newResources[logicalId] = recordAfterMovedFailure(
+        newResources[logicalId]!,
+        provisionError,
+        logicalId,
+        engine.attemptedResolvedProps.get(logicalId)
+      );
+    }
     // #1198: journal the failed op's pre-op state + attempted
     // properties so `cdkd rollback --revert-failed` can act on it.
     //
