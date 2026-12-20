@@ -1,3 +1,4 @@
+import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
 import { awaitCreationSignals, refuseUnservedSignalWait } from '../signal-receiver-run.js';
 import { replaceDeadIdentity } from '../../recorded-identity-attributes.js';
 import {
@@ -499,6 +500,10 @@ export async function provisionCreateUpdateNode(
       engine.replacementRun.updateWasReplaced.has(logicalId) && {
         wasReplaced: engine.replacementRun.updateWasReplaced.get(logicalId),
       }),
+    // go-to-k/cdkd#8726: the template's values of the keys this update left unsettled.
+    ...(change.changeType === 'UPDATE' &&
+      engine.replacementRun.updateWasReplaced.get(logicalId) !== true &&
+      forwardUnsettledField(engine.attemptedResolvedProps.get(logicalId), newResources[logicalId])),
     // go-to-k/cdkd#6120: the old id is still live, so the rollback sends the
     // new one an Update with the old properties instead of re-creating it.
     ...(change.changeType === 'UPDATE' &&

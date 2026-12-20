@@ -651,7 +651,8 @@ export function journaledOrphanPrintingBag(
  * The records a completed op's revert names (go-to-k/cdkd#3869), as entries a
  * printing-bag judge reads: the op's own (the resource it made or wrote, its
  * properties) and the one it replaced (`previousState`, which an UPDATE or
- * DELETE revert writes back and whose id it prints).
+ * DELETE revert writes back and whose id it prints), plus the forward
+ * template values an UPDATE's revert re-sends (`forwardUnsettledValues`).
  */
 export function completedReplayEntries(
   ops: readonly {
@@ -660,6 +661,7 @@ export function completedReplayEntries(
     physicalId?: string | undefined;
     properties?: Record<string, unknown> | undefined;
     previousState?: ResourceState | undefined;
+    forwardUnsettledValues?: Record<string, unknown> | undefined;
   }[]
 ): Array<{
   logicalId: string;
@@ -685,6 +687,18 @@ export function completedReplayEntries(
             physicalId: op.previousState.physicalId,
             properties: op.previousState.properties,
             attemptedProperties: op.previousState.properties,
+          },
+        ]),
+    // go-to-k/cdkd#8726: the forward template's values the revert re-sends.
+    ...(op.forwardUnsettledValues === undefined
+      ? []
+      : [
+          {
+            logicalId: op.logicalId,
+            resourceType: op.resourceType,
+            physicalId: op.physicalId,
+            properties: op.forwardUnsettledValues,
+            attemptedProperties: op.forwardUnsettledValues,
           },
         ]),
   ]);
@@ -794,4 +808,24 @@ export function maskEventTextWithBoundBags<
   }
   if (masked.reason) masked.reason = mask(masked.reason);
   return masked;
+}
+
+/**
+ * The property bags a journal op carries, for a masker naming its ids: its own
+ * (`properties`, `attemptedProperties`), the record it displaced
+ * (`previousState`), and the forward template values an UPDATE's revert
+ * re-sends (`forwardUnsettledValues`, go-to-k/cdkd#8726). Absent ones skipped.
+ */
+export function journalOpBags(op: {
+  properties?: unknown;
+  attemptedProperties?: unknown;
+  previousState?: { properties?: unknown } | undefined;
+  forwardUnsettledValues?: unknown;
+}): unknown[] {
+  return [
+    op.properties,
+    op.attemptedProperties,
+    op.previousState?.properties,
+    op.forwardUnsettledValues,
+  ].filter((bag) => bag !== undefined);
 }

@@ -248,10 +248,18 @@ export function unappliedTopLevelNames(paths: readonly UnappliedPath[]): string[
 export function resender(
   generator: Pick<JsonPatchGenerator, 'generatePatch'>,
   desired: Readonly<Record<string, unknown>>,
-  unsettled: Pick<UpdateContext, 'unsettledProperties' | 'unsettledRecordedValues'> | undefined
+  unsettled:
+    | Pick<
+        UpdateContext,
+        'unsettledProperties' | 'unsettledRecordedValues' | 'unsettledForwardValues'
+      >
+    | undefined
 ): (previous: Record<string, unknown>) => JsonPatchOp[] {
   const names = unsettled?.unsettledProperties;
   const recorded = unsettled?.unsettledRecordedValues;
+  // go-to-k/cdkd#8726: a completed update's revert names the members by the
+  // forward template's value, which the record may lack (keys only, below).
+  const forward = unsettled?.unsettledForwardValues;
   return (previous) => {
     let patch = generator.generatePatch(previous, desired as Record<string, unknown>);
     for (const name of names ?? []) {
@@ -272,7 +280,14 @@ export function resender(
         showsDesired(value, previous[name])
       ) {
         const leaves = [
-          ...droppedMemberRemovals([name], recorded?.[name], value, previous[name]),
+          ...droppedMemberRemovals(
+            [name],
+            forward !== undefined && Object.hasOwn(forward, name)
+              ? forward[name]
+              : recorded?.[name],
+            value,
+            previous[name]
+          ),
           ...declaredLeafOps([name], value, previous[name]),
         ];
         patch = patch.flatMap((op) => (op === own[0] ? leaves : [op]));

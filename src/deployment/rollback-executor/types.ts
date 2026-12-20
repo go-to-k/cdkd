@@ -144,6 +144,17 @@ export interface CompletedOperation {
    */
   wasReplaced?: boolean | undefined;
   /**
+   * go-to-k/cdkd#8726: on an in-place UPDATE whose record left keys
+   * unsettled, the resolved TEMPLATE value of each such key, redacted as
+   * `attemptedProperties` is. The record holds the PREVIOUS value at a path
+   * the update left unapplied (go-to-k/cdkd#7099), so a nested member only
+   * this template declared is missing from it; the revert removes such a
+   * member from what AWS holds once the forward write lands (go-to-k/cdkd#8724).
+   * ADDITIVE, no `journalVersion` bump: absent (an older binary's journal,
+   * or nothing left unsettled) leaves the record's values alone.
+   */
+  forwardUnsettledValues?: Record<string, unknown> | undefined;
+  /**
    * go-to-k/cdkd#6120: the provider's `oldPhysicalIdLeftForCleanup` answer for
    * an UPDATE whose `update()` moved the resource to a new physical id and
    * left the old one live for the deploy's cleanup phase (a custom resource

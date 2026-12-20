@@ -263,3 +263,21 @@ export function withAwsReadRecordedKeys<R extends Pick<ResourceState, 'awsReadRe
   if (merged.length === before.length) return record;
   return { ...record, awsReadRecordedKeys: merged };
 }
+
+/**
+ * go-to-k/cdkd#8726: `CompletedOperation.forwardUnsettledValues` for an
+ * in-place UPDATE: `attempted` (the update's resolved template bag) at each
+ * key `record` (the record it wrote) names unsettled. Empty when the update
+ * left nothing unsettled, was replaced, or attempted nothing.
+ */
+export function forwardUnsettledField(
+  attempted: Readonly<Record<string, unknown>> | undefined,
+  record: unknown
+): { forwardUnsettledValues?: Record<string, unknown> } {
+  if (attempted === undefined) return {};
+  const values: Record<string, unknown> = {};
+  for (const name of unsettledPropertiesOf(record)) {
+    if (Object.hasOwn(attempted, name)) values[name] = attempted[name];
+  }
+  return Object.keys(values).length > 0 ? { forwardUnsettledValues: values } : {};
+}

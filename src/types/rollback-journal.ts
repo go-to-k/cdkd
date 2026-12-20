@@ -433,6 +433,15 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   ) {
     fail('attemptedProperties', attempted, 'an object when present');
   }
+  // go-to-k/cdkd#8726: the completed UPDATE's template values of the keys it
+  // left unsettled, read by the revert's re-send as `attemptedProperties` is.
+  const forward: unknown = o['forwardUnsettledValues'];
+  if (
+    forward !== undefined &&
+    (typeof forward !== 'object' || forward === null || Array.isArray(forward))
+  ) {
+    fail('forwardUnsettledValues', forward, 'an object when present');
+  }
   // `oldResourceRetained` is the one nested flag cdkd COMPUTES rather than
   // forwards (`retainedOldOnReplacement.has(..)`), so a non-boolean is a
   // planted value, never a tolerated one -- and it selects the readopt arm

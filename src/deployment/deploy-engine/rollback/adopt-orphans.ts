@@ -98,6 +98,23 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
         true
       );
     }
+    if (next.forwardUnsettledValues) {
+      // go-to-k/cdkd#8726: the same resolver output as `attemptedProperties`
+      // (a slice of it), so the same same-generation walk.
+      const forward = next.forwardUnsettledValues;
+      next.forwardUnsettledValues = byPosition(
+        templateProps === undefined
+          ? redactForState(forward, { provenance: 'value-scan', secrets: ownSecrets })
+          : redactForState(forward, {
+              provenance: 'template-derived',
+              secrets: ownSecrets,
+              source: templateProps,
+              generation: 'same-generation',
+            }),
+        // The resolver's own output, in its key order, as `attemptedProperties`.
+        true
+      );
+    }
     if (next.previousState) {
       // No `sourceProperties`: the previous record positions itself.
       //

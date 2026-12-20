@@ -41,6 +41,7 @@ import { withPrintingSecrets } from './resource-secrets-scope.js';
 import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
 import {
   completedReplayEntries,
+  journalOpBags,
   journaledOrphanPrintingBag,
   maskEventTextWithBoundBags,
   stackSecretNamesMasker,
@@ -194,7 +195,7 @@ export function displacedPhysicalIdShown(
 ): string | undefined {
   if (physicalId === undefined) return undefined;
   const masker = createOpMasker(logger, new Map());
-  for (const properties of [op.properties, op.attemptedProperties, op.previousState?.properties]) {
+  for (const properties of journalOpBags(op)) {
     if (properties === undefined) continue;
     masker.addNamed({
       resourceType: op.resourceType,

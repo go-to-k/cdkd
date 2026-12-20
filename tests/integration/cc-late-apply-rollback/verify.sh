@@ -55,7 +55,17 @@
 #      band a few seconds into the window's update (the removal landing late).
 #      The deploy must confirm the re-add and send it again: 'mw base' now and
 #      60 s later. A pre-#8509 binary's re-add is a handler no-op.
-#   8. destroy — the window, and the state file, are gone.
+#   8. forward-member-revert (go-to-k/cdkd#8726): a --no-rollback deploy adds
+#      a nested `Comment` to the task's run-command parameters beside the
+#      refused queue; the update lands. The record and the journal are seeded
+#      as the fixed binary writes them after a lagged read: the record keeps
+#      the old block with TaskInvocationParameters unsettled, and the journaled
+#      completed op carries the forward value (`forwardUnsettledValues`).
+#      `cdkd rollback --force` must remove the Comment in AWS (only the forward
+#      value declares it), the record must not hold it, and the rollback's
+#      output must not print the forward value. A pre-#8726 binary leaves the
+#      Comment: neither record names it.
+#   9. destroy — the window, its task, and the state file, are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -460,8 +470,82 @@ sleep 60
 assert_eq "arm 7: AWS description 60 s later" "mw base" "$(mw_desc)"
 echo "    OK: the deploy re-added the description over the late removal"
 
-# --- Arm 8: destroy ------------------------------------------------------
-echo "==> Arm 8: destroy"
+# --- Arm 8: forward-member-revert (go-to-k/cdkd#8726) -----------------
+echo "==> Arm 8 (forward-member-revert): the rollback removes a nested member only the forward update declared"
+JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
+task_ids() { # WindowId and WindowTaskId, from the task record's physical id (WindowId|WindowTaskId)
+  state_json | jq -r '.resources.Task.physicalId // ""' | tr '|' ' '
+}
+task_comment() { # the task's run-command Comment as AWS returns it ("None" when it has none)
+  local ids
+  read -r -a ids <<<"$(task_ids)"
+  aws ssm get-maintenance-window-task --window-id "${ids[0]}" --window-task-id "${ids[1]}" \
+    --region "${REGION}" --query 'TaskInvocationParameters.RunCommand.Comment' --output text
+}
+wait_comment() { # usage: wait_comment "<what>" "<expected>" -- poll AWS up to 90 s
+  local got=""
+  for _ in $(seq 1 45); do
+    got="$(task_comment)"
+    [ "${got}" = "$2" ] && return 0
+    sleep 2
+  done
+  assert_eq "$1" "$2" "${got}"
+}
+assert_eq "arm 8: the task's record is provisioned through Cloud Control (premise)" "cc-api" \
+  "$(state_json | jq -r '.resources.Task.provisionedBy // ""')"
+assert_eq "arm 8: AWS task Comment before the deploy (premise)" "None" "$(task_comment)"
+expect_failed_deploy "arm 8" taskfail --no-rollback
+wait_comment "arm 8: AWS task Comment after the forward update landed (premise)" "forward-added"
+# The record the fixed binary keeps after a lagged read: the old block, unsettled.
+SEEDED="$(state_json | jq '
+  .resources.Task.properties.TaskInvocationParameters.MaintenanceWindowRunCommandParameters |= del(.Comment)
+  | (if .resources.Task.observedProperties.TaskInvocationParameters then
+      .resources.Task.observedProperties.TaskInvocationParameters.MaintenanceWindowRunCommandParameters |= del(.Comment)
+    else . end)
+  | .resources.Task.unsettledProperties = ["TaskInvocationParameters"]')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 8: seeded record omits the Comment (premise)" "" \
+  "$(state_json | jq -r '.resources.Task.properties.TaskInvocationParameters.MaintenanceWindowRunCommandParameters.Comment // ""')"
+# The journaled completed update the fixed binary writes after that read: the
+# forward template's value of the key it left unsettled.
+JOURNAL="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - --region "${REGION}")"
+[ -n "${JOURNAL}" ] || { echo "FAIL: arm 8: no rollback journal after the failed deploy (premise)" >&2; exit 1; }
+SEEDED_JOURNAL="$(printf '%s' "${JOURNAL}" | jq '
+  .segments |= map(.operations |= map(
+    if .logicalId == "Task" and .changeType == "UPDATE" then
+      .forwardUnsettledValues = {TaskInvocationParameters: .properties.TaskInvocationParameters}
+    else . end))')"
+assert_eq "arm 8: the journaled task update carries the forward Comment (premise)" "forward-added" \
+  "$(printf '%s' "${SEEDED_JOURNAL}" | jq -r '[.segments[].operations[]
+    | select(.logicalId == "Task" and .changeType == "UPDATE")
+    | .forwardUnsettledValues.TaskInvocationParameters.MaintenanceWindowRunCommandParameters.Comment] | first // ""')"
+printf '%s\n' "${SEEDED_JOURNAL}" | aws s3 cp - "s3://${STATE_BUCKET}/${JOURNAL_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+ROLLBACK_LOG="$(mktemp)"
+set +e
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
+  >"${ROLLBACK_LOG}" 2>&1
+ROLLBACK_RC=$?
+set -e
+if [ "${ROLLBACK_RC}" -ne 0 ]; then
+  tail -30 "${ROLLBACK_LOG}" >&2
+  echo "FAIL: arm 8: cdkd rollback exited ${ROLLBACK_RC}" >&2
+  exit 1
+fi
+wait_comment "arm 8: AWS task Comment after cdkd rollback (issue #8726)" "None"
+if grep -q 'forward-added' "${ROLLBACK_LOG}"; then
+  echo "FAIL: arm 8: the rollback's output printed the forward value" >&2
+  grep -n 'forward-added' "${ROLLBACK_LOG}" | head -5 >&2
+  exit 1
+fi
+assert_eq "arm 8: record Comment after rollback" "" \
+  "$(state_json | jq -r '.resources.Task.properties.TaskInvocationParameters.MaintenanceWindowRunCommandParameters.Comment // ""')"
+rm -f "${ROLLBACK_LOG}"
+echo "    OK: the rollback removed the member only the forward update declared"
+
+# --- Arm 9: destroy ------------------------------------------------------
+echo "==> Arm 9: destroy"
 MW_ID="$(mw_id)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" \
@@ -469,4 +553,4 @@ assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
 
-echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 8 arms passed"
+echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 9 arms passed"
