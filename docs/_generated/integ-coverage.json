@@ -2370,6 +2370,7 @@
         "no-wait-cr-nat-egress",
         "propagation-races-2",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -2683,6 +2684,9 @@
         "rds-aurora": [
           "l2"
         ],
+        "rds-cluster-az-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -2871,6 +2875,7 @@
         "no-wait-cr-nat-egress",
         "propagation-races-2",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -3166,6 +3171,9 @@
         "rds-aurora": [
           "l2"
         ],
+        "rds-cluster-az-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -3406,6 +3414,7 @@
         "no-wait-cr-nat-egress",
         "propagation-races-2",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -3708,6 +3717,9 @@
         "rds-aurora": [
           "l2"
         ],
+        "rds-cluster-az-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -3892,6 +3904,7 @@
         "no-wait-cr-nat-egress",
         "propagation-races-2",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -4197,6 +4210,9 @@
         "rds-aurora": [
           "l2"
         ],
+        "rds-cluster-az-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -4345,6 +4361,7 @@
         "no-wait-cr-nat-egress",
         "propagation-races-2",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
         "rds-dbinstance-backup-replication",
@@ -4536,6 +4553,9 @@
           "l2"
         ],
         "rds-aurora": [
+          "l2"
+        ],
+        "rds-cluster-az-removal": [
           "l2"
         ],
         "rds-dbinstance-additional-storage-volumes": [
@@ -4796,6 +4816,7 @@
         "partial-create-handback",
         "propagation-races-2",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -5175,6 +5196,9 @@
         "rds-aurora": [
           "l2"
         ],
+        "rds-cluster-az-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -5393,6 +5417,7 @@
         "no-wait-cr-nat-egress",
         "propagation-races-2",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -5686,6 +5711,9 @@
         "rds-aurora": [
           "l2"
         ],
+        "rds-cluster-az-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -5897,6 +5925,7 @@
         "partial-create-handback",
         "propagation-races-2",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -6323,6 +6352,9 @@
         "rds-aurora": [
           "l2"
         ],
+        "rds-cluster-az-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -6560,6 +6592,7 @@
         "no-wait-cr-nat-egress",
         "propagation-races-2",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -6873,6 +6906,9 @@
           "l2"
         ],
         "rds-aurora": [
+          "l2"
+        ],
+        "rds-cluster-az-removal": [
           "l2"
         ],
         "rds-dbcluster-pitr-restore": [
@@ -9654,6 +9690,7 @@
         "loggroup-kms-associate",
         "pipes-input-template-removal",
         "propagation-races-2",
+        "rds-cluster-az-removal",
         "rds-dbinstance-backfill",
         "rollback-invalid-refusal",
         "s3-directory-bucket",
@@ -9742,6 +9779,9 @@
         ],
         "propagation-races-2": [
           "l1"
+        ],
+        "rds-cluster-az-removal": [
+          "l2"
         ],
         "rds-dbinstance-backfill": [
           "l2"
@@ -11458,6 +11498,7 @@
         "import-attribute-readback-final",
         "local-aws-emulator",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-snapshot-restore",
         "rds-express-cluster",
@@ -11490,6 +11531,10 @@
         "rds-aurora": [
           "l1",
           "l2"
+        ],
+        "rds-cluster-az-removal": [
+          "l1",
+          "literal"
         ],
         "rds-dbcluster-pitr-restore": [
           "l1",
@@ -11637,6 +11682,7 @@
         "list-parameters",
         "no-wait-getatt-rds-endpoint",
         "rds-aurora",
+        "rds-cluster-az-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -11673,6 +11719,9 @@
         ],
         "rds-aurora": [
           "l2"
+        ],
+        "rds-cluster-az-removal": [
+          "l1"
         ],
         "rds-dbcluster-pitr-restore": [
           "l1"

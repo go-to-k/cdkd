@@ -3094,6 +3094,11 @@
       ]
     },
     {
+      "name": "opensearch-domain-removal-replace",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "orphan-getatt-takeover",
       "annotated": false,
       "scenarios": []
@@ -3166,6 +3171,11 @@
       "scenarios": [
         "rds-aurora-cluster-instance"
       ]
+    },
+    {
+      "name": "rds-cluster-az-removal",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "rds-dbcluster-pitr-restore",
@@ -5340,12 +5350,14 @@
     "opaque-fresh-role",
     "opensearch-application-tags",
     "opensearch-domain-aiml",
+    "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
     "partial-create-handback",
     "perf-cross-backend-check",
     "pipes-fix-forward-orphan",
     "pipes-input-template-removal",
     "profile-region-default",
+    "rds-cluster-az-removal",
     "rds-dbcluster-pitr-restore",
     "rds-dbinstance-additional-storage-volumes",
     "rds-dbinstance-backfill",
