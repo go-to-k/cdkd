@@ -36,6 +36,7 @@
 import { READ_ONLY_ELEMENT_PATHS } from '../provisioning/read-only-element-paths.generated.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { sameScalarText } from './drift-scalar-text.js';
+import { stripZoneIdSiblings } from './drift-zone-id-siblings.js';
 
 /** One measured filled default inside a list element. */
 interface FilledElementDefault {
@@ -153,14 +154,17 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
  * `bag` with every non-configuration list-element member of `resourceType`
  * removed (see the module header). `declared` is the template's properties
  * (the record's `properties`); a read-only member any element of its list
- * declares is kept. Pure; returns `bag` itself when nothing is removed.
+ * declares is kept. A zone named by name and zone id keeps only the spelling
+ * the template declares (`drift-zone-id-siblings.ts`, go-to-k/cdkd#8711). Pure;
+ * returns `bag` itself when nothing is removed.
  */
 export function stripArrayElementMembers(
   bag: Record<string, unknown>,
   resourceType: string,
   declared: unknown
 ): Record<string, unknown> {
-  let out = bag;
+  // go-to-k/cdkd#8711: a zone named twice keeps only its declared spelling.
+  let out = stripZoneIdSiblings(bag, resourceType, declared);
   for (const path of READ_ONLY_ELEMENT_PATHS.get(resourceType) ?? []) {
     if (declaresPath(declared, path)) continue;
     out = stripAt(out, path, 0, () => true) as Record<string, unknown>;

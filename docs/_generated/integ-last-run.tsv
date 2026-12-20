@@ -102,7 +102,7 @@ cc-to-sdk-reroute-hosted-zone	2026-12-15T16:08:40Z	PASS	165	verify.sh	rc ok, orp
 cc-to-sdk-reroute-mount-target	2026-11-29T10:58:36Z	PASS	303	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-rest-api	2026-11-29T10:57:38Z	PASS	237	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-vpc-endpoint	2026-11-29T14:29:35Z	PASS	298	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-update-read-back-defaults	2026-12-16T01:51:06Z	PASS	1683	verify.sh	all five arms; ASG omission and drift revert; 18 physical IDs absent; own S3 versions purged
+cc-update-read-back-defaults	2026-12-20T05:45:16Z	PASS	1919	verify.sh	rc ok, orph clean; #8712 Volume standby arm
 cc-write-only-create-only	2026-12-15T13:42:43Z	PASS	175	verify.sh	862a2ecf9 rc ok, orph clean
 cc-write-only-kept-beside	2026-12-15T22:58:44Z	PASS	359	verify.sh	us-east-1, isolated stack and user/secret names, broad cleanup loops removed, 0 orphans and 0 state versions
 cc-write-only-reapplied-inputs	2026-12-15T18:33:08Z	PASS	181	verify.sh	rc ok, orph clean, us-east-1, CA 1 to 2
@@ -234,7 +234,7 @@ ec2-association-replace	2026-12-05T07:10:15Z	PASS	291	verify.sh	rc ok, orph clea
 ec2-eip-instance-association	2026-11-29T11:33:56Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance	2026-12-17T11:17:21Z	PASS	1102	verify.sh	PR8538 a0bcf5efc rc ok, orph clean (#8519 merged + #8533 SG; parallel set)
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-instance-volume-attachment-drift	2026-12-18T23:13:12Z	PASS	1724	verify.sh	rc ok, orph clean
+ec2-instance-volume-attachment-drift	2026-12-20T05:45:16Z	PASS	1949	verify.sh	rc ok, orph clean; #8712
 ec2-route-targets	2026-12-13T20:23:32Z	PASS	743	verify.sh	rc ok, orph clean
 ec2-sg-ipv6-default-egress	2026-12-19T11:13:35Z	PASS	201	verify.sh	rc ok, orph clean; +Empty/Emptied/Cleared #8631
 ec2-sg-source-group-name	2026-12-17T12:26:37Z	PASS	120	verify.sh	rc ok, orph clean; #8485 Phase 2b arm; at e59e7c8
