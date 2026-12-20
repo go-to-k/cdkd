@@ -71,7 +71,10 @@ export interface CcReadBackDefault {
  *   'override_main_response_version'", then "S3 Vectors Engine features are
  *   only supported with Opensearch Optimized instance types", then "Serverless
  *   Vector Acceleration features are supported from OS 3.1"). The same update
- *   with both removed succeeds, and AWS still reports the same values.
+ *   with both removed succeeds, and AWS still reports the same values. A
+ *   domain with serverless vector acceleration on still reads back the
+ *   disabled S3 vectors engine, refused the same way on a `t3` domain even
+ *   after the template drops `AIMLOptions` (#8710).
  * - `AWS::Connect::User`: a user created without it reads back (and
  *   `DescribeUser` reports) `VoiceEnhancementConfigs: [{ Channel: "VOICE" }]`,
  *   which lacks the `VoiceEnhancementMode` the schema requires, so Cloud
@@ -313,6 +316,9 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
         ServerlessVectorAcceleration: { Enabled: false },
       },
     },
+    // #8710: beside an enabled ServerlessVectorAcceleration the whole-block
+    // value above never matches, so the disabled S3 vectors engine goes alone.
+    { path: ['AIMLOptions', 'S3VectorsEngine'], value: { Enabled: false } },
   ],
   'AWS::VpcLattice::ServiceNetworkVpcAssociation': [
     { path: ['DnsOptions'], anyValueWhenUndeclared: true },
