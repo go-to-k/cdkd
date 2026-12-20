@@ -169,6 +169,9 @@ describe('drift --accept over an SDK-shaped Method baseline (go-to-k/cdkd#8690 r
       MethodResponses: [],
     });
     await runDrift(['--accept', '--yes']);
+    // It read the method and compared it: not a run that stopped early.
+    expect(provider.readCurrentState).toHaveBeenCalledTimes(1);
+    expect(exitSpy.mock.calls.filter(([code]) => code !== 0 && code !== undefined)).toEqual([]);
     expect(mockSaveState).not.toHaveBeenCalled();
   });
 });
