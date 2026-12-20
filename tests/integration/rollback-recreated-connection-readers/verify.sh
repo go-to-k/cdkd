@@ -87,6 +87,7 @@ FAILING_QUEUE_NAME="${STACK}-failing-queue"
 LOG_DIR=""
 OLD_NAME=""
 RE_NAME=""
+CLEANUP_INCOMPLETE=0
 
 # We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -106,15 +107,21 @@ cleanup() {
   for c in "${NAMED_CONN}" "${OLD_NAME:-}" "${RE_NAME:-}"; do
     [ -n "${c}" ] || continue
     aws events delete-connection --name "${c}" >/dev/null 2>&1
+    gone=0
     for _ in $(seq 1 30); do
       out="$(aws events describe-connection --name "${c}" 2>&1)" \
-        || { grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" && break; }
+        || { grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" && gone=1 && break; }
       sleep 4
     done
+    if [ "${gone}" != 1 ]; then
+      echo "WARN: connection ${c} is still present after cleanup" >&2
+      CLEANUP_INCOMPLETE=1
+    fi
   done
   if [ -n "${STATE_BUCKET:-}" ]; then
     out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" 2>&1)"
-    if [ $? -eq 0 ] || ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    if [ $? -eq 0 ] || ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" \
+      || ! grep -qF '(404) when calling the HeadObject operation' <<<"${out}"; then
       # Destroy did not finish (or the probe could not tell): the record is
       # what a manual cleanup needs.
       echo "WARN: ${STATE_KEY} kept: destroy did not finish; clean up with cdkd destroy, then the prefix" >&2
@@ -149,11 +156,22 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
+if [ "${CLEANUP_INCOMPLETE}" != 0 ]; then
+  echo "FAIL: the pre-run cleanup left a connection the deploy would collide with" >&2
+  exit 1
+fi
 LOG_DIR="$(mktemp -d)"
 
 cdkd() { node "${LOCAL_DIST}" "$@"; }
-state_field() { # usage: state_field <logical id> <jq path below the record>
-  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "$1" ".resources[\$id]$2"
+state_field() { # usage: state_field <logical id> <jq path below the record>; fails on a missing value
+  local body value
+  body="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || return 1
+  value="$(jq -r --arg id "$1" ".resources[\$id]$2 // empty" <<<"${body}")" || return 1
+  if [ -z "${value}" ]; then
+    echo "FAIL: state holds no $1$2" >&2
+    return 1
+  fi
+  printf '%s\n' "${value}"
 }
 conn_arn() { # echoes the live ARN of connection $1
   aws events describe-connection --name "$1" --query ConnectionArn --output text
