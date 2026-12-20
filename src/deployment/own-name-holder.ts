@@ -77,8 +77,15 @@ type OwnRecordsHost = Partial<Pick<StackState, RecordContainerKey>>;
 
 function wellFormed(record: unknown): record is ResourceState {
   if (typeof record !== 'object' || record === null) return false;
-  const { physicalId, resourceType } = record as Record<string, unknown>;
-  return typeof physicalId === 'string' && physicalId !== '' && typeof resourceType === 'string';
+  const { physicalId, resourceType, properties } = record as Record<string, unknown>;
+  return (
+    typeof physicalId === 'string' &&
+    physicalId !== '' &&
+    typeof resourceType === 'string' &&
+    typeof properties === 'object' &&
+    properties !== null &&
+    !Array.isArray(properties)
+  );
 }
 
 function listEntries(rows: unknown): Array<{ logicalId: string; state: ResourceState }> {
@@ -192,16 +199,20 @@ export function supersededCopyNamed(
   if (host == null || property === undefined || desiredProperties === undefined) return undefined;
   const desired = usableRecordedName(desiredProperties[property]);
   if (desired === undefined) return undefined;
-  const found = OWN_RECORD_READERS.supersededResources(host).find(
+  const named = OWN_RECORD_READERS.supersededResources(host).filter(
     (row) =>
       row.logicalId === logicalId &&
       row.state.resourceType === resourceType &&
       usableRecordedName(row.state.properties[property]) === desired
   );
+  // Several old copies can share the name (one per namespace): an exact one
+  // wins over a name-only one, whatever their order.
+  const exact = named.find((row) => isDeepStrictEqual(row.state.properties, desiredProperties));
+  const found = exact ?? named[0];
   if (found === undefined) return undefined;
   return {
     record: { container: 'supersededResources', ...found },
-    exact: isDeepStrictEqual(found.state.properties, desiredProperties),
+    exact: exact !== undefined,
   };
 }
 

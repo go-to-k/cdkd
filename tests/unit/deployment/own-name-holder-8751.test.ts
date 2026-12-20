@@ -63,6 +63,29 @@ describe('supersededCopyNamed (#8751)', () => {
     expect(match?.exact).toBe(true);
   });
 
+  it('prefers an exact copy over a name-only one, whatever their order', () => {
+    const exactProps = { QueueName: 'app-qa', VisibilityTimeout: 30 };
+    const other = copyOf({ QueueName: 'app-qa', VisibilityTimeout: 60 }).supersededResources![0]!;
+    const exact = copyOf(exactProps).supersededResources![0]!;
+    for (const rows of [
+      [other, exact],
+      [exact, other],
+    ]) {
+      const match = supersededCopyNamed({ supersededResources: rows }, 'NamedQ', QUEUE, { ...exactProps });
+      expect(match?.exact).toBe(true);
+      expect(match?.record.state.properties).toEqual(exactProps);
+    }
+  });
+
+  it('skips an old copy whose recorded properties are missing, never throwing', () => {
+    const host = {
+      supersededResources: [
+        { logicalId: 'NamedQ', supersededAt: 1, state: { physicalId: OLD, resourceType: QUEUE } },
+      ],
+    } as never;
+    expect(supersededCopyNamed(host, 'NamedQ', QUEUE, { QueueName: 'app-qa' })).toBeUndefined();
+  });
+
   it('finds a name-only match as not exact', () => {
     const state = copyOf({ QueueName: 'app-qa', FifoQueue: false });
     expect(supersededCopyNamed(state, 'NamedQ', QUEUE, { QueueName: 'app-qa' })?.exact).toBe(false);

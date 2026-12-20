@@ -219,6 +219,7 @@ expect_log "was not deleted: the deploy failed first"
 CDKD_TEST_UPDATE=rename,desc run_cdkd diff "${STACK}"
 expect_rc 0 "diff of the reverted rename"
 expect_log "1 old resource(s) an earlier deploy replaced, to delete: Role"
+expect_no_log "is replaced under a name an old copy of it"
 CDKD_TEST_UPDATE=rename,desc run_cdkd deploy "${STACK}" --yes
 if [ "${RC}" = "0" ]; then
   echo "FAIL: the deploy reverting the rename onto the old copy's name succeeded" >&2
