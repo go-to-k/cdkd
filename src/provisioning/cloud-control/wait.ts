@@ -14,7 +14,8 @@ import { withPasteableAwsProfile } from '../../utils/pasteable-aws-profile.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { getTopLevelDeployAttributeNames } from '../read-only-properties.js';
 import { isInterruptedWaitError } from '../interrupt-watch.js';
-import { slowCcOperationTimeoutMs } from '../slow-cc-operation-timeouts.js';
+import { innerWaitCapMs } from '../slow-cc-operation-timeouts.js';
+import { enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline.js';
 import type { CreateContext, ResourceCreateResult } from '../../types/resource.js';
 import {
   CloudControlOperationFailedError,
@@ -27,6 +28,24 @@ import { maskCallerIdentity, handlerAuthFailureHint } from './caller-identity.js
 import { failureCodeWithoutMessage } from '../../utils/aws-failure-text.js';
 import { confirmManagedStackAfterCreate } from './managed-stack-settle.js';
 import { regionOrUndefined } from './handler-settle.js';
+
+/** At most this long before the deadline (go-to-k/cdkd#8728): one poll and one capped sleep. */
+const CREATE_DEADLINE_HEADROOM_MS = 30_000;
+
+/**
+ * The most a CREATE's status poll is still running before the per-resource
+ * deadline enclosing it fires, or `undefined` when there is no such deadline
+ * (a rollback's re-poll, `cdkd destroy`'s settle) or the operation is not a
+ * CREATE: only a CREATE's request token is journaled (go-to-k/cdkd#3252), so
+ * only it must abandon first (go-to-k/cdkd#8728). A quarter of a short budget,
+ * so a small `--resource-timeout` still polls.
+ */
+function createDeadlineHeadroomMs(operation: 'CREATE' | 'UPDATE' | 'DELETE'): number | undefined {
+  if (operation !== 'CREATE') return undefined;
+  const remaining = enclosingDeadlineRemainingMs();
+  if (!Number.isFinite(remaining)) return undefined;
+  return Math.min(CREATE_DEADLINE_HEADROOM_MS, Math.floor(remaining / 4));
+}
 
 /**
  * Wait for an asynchronous operation to complete.
@@ -67,7 +86,14 @@ export async function waitForOperation(
    * `reEnableCcProtection`) pass one; every provisioning call site takes the
    * default, and a new one should have to say why it does not.
    */
-  transientGraceMs: number = this.POLL_TRANSIENT_GRACE_MS
+  transientGraceMs: number = this.POLL_TRANSIENT_GRACE_MS,
+  /**
+   * go-to-k/cdkd#8728: the caller journals this CREATE's token when the wait
+   * is abandoned (`create.ts`), so the poll abandons ahead of the enclosing
+   * deadline. Off for a CREATE nothing journals (the Lake Formation role
+   * switch inside an UPDATE), which must not end early and re-send.
+   */
+  abandonBeforeDeadline = false
 ): Promise<ProgressEvent> {
   const startTime = Date.now();
   let attempts = 0;
@@ -88,12 +114,39 @@ export async function waitForOperation(
   // the cap only ever grows — a normal type keeps the 15-min default.
   // See slow-cc-operation-timeouts.ts for why this floor is shared with the
   // outer per-resource deadline (they must not drift apart).
-  const maxWaitMs = Math.max(
-    this.MAX_WAIT_TIME_MS,
-    slowCcOperationTimeoutMs(resourceType, operation)
-  );
+  // go-to-k/cdkd#8728: and to the user's explicit `--resource-timeout`.
+  const maxWaitMs = innerWaitCapMs(resourceType, operation, this.MAX_WAIT_TIME_MS);
+  // go-to-k/cdkd#8728: a CREATE stops polling a little BEFORE the per-resource
+  // deadline enclosing it fires. The deadline's own error carries no request
+  // token, so the failed deploy could not journal the request and nothing
+  // would follow what it creates; this abandonment carries it.
+  const deadlineHeadroomMs = abandonBeforeDeadline
+    ? createDeadlineHeadroomMs(operation)
+    : undefined;
+  const pause = (ms: number): Promise<void> =>
+    this.sleep(
+      deadlineHeadroomMs === undefined
+        ? ms
+        : Math.max(0, Math.min(ms, enclosingDeadlineRemainingMs() - deadlineHeadroomMs))
+    );
 
   while (Date.now() - startTime < maxWaitMs) {
+    if (
+      deadlineHeadroomMs !== undefined &&
+      attempts > 0 &&
+      enclosingDeadlineRemainingMs() <= deadlineHeadroomMs
+    ) {
+      throw await this.abandonWait(
+        requestToken,
+        logicalId,
+        operation,
+        resourceType,
+        lastSeenIdentifier,
+        `the per-resource deadline for ${logicalId} (--resource-timeout) was about to run out after ` +
+          `${Math.round((Date.now() - startTime) / 1000)}s`,
+        lastTransientError
+      );
+    }
     attempts++;
 
     // Annotated rather than inferred. The rationale is NARROWER than an
@@ -194,7 +247,7 @@ export async function waitForOperation(
           `(attempt ${attempts})${safePollText === '' ? '' : `: ${safePollText}`} — ` +
           `the operation may still be running in AWS; re-polling the same request token in ${pollInterval}ms`
       );
-      await this.sleep(pollInterval);
+      await pause(pollInterval);
       pollInterval = schedule.next(pollInterval);
       continue;
     }
@@ -299,7 +352,7 @@ export async function waitForOperation(
           );
         }
         lastSleepMs = pollInterval;
-        await this.sleep(pollInterval);
+        await pause(pollInterval);
         pollInterval = schedule.next(pollInterval);
         break;
 
@@ -307,7 +360,7 @@ export async function waitForOperation(
         this.logger.warn(
           `Unknown operation status for ${logicalId}: ${progressEvent.OperationStatus}`
         );
-        await this.sleep(pollInterval);
+        await pause(pollInterval);
         pollInterval = schedule.next(pollInterval);
     }
   }

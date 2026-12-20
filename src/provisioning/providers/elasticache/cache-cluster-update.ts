@@ -14,7 +14,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import {
-  NODE_TYPE_MODIFY_WAIT_MS,
+  nodeTypeModifyWaitMs,
   availabilityZonesNotCovered,
   nodesToRemove,
   KEPT_ON_REMOVAL,
@@ -137,7 +137,7 @@ export async function updateCacheCluster(
     if (desiredNodeType !== undefined || nodeChanges.removeIds.length > 0) {
       await this.waitForClusterAvailable(
         physicalId,
-        NODE_TYPE_MODIFY_WAIT_MS,
+        nodeTypeModifyWaitMs(),
         desiredNodeType,
         nodeChanges.removeIds
       );

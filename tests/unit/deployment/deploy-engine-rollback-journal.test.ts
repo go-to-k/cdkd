@@ -5560,4 +5560,142 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       expect(warned.some((w) => w.includes('the successful deploy removes the journal'))).toBe(true);
     });
   });
+
+  // go-to-k/cdkd#8728: the failed deploy's own rollback follows a Cloud Control
+  // CREATE it stopped waiting for to its end and deletes what it made FIRST,
+  // before the completed CREATEs it depends on (whose deletes it blocked).
+  describe('the automatic rollback and an abandoned Cloud Control CREATE (#8728)', () => {
+    function abandonedEngine(outcome: unknown) {
+      const changes = new Map([
+        ['A', makeChange('A')],
+        ['B', { ...makeChange('B'), desiredProperties: { p: 'new' } } as ResourceChange],
+      ]);
+      const engine = buildEngine({
+        changes,
+        deps: { A: [], B: [] },
+        failOn: new Set(['B']),
+        failWith: () =>
+          markWaitAbandoned(
+            new ProvisioningError('CREATE of B: cdkd stopped waiting', 'AWS::S3::Bucket', 'B'),
+            { requestToken: 'tok-8728', operation: 'CREATE' }
+          ),
+        currentEtag: 'e0',
+      });
+      const order: string[] = [];
+      const reader = {
+        resumeAbandonedRequest: vi.fn().mockImplementation(() => {
+          order.push('settle');
+          return Promise.resolve(outcome);
+        }),
+        buildResumeCommand: vi.fn().mockResolvedValue('aws cloudcontrol get-resource-request-status'),
+      };
+      const registry = (
+        engine as unknown as {
+          providerRegistry: {
+            getCloudControlProvider: ReturnType<typeof vi.fn>;
+            getProviderFor: () => { provider: { delete: ReturnType<typeof vi.fn> } };
+          };
+        }
+      ).providerRegistry;
+      registry.getCloudControlProvider.mockReturnValue(reader);
+      const provider = registry.getProviderFor().provider;
+      provider.delete.mockImplementation((logicalId: string, physicalId: string) => {
+        order.push(`delete ${logicalId} ${physicalId}`);
+        return Promise.resolve(undefined);
+      });
+      // The rewrite runs its callback over the ops, as the S3 backend does.
+      journal.rewriteRollbackJournalFailedOperations.mockImplementation(
+        (_s: string, _r: string, rewrite: (op: FailedOperation) => FailedOperation | null) => {
+          for (const c of journal.appendRollbackJournalSegment.mock.calls) {
+            for (const op of c[2].failedOperations ?? []) rewrite(op);
+          }
+          return Promise.resolve(1);
+        }
+      );
+      // The deploy starts with no journal; the rollback reads back what it wrote.
+      journal.loadRollbackJournal.mockImplementation(() => {
+        const segments = journal.appendRollbackJournalSegment.mock.calls.map((c) => c[2]);
+        return Promise.resolve(segments.length === 0 ? null : { version: 1, segments });
+      });
+      return { engine, reader, order };
+    }
+
+    it('deletes the resource the create made before the completed CREATEs', async () => {
+      const { engine, reader, order } = abandonedEngine({
+        status: 'succeeded',
+        identifier: 'minted-8728',
+      });
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      expect(reader.resumeAbandonedRequest).toHaveBeenCalledWith('tok-8728', 'B', 'AWS::S3::Bucket');
+      expect(order).toEqual(['settle', 'delete B minted-8728', 'delete A phys-A']);
+      // The partially-created resource's delete reports its outcome, as the
+      // completed CREATE's does.
+      const infos = vi.mocked(getLogger().info).mock.calls.map(String);
+      expect(infos.some((l) => l.includes('Rollback: deleting partially-created B'))).toBe(true);
+      expect(infos.some((l) => l.includes('Rollback: B deleted successfully'))).toBe(true);
+      // The journal records the settled orphan too.
+      const rewrite = journal.rewriteRollbackJournalFailedOperations.mock.calls[0]![2] as (
+        op: FailedOperation
+      ) => FailedOperation;
+      const op = journal.appendRollbackJournalSegment.mock.calls[0]![2].failedOperations[0];
+      expect(rewrite(op)).toMatchObject({
+        physicalId: 'minted-8728',
+        physicalIdRecoveredFromError: true,
+        createdIdentifierUnique: true,
+      });
+    });
+
+    it("settles only this deploy's own request, never one an earlier run left", async () => {
+      const { engine, reader } = abandonedEngine({ status: 'succeeded', identifier: 'minted-8728' });
+      const earlier = {
+        reason: 'auto-rollback-started',
+        timestamp: 1,
+        initialDeploy: false,
+        operations: [],
+        failedOperations: [
+          {
+            logicalId: 'C',
+            changeType: 'CREATE',
+            resourceType: 'AWS::S3::Bucket',
+            provisionedBy: 'cc-api',
+            attemptedProperties: {},
+            pendingCloudControlRequest: { requestToken: 'tok-earlier', abandonedAt: 1 },
+          },
+        ],
+      };
+      journal.loadRollbackJournal.mockImplementation(() => {
+        const segments = journal.appendRollbackJournalSegment.mock.calls.map((c) => c[2]);
+        return Promise.resolve(segments.length === 0 ? null : { version: 1, segments: [earlier, ...segments] });
+      });
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      expect(reader.resumeAbandonedRequest.mock.calls.map((c) => c[0])).toEqual(['tok-8728']);
+    });
+
+    it('still unknown: warns, keeps the request journaled and rolls the rest back', async () => {
+      const { engine, order } = abandonedEngine({
+        status: 'unresolved',
+        error: new Error('still running'),
+      });
+      await expect(engine.deploy(stackName, template)).rejects.toThrow(/Failed to create resource B|B/);
+      expect(order).toEqual(['settle', 'delete A phys-A']);
+      expect(journal.rewriteRollbackJournalFailedOperations).not.toHaveBeenCalled();
+      const warned = vi.mocked(getLogger().warn).mock.calls.map(String).join('\n');
+      expect(warned).toContain('cdkd still cannot tell whether a Cloud Control CREATE this deploy');
+      expect(warned).not.toContain('Could not check how a Cloud Control CREATE');
+    });
+
+    it('made nothing: drops the request, and the rollback deletes only the completed CREATE', async () => {
+      const { engine, order } = abandonedEngine({ status: 'failed' });
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      expect(order).toEqual(['settle', 'delete A phys-A']);
+      const rewrite = journal.rewriteRollbackJournalFailedOperations.mock.calls[0]![2] as (
+        op: FailedOperation
+      ) => FailedOperation;
+      const op = journal.appendRollbackJournalSegment.mock.calls[0]![2].failedOperations[0];
+      expect(rewrite(op)).not.toHaveProperty('pendingCloudControlRequest');
+      const warned = vi.mocked(getLogger().warn).mock.calls.map(String).join('\n');
+      expect(warned).not.toContain('Could not check how a Cloud Control CREATE');
+    });
+  });
+
 });

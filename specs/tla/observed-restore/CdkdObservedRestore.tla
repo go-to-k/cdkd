@@ -130,10 +130,10 @@
           ok        success: the capture is drained into the record
                     (deploy-flow.ts:775).
           failRb    R completed, a later resource fails, automatic rollback
-                    (rollback-after-failure.ts:215) reverts R's completed op.
+                    (rollback-after-failure.ts:227) reverts R's completed op.
           failNoRb  R completed, a later resource fails, `--no-rollback`: the
                     rebuilt record is saved with NO snapshot (no drain,
-                    rollback-after-failure.ts:185, :379).  A `kill -9` after
+                    rollback-after-failure.ts:185, :391).  A `kill -9` after
                     R's record save and before the drain leaves the same state
                     and journal, so it is not a separate action.
           dlRb / dlNoRb  R's own update fails after its call was sent (the
@@ -141,12 +141,12 @@
                     marked unsettled (kinesis/update.ts:263,
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
-                    dlRb: the failed op is reverted (replay-failed.ts:595).
-     Revert   (replay-revert.ts:741, replay-failed.ts:782): desired = the
+                    dlRb: the failed op is reverted (replay-failed.ts:597).
+     Revert   (replay-revert.ts:741, replay-failed.ts:784): desired = the
               restored record (journal previousState), previous side = the
-              failed record or the attempted bag (replay-failed.ts:708),
+              failed record or the attempted bag (replay-failed.ts:710),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:793, replay-failed.ts:805):
+              (replay-revert.ts:793, replay-failed.ts:807):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56, login-profile-restore.ts:70-77).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
@@ -283,7 +283,7 @@
    (no warned exemption).  Create at w, remove P under --no-rollback while a
    later resource fails (the rebuilt record has no snapshot,
    update-in-place.ts:857, and the failure save drains nothing,
-   rollback-after-failure.ts:379), then declare v and fail with the automatic
+   rollback-after-failure.ts:391), then declare v and fail with the automatic
    rollback: the restored record neither declares P nor has a snapshot, so the
    revert warns and v stays, not w.  CloudFormation rolls an UPDATE_FAILED
    stack's next failure back to the failed template, which omits P, and sends
@@ -500,7 +500,7 @@ Deploy(t, touched, out, applied, lagged) ==
                   /\ preAttempt' = pa
                   /\ seg' = NoSeg                            \* a plain rollback skips it
                   /\ ev' = [base EXCEPT !.mid = L1]
-             ELSE \* replay-failed.ts:595: this run's marks (P), attempted bag t
+             ELSE \* replay-failed.ts:597: this run's marks (P), attempted bag t
                   LET rv == Revert(r, t, TRUE, L1) IN
                   /\ live' = rv[1]
                   /\ rec' = rv[3]

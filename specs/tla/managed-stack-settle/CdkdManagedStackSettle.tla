@@ -15,9 +15,9 @@
      src/provisioning/cloud-control/wait.ts
 
    Code map:
-     Success   create.ts:181 confirmManagedStackAfterCreate, after the
+     Success   create.ts:184 confirmManagedStackAfterCreate, after the
                handler's SUCCESS and before the resource is returned.  The
-               same call sits in wait.ts:422 resumeCreatedResource (the #3252
+               same call sits in wait.ts:475 resumeCreatedResource (the #3252
                resume of an earlier run's SUCCESS), which Elastic Beanstalk
                never reaches: a resume needs an AWS-minted identifier, and an
                environment's is the name the create sent

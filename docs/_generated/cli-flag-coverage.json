@@ -2478,6 +2478,7 @@
     {
       "flag": "--resource-timeout",
       "integs": [
+        "cc-abandoned-create-resume",
         "created-before-failure-revert",
         "docdb-fix-forward-orphan",
         "docdb-neptune",
@@ -2504,6 +2505,7 @@
     {
       "flag": "--resource-warn-after",
       "integs": [
+        "cc-abandoned-create-resume",
         "created-before-failure-revert",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-gsi-update",

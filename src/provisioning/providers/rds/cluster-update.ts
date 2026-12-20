@@ -83,7 +83,7 @@ import {
   type GlobalClusterUpdate,
 } from './shared.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
-import { slowCcOperationTimeoutMs } from '../../slow-cc-operation-timeouts.js';
+import { innerWaitCapMs } from '../../slow-cc-operation-timeouts.js';
 import { recordedExpressWriterId } from './express-writer.js';
 import { isRestoredRecord, recordedCreateOnlyDropsOf } from './cluster-restore.js';
 import {
@@ -699,7 +699,7 @@ export async function updateDBCluster(
         'instance class or storage change',
         // A rollback replay has no resource deadline: give the rolling class
         // change the same budget the deploy's update floor does.
-        slowCcOperationTimeoutMs('AWS::RDS::DBCluster', 'UPDATE')
+        innerWaitCapMs('AWS::RDS::DBCluster', 'UPDATE', 0)
       );
     }
 

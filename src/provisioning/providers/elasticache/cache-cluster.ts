@@ -22,11 +22,7 @@ import { generatedNameFor } from '../../resource-name.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
-import {
-  CACHE_DELETE_WAIT_MS,
-  MODIFY_DROPPED_AFTER_MS,
-  TERMINAL_CLUSTER_STATUSES,
-} from './shared.js';
+import { cacheDeleteWaitMs, MODIFY_DROPPED_AFTER_MS, TERMINAL_CLUSTER_STATUSES } from './shared.js';
 import { cacheClusterAttributes } from './cache-cluster-attributes.js';
 import {
   abortableSleep,
@@ -206,7 +202,7 @@ export async function deleteCacheCluster(
     this.logger.debug(`Successfully initiated deletion of CacheCluster ${logicalId}`);
 
     // Wait for cluster to be fully deleted
-    await this.waitForClusterDeleted(logicalId, physicalId, CACHE_DELETE_WAIT_MS);
+    await this.waitForClusterDeleted(logicalId, physicalId, cacheDeleteWaitMs());
   } catch (error) {
     if (this.isNotFoundError(error, 'CacheClusterNotFoundFault')) {
       const clientRegion = await this.getClient().config.region();

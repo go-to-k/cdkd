@@ -29,6 +29,7 @@ import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
 import type { RDSProvider } from '../rds-provider.js';
 import { declaredReplicaSource, isLiveReadReplica } from './read-replica.js';
 import { RDS_DELETE_WAIT_MS, deleteAutomatedBackupsInput } from './shared.js';
+import { innerWaitCapMs } from '../../slow-cc-operation-timeouts.js';
 import {
   declaresBackupReplication,
   replicatedBackupsOf,
@@ -274,7 +275,12 @@ export async function deleteDBInstanceOnce(
     this.logger.debug(`Successfully initiated deletion of DBInstance ${logicalId}`);
 
     // Wait for instance to be fully deleted
-    await this.waitForInstanceDeleted(logicalId, physicalId, RDS_DELETE_WAIT_MS);
+    await this.waitForInstanceDeleted(
+      logicalId,
+      physicalId,
+      // go-to-k/cdkd#8728: an explicit larger --resource-timeout raises it.
+      innerWaitCapMs('AWS::RDS::DBInstance', 'DELETE', RDS_DELETE_WAIT_MS)
+    );
     flip.deleteAccepted = true;
     const left = replicatedBackupsWarning(logicalId, replicated, context?.maskSecrets);
     if (left !== undefined) this.logger.warn(left);

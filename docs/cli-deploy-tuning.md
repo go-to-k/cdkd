@@ -123,6 +123,7 @@ the two.
 | `AWS::RDS::DBCluster` | 60 minutes; 90 minutes for an update |
 | `AWS::EFS::FileSystem` | 45 minutes for creation and updates, since an update can create a replacement. Cloud Control polls a create for up to 30 minutes. |
 | `AWS::EKS::Cluster` | 30 minutes for creation and deletion |
+| `AWS::EC2::VerifiedAccessEndpoint`, `AWS::DirectoryService::MicrosoftAD` | 60 minutes for creation |
 | Slow types such as `AWS::OpenSearchService::Domain`, Redshift, ElastiCache and MemoryDB clusters, and Image Builder images | 60 minutes |
 
 The minimums exist for these reasons:
@@ -137,7 +138,8 @@ The minimums exist for these reasons:
   resource timeout, wait until AWS accepts.
 - EFS waits for initial replication to finish when you create a replication
   source. Even an empty file system can take more than 15 minutes. EKS
-  control plane creation and deletion can also take that long.
+  control plane creation and deletion can also take that long, and so can
+  creating a Verified Access endpoint or a Microsoft AD directory.
 - Deleting one of the slow types routinely takes 15 to 30 minutes.
 - Changing an ElastiCache cache cluster's node type is an in-place update
   that cdkd waits out, and a large node can scale for longer than 30 minutes.
@@ -164,6 +166,15 @@ type does not hold the stack for an hour.
 - **The Cloud Control polling limit depends on the operation.** For an EFS
   file system, cdkd polls a create for up to 30 minutes, including during
   replacement. An in-place update keeps the usual 15-minute polling limit.
+  A `--resource-timeout` you set above a polling limit raises it.
+- **A Cloud Control create stops polling shortly before its time limit** (30
+  seconds, or a quarter of a shorter limit), so the failed deploy can record
+  the request. The automatic rollback then checks how the create ended before
+  it deletes anything: it waits for the create to finish and deletes the
+  resource it made first, unless its `DeletionPolicy` keeps it.
+  If cdkd still cannot tell how the create ended, the rollback journal keeps
+  the request, and the next `cdkd deploy`, `cdkd destroy` or `cdkd rollback`
+  checks it again.
 
 ### Waits with a limit of their own
 
@@ -174,6 +185,7 @@ wait does not give up before the limit you raised:
 
 | Wait | Limit |
 | --- | --- |
+| Cloud Control create, update and delete status polling | The larger of 15 minutes (or the type's minimum above) and the resolved `--resource-timeout`. |
 | ECS service steady state (default and `--full-wait`) | The larger of 600 seconds and the resolved `--resource-timeout`. |
 | CloudFront `Deployed` (`--full-wait`) | The larger of 20 minutes and the resolved `--resource-timeout`. |
 | Multi-AZ RDS DB cluster `available` after a class or storage change (`--full-wait`) | The larger of 90 minutes and a bare `--resource-timeout`; a `TYPE=DURATION` value for `AWS::RDS::DBCluster` replaces it. A storage optimization can take hours: raise it, such as `--resource-timeout AWS::RDS::DBCluster=6h`. |

@@ -384,8 +384,16 @@ the operation continues whether or not cdkd can reach AWS. cdkd keeps trying
 for about two minutes without a connection. After that it gives up, and it
 does not know how the operation ended.
 
+The same message, with `(CREATE timeout for <LogicalId> after 900s)` or
+`(the per-resource deadline for <LogicalId> (--resource-timeout) was about to run out ...)`, means the
+create outlived cdkd's polling limit or your
+[`--resource-timeout`](cli-deploy-tuning.md#per-resource-timeout). Raise the
+limit for the type, such as `--resource-timeout AWS::EC2::VerifiedAccessEndpoint=60m`.
+
 For a create, cdkd records the request token in the stack's rollback journal.
-The next `cdkd deploy`, `cdkd destroy` or `cdkd rollback` of the stack reads
+The deploy's automatic rollback checks the request first, waiting while it is
+still running, and deletes the resource it made, unless its `DeletionPolicy`
+keeps it, before the resources it depends on. The next `cdkd deploy`, `cdkd destroy` or `cdkd rollback` of the stack reads
 the request's status before doing anything else, waiting while it is still
 running:
 
