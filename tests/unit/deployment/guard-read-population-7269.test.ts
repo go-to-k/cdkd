@@ -56,6 +56,8 @@ const NOT_A_GUARD_READ: Readonly<Record<string, string>> = {
   // Best-effort reads: a failure records or reports nothing, refuses nothing.
   "src/deployment/read-only-attribute-healer.ts#readRecordAttributes#import":
     "cdkd diff's read-only attribute heal; a failed read leaves the preview as it was",
+  "src/deployment/read-only-attribute-healer.ts#readRecordProperties#readCurrentState":
+    "a writable Fn::GetAtt's live value (go-to-k/cdkd#8722); a failed read serves nothing and the resolver refuses as before",
   "src/deployment/deploy-engine/observed-capture.ts#kickOffObservedCapture#readCurrentState":
     "drift baseline capture after a write; a failed read captures nothing",
   "src/deployment/deploy-engine/observed-capture.ts#kickOffMaskedBaselineRecapture#readCurrentState":

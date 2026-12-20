@@ -4,6 +4,10 @@
 # Stream WarmThroughputObject, Lambda Function SnapStartResponse and EC2
 # Instance State (issue #6242).
 #
+# Phase 3 (go-to-k/cdkd#8722) strips the instance record's read-back of
+# Tenancy and MetadataOptions, then previews and deploys Outputs reading them:
+# cdkd must read them from the instance, once, and serve AWS's values.
+#
 # Each object reaches a custom resource the way CloudFormation passes it to a
 # consumer; the echo handler returns it as compact sorted JSON, and each is
 # asserted against AWS's own read -- after the create, then after an in-place
@@ -164,6 +168,17 @@ assert_all() { # usage: assert_all <expected phase>
   expect_eq "Instance State" "$(output_of ProbeInstanceState)" \
     "$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${instance}" --output json \
       | canon '.Reservations[0].Instances[0].State | {Code: (.Code | tostring), Name}')"
+
+  # go-to-k/cdkd#8715 / #8722: a writable property answers its value (measured
+  # on CloudFormation: declared ImageId, undeclared Tenancy "default",
+  # undeclared MetadataOptions.HttpEndpoint "enabled"); before the fix the
+  # deploy refused each reference.
+  local described
+  described="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${instance}" --output json)" || return 1
+  expect_eq "Instance ImageId" "$(output_of ProbeInstanceImageId)" "$(jq -r '.Reservations[0].Instances[0].ImageId' <<<"${described}")"
+  expect_eq "Instance Tenancy" "$(output_of ProbeInstanceTenancy)" "$(jq -r '.Reservations[0].Instances[0].Placement.Tenancy' <<<"${described}")"
+  expect_eq "Instance MetadataOptions.HttpEndpoint" "$(output_of ProbeInstanceHttpEndpoint)" \
+    "$(jq -r '.Reservations[0].Instances[0].MetadataOptions.HttpEndpoint' <<<"${described}")"
 }
 
 # The JSON type each value is RECORDED with, as CloudFormation passes it:
@@ -198,6 +213,53 @@ echo "==> Phase 2: UPDATE every probed resource in place"
 deploy env CDKD_TEST_UPDATE=true
 assert_all update
 assert_state_types
+
+echo "==> Phase 3: a writable member the record lacks is read from the instance (#8722)"
+INSTANCE_ID="$(output_of InstanceId)"
+LIVE_READ_LINE="Read the current properties of Instance (AWS::EC2::Instance) from AWS"
+state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors)" \
+  || { echo "FAIL: could not read ${STATE_KEY}" >&2; exit 1; }
+seeded="$(jq '
+  .resources.Instance.observedProperties |= (if . == null then . else del(.Tenancy, .MetadataOptions) end)
+' <<<"${state}")" && [ -n "${seeded}" ] || { echo "FAIL: could not seed ${STATE_KEY}" >&2; exit 1; }
+# Premise: the record holds neither member, declared or read back.
+jq -e '.resources.Instance
+  | (.properties | has("Tenancy") or has("MetadataOptions") | not)
+    and ((.observedProperties // {}) | has("Tenancy") or has("MetadataOptions") | not)' <<<"${seeded}" >/dev/null \
+  || { echo "FAIL: premise (#8722): the Instance record still holds Tenancy or MetadataOptions" >&2; exit 1; }
+printf '%s\n' "${seeded}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+described="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${INSTANCE_ID}" --output json)"
+WANT_TENANCY="$(jq -r '.Reservations[0].Instances[0].Placement.Tenancy' <<<"${described}")"
+WANT_ENDPOINT="$(jq -r '.Reservations[0].Instances[0].MetadataOptions.HttpEndpoint' <<<"${described}")"
+
+# The preview serves the values from its own read (it writes nothing).
+DIFF_LOG="$(mktemp)"
+if ! CDKD_TEST_UPDATE=true CDKD_TEST_LIVE_READ=true node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose >"${DIFF_LOG}" 2>&1; then
+  if grep -q "Cannot resolve Fn::GetAtt" "${DIFF_LOG}"; then
+    cat "${DIFF_LOG}" >&2
+    echo "FAIL: #8722: cdkd diff refused the writable members the record lacks" >&2
+    exit 1
+  fi
+fi
+for pair in "LiveTenancy:${WANT_TENANCY}" "LiveHttpEndpoint:${WANT_ENDPOINT}"; do
+  grep -A1 -F "[+] ${pair%%:*}" "${DIFF_LOG}" | grep -qF "new: \"${pair#*:}\"" \
+    || { cat "${DIFF_LOG}" >&2; echo "FAIL: #8722: cdkd diff does not preview ${pair%%:*} as \"${pair#*:}\"" >&2; exit 1; }
+done
+grep -qF "${LIVE_READ_LINE} for this preview" "${DIFF_LOG}" \
+  || { cat "${DIFF_LOG}" >&2; echo "FAIL: premise (#8722): the preview never read the instance (no live-read line)" >&2; exit 1; }
+rm -f "${DIFF_LOG}"
+
+# The deploy reads the instance once and records AWS's values.
+CDKD_TEST_UPDATE=true CDKD_TEST_LIVE_READ=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${DEPLOY_LOG}" 2>&1 \
+  || { grep -E "Cannot resolve Fn::GetAtt|Error" "${DEPLOY_LOG}" | head -20 >&2; echo "FAIL: #8722: the deploy over the stripped record failed" >&2; exit 1; }
+expect_eq "LiveTenancy (read from the instance)" "$(output_of LiveTenancy)" "${WANT_TENANCY}"
+expect_eq "LiveHttpEndpoint (read from the instance)" "$(output_of LiveHttpEndpoint)" "${WANT_ENDPOINT}"
+reads="$(grep -cF "${LIVE_READ_LINE} for a Fn::GetAtt" "${DEPLOY_LOG}" || true)"
+[ "${reads}" = "1" ] \
+  || { echo "FAIL: #8722: the deploy read the instance ${reads} time(s), expected exactly 1" >&2; exit 1; }
+echo "    OK: the deploy read the instance once for the members its record lacks"
 
 REDIS_ID="$(output_of RedisId)"
 MEMCACHED_ID="$(output_of MemcachedId)"

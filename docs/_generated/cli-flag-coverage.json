@@ -3396,6 +3396,7 @@
         "export-common-shapes",
         "export-imported-bucket-notification",
         "export-nested-stack",
+        "getatt-cache-kinesis-lambda-ec2",
         "globaltable-fix-forward-orphan",
         "globaltable-stream-view-type",
         "glue-update-hardening",

@@ -303,7 +303,7 @@ generated-name-lifecycle	2026-12-15T08:36:31Z	PASS	1023	verify.sh	rc ok, orph cl
 generated-name-security-group	2026-11-29T12:48:48Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-appsync-s3express-s3tables	2026-11-29T12:57:27Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-asg-arn-rule-name	2026-11-29T12:31:40Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-getatt-cache-kinesis-lambda-ec2	2026-11-29T09:50:12Z	PASS	717	verify.sh	rc ok, orph clean; #7208 full sweep
+getatt-cache-kinesis-lambda-ec2	2026-12-20T14:19:26Z	PASS	822	verify.sh	rc ok, orph clean, Phase 3 (#8722) live read OK, head 753c462f3
 getatt-cloudtrail-appsync	2026-11-29T12:46:07Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-fallback-guard	2026-12-15T05:27:25Z	PASS	150	verify.sh	us-east-1, no orphans, dedicated bucket removed
 getatt-iam-waf-s3vectors-evaluator	2026-11-29T12:33:45Z	PASS	208	verify.sh	rc ok, orph clean; #7208 full sweep

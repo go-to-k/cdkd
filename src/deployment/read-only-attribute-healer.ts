@@ -38,6 +38,35 @@ import {
 } from './stale-attribute-heal.js';
 
 /**
+ * go-to-k/cdkd#8722: the record's resource as AWS holds it now, through the
+ * provider's `readCurrentState` (the read drift takes), for a writable
+ * property the record holds no value for. An SDK-provisioned record only (a
+ * Cloud Control record's model is its attributes); `undefined` for a provider
+ * without the read, a resource gone, an unaddressable record, or a failed
+ * read (the caller then refuses, as before).
+ */
+export async function readRecordProperties(input: {
+  provider: ResourceProvider;
+  logicalId: string;
+  resource: ResourceState;
+}): Promise<Record<string, unknown> | undefined> {
+  const { provider, logicalId, resource } = input;
+  if (resource.provisionedBy === 'cc-api' || !provider.readCurrentState) return undefined;
+  if (!hasAddressablePhysicalId(resource)) return undefined;
+  try {
+    const read = await provider.readCurrentState(
+      resource.physicalId,
+      logicalId,
+      resource.resourceType,
+      resource.properties
+    );
+    return typeof read === 'object' && read !== null ? read : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Read `resource`'s attributes through `provider.import()` with
  * `knownPhysicalId` and return what the read observed. The ONE copy of the
  * read: `AttributeHealer.read` calls it too, so a guard or masking
@@ -198,10 +227,49 @@ export function createReadOnlyAttributeHealerFactory(options: {
     memo.set(key, heal);
     return heal;
   };
+  const propertyReads = new Map<string, Promise<Record<string, unknown> | undefined>>();
+  const readPropertiesOnce = (
+    stackName: string,
+    region: string,
+    logicalId: string,
+    resource: ResourceState
+  ): Promise<Record<string, unknown> | undefined> => {
+    let key: string;
+    try {
+      key = injectiveKey(stackName, region, logicalId, resource.physicalId);
+    } catch {
+      return Promise.resolve(undefined);
+    }
+    const inFlight = propertyReads.get(key);
+    if (inFlight) return inFlight;
+    // Inside an async function, so a synchronous throw (routing, the region
+    // scope) is caught too, as `readOnce` does.
+    const read = (async () => {
+      const properties = await options.inRegion(region, () =>
+        readRecordProperties({
+          provider: options.getProvider(resource, region),
+          logicalId,
+          resource,
+        })
+      );
+      if (properties !== undefined) {
+        logger.debug(
+          safeMsg`Read the current properties of ${displaySafe(logicalId)} (${displaySafe(resource.resourceType)}) from AWS for this preview, for a Fn::GetAtt of a writable property its state record holds no value for; nothing is written`
+        );
+      }
+      return properties;
+    })().catch(() => undefined);
+    propertyReads.set(key, read);
+    return read;
+  };
   return (stackName, region) =>
     Object.assign(
       (logicalId: string, resource: ResourceState) =>
         readOnce(stackName, region, logicalId, resource),
-      { readOnly: true as const }
+      {
+        readOnly: true as const,
+        readProperties: (logicalId: string, resource: ResourceState) =>
+          readPropertiesOnce(stackName, region, logicalId, resource),
+      }
     );
 }

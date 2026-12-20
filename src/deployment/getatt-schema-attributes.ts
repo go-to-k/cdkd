@@ -87,53 +87,93 @@ export function isUnlistedWritableAttribute(
   );
 }
 
-/** A recorded scalar that stands in for a secret: never served as an attribute. */
-function holdsStandIn(value: unknown): boolean {
-  return (
-    value === SECRET_MASK || (typeof value === 'string' && dynamicReferenceTokens(value).length > 0)
-  );
+/** A value holding a redaction stand-in at any depth: never served as an attribute. */
+export function holdsStandIn(value: unknown): boolean {
+  if (value === SECRET_MASK) return true;
+  if (typeof value === 'string') return dynamicReferenceTokens(value).length > 0;
+  if (Array.isArray(value)) return value.some(holdsStandIn);
+  if (typeof value === 'object' && value !== null) return Object.values(value).some(holdsStandIn);
+  return false;
+}
+
+/** `bag` at `path`, own keys through plain objects only (template text names the path). */
+export function ownPath(bag: unknown, path: readonly string[]): { value: unknown } | undefined {
+  let cursor = bag;
+  for (const part of path) {
+    if (typeof cursor !== 'object' || cursor === null || Array.isArray(cursor)) return undefined;
+    if (!Object.hasOwn(cursor, part)) return undefined;
+    cursor = (cursor as Record<string, unknown>)[part];
+  }
+  return cursor === undefined || cursor === null ? undefined : { value: cursor };
 }
 
 /**
- * go-to-k/cdkd#8715: the value CloudFormation answers for `Fn::GetAtt` of a
- * WRITABLE schema property of an SDK-provisioned resource: the property's
- * value. MEASURED (us-east-1, 2026-12-20, executed stacks):
- * `[Instance, ImageId]` and `[Instance, SubnetId]` resolved to the declared
- * AMI and subnet ids, and an undeclared one to the value AWS holds.
+ * Whether `Fn::GetAtt [<resourceType>, <attributeName>]` names a writable
+ * schema property (or a member of one) that the property's value answers:
+ * its head is a top-level property, neither read-only (the #6242 rule) nor
+ * write-only (CloudFormation's read model omits those, and a literal one
+ * would leave the record unmasked: `MasterUserPassword`, `LoginProfile`).
+ */
+export function isWritablePropertyAttribute(
+  resourceType: string,
+  attributeName: string,
+  readOnly: ReadonlySet<string>
+): boolean {
+  const head = attributeName.split('.')[0]!;
+  const properties = TOP_LEVEL_PROPERTIES.get(resourceType);
+  if (properties === undefined || !properties.includes(head) || readOnly.has(head)) return false;
+  return getSnapshotTopLevelWriteOnlyProperties(resourceType)?.has(head) === false;
+}
+
+/**
+ * go-to-k/cdkd#8715, go-to-k/cdkd#8722: the value CloudFormation answers for
+ * `Fn::GetAtt` of a WRITABLE schema property (or a member of one) of an
+ * SDK-provisioned resource: the property's value. MEASURED (us-east-1,
+ * 2026-12-20, executed stacks on `AWS::EC2::Instance`): declared `ImageId`,
+ * `SubnetId` and `MetadataOptions.HttpTokens` resolved to the declared
+ * values; undeclared `Tenancy` and `MetadataOptions.HttpEndpoint` to the
+ * values AWS holds (`default`, `enabled`); the whole `MetadataOptions` object
+ * was accepted where an object is expected.
  *
- * Read from the record, a top-level scalar only: the declared (resolved)
- * `properties` first, else the deploy-time read-back `observedProperties`
- * (what AWS held). A value holding
- * a redaction stand-in (`***`, a `{{resolve:...}}` token) is never served,
- * nor a read-only or non-schema name (other rules own those), nor a
- * write-only one (`MasterUserPassword`): CloudFormation's read model omits
- * those, and a literal one would leave the record unmasked.
+ * From the record: the declared (resolved) `properties` first (a scalar
+ * only: a declared object may be partial), else the deploy-time read-back
+ * `observedProperties`. The first bag holding the path
+ * decides: a value holding a redaction stand-in (`***`, a `{{resolve:...}}`
+ * token, at any depth) there is refused, never replaced by the other bag's.
+ * `'absent'` when neither bag holds the path (a live read may answer it).
  */
 export function recordedWritableValue(
   resourceType: string,
   attributeName: string,
   readOnly: ReadonlySet<string>,
   record: { properties?: unknown; observedProperties?: unknown } | undefined
-): { value: string | number | boolean } | undefined {
-  // Measured on top-level scalars only: a dotted path (never a top-level
-  // property name) or an object stays with the other rules.
-  if (record === undefined) return undefined;
-  const properties = TOP_LEVEL_PROPERTIES.get(resourceType);
-  if (properties === undefined || !properties.includes(attributeName)) return undefined;
-  if (readOnly.has(attributeName)) return undefined;
-  if (getSnapshotTopLevelWriteOnlyProperties(resourceType)?.has(attributeName) !== false) {
+): { value: unknown } | 'absent' | undefined {
+  if (record === undefined || !isWritablePropertyAttribute(resourceType, attributeName, readOnly)) {
     return undefined;
   }
-  for (const bag of [record.properties, record.observedProperties]) {
-    if (typeof bag !== 'object' || bag === null || !Object.hasOwn(bag, attributeName)) continue;
-    const value = (bag as Record<string, unknown>)[attributeName];
-    if (value === undefined || value === null) continue;
-    // The first bag that holds the name decides: a stand-in there is never
-    // replaced by the other bag's value.
-    if (holdsStandIn(value)) return undefined;
-    return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
-      ? { value }
-      : undefined;
+  const path = attributeName.split('.');
+  const bags = [record.properties, record.observedProperties];
+  for (const [index, bag] of bags.entries()) {
+    const found = ownPath(bag, path);
+    if (found === undefined) continue;
+    if (holdsStandIn(found.value)) return undefined;
+    // A declared object may name only part of what CloudFormation's read model
+    // returns; only a read (the read-back, else the live read) answers it whole.
+    if (index === 0 && typeof found.value === 'object') continue;
+    return found;
   }
-  return undefined;
+  // A stand-in on the way (a masked head object) is no absence: the live read
+  // would serve the plaintext it stands for.
+  for (const bag of [record.properties, record.observedProperties]) {
+    for (let depth = 1; depth < path.length; depth++) {
+      const prefix = ownPath(bag, path.slice(0, depth));
+      if (
+        prefix !== undefined &&
+        (typeof prefix.value !== 'object' || holdsStandIn(prefix.value))
+      ) {
+        return undefined;
+      }
+    }
+  }
+  return 'absent';
 }

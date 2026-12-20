@@ -61,7 +61,7 @@ name:
 | Ends in `Url` | Is not an http(s) URL | The deploy fails |
 | Not a property of the type's schema (`PrimaryNetworkInterfaceId` on an instance) | Any value | The deploy fails, as CloudFormation fails it |
 | Defined by CloudFormation for the type, on a resource cdkd's SDK provider created, and not the resource's own identifier or ARN | Any value | The deploy fails |
-| A writable property the type does not list as an attribute (an instance's `ImageId`), on a resource cdkd's SDK provider created whose record holds no value for it | Any value | The deploy fails |
+| A writable property the type does not list as an attribute (an instance's `ImageId`), on a resource cdkd's SDK provider created, when neither the record nor a read of the resource holds a value for it | Any value | The deploy fails |
 | Anything else | Any value | A warning; the deploy continues |
 
 A failure names the resource and the attribute. The
@@ -82,12 +82,16 @@ A name the type's schema does not declare fails on either route: a
 CloudFormation deploy of the same template stops with `Requested attribute ...
 does not exist in schema`. The few attribute names the resource specification
 lists beyond the schema, and types whose schema cdkd does not carry (a
-`Custom::` type, a custom resource's `Data`), keep the warning. A writable property resolves to the property's value under CloudFormation
-(measured on `AWS::EC2::Instance`; other types follow the same rule
-unmeasured). cdkd answers a top-level one from the state record: the declared
-value, else the value AWS reported at the deploy, never a write-only or
-redacted one. When the record holds neither, or for a dotted path or an object
-value, a writable property the type does not list as an attribute fails.
+`Custom::` type, a custom resource's `Data`), keep the warning.
+
+A writable property, or a member of one (`MetadataOptions.HttpTokens`),
+resolves to the property's value under CloudFormation (measured on
+`AWS::EC2::Instance`; other types follow the same rule unmeasured). cdkd
+answers it from the state record: the declared value, else the value AWS
+reported at the deploy, else, for a property the type does not list as an
+attribute, a read of the resource (the one `cdkd drift` makes). A write-only
+or redacted value is never served. Only when none of these holds the value
+does such a property fail.
 
 Other attribute names only warn because cdkd cannot tell a wrong value from a
 right one by its shape.
