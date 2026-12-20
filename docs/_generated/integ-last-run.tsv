@@ -493,6 +493,7 @@ opaque-fresh-role	2026-12-12T04:43:24Z	PASS	95	verify.sh	rc ok, orph clean, fres
 opensearch-application-tags	2026-12-20T06:37:59Z	PASS	360	verify.sh	rc ok, orph clean
 opensearch-domain-aiml	2026-12-20T07:01:31Z	PASS	1999	verify.sh	rc ok, orph clean
 opensearch-domain-getatt	2026-11-28T21:12:32Z	PASS	2010	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
+opensearch-domain-getatt	2026-12-20T07:24:27Z	PASS	2114	verify.sh	us-east-1, Step 2c arm OK (#8716), rc ok, orph clean
 orphan-getatt-takeover	2026-12-15T05:30:30Z	PASS	146	verify.sh	us-east-1, no orphans, dedicated bucket removed
 orphan-resource	2026-11-29T12:45:19Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 output-never-resolved-diff	2026-11-29T11:31:06Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep

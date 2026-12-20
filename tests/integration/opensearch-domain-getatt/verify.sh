@@ -16,6 +16,10 @@
 # out-of-band change: Cloud Control reads back defaults the template never
 # declared (`AdvancedOptions.override_main_response_version`, `AIMLOptions`)
 # that `UpdateDomainConfig` refused on every update.
+#
+# Step 2c (issue #8716) fails an update of `EncryptionAtRestOptions` and deploys
+# the restored template: the unsettled block AWS filled in must re-send only its
+# declared leaves.
 
 set -euo pipefail
 
@@ -187,6 +191,73 @@ esac
 CDKD_TEST_UPDATE=policy node "${LOCAL_DIST}" drift "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    OK: drift --revert restored the policy and drift is clean"
+
+echo "==> Step 2c: a failed update leaves EncryptionAtRestOptions unsettled; the restored template deploys (issue #8716)"
+# AWS fills `KmsKeyId` / `EncryptionMode` beside the declared `Enabled: true`.
+# Disabling encryption at rest is refused, which leaves the block unsettled;
+# every later send of it (the rollback's revert, the restored template's
+# deploy) re-sent the template's whole block, dropping `KmsKeyId`, and
+# OpenSearch refused that `NotUpdatable` until the stack was destroyed.
+kms_key() {
+  aws opensearch describe-domain --domain-name "${DOMAIN_NAME}" --region "${REGION}" \
+    --query 'DomainStatus.EncryptionAtRestOptions.KmsKeyId' --output text
+}
+KMS_BEFORE="$(kms_key)"
+case "${KMS_BEFORE}" in
+  ""|None) echo "FAIL: the domain holds no KMS key; the arm's premise (an AWS-filled member) is gone" >&2; exit 1 ;;
+esac
+set +e
+CDKD_TEST_UPDATE=policy,encryption-off node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${DEPLOY_LOG}" 2>&1
+OFF_RC=$?
+set -e
+if [ "${OFF_RC}" -eq 0 ]; then
+  echo "FAIL: disabling encryption at rest deployed; the arm needs AWS to refuse it" >&2
+  exit 1
+fi
+if ! grep -q "EncryptionAtRestOptions" "${DEPLOY_LOG}"; then
+  echo "FAIL: the refused update does not name EncryptionAtRestOptions" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+if ! grep -q "reverting what the failed UPDATE of Domain[0-9A-F]* (AWS::OpenSearchService::Domain) left unsettled" "${DEPLOY_LOG}"; then
+  echo "FAIL: the failed update left nothing unsettled; the arm's premise is gone" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+if grep -q "the automatic rollback could not revert" "${DEPLOY_LOG}"; then
+  echo "FAIL: the rollback's revert of the unchanged-in-AWS block was refused (issue #8716)" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+echo "    OK: disabling was refused and the rollback reverted"
+wait_domain_settled
+set +e
+CDKD_TEST_UPDATE=policy node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${DEPLOY_LOG}" 2>&1
+RESTORE_RC=$?
+set -e
+if [ "${RESTORE_RC}" -ne 0 ]; then
+  echo "FAIL: the restored template's deploy exited ${RESTORE_RC} (issue #8716)" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+if [ "$(kms_key)" != "${KMS_BEFORE}" ]; then
+  echo "FAIL: the domain's KMS key changed: ${KMS_BEFORE} -> $(kms_key)" >&2
+  exit 1
+fi
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+if [ -z "${STATE_JSON}" ]; then
+  echo "FAIL: could not read the state record s3://${STATE_BUCKET}/${STATE_KEY}" >&2
+  exit 1
+fi
+case "${STATE_JSON}" in
+  *'"unsettledProperties"'*)
+    echo "FAIL: the record still names unsettled properties after the restored deploy" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: the restored template deployed, the KMS key stayed and nothing is unsettled"
 
 echo "==> Step 3: destroy (SLOW, ~15-20 min)"
 set +e

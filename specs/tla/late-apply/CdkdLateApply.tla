@@ -40,7 +40,8 @@
          read of AWS returns (unsettled-convergence.ts:191).
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
-         patch gets an add of it (resender, unapplied-update.ts:209,
+         patch gets an add of it, of its declared leaves when the read holds
+         members beside them (resender, unapplied-update.ts:217,
          update.ts:257).  The previous side itself is left as it is.
        - the read-back right after the call (update.ts:787) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
@@ -92,7 +93,8 @@
 
    Assumptions:
      A1  One property: a member path stands for its top-level key (the
-         record names top-level keys; a re-send carries the whole key).
+         record names top-level keys; a re-send carries the whole key, or
+         its declared leaves, go-to-k/cdkd#8716).
      A2  AWS applies accepted writes in order and eventually; a later write
          supersedes a pending one.  No out-of-band change.
      A3  The revert never fails; a failed rollback is out of scope.
@@ -206,7 +208,7 @@ vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh>>
 Update(d, r, u, lagged, drop, vis, pend) ==
   LET settled == IF u THEN vis ELSE r.val                \* the convergence read
       \* The re-sender adds only a name the desired side declares: a removal
-      \* is sent only as the generator's `remove` (unapplied-update.ts:209).
+      \* is sent only as the generator's `remove` (unapplied-update.ts:217).
       sends == (Resend /\ u /\ d # Removed) \/ settled # d
       writes == sends /\ vis # d                          \* the handler's no-op
       \* #8610: a dropped write reports success and changes nothing.
