@@ -30,7 +30,8 @@
 #       and EnableCloudwatchLogsExports reset, CopyTagsToSnapshot and
 #       PubliclyAccessible stay, as a real CloudFormation A/B measured. The
 #       DocDB ones all stay (the same A/B), and the kept
-#       RotateMasterUserPassword: true must not rotate the secret again.
+#       RotateMasterUserPassword: true rotates the secret again, as a
+#       CloudFormation update keeping it does (go-to-k/cdkd#8775).
 #   3d. wait for both clusters to be available, then assert the baseline
 #       values are RETAINED (DeletionProtection=true, BackupRetentionPeriod=7,
 #       Neptune IAMDatabaseAuthenticationEnabled=true, Neptune instance
@@ -735,6 +736,16 @@ docdb_settled() {
 }
 # The managed secret, by metadata only: the value is never read. One line: its
 # AWSCURRENT version id, SecretStatus, the KMS key.
+# go-to-k/cdkd#8775: every version the managed secret ever had, deprecated ones
+# included, so a double rotation shows as two.
+docdb_secret_version_count() {
+  local arn
+  arn=$(aws docdb describe-db-clusters --db-cluster-identifier "${DOCDB_MANAGED_ID}" --region "${REGION}" \
+    --query 'DBClusters[0].MasterUserSecret.SecretArn' --output text) || return 1
+  aws secretsmanager list-secret-version-ids --secret-id "${arn}" --include-deprecated --region "${REGION}" \
+    --output json | jq '.Versions | length'
+}
+
 docdb_secret_view() {
   local cluster arn current
   cluster=$(aws docdb describe-db-clusters --db-cluster-identifier "${DOCDB_MANAGED_ID}" --region "${REGION}" \
@@ -832,6 +843,7 @@ if [ -z "${DOCDB_ROTATED}" ]; then
   exit 1
 fi
 docdb_settled
+DOCDB_VERSION_COUNT=$(docdb_secret_version_count) || exit 1
 DOCDB_DRIFT_JSON=$(${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json || true)
 for logical in DocdbCluster DocdbInstance DocdbManagedCluster DocdbManagedInstance; do
   if [ "$(echo "${DOCDB_DRIFT_JSON}" | jq -r --arg l "${logical}" '[.[] | (.clean // [])[] | select(.logicalId == $l)] | length')" != "1" ]; then
@@ -1106,8 +1118,9 @@ for needle in "did not read back" "had not settled"; do
     exit 1
   fi
 done
-# go-to-k/cdkd#2762: a real CloudFormation A/B keeps every DocDB value, and the
-# kept RotateMasterUserPassword: true rotates nothing on this update.
+# go-to-k/cdkd#2762: a real CloudFormation A/B keeps every DocDB value; the
+# kept RotateMasterUserPassword: true rotates again (go-to-k/cdkd#8775:
+# CloudFormation's ModifyDBCluster carried it on a tags-only update).
 assert_docdb_view "true audit,profiler IPV4 iopt1 1 4 rds-ca-rsa2048-g1 true" "after the removal redeploy"
 for needle in \
   "DocdbCluster (AWS::DocDB::DBCluster): property NetworkType was removed from the template; cdkd leaves the current AWS value in place. Declare it to change it." \
@@ -1128,22 +1141,34 @@ if [ "${DOCDB_MANAGED_MW}" != "wed:05:00-wed:05:30" ]; then
   exit 1
 fi
 assert_docdb_managed_view "after the removal redeploy"
-# A rotation is asynchronous, so one read cannot show its absence: watch for as
-# long as the positive poll above was allowed to take.
+# A rotation is asynchronous: poll as long as the first rotation's poll may take.
+DOCDB_ROTATED_AGAIN=""
 for i in $(seq 1 40); do
   DOCDB_SECRET_AFTER=$(docdb_secret_view) || exit 1
-  read -r DOCDB_VERSION_AFTER _ DOCDB_KMS_AFTER <<<"${DOCDB_SECRET_AFTER}"
-  if [ "${DOCDB_VERSION_AFTER}" != "${DOCDB_ROTATED}" ]; then
-    echo "[verify] FAIL: #2762: a kept RotateMasterUserPassword: true rotated the secret again" >&2
-    exit 1
+  read -r DOCDB_VERSION_AFTER DOCDB_STATUS_AFTER DOCDB_KMS_AFTER <<<"${DOCDB_SECRET_AFTER}"
+  if [ "${DOCDB_VERSION_AFTER}" != "${DOCDB_ROTATED}" ] && [ "${DOCDB_STATUS_AFTER}" = "active" ]; then
+    DOCDB_ROTATED_AGAIN="${DOCDB_VERSION_AFTER}"
+    break
   fi
   [ "${i}" -lt 40 ] && sleep 15
 done
+if [ -z "${DOCDB_ROTATED_AGAIN}" ]; then
+  echo "[verify] FAIL: #8775: a kept RotateMasterUserPassword: true did not rotate the secret on this update (CloudFormation rotates)" >&2
+  exit 1
+fi
+# Exactly one rotation per update: a re-run update re-sends the request.
+DOCDB_SETTLE_WAIT=60
+sleep "${DOCDB_SETTLE_WAIT}"
+DOCDB_VERSION_COUNT_AFTER=$(docdb_secret_version_count) || exit 1
+if [ "${DOCDB_VERSION_COUNT_AFTER}" != "$((DOCDB_VERSION_COUNT + 1))" ]; then
+  echo "[verify] FAIL: #8775: the update rotated the secret $((DOCDB_VERSION_COUNT_AFTER - DOCDB_VERSION_COUNT)) times, expected once" >&2
+  exit 1
+fi
 if [ "${DOCDB_KMS_AFTER##*/}" != "${DOCDB_SECRET_KEY_ARN##*/}" ]; then
   echo "[verify] FAIL: #2762: a removed MasterUserSecretKmsKeyId moved the secret to '${DOCDB_KMS_AFTER}'" >&2
   exit 1
 fi
-echo "[verify] step 3d ok: the DocDB values and the secret's key kept, no second rotation (#2762, matches CloudFormation)"
+echo "[verify] step 3d ok: the DocDB values and the secret's key kept, the secret rotated again (#2762, #8775, matches CloudFormation)"
 echo "[verify] step 3d ok: roles and log exports cleared, CopyTagsToSnapshot and PubliclyAccessible kept, no settle wait gave up (#2762, matches CloudFormation)"
 
 # Issue #1160: VpcSecurityGroupIds was removed from both clusters. Neptune must

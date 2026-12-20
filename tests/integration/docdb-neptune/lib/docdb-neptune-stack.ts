@@ -62,9 +62,10 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * (a StorageType change is limited per 30 days, so `standard` -> `iopt1` once)
  * and adds `RotateMasterUserPassword` and `CertificateRotationRestart`. The
  * `CDKD_TEST_REMOVAL=true` redeploy drops all but `AvailabilityZones` and
- * `RotateMasterUserPassword`, which stays `true` so verify.sh can assert no
- * second rotation: a real CloudFormation A/B keeps every value; `NetworkType`
- * is unmeasured and stays live.
+ * `RotateMasterUserPassword`, which stays `true` so verify.sh can assert a
+ * second rotation, as CloudFormation's update keeping it does (#8775): a real
+ * CloudFormation A/B keeps every value; `NetworkType` is unmeasured and stays
+ * live.
  *
  * #1160 / #5004 (removal) phases: the BASELINE deploy sets non-default
  * values for the removable ModifyDBCluster fields on both clusters
