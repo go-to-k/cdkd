@@ -62,14 +62,34 @@ import { displayDriftPath } from './report.js';
  */
 export function getAtPath(source: unknown, path: string): unknown {
   if (path.length === 0) return source;
-  let cursor: unknown = source;
+  return getAtKeys(source, resolvePathKeys(path, source));
+}
+
+/**
+ * The keys a dotted `path` names, level by level, resolved ONCE against every
+ * bag a caller reads or writes at it (go-to-k/cdkd#8692): each bag then
+ * addresses the same key, even where a map holds both `a` and `a.b`.
+ */
+export function resolvePathKeys(path: string, ...bags: unknown[]): string[] {
   const segments = path.split('.');
+  const keys: string[] = [];
+  let cursors = bags;
   for (let i = 0; i < segments.length;) {
+    const [key, after] = pathKeyAt(segments, i, ...cursors);
+    keys.push(key);
+    cursors = cursors.map((c) => (isRecord(c) && hasOwnKey(c, key) ? c[key] : undefined));
+    i = after;
+  }
+  return keys;
+}
+
+/** The value at `keys` (from {@link resolvePathKeys}), OWN keys only. */
+export function getAtKeys(source: unknown, keys: readonly string[]): unknown {
+  let cursor: unknown = source;
+  for (const key of keys) {
     if (cursor === null || typeof cursor !== 'object' || Array.isArray(cursor)) return undefined;
-    const [key, next] = pathKeyAt(segments, i, cursor);
     if (!hasOwnKey(cursor, key)) return undefined;
     cursor = (cursor as Record<string, unknown>)[key];
-    i = next;
   }
   return cursor;
 }
@@ -81,7 +101,11 @@ export function getAtPath(source: unknown, path: string): unknown {
  * segments: the LONGEST run of segments that is an own key of one of `bags`
  * at this level is the key, else the single segment.
  */
-function pathKeyAt(segments: readonly string[], i: number, ...bags: unknown[]): [string, number] {
+export function pathKeyAt(
+  segments: readonly string[],
+  i: number,
+  ...bags: unknown[]
+): [string, number] {
   for (let end = segments.length; end > i + 1; end--) {
     const candidate = segments.slice(i, end).join('.');
     if (bags.some((bag) => isRecord(bag) && hasOwnKey(bag, candidate))) return [candidate, end];

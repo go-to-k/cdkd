@@ -170,3 +170,47 @@ describe('getAtPath / setAtPath resolve a dotted key (go-to-k/cdkd#8692)', () =>
     expect(JSON.parse(JSON.stringify(bag))).toEqual({ A: { 'x.y': 2, 'p.q': 3 }, B: { c: 4 } });
   });
 });
+
+describe('the revert rebuilds a dotted key in place (go-to-k/cdkd#8692 review)', () => {
+  it('keepBaselineAtUncertifiedPaths restores the baseline value under the flat key', async () => {
+    const { keepBaselineAtUncertifiedPaths } = await import(
+      '../../../src/cli/commands/drift/revert-live-values.js'
+    );
+    const path = 'RequestParameters.method.request.header.X-Id';
+    const delta = { RequestParameters: { 'method.request.header.X-Id': 'live' } };
+    const baseline = { RequestParameters: { 'method.request.header.X-Id': 'kept' } };
+    expect(keepBaselineAtUncertifiedPaths(delta, [path], baseline)).toEqual({
+      RequestParameters: { 'method.request.header.X-Id': 'kept' },
+    });
+  });
+});
+
+describe('one key resolution for every bag a revert path touches (go-to-k/cdkd#8692 security review)', () => {
+  it('overlays the live value of the SAME key the masked baseline names', async () => {
+    const { overlayLiveAtUncertifiedPaths } = await import(
+      '../../../src/cli/commands/drift/revert-live-values.js'
+    );
+    // AWS holds both `a` (an object) and `a.b`; the baseline masks `a.b`.
+    const aws = { M: { a: { b: 'nested-secret' }, 'a.b': 'flat-live' } };
+    const baseline = { M: { 'a.b': '***' } };
+    const send = { M: { 'a.b': '***' } };
+    const secrets = new Map();
+    const out = overlayLiveAtUncertifiedPaths(send, ['M.a.b'], aws, baseline, secrets, new Set(['M']));
+    expect(out).toEqual({ M: { 'a.b': 'flat-live' } });
+  });
+});
+
+describe('an ambiguous dotted path never moves a live value into another key (go-to-k/cdkd#8692 security review)', () => {
+  it('leaves the mask in place rather than overlaying a different key', async () => {
+    const { overlayLiveAtUncertifiedPaths } = await import(
+      '../../../src/cli/commands/drift/revert-live-values.js'
+    );
+    const aws = { M: { a: { b: 'REAL-SECRET' }, 'a.b': 'other' } };
+    const baseline = { M: { a: { b: '***' } } };
+    const send = { M: { a: { b: '***' } } };
+    const secrets = new Map<string, string>();
+    const out = overlayLiveAtUncertifiedPaths(send, ['M.a.b'], aws, baseline, secrets, new Set(['M']));
+    expect(JSON.stringify(out)).not.toContain('other');
+    expect(JSON.stringify(out)).not.toContain('REAL-SECRET');
+  });
+});
