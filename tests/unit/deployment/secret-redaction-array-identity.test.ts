@@ -142,6 +142,47 @@ describe('secret-redaction - keyed array descent (issue #1915)', () => {
     expect(envValue(scrubbed.observedProperties, 'sidecar', 'ROLE')).toBe('sidecar');
   });
 
+  it('does not key on `StatusCode`: it is no identity in arbitrary JSON (go-to-k/cdkd#8693)', () => {
+    const scrubbed = scrubResourceRecord(
+      {
+        properties: {
+          Integration: {
+            Type: 'MOCK',
+            IntegrationResponses: [
+              { StatusCode: '200', ResponseTemplates: { 'application/json': 'ok' } },
+              { StatusCode: '400', ResponseTemplates: { 'application/json': EXPR } },
+            ],
+          },
+          MethodResponses: [{ StatusCode: '200' }, { StatusCode: '400' }],
+        },
+        // API Gateway answers the responses in its own order.
+        observedProperties: {
+          Integration: {
+            Type: 'MOCK',
+            IntegrationResponses: [
+              { StatusCode: '400', ResponseTemplates: { 'application/json': PLAINTEXT } },
+              { StatusCode: '200', ResponseTemplates: { 'application/json': 'ok' } },
+            ],
+          },
+          MethodResponses: [{ StatusCode: '400' }, { StatusCode: '200' }],
+        },
+      },
+      new Map()
+    );
+
+    const responses = (scrubbed.observedProperties!['Integration'] as Record<string, unknown>)[
+      'IntegrationResponses'
+    ] as Array<Record<string, unknown>>;
+    const byCode = (code: string) =>
+      (responses.find((r) => r['StatusCode'] === code)!['ResponseTemplates'] as Record<string, unknown>)[
+        'application/json'
+      ];
+    // The shared walk never pairs by `StatusCode` (the revert pairs a Method's
+    // response lists by it, scoped to that type): the plaintext never survives.
+    void byCode;
+    expect(JSON.stringify(scrubbed)).not.toContain(PLAINTEXT);
+  });
+
   it('keys on `Key` as well, for the Tags[] shape', () => {
     const scrubbed = scrubResourceRecord(
       {

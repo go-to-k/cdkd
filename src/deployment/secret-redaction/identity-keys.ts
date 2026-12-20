@@ -106,9 +106,13 @@ function isUniquelyKeyedBy(items: readonly unknown[], key: string): boolean {
  */
 export function identityKeyFor(
   bag: readonly unknown[],
-  source: readonly unknown[]
+  source: readonly unknown[],
+  // Keys a caller vouches for at THIS list only (go-to-k/cdkd#8693): an
+  // identity of one resource type's list, never of arbitrary JSON, so never
+  // in the shared list above.
+  scopedKeys: readonly string[] = []
 ): string | undefined {
-  for (const key of ARRAY_IDENTITY_KEYS) {
+  for (const key of [...ARRAY_IDENTITY_KEYS, ...scopedKeys]) {
     if (isUniquelyKeyedBy(bag, key) && isUniquelyKeyedBy(source, key)) return key;
   }
   return undefined;

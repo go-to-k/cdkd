@@ -10,7 +10,12 @@ import {
   isSingleDynamicReferenceToken as isWholeDynamicReference,
   liveMatchesUnresolvedTokenFrame,
 } from '../../../deployment/secret-redaction.js';
-import { pairedLiveItems, isTokenOrMaskLeaf, carriesTokenOrMask } from './revert-live-values.js';
+import {
+  pairedLiveItems,
+  isTokenOrMaskLeaf,
+  carriesTokenOrMask,
+  statusCodeKeyedListAt,
+} from './revert-live-values.js';
 
 /**
  * A top-level property NAME that carries tags.
@@ -546,9 +551,13 @@ export function preserveLiveValuesAtUnresolvedTokens(
    * would silently turn that arm off.
    */
   unresolvedTokens: ReadonlySet<string>,
-  secrets: RecordedSecretValues
+  secrets: RecordedSecretValues,
+  // The record's type: an API Gateway Method's response lists pair by
+  // `StatusCode`, as in the mask walk, so both walks pair a list the same
+  // way (go-to-k/cdkd#8693).
+  resourceType?: string
 ): Record<string, unknown> {
-  const walk = (value: unknown, live: unknown): unknown => {
+  const walk = (value: unknown, live: unknown, path = ''): unknown => {
     if (typeof value === 'string' && mentionsDynamicReference(value)) {
       // A leaf whose WHOLE value is not one token — a token EMBEDDED in a
       // longer string (`"jdbc:...password={{resolve:...}}"`), or a MIXED leaf
@@ -635,8 +644,15 @@ export function preserveLiveValuesAtUnresolvedTokens(
       // mix at all: the merge's fall-through takes them from the baseline
       // wholesale, and a non-drifted key's array is AWS wholesale, where
       // every copy is send ≡ live.
-      const liveItems = pairedLiveItems(value, live, isTokenOrMaskLeaf, carriesTokenOrMask, true);
-      return value.map((item, i) => walk(item, liveItems?.[i]));
+      const liveItems = pairedLiveItems(
+        value,
+        live,
+        isTokenOrMaskLeaf,
+        carriesTokenOrMask,
+        true,
+        statusCodeKeyedListAt(resourceType, path)
+      );
+      return value.map((item, i) => walk(item, liveItems?.[i], `${path}[${i}]`));
     }
     if (value !== null && typeof value === 'object') {
       // A non-plain object (`Date`, `Uint8Array`, a class instance) is a LEAF
@@ -654,7 +670,11 @@ export function preserveLiveValuesAtUnresolvedTokens(
       // `__proto__` key must stay an own key, not become the prototype.
       const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        out[k] = walk(v, liveObject === undefined ? undefined : ownValue(liveObject, k));
+        out[k] = walk(
+          v,
+          liveObject === undefined ? undefined : ownValue(liveObject, k),
+          path === '' ? k : `${path}.${k}`
+        );
       }
       return out;
     }
