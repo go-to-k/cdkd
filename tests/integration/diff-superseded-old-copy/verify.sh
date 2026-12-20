@@ -14,8 +14,8 @@
 #      then `--yes` deploys it, the plan line counts the old copy, and the old
 #      role is deleted;
 #   4b. issue #8751: rename back under `--no-rollback` with the refused queue
-#      (old copy ROLE_B kept), then revert that rename: `cdkd diff` warns,
-#      naming `cdkd rollback`, the deploy refuses naming the holder as this
+#      (old copy ROLE_B kept), then revert that rename: the deploy refuses
+#      naming the holder as this
 #      stack's own old copy (never "delete it if it is yours"), and the advised
 #      `cdkd rollback` takes ROLE_B back and deletes ROLE_A;
 #   5. destroy.
@@ -214,12 +214,11 @@ fi
 expect_log "was not deleted: the deploy failed first"
 [ "$(superseded_ids)" = "${ROLE_B}" ] || { echo "FAIL: state does not keep ${ROLE_B} as superseded" >&2; exit 1; }
 # The template the failed deploy started from: the role asks for ROLE_B again.
+# `cdkd diff` does not warn for an IAM role (its sent name depends on the
+# prefix flag, so the deploy may succeed); it still lists the old copy.
 CDKD_TEST_UPDATE=rename,desc run_cdkd diff "${STACK}"
 expect_rc 0 "diff of the reverted rename"
-expect_log "is replaced under a name an old copy of it in this stack's state holds"
-# Sentinel: the same warning's remedy, keyed on a different substring.
-expect_log "The holder is this stack's own old copy of Role"
-expect_log "cdkd rollback ${STACK}"
+expect_log "1 old resource(s) an earlier deploy replaced, to delete: Role"
 CDKD_TEST_UPDATE=rename,desc run_cdkd deploy "${STACK}" --yes
 if [ "${RC}" = "0" ]; then
   echo "FAIL: the deploy reverting the rename onto the old copy's name succeeded" >&2

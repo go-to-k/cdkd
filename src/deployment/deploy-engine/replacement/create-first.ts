@@ -196,7 +196,9 @@ export async function createFirstThenDeleteOld(
                 input.stackName,
                 logicalId,
                 resourceType,
-                input.createProps
+                // The resolved bag, as recorded: a Cloud Control route's
+                // `createProps` is transformed for its handler.
+                input.resolvedProps
               ) ??
                 `Choose a name no other resource holds, or delete the resource holding it if it ` +
                   `is yours.`) +

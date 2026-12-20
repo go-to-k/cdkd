@@ -253,14 +253,17 @@ diff lists it, until the delete succeeds.
 
 A replacement that asks for the name such an old resource still holds cannot
 be created while it exists: the usual case is reverting a rename after a
-`--no-rollback` deploy that renamed a resource failed. The diff prints a
-warning naming the old resource, and the deploy refuses the replacement before
-creating anything. To go back to the old resource, run `cdkd rollback`, which
-takes it back and deletes the new one; do not delete it by hand, since it is
-the resource as it was before that deploy. The diff warns only when the
-template asks to re-create that old resource exactly, with every property as
-recorded. The warning does not change the exit code, since only the deploy
-reads whether the old resource still exists.
+`--no-rollback` deploy that renamed a resource failed. The deploy refuses that
+replacement before creating it and names the old resource. To go back to it,
+run `cdkd rollback`, which takes it back and deletes the new one; do not delete
+it by hand, since it is the resource as it was before that deploy.
+
+The diff prints a warning first when the template re-creates the old resource
+exactly, every property as recorded, and its type takes a name for itself
+alone, as written (an SQS queue or an SNS topic, for example; not a Lambda
+layer version, which publishes another version, nor an IAM role, whose name
+depends on `--prefix-user-supplied-names`). The warning does not change the
+exit code, since only the deploy reads whether the old resource still exists.
 
 ```text
   Warning: NamedQ051E0205 (AWS::SQS::Queue) is replaced under a name an old copy of it in this stack's state holds, ...

@@ -24,15 +24,21 @@ import { usableRecordedName } from './secret-redaction/recorded-secrecy.js';
 import { isDeepStrictEqual } from 'node:util';
 import { markRefusedBeforeApplying } from './prior-attempt-scope.js';
 import { hasReplayMayCollide } from './retryable-errors.js';
+import { replacementCreateAdoptsName } from './replacement-name-holder.js';
+import { SENT_NAME_REWRITTEN } from './replacement-name-holder/name-keys.js';
+
+function rollbackCommand(stackName: string): string {
+  return proseQuoted(
+    pasteableCommand('cdkd rollback', [{ value: stackName, hole: 'stack' }]).command
+  );
+}
 
 /** The sentence naming `entry` as this stack's own old copy, and the way back to it. */
 export function supersededNameHolderRemedy(
   entry: SupersededResourceRecord,
   stackName: string
 ): string {
-  const rollback = proseQuoted(
-    pasteableCommand('cdkd rollback', [{ value: stackName, hole: 'stack' }]).command
-  );
+  const rollback = rollbackCommand(stackName);
   return (
     `The holder is this stack's own old copy of ${displaySafe(entry.logicalId)}: an earlier ` +
     `deploy replaced it and has not deleted it yet, so cdkd keeps it in state to delete once a ` +
@@ -99,6 +105,18 @@ export const OWN_RECORD_READERS: {
 };
 
 /**
+ * The containers in search order: the deploy keeps `supersededResources` live
+ * (a replacement records its old copy there as it defers the delete), while
+ * `resources` is the record the deploy started from, so an old copy is found
+ * as one before its stale live row. Exhaustive like the readers.
+ */
+export const SEARCH_ORDER = [
+  'supersededResources',
+  'orphans',
+  'resources',
+] as const satisfies readonly RecordContainerKey[];
+
+/**
  * The record of this stack's state, in any container, of `resourceType`
  * whose physical id `sameId` accepts. `undefined` when none: the holder is
  * not this stack's, as far as its state records.
@@ -109,7 +127,7 @@ export function ownStateRecordHolding(
   sameId: (physicalId: string) => boolean
 ): OwnStateRecord | undefined {
   if (host == null) return undefined;
-  for (const container of Object.keys(OWN_RECORD_READERS) as RecordContainerKey[]) {
+  for (const container of SEARCH_ORDER) {
     const found = OWN_RECORD_READERS[container](host).find(
       ({ state }) => state.resourceType === resourceType && sameId(state.physicalId)
     );
@@ -147,39 +165,53 @@ export function ownStateRecordRemedy(record: OwnStateRecord, stackName: string):
   }
 }
 
+/** An old copy of the replaced resource under the requested name, and how sure that is. */
+export interface SupersededNameMatch {
+  record: OwnStateRecord;
+  /** The template re-creates the copy exactly: every recorded property equal. */
+  exact: boolean;
+}
+
 /**
- * The old copy of `logicalId` in `supersededResources` that the template asks
- * to re-create exactly: same type, and recorded properties equal to
- * `desiredProperties` (the name among them). That is the reverted rename
- * #8751 found, where the create cannot take the name while the copy exists. A
- * name alone is not enough: the same name can live in another namespace (a
- * rule on another bus, a new layer version, a name the stack prefix or case
- * rewrites), so anything short of the whole bag answers `undefined`, as does
- * an unresolved intrinsic on the desired side.
+ * The old copy of `logicalId` in `supersededResources` of the same type whose
+ * recorded name is the literal name `desiredProperties` asks for: the reverted
+ * rename #8751 found. `exact` when the whole recorded bag equals the desired
+ * one. A name alone can live in another namespace (a rule on another bus, a
+ * name the stack prefix or case rewrites), so only an exact match is stated
+ * as fact; a name-only one is advice conditioned on the holder being that
+ * copy. `undefined` with no explicit name property, or a name that is not a
+ * plain string on either side (masked, an unresolved intrinsic).
  */
-export function supersededCopyRecreated(
+export function supersededCopyNamed(
   host: OwnRecordsHost | null | undefined,
   logicalId: string,
   resourceType: string,
   desiredProperties: Record<string, unknown> | undefined
-): OwnStateRecord | undefined {
+): SupersededNameMatch | undefined {
   const property = explicitNamePropertyFor(resourceType);
   if (host == null || property === undefined || desiredProperties === undefined) return undefined;
-  if (usableRecordedName(desiredProperties[property]) === undefined) return undefined;
+  const desired = usableRecordedName(desiredProperties[property]);
+  if (desired === undefined) return undefined;
   const found = OWN_RECORD_READERS.supersededResources(host).find(
     (row) =>
       row.logicalId === logicalId &&
       row.state.resourceType === resourceType &&
-      isDeepStrictEqual(row.state.properties, desiredProperties)
+      usableRecordedName(row.state.properties[property]) === desired
   );
-  return found === undefined ? undefined : { container: 'supersededResources', ...found };
+  if (found === undefined) return undefined;
+  return {
+    record: { container: 'supersededResources', ...found },
+    exact: isDeepStrictEqual(found.state.properties, desiredProperties),
+  };
 }
 
 /**
  * What a create-collision refusal says in place of "delete the resource
- * holding it if it is yours" when this stack's state records a resource under
- * the requested name; `undefined` otherwise. AWS named no holder, so the
- * sentence says the record names it, not that it is proven.
+ * holding it if it is yours" when this stack keeps an old copy of the
+ * resource under the requested name; `undefined` otherwise. AWS named no
+ * holder, so the sentence says the record names it, not that it is proven,
+ * and a name-only match never asserts it: either way it never advises
+ * deleting the copy.
  */
 export function ownNameHolderAdvice(
   host: OwnRecordsHost | null | undefined,
@@ -188,19 +220,31 @@ export function ownNameHolderAdvice(
   resourceType: string,
   desiredProperties: Record<string, unknown> | undefined
 ): string | undefined {
-  const record = supersededCopyRecreated(host, logicalId, resourceType, desiredProperties);
-  if (record === undefined) return undefined;
+  const match = supersededCopyNamed(host, logicalId, resourceType, desiredProperties);
+  if (match === undefined) return undefined;
+  if (match.exact) {
+    return (
+      `This stack's state keeps an old copy of this resource under that name, so the holder is ` +
+      `most likely it. ` +
+      ownStateRecordRemedy(match.record, stackName)
+    );
+  }
   return (
-    `This stack's state keeps an old copy of this resource under that name, so the holder is ` +
-    `most likely it. ` +
-    ownStateRecordRemedy(record, stackName)
+    `This stack's state keeps an old copy of ${displaySafe(logicalId)} recorded under that ` +
+    `name, which an earlier deploy replaced and has not deleted yet. If the holder is that ` +
+    `copy, run ${rollbackCommand(stackName)} to go back to it, and do not delete it by hand: it ` +
+    `is the resource as it was before that deploy. Otherwise choose a name no other resource ` +
+    `holds.`
   );
 }
 
 /**
- * The replacements of `changes` asking for a name a record of this stack's
- * state holds, as `cdkd diff` warnings. A replacement is a change carrying a
- * replacing property.
+ * The replacements of `changes` that re-create exactly an old copy this
+ * stack keeps under its name, as `cdkd diff` warnings: only for a type whose
+ * name is exclusive and sent as written (a name-adopting create type outside
+ * `SENT_NAME_REWRITTEN`), where the deploy's create cannot succeed while the
+ * copy exists. A layer version, say, publishes another version under the
+ * same name, and a rewritten name depends on the prefix flag.
  */
 export function ownNameHolderWarnings(
   stackName: string,
@@ -211,17 +255,19 @@ export function ownNameHolderWarnings(
   for (const change of changes) {
     if (change.changeType !== 'UPDATE') continue;
     if (!(change.propertyChanges ?? []).some((pc) => pc.requiresReplacement)) continue;
-    const record = supersededCopyRecreated(
+    if (!replacementCreateAdoptsName(change.resourceType, 'sdk')) continue;
+    if (Object.hasOwn(SENT_NAME_REWRITTEN, change.resourceType)) continue;
+    const match = supersededCopyNamed(
       state,
       change.logicalId,
       change.resourceType,
       change.desiredProperties
     );
-    if (record === undefined) continue;
+    if (match?.exact !== true) continue;
     warnings.push(
       `${displaySafe(change.logicalId)} (${displaySafe(change.resourceType)}) is replaced under a ` +
         `name an old copy of it in this stack's state holds, so cdkd deploy cannot create the ` +
-        `replacement while that copy exists. ${ownStateRecordRemedy(record, stackName)}`
+        `replacement while that copy exists. ${ownStateRecordRemedy(match.record, stackName)}`
     );
   }
   return warnings;

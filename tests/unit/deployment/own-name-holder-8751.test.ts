@@ -11,7 +11,8 @@ import {
   ownStateRecordHolding,
   ownStateRecordRemedy,
   refusedBeforeApplyingUnlessReplayed,
-  supersededCopyRecreated,
+  SEARCH_ORDER,
+  supersededCopyNamed,
 } from '../../../src/deployment/own-name-holder.js';
 import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { markReplayMayCollide } from '../../../src/deployment/retryable-errors.js';
@@ -54,13 +55,17 @@ const replacement = (
   ...extra,
 });
 
-describe('supersededCopyRecreated (#8751)', () => {
+describe('supersededCopyNamed (#8751)', () => {
   it('finds the old copy of the same resource the template asks to re-create exactly', () => {
     const state = copyOf({ QueueName: 'app-qa', VisibilityTimeout: 30 });
-    expect(
-      supersededCopyRecreated(state, 'NamedQ', QUEUE, { QueueName: 'app-qa', VisibilityTimeout: 30 })
-        ?.state.physicalId
-    ).toBe(OLD);
+    const match = supersededCopyNamed(state, 'NamedQ', QUEUE, { QueueName: 'app-qa', VisibilityTimeout: 30 });
+    expect(match?.record.state.physicalId).toBe(OLD);
+    expect(match?.exact).toBe(true);
+  });
+
+  it('finds a name-only match as not exact', () => {
+    const state = copyOf({ QueueName: 'app-qa', FifoQueue: false });
+    expect(supersededCopyNamed(state, 'NamedQ', QUEUE, { QueueName: 'app-qa' })?.exact).toBe(false);
   });
 
   // The same name in another namespace, or anything short of the whole bag,
@@ -68,7 +73,6 @@ describe('supersededCopyRecreated (#8751)', () => {
   // a new layer version, a case or prefix rewrite).
   it.each([
     ['another name', copyOf({ QueueName: 'app-qc' }), 'NamedQ', { QueueName: 'app-qa' }],
-    ['another property value', copyOf({ QueueName: 'app-qa', FifoQueue: false }), 'NamedQ', { QueueName: 'app-qa' }],
     ['another logical id', copyOf({ QueueName: 'app-qa' }, { logicalId: 'Other' }), 'NamedQ', { QueueName: 'app-qa' }],
     ['another type', copyOf({ QueueName: 'app-qa' }, { resourceType: 'AWS::SNS::Topic' }), 'NamedQ', { QueueName: 'app-qa' }],
     ['a case-only difference', copyOf({ QueueName: 'App-QA' }), 'NamedQ', { QueueName: 'app-qa' }],
@@ -76,18 +80,18 @@ describe('supersededCopyRecreated (#8751)', () => {
     ['an intrinsic desired name', copyOf({ QueueName: 'app-qa' }), 'NamedQ', { QueueName: { Ref: 'X' } }],
     ['no superseded copies', { supersededResources: [] }, 'NamedQ', { QueueName: 'app-qa' }],
   ])('answers nothing for %s', (_n, state, logicalId, desired) => {
-    expect(supersededCopyRecreated(state, logicalId, QUEUE, desired)).toBeUndefined();
+    expect(supersededCopyNamed(state, logicalId, QUEUE, desired)).toBeUndefined();
   });
 
   it('answers nothing for a type with no explicit name property', () => {
     const state = copyOf({ x: 1 }, { resourceType: 'AWS::IAM::Policy' });
-    expect(supersededCopyRecreated(state, 'NamedQ', 'AWS::IAM::Policy', { x: 1 })).toBeUndefined();
+    expect(supersededCopyNamed(state, 'NamedQ', 'AWS::IAM::Policy', { x: 1 })).toBeUndefined();
   });
 
   it('matches an IAM role re-created under its old RoleName (the integ shape)', () => {
     const props = { RoleName: 'app-role-b', Description: 'v2', AssumeRolePolicyDocument: { Statement: [] } };
     const state = copyOf(props, { logicalId: 'Role', resourceType: 'AWS::IAM::Role' });
-    expect(supersededCopyRecreated(state, 'Role', 'AWS::IAM::Role', { ...props })?.logicalId).toBe('Role');
+    expect(supersededCopyNamed(state, 'Role', 'AWS::IAM::Role', { ...props })?.exact).toBe(true);
   });
 });
 
@@ -101,6 +105,17 @@ describe('ownNameHolderAdvice (#8751)', () => {
     expect(advice).toContain('cdkd rollback MyStack');
     expect(advice).toContain('Do not delete that copy by hand');
     // No physical id: it can spell a secret-derived name.
+    expect(advice).not.toContain(OLD);
+  });
+
+  it('conditions a name-only match on the holder being that copy, never advising a delete', () => {
+    const advice = ownNameHolderAdvice(copyOf({ QueueName: 'app-qa', FifoQueue: false }), 'MyStack', 'NamedQ', QUEUE, {
+      QueueName: 'app-qa',
+    });
+    expect(advice).toContain('If the holder is that copy');
+    expect(advice).toContain('cdkd rollback MyStack');
+    expect(advice).toContain('do not delete it by hand');
+    expect(advice).not.toContain('if it is yours');
     expect(advice).not.toContain(OLD);
   });
 
@@ -135,8 +150,21 @@ describe('ownNameHolderWarnings (#8751)', () => {
     ],
     ['a create', replacement({ QueueName: 'app-qa' }, { changeType: 'CREATE' })],
     ['a replacement under another name', replacement({ QueueName: 'app-qz' })],
+    ['a name-only match', replacement({ QueueName: 'app-qa', FifoQueue: true })],
   ])('stays quiet for %s', (_n, change) => {
     expect(ownNameHolderWarnings('MyStack', [change], state)).toEqual([]);
+  });
+
+  // A layer version publishes another version under the same name, and an
+  // IAM or ELBv2 name depends on the prefix flag: the deploy may succeed.
+  it.each([
+    ['AWS::Lambda::LayerVersion', 'LayerName'],
+    ['AWS::IAM::Role', 'RoleName'],
+    ['AWS::ElasticLoadBalancingV2::TargetGroup', 'Name'],
+  ])('stays quiet for %s, whose name is not exclusive as written', (type, property) => {
+    const props = { [property]: 'app-qa' };
+    const change = replacement(props, { resourceType: type });
+    expect(ownNameHolderWarnings('MyStack', [change], copyOf(props, { resourceType: type }))).toEqual([]);
   });
 });
 
@@ -174,8 +202,18 @@ describe('ownStateRecordHolding over every state container (#8751)', () => {
       orphans: container === 'orphans' ? [{ logicalId: 'Other', orphanedAt: 1, state }] : [],
     }) as never;
 
-  it('has a reader per container and nothing else', () => {
+  it('has a reader per container and nothing else, and searches each', () => {
     expect([...containers].sort()).toEqual(['orphans', 'resources', 'supersededResources']);
+    expect([...SEARCH_ORDER].sort()).toEqual([...containers].sort());
+  });
+
+  it("finds an old copy before the stale live row of the deploy's start record", () => {
+    const state = record(QUEUE, OLD);
+    const host = {
+      resources: { Other: state },
+      supersededResources: [{ logicalId: 'Other', supersededAt: 1, state }],
+    } as never;
+    expect(ownStateRecordHolding(host, QUEUE, (id) => id === OLD)?.container).toBe('supersededResources');
   });
 
   it.each(containers)("finds a holder in %s and names it as this stack's", (container) => {

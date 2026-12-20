@@ -355,13 +355,23 @@ describe('DeployEngine — create-first when a replacement moves its name (#3931
       expect(h.provider.delete).not.toHaveBeenCalled();
     });
 
-    it.each([
-      ['another logical id', 'Other', desired],
-      ['other properties', 'Fn', { ...desired, Runtime: 'nodejs20.x' }],
-    ])('keeps the generic advice for a copy with %s', async (_n, logicalId, properties) => {
+    it('conditions the advice on a name-only match, never advising a delete', async () => {
       h.createFailures = [collision('taken-name')];
       const engine = makeEngine(h);
-      engine.replacementRun.supersededHost = hostWith(logicalId, properties);
+      engine.replacementRun.supersededHost = hostWith('Fn', { ...desired, Runtime: 'nodejs20.x' });
+
+      const err = await provision(engine, { recorded: 'my-fn', desired: 'taken-name', replacement });
+
+      expect(err!.message).toContain('If the holder is that copy');
+      expect(err!.message).toContain('cdkd rollback MyStack');
+      expect(err!.message).not.toContain('if it is yours');
+      expect(isRefusedBeforeApplying(err, 'Fn')).toBe(true);
+    });
+
+    it('keeps the generic advice for a copy of another logical id', async () => {
+      h.createFailures = [collision('taken-name')];
+      const engine = makeEngine(h);
+      engine.replacementRun.supersededHost = hostWith('Other', desired);
 
       const err = await provision(engine, { recorded: 'my-fn', desired: 'taken-name', replacement });
 
