@@ -720,18 +720,22 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8165)', () => {
     });
   });
 
-  it('drift --revert does not re-send (its bag is the read-back)', async () => {
-    await expect(
-      new CloudControlProvider().update(
-        'JD',
-        'jd',
-        TYPE,
-        m.desired,
-        { ...m.desired, PlatformCapabilities: ['FARGATE'] },
-        { desiredFromAwsReadback: true }
-      )
-    ).rejects.toThrow(/fargatePlatformConfiguration not applicable/);
-    expect(sentPatches()).toHaveLength(1);
+  it('drift --revert never removes the named member (its bag is the read-back)', async () => {
+    // The first send is refused; #8708 may re-send once keeping the empty
+    // members (this mock accepts it), but never the #8165 named removal.
+    await new CloudControlProvider().update(
+      'JD',
+      'jd',
+      TYPE,
+      m.desired,
+      { ...m.desired, PlatformCapabilities: ['FARGATE'] },
+      { desiredFromAwsReadback: true }
+    );
+    const patches = sentPatches();
+    expect(patches).toHaveLength(2);
+    const removed = patches.flat().filter((op) => op.op === 'remove').map((op) => op.path);
+    expect(removed).not.toContain('/ContainerProperties/FargatePlatformConfiguration');
+    expect(patches[1]!.length).toBeLessThan(patches[0]!.length);
   });
 });
 

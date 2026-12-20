@@ -18,6 +18,10 @@ import { SPEC_REPLACEMENT_PATHS } from '../analyzer/replacement-rules/spec-repla
  *   volume's read-back `Ebs.SnapshotId: ""`; the same Tags patch alone
  *   succeeded (go-to-k/cdkd#8482). Only `DeleteOnTermination` changes in
  *   place (go-to-k/cdkd#5446).
+ * - `AWS::OpenSearchService::Application` `IamIdentityCenterOptions`: "Invalid
+ *   update request" for a Tags-only patch plus a `remove` of its read-back
+ *   empty ARNs (or of the whole block); the same Tags patch alone succeeded
+ *   (go-to-k/cdkd#8708).
  */
 export const CC_UPDATE_REFUSED_PATHS: ReadonlyMap<
   string,
@@ -28,6 +32,7 @@ export const CC_UPDATE_REFUSED_PATHS: ReadonlyMap<
     [['AliasAttributes'], ['UsernameAttributes'], ['UsernameConfiguration']],
   ],
   ['AWS::EC2::Instance', [['BlockDeviceMappings']]],
+  ['AWS::OpenSearchService::Application', [['IamIdentityCenterOptions']]],
 ]);
 
 let registry: ReplacementRulesRegistry | undefined;

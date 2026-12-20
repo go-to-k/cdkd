@@ -3077,6 +3077,11 @@
       "scenarios": []
     },
     {
+      "name": "opensearch-application-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "opensearch-domain-aiml",
       "annotated": false,
       "scenarios": []
@@ -3087,6 +3092,11 @@
       "scenarios": [
         "cc-api-getatt-enrichment-opensearch-domain"
       ]
+    },
+    {
+      "name": "opensearch-domain-removal-replace",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "orphan-getatt-takeover",
@@ -5333,7 +5343,9 @@
     "noecho-parameter-masking",
     "noecho-restapi-body-mac",
     "opaque-fresh-role",
+    "opensearch-application-tags",
     "opensearch-domain-aiml",
+    "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
     "partial-create-handback",
     "perf-cross-backend-check",
