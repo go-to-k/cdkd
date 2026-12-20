@@ -321,7 +321,7 @@ state_object_presence() {
 # record (dropping it would leave the survivor untracked) and fails the run.
 delete_held_handler() {
   ( set +eu
-    local state fn role policy policies name roles r out survivors=""
+    local state fn role policy name roles r out listed survivors="" held_ids
     unknown() {
       echo "FAIL: cleanup cannot tell what the destroy kept for its retry: $1." >&2
       echo "    The state record is KEPT; check s3://${STATE_BUCKET}/${STATE_KEY} and remove what it holds by hand." >&2
@@ -337,17 +337,19 @@ delete_held_handler() {
         survivors="${survivors}${survivors:+, }${what}"
       fi
     }
-    # Lists a held role's policies; an unlisted role is "already gone" only on
+    # Lists a held role's policies into `listed` (no subshell, so a failure
+    # reaches `survivors`): an unlisted role is "already gone" only on
     # NoSuchEntity, else it is a survivor of unknown content.
     list_role() { # usage: list_role <what> aws <args...>
       local what="$1"
       shift
+      listed=""
       if ! out="$("$@" 2>&1)"; then
         grep -qE 'NoSuchEntity' <<<"${out}" ||
           survivors="${survivors}${survivors:+, }${what} (could not list)"
-        out=""
+        return 0
       fi
-      printf '%s' "${out}"
+      listed="${out}"
     }
     state_object_presence
     case $? in
@@ -358,6 +360,12 @@ delete_held_handler() {
       unknown "its state record could not be read (${state})"
     jq -e '.resources | type == "object"' <<<"${state}" >/dev/null 2>&1 ||
       unknown "its state record could not be parsed"
+    # A held function or role record with no physical id names nothing to
+    # delete, so it cannot be proven gone: a survivor of unknown identity.
+    held_ids="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and (.value.resourceType == "AWS::Lambda::Function" or .value.resourceType == "AWS::IAM::Role") and ((.value.physicalId // "") | tostring | length) == 0) | .key] | join(", ")' <<<"${state}")" ||
+      unknown "the handler records could not be read"
+    [ -z "${held_ids}" ] ||
+      unknown "record(s) ${held_ids} hold no physical id to delete by"
     fn="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::Lambda::Function") | .value.physicalId][0] // empty' <<<"${state}")" ||
       unknown "the handler function could not be read from the record"
     role="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::IAM::Role") | .value.physicalId][0] // empty' <<<"${state}")" ||
@@ -365,13 +373,13 @@ delete_held_handler() {
     [ -n "${fn}" ] && step "delete the held handler function ${fn}" \
       aws lambda delete-function --region "${REGION}" --function-name "${fn}"
     if [ -n "${role}" ]; then
-      policies="$(list_role "inline policies of ${role}" aws iam list-role-policies --role-name "${role}" --query 'PolicyNames[]' --output text)"
-      for policy in ${policies}; do
+      list_role "inline policies of ${role}" aws iam list-role-policies --role-name "${role}" --query 'PolicyNames[]' --output text
+      for policy in ${listed}; do
         step "delete inline policy ${policy} of the held role ${role}" \
           aws iam delete-role-policy --role-name "${role}" --policy-name "${policy}"
       done
-      policies="$(list_role "managed policies of ${role}" aws iam list-attached-role-policies --role-name "${role}" --query 'AttachedPolicies[].PolicyArn' --output text)"
-      for policy in ${policies}; do
+      list_role "managed policies of ${role}" aws iam list-attached-role-policies --role-name "${role}" --query 'AttachedPolicies[].PolicyArn' --output text
+      for policy in ${listed}; do
         step "detach ${policy} from the held role ${role}" \
           aws iam detach-role-policy --role-name "${role}" --policy-arn "${policy}"
       done
