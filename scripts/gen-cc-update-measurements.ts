@@ -281,7 +281,8 @@ const RESULTS: readonly CcUpdateMeasurement['result'][] = [
 
 /**
  * The types a helper module registers, read from its text: the quoted keys of
- * `CC_READ_BACK_EMPTY_KEYS` / `CC_READ_BACK_DEFAULT_PATHS` / `CC_READ_BACK_EXCLUSIVE_KEYS`, or the
+ * `CC_READ_BACK_EMPTY_KEYS` / `CC_READ_BACK_DEFAULT_PATHS` / `CC_READ_BACK_EXCLUSIVE_KEYS` /
+ * `CC_READ_BACK_SHAPE_KEYS`, or the
  * `const X_TYPE = 'AWS::...'` constants.
  */
 export function parseHelperTypes(fix: CcUpdateFix, text: string): string[] {
@@ -291,6 +292,7 @@ export function parseHelperTypes(fix: CcUpdateFix, text: string): string[] {
       'cc-read-back-default-paths': 'CC_READ_BACK_DEFAULT_PATHS',
       'cc-read-back-exclusive-keys': 'CC_READ_BACK_EXCLUSIVE_KEYS',
       'cc-read-back-respelled-strings': 'CC_READ_BACK_RESPELLED_KEYS',
+      'cc-read-back-shape-keys': 'CC_READ_BACK_SHAPE_KEYS',
     } as Partial<Record<CcUpdateFix, string>>
   )[fix];
   if (table) {

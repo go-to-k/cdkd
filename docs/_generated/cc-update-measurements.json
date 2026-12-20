@@ -1,8 +1,8 @@
 {
   "summary": {
     "types": 347,
-    "clean": 258,
-    "refuses": 36,
+    "clean": 257,
+    "refuses": 37,
     "no-mutable-property": 43,
     "not-measured": 0,
     "excluded": 10
@@ -1995,10 +1995,12 @@
     },
     {
       "type": "AWS::RDS::DBInstance",
-      "probe": "BackupRetentionPeriod (ModifyDBInstance)",
-      "result": "clean",
-      "issue": 8310,
-      "measured": "2026-12-15"
+      "probe": "BackupRetentionPeriod / DomainIAMRoleName / Domain (ModifyDBInstance)",
+      "result": "refuses",
+      "fix": "cc-read-back-shape-keys",
+      "issue": 8730,
+      "measured": "2026-12-20",
+      "note": "an instance joined to an AWS Managed Microsoft AD directory reads back the self-managed DomainFqdn and DomainDnsIps, which the handler sends on every update, so RDS refused each update of a joined PostgreSQL instance as a self-managed join; the same patch with both removed succeeds. An unjoined instance updates clean (#8310)"
     },
     {
       "type": "AWS::RDS::DBParameterGroup",

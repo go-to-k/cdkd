@@ -32,6 +32,8 @@ const texts: HelperTexts = {
     "export const CC_READ_BACK_EXCLUSIVE_KEYS: Readonly<\n  Record<string, readonly X[]>\n> = {\n  'AWS::StepFunctions::StateMachineAlias': [\n    { readBack: 'RoutingConfiguration', writtenAs: ['DeploymentPreference'] },\n  ],\n};\n",
   'cc-read-back-respelled-strings':
     "export const CC_READ_BACK_RESPELLED_KEYS: Readonly<Record<string, readonly string[]>> = {\n  'AWS::Amplify::App': ['CustomHeaders'],\n};\n",
+  'cc-read-back-shape-keys':
+    "export const CC_READ_BACK_SHAPE_KEYS: Readonly<Record<string, readonly X[]>> = {\n  'AWS::RDS::DBInstance': [{ marker: 'Domain', readBack: ['DomainFqdn'] }],\n};\n",
   'guardduty-detector-patch': "const DETECTOR_TYPE = 'AWS::GuardDuty::Detector';\n",
   'elbv2-attributes-patch': "const LB_TYPE = 'AWS::ELBv2::LoadBalancer';\nconst LISTENER_TYPE = 'AWS::ELBv2::Listener';\n",
   'elbv2-listener-rule-patch': "const LISTENER_RULE_TYPE = 'AWS::ELBv2::ListenerRule';\n",
@@ -46,6 +48,7 @@ const good: CcUpdateMeasurement[] = [
     fix: 'cc-read-back-exclusive-keys',
   }),
   row({ type: 'AWS::Amplify::App', result: 'refuses', fix: 'cc-read-back-respelled-strings' }),
+  row({ type: 'AWS::RDS::DBInstance', result: 'refuses', fix: 'cc-read-back-shape-keys' }),
   row({ type: 'AWS::GuardDuty::Detector', result: 'refuses', fix: 'guardduty-detector-patch' }),
   row({ type: 'AWS::ELBv2::LoadBalancer', result: 'refuses', fix: 'elbv2-attributes-patch' }),
   row({ type: 'AWS::ELBv2::Listener', sharesFixWith: 'AWS::ELBv2::LoadBalancer' }),
