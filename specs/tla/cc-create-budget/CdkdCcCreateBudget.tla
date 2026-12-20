@@ -16,29 +16,50 @@
    or explicit per-type override. A stalled request outlives the poll.
    Its timeout carries the request token, but a caller timeout loses it.
    The caller keeps the original 15-minute margin for setup and reporting
-   (slow-cc-operation-timeouts.ts:120-128,152-164). A replacement has an
+   (slow-cc-operation-timeouts.ts:122-129,165-177). A replacement has an
    UPDATE caller and a CREATE poll. CallerFloor covers both caller kinds.
-   R-prefix leaves the UPDATE caller at its global timeout. *)
+   R-prefix leaves the UPDATE caller at its global timeout.
+
+   #8728 adds the explicit per-type override (Explicit, in ticks; 0 is
+   none), which wins at the caller, and the fix (Fixed): the poll cap also
+   takes the explicit value (innerWaitCapMs), a CREATE poll abandons with
+   its token Guard ticks before the caller's deadline, and the failed
+   deploy's own rollback re-polls an abandoned CREATE before deleting what
+   it depends on (rollback/own-pending-creates.ts). Before the fix the
+   rollback deleted those resources while the create still ran (blocked).
+   Further cited files:
+     src/provisioning/resource-timeout-registry.ts
+     src/deployment/deploy-engine/execute/rollback-after-failure.ts
+     src/deployment/deploy-engine/rollback/own-pending-creates.ts
+     src/deployment/cc-pending-requests.ts *)
 EXTENDS Naturals
 
-CONSTANTS Bound, Floor, CallerFloor, Headroom, GlobalBudgets
-VARIABLES ready, setup, global, elapsed, status
-vars == <<ready, setup, global, elapsed, status>>
+CONSTANTS Bound, Floor, CallerFloor, Headroom, GlobalBudgets, Explicits, Fixed, Guard
+VARIABLES ready, setup, global, explicit, elapsed, status, rollback
+vars == <<ready, setup, global, explicit, elapsed, status, rollback>>
 
 Init == /\ ready \in (0..Bound) \cup {181}
         /\ setup \in 0..2
         /\ global \in GlobalBudgets
+        /\ explicit \in Explicits
         /\ elapsed = 0
         /\ status = "polling"
+        /\ rollback = "none"
 
 Max(a, b) == IF a > b THEN a ELSE b
-\* wait.ts:91-96 and resource-budget.ts:26-30 respectively.
-PollExpired == elapsed >= Max(90, Floor)
-CallerExpired == setup + elapsed >= Max(global, CallerFloor + Headroom)
+\* wait.ts (innerWaitCapMs) and resource-budget.ts respectively.
+PollCap == IF Fixed THEN Max(Max(90, Floor), explicit) ELSE Max(90, Floor)
+CallerBudget == IF explicit > 0 THEN explicit ELSE Max(global, CallerFloor + Headroom)
+PollExpired == elapsed >= PollCap
+CallerExpired == setup + elapsed >= CallerBudget
+\* wait.ts createDeadlineHeadroomMs: after the first poll only.
+GuardFires == Fixed /\ elapsed > 0 /\ CallerBudget - (setup + elapsed) <= Guard
 
 Poll == /\ status = "polling"
-        /\ UNCHANGED <<ready, setup, global>>
-        /\ IF CallerExpired
+        /\ UNCHANGED <<ready, setup, global, explicit, rollback>>
+        /\ IF GuardFires
+              THEN /\ status' = "abandoned" /\ UNCHANGED elapsed
+              ELSE IF CallerExpired
               THEN /\ status' = "lost" /\ UNCHANGED elapsed
               ELSE IF PollExpired
               THEN /\ status' = "abandoned" /\ UNCHANGED elapsed
@@ -46,10 +67,28 @@ Poll == /\ status = "polling"
                       THEN /\ status' = "observed" /\ UNCHANGED elapsed
                       ELSE /\ elapsed' = elapsed + 1 /\ UNCHANGED status
 
-Spec == Init /\ [][Poll \/ (status # "polling" /\ UNCHANGED vars)]_vars
+\* The automatic rollback of the failed deploy. Before the fix it deleted the
+\* resources the create depends on while the create still ran. With it, the
+\* rollback re-polls first (one more poll budget, no caller deadline): a
+\* create that ends is followed (its resource deleted first). One that still
+\* has not ended stays journaled for the next run, and the rollback goes on to
+\* delete what it depends on, blocked as before.
+Rollback == /\ status = "abandoned" /\ rollback = "none"
+            /\ rollback' = IF Fixed /\ ready <= elapsed + PollCap THEN "followed" ELSE "blocked"
+            /\ UNCHANGED <<ready, setup, global, explicit, elapsed, status>>
+
+Spec == Init /\ [][Poll \/ Rollback \/ (status # "polling" /\ UNCHANGED vars)]_vars
 TypeOK == /\ status \in {"polling", "observed", "abandoned", "lost"}
           /\ elapsed \in 0..ready
+          /\ rollback \in {"none", "blocked", "followed"}
 KeepRequest == status # "lost"
 ObserveBoundedCreate == /\ (ready <= Bound => status \notin {"abandoned", "lost"})
                         /\ (status = "observed" => elapsed = ready)
+\* #8728: a create that ends inside the user's explicit budget, less setup
+\* and the guard, is observed.
+ObserveWithinExplicit ==
+  (explicit > 0 /\ ready + 2 + Guard < explicit) => status \notin {"abandoned", "lost"}
+\* #8728: the rollback deletes what an abandoned create depends on only when
+\* that create outlives one more full poll budget.
+RollbackFollowsCreate == rollback = "blocked" => ready > elapsed + PollCap
 =============================================================================

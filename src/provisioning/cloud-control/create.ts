@@ -142,7 +142,10 @@ export async function createInIdLogScope(
         createResponse.ProgressEvent.RequestToken,
         logicalId,
         'CREATE',
-        resourceType
+        resourceType,
+        undefined,
+        // go-to-k/cdkd#8728: a failed deploy journals this token.
+        true
       );
     } catch (waitError) {
       // go-to-k/cdkd#8179: a handler that failed after the service call

@@ -30,6 +30,8 @@
  * rate limit during UPDATE (#5451), while EFS waits for initial replication
  * during CREATE (#8385).
  */
+import { resolvedResourceTimeoutMs } from './resource-timeout-registry.js';
+
 export type ResourceOperation = 'CREATE' | 'UPDATE' | 'DELETE';
 
 interface SlowOperationTimeouts {
@@ -125,6 +127,14 @@ const SLOW_CC_OPERATION_TIMEOUTS: Record<string, SlowOperationTimeouts> = {
     // caller times out first, the journal loses the pending request token.
     createHeadroom: 15 * MINUTE_MS,
   },
+  // A Verified Access endpoint's create took about 20 minutes, and a Microsoft
+  // AD directory's passed the flat 15-minute poll cap too (#8728, us-east-1).
+  'AWS::EC2::VerifiedAccessEndpoint': {
+    create: 60 * MINUTE_MS,
+  },
+  'AWS::DirectoryService::MicrosoftAD': {
+    create: 60 * MINUTE_MS,
+  },
   // EKS control-plane create/delete typically runs 8-15 min and can exceed
   // the flat 15-min inner CC poll cap (issue #1315).
   'AWS::EKS::Cluster': {
@@ -132,6 +142,9 @@ const SLOW_CC_OPERATION_TIMEOUTS: Record<string, SlowOperationTimeouts> = {
     delete: 30 * MINUTE_MS,
   },
 };
+
+/** The types the table lifts, for the class test of {@link innerWaitCapMs}. */
+export const SLOW_CC_OPERATION_TYPES: readonly string[] = Object.keys(SLOW_CC_OPERATION_TIMEOUTS);
 
 /**
  * The wall-clock floor (ms) a given resource type + operation needs, or `0`
@@ -164,4 +177,26 @@ export function slowCcOperationTimeoutMs(
     case 'DELETE':
       return entry.delete ?? 0;
   }
+}
+
+/**
+ * The cap of a wait INSIDE one operation (the Cloud Control status poll, or an
+ * SDK provider's wait sized from this table): the wait's own cap, this table's
+ * floor, and the user's explicit `--resource-timeout` for the type, whichever
+ * is largest. Every inner wait sized from this table reads it here, so a value
+ * the user raised reaches the wait as it reaches the outer deadline
+ * (go-to-k/cdkd#8728: a per-type 60m stopped a Cloud Control create at the
+ * 15-minute poll cap). A value below the cap leaves the cap, as before; the
+ * outer deadline then fires first.
+ */
+export function innerWaitCapMs(
+  resourceType: string,
+  operation: ResourceOperation,
+  ownCapMs: number
+): number {
+  return Math.max(
+    ownCapMs,
+    slowCcOperationTimeoutMs(resourceType, operation),
+    resolvedResourceTimeoutMs(resourceType) ?? 0
+  );
 }

@@ -691,7 +691,9 @@ export class CloudControlProvider implements ResourceProvider {
      * `reEnableCcProtection`) pass one; every provisioning call site takes the
      * default, and a new one should have to say why it does not.
      */
-    transientGraceMs: number = this.POLL_TRANSIENT_GRACE_MS
+    transientGraceMs: number = this.POLL_TRANSIENT_GRACE_MS,
+    /** go-to-k/cdkd#8728: see `waitForOperation` in `cloud-control/wait.ts`. */
+    abandonBeforeDeadline = false
   ): Promise<ProgressEvent> {
     return waitForOperation.call(
       this,
@@ -699,7 +701,8 @@ export class CloudControlProvider implements ResourceProvider {
       logicalId,
       operation,
       resourceType,
-      transientGraceMs
+      transientGraceMs,
+      abandonBeforeDeadline
     );
   }
 

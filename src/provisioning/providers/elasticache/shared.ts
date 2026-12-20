@@ -1,5 +1,5 @@
 import { safeMsg } from '../../../utils/display-safe.js';
-import { slowCcOperationTimeoutMs } from '../../slow-cc-operation-timeouts.js';
+import { innerWaitCapMs } from '../../slow-cc-operation-timeouts.js';
 
 /**
  * How long a cache-cluster delete waits for the cluster to be gone: the Cloud
@@ -7,10 +7,10 @@ import { slowCcOperationTimeoutMs } from '../../slow-cc-operation-timeouts.js';
  * minutes, and a timeout here left the cluster `deleting` with the delete
  * reported failed (issue #4029, measured by `cc-final-snapshot-handlers`).
  */
-export const CACHE_DELETE_WAIT_MS = Math.max(
-  600_000,
-  slowCcOperationTimeoutMs('AWS::ElastiCache::CacheCluster', 'DELETE')
-);
+export function cacheDeleteWaitMs(): number {
+  // go-to-k/cdkd#8728: an explicit larger --resource-timeout raises it.
+  return innerWaitCapMs('AWS::ElastiCache::CacheCluster', 'DELETE', 600_000);
+}
 
 /**
  * How long an update waits for the cluster to report its template
@@ -20,10 +20,9 @@ export const CACHE_DELETE_WAIT_MS = Math.max(
  * also lifts the engine's update deadline for the type, so the engine does
  * not give up on a scale this wait is still following.
  */
-export const NODE_TYPE_MODIFY_WAIT_MS = Math.max(
-  60 * 60_000,
-  slowCcOperationTimeoutMs('AWS::ElastiCache::CacheCluster', 'UPDATE')
-);
+export function nodeTypeModifyWaitMs(): number {
+  return innerWaitCapMs('AWS::ElastiCache::CacheCluster', 'UPDATE', 60 * 60_000);
+}
 
 /**
  * How long after the Modify an `available` cluster still showing the old

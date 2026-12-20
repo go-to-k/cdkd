@@ -14,26 +14,26 @@
      src/provisioning/cloud-control/handler-settle.ts
 
    Code map:
-     Fail     create.ts:251 the create's catch: cleanupFailedCreateRemnant
-     Check    create.ts:321-373 a sibling's key or an unmeasured protection
+     Fail     create.ts:254 the create's catch: cleanupFailedCreateRemnant
+     Check    create.ts:324-376 a sibling's key or an unmeasured protection
               vetoes cleanup (#8310). A claim may precede the FAILED event.
               A multi-location canary's name cannot prove ownership
               (#8375). The same name can now belong to another canary.
-     Send     create.ts:568 deleteRemnantOnceSettled: one delete per attempt
-     Refused  create.ts:576 a handler refusal with a settling code
+     Send     create.ts:571 deleteRemnantOnceSettled: one delete per attempt
+     Refused  create.ts:579 a handler refusal with a settling code
               (isSettlingDeleteRefusal, handler-settle.ts:72) other than
               not-found is re-sent after the next
-              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:590 (Budget =
+              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:593 (Budget =
               its length, 4); a Ctrl-C during that wait ends it
-     Not re-sent here: a NotStabilized refusal (create.ts:579):
+     Not re-sent here: a NotStabilized refusal (create.ts:582):
               delete() spends the resource's shared re-send budget on it, so
               the two schedules never nest (handler-settle.ts:134).
-     Missing  create.ts:479-501 only CodeDeploy naming the missing group
+     Missing  create.ts:482-504 only CodeDeploy naming the missing group
               itself permits a retry after a message-only miss (#1252).
               No such message confirms a delete for a companion sweep.
-     Warn     create.ts:520 the schedule spent: the last refusal is thrown
+     Warn     create.ts:523 the schedule spent: the last refusal is thrown
               and warned "Failed to delete the remnant"
-     retry    create.ts:341 stopRetry stops a replay of CREATE after
+     retry    create.ts:344 stopRetry stops a replay of CREATE after
               unconfirmed cleanup, including skipped or abandoned deletes.
               Model a transient CREATE error which would otherwise retry.
 

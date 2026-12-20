@@ -572,7 +572,9 @@ export async function replayFailedOperationsUnbound(
             );
             result.warnings++;
             result.leftInPlace++;
-          }
+            // go-to-k/cdkd#8728: else the outcome, as a completed CREATE's delete reports it.
+          } else
+            logger.info(safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} deleted successfully`);
           if (!recordUnderIdIsNotOwn(op, stateResources)) {
             delete stateResources[op.logicalId];
             // go-to-k/cdkd#5064: the next create asks for a new name.

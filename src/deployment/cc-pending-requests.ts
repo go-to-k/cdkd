@@ -41,7 +41,7 @@ import type { RollbackJournal, RollbackJournalSegment } from '../types/rollback-
 import type { AbandonedRequestOutcome } from '../provisioning/cloud-control-provider.js';
 import { logicalIdShown, resourceTypeShown } from '../provisioning/composite-id.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
-import { displaySafe, displayStackName, safeMsg } from '../utils/display-safe.js';
+import { asIsMessage, displaySafe, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 import { dropFailedCommands } from './rollback-executor/journaled-orphans.js';
@@ -150,6 +150,17 @@ export async function resolvePendingCloudControlRequests(params: {
   resume?: (op: FailedOperation, identifier: string) => boolean;
   /** Keep settled holders even if the deploy's journal re-read fails. */
   onRewritten?: (segments: RollbackJournalSegment[]) => void;
+  /**
+   * go-to-k/cdkd#8728: the failed deploy's own rollback settles the request
+   * its CREATE abandoned, so it can delete what the create made before the
+   * resources it depends on. Worded for this run, and a request still unknown
+   * is warned about and kept in the journal rather than refusing the command.
+   */
+  ownRun?: boolean;
+  /** Settle only these request tokens (the failed deploy's own); others are left as they are. */
+  onlyTokens?: ReadonlySet<string>;
+  /** Called, after the journal rewrite, with each settled request's transform. */
+  onSettled?: (requestToken: string, settle: (op: FailedOperation) => FailedOperation) => void;
   /** Test seam for {@link ccIdentifierIsUnique}. */
   identifierUnique?: IdentifierUniqueness;
   /**
@@ -167,7 +178,11 @@ export async function resolvePendingCloudControlRequests(params: {
   underLock?: (settle: () => Promise<boolean>) => Promise<boolean>;
 }): Promise<boolean> {
   const { journal, stackName, region } = params;
-  if (pendingRequests(params.loaded).size === 0) return false;
+  const ours = (all: Map<string, PendingOp>): Map<string, PendingOp> =>
+    params.onlyTokens === undefined
+      ? all
+      : new Map([...all].filter(([token]) => params.onlyTokens!.has(token)));
+  if (ours(pendingRequests(params.loaded)).size === 0) return false;
   const settle = async (): Promise<boolean> => {
     await params.beforeSettle?.();
     let current = params.loaded;
@@ -186,7 +201,7 @@ export async function resolvePendingCloudControlRequests(params: {
         );
       }
     }
-    const pending = pendingRequests(current);
+    const pending = ours(pendingRequests(current));
     if (pending.size > 0)
       await settlePending(params, pending, {
         state: params.otherCopies,
@@ -236,6 +251,8 @@ async function settlePending(
     resume?: (op: FailedOperation, identifier: string) => boolean;
     identifierUnique?: IdentifierUniqueness;
     onRewritten?: (segments: RollbackJournalSegment[]) => void;
+    ownRun?: boolean;
+    onSettled?: (requestToken: string, settle: (op: FailedOperation) => FailedOperation) => void;
   },
   pending: Map<string, PendingOp>,
   history: CcCreateHistory
@@ -254,8 +271,11 @@ async function settlePending(
   for (const [token, op] of pending) {
     const named = `${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)})`;
     logger.info(
-      safeMsg`A previous run of ${stackShown} stopped waiting for the Cloud Control CREATE of ${named}; ` +
-        'checking how it ended...'
+      params.ownRun
+        ? safeMsg`This deploy stopped waiting for the Cloud Control CREATE of ${named}; the rollback ` +
+            'checks how it ended first...'
+        : safeMsg`A previous run of ${stackShown} stopped waiting for the Cloud Control CREATE of ${named}; ` +
+            'checking how it ended...'
     );
     const outcome = await reader.resumeAbandonedRequest(token, op.logicalId, op.resourceType);
     switch (outcome.status) {
@@ -338,6 +358,11 @@ async function settlePending(
               safeMsg`${logicalIdShown(op.logicalId)}=<its id>), or delete it, then re-run. It is kept in the ` +
               'rollback journal as a resource the failed deploy created.'
           );
+        } else if (params.ownRun && unique) {
+          logger.info(
+            safeMsg`The CREATE of ${named} ${ended} in AWS after cdkd stopped waiting, and made ` +
+              safeMsg`${madeShown}; the rollback deletes it unless its DeletionPolicy keeps it.`
+          );
         } else {
           logger.warn(
             safeMsg`The CREATE of ${named} ${ended} in AWS after cdkd stopped waiting, and made ` +
@@ -392,6 +417,23 @@ async function settlePending(
       rewritten.set(op.pendingCloudControlRequest.requestToken, orphan);
       return orphan;
     });
+    // go-to-k/cdkd#8728: the same settlement onto the caller's own copy of
+    // each op, its fields read off the journal's op the callback above built.
+    for (const [token, settlement] of settlements) {
+      if (settlement.kind === 'drop') params.onSettled?.(token, withoutPendingRequest);
+      const orphan = rewritten.get(token);
+      if (settlement.kind === 'orphan' && orphan !== undefined) {
+        params.onSettled?.(token, (op) => ({
+          ...withoutPendingRequest(op),
+          provisionedBy: orphan.provisionedBy,
+          physicalId: orphan.physicalId,
+          physicalIdRecoveredFromError: orphan.physicalIdRecoveredFromError,
+          ...(orphan.createdIdentifierUnique !== undefined && {
+            createdIdentifierUnique: orphan.createdIdentifierUnique,
+          }),
+        }));
+      }
+    }
     params.onRewritten?.(
       (history.segments ?? []).map((segment) => ({
         ...segment,
@@ -406,6 +448,15 @@ async function settlePending(
     );
   }
 
+  if (unresolved.length > 0 && params.ownRun) {
+    logger.warn(
+      'cdkd still cannot tell whether a Cloud Control CREATE this deploy stopped waiting for made ' +
+        'its resource. The rollback journal keeps the request, and the next cdkd deploy, destroy or ' +
+        // Each line was built with safeMsg above.
+        safeMsg`rollback checks it again.\n${asIsMessage(unresolved.join('\n'))}`
+    );
+    return;
+  }
   if (unresolved.length > 0) {
     const kept = [...pending.values()].filter(
       (op) => settlements.get(op.pendingCloudControlRequest.requestToken)?.kind === 'keep'

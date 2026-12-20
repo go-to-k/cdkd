@@ -59,6 +59,19 @@
 #      gone; then the gone-probes for every list, the group, the role, the
 #      state file and the journal; the state prefix's object versions are
 #      swept.
+#   E. The failed deploy's own rollback follows the abandoned CREATE
+#      (go-to-k/cdkd#8728). With the caller's credentials and
+#      `--resource-timeout AWS::EC2::PrefixList=4s`, the stack's
+#      `PrefixList` (whose Cloud Control create takes about nine seconds,
+#      measured) and `ScheduleGroup` deploy. The prefix list's poll stops
+#      about a second before its deadline and carries the token out; before
+#      #8728 the deadline's own error fired first, the token was lost and the
+#      list was left untracked. The automatic rollback then re-polls the
+#      token to SUCCESS and deletes the list FIRST, then the group. Asserted:
+#      a non-zero exit, the about-to-run-out reason, the rollback's check and
+#      made lines, the list's delete line before the group's, no skip or
+#      left-in-AWS warning, then no list named `cdkd-ccacr`, the group gone,
+#      no journal and no state record of either.
 #
 # Cost: three empty customer-managed prefix lists (free), one EventBridge
 # Scheduler schedule group (free) and one IAM role. On any failure, cleanup
@@ -728,6 +741,66 @@ if grep -qF 'Skipping failed CREATE' <<<"${DD_FLAT}" || grep -qF 'left in AWS' <
 fi
 echo "[verify] step D ok: the destroy settled ${LOGICAL_ID_SCHED}'s token, found ${SCHED_GROUP} gone and deleted ${PL_D} (rc=${DD_RC})"
 
+echo "[verify] step E: deploy with a 4s --resource-timeout for ${RESOURCE_TYPE}; the rollback follows the abandoned CREATE (go-to-k/cdkd#8728)"
+set +e
+env -u CCACR_SECOND CCACR_SG=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --resource-timeout "${RESOURCE_TYPE}=4s" --resource-warn-after "${RESOURCE_TYPE}=2s" \
+  > "${LOG_DIR}/deploy-e.log" 2>&1
+DE_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/deploy-e.log" || true
+if [ "${DE_RC}" -eq 0 ]; then
+  echo "[verify] FAIL: step E -- the deploy SUCCEEDED (expected ${LOGICAL_ID}'s 4s limit to stop its nine-second create; output above)" >&2
+  exit 1
+fi
+DE_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/deploy-e.log" | tr '\n' ' ' | tr -s ' ')"
+for needle in \
+  "CREATE of ${LOGICAL_ID} was accepted by Cloud Control API, but cdkd stopped waiting for it" \
+  "the per-resource deadline for ${LOGICAL_ID} (--resource-timeout) was about to run out" \
+  "This deploy stopped waiting for the Cloud Control CREATE of ${LOGICAL_ID} (${RESOURCE_TYPE}); the rollback checks how it ended first" \
+  "; the rollback deletes it unless its DeletionPolicy keeps it." \
+  "Rollback: ${LOGICAL_ID} deleted successfully" \
+  "Rollback: ${LOGICAL_ID_SCHED} deleted successfully"; do
+  if ! grep -qF "${needle}" <<<"${DE_FLAT}"; then
+    echo "[verify] FAIL: step E -- the deploy's output lacks '${needle}' (output above)" >&2
+    exit 1
+  fi
+done
+if grep -qF 'Skipping failed CREATE' <<<"${DE_FLAT}" || grep -qF 'left in AWS' <<<"${DE_FLAT}" \
+  || grep -qF 'The rollback journal keeps the request' <<<"${DE_FLAT}"; then
+  echo "[verify] FAIL: step E -- the rollback skipped the CREATE, left it in AWS or kept its request (output above)" >&2
+  exit 1
+fi
+E_PL_LINE="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/deploy-e.log" | grep -nF "Rollback: ${LOGICAL_ID} deleted successfully" | head -1 | cut -d: -f1)"
+E_SG_LINE="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/deploy-e.log" | grep -nF "Rollback: ${LOGICAL_ID_SCHED} deleted successfully" | head -1 | cut -d: -f1)"
+if [ "${E_PL_LINE}" -ge "${E_SG_LINE}" ]; then
+  echo "[verify] FAIL: step E -- the rollback deleted ${LOGICAL_ID_SCHED} (line ${E_SG_LINE}) before the abandoned ${LOGICAL_ID} (line ${E_PL_LINE}); the CREATE it stopped waiting for goes first" >&2
+  exit 1
+fi
+for _ in $(seq 1 30); do
+  E_LEFT="$(named_prefix_lists "${PL_NAME}")"
+  [ -z "${E_LEFT}" ] && break
+  sleep 5
+done
+if [ -n "${E_LEFT}" ]; then
+  echo "[verify] FAIL: step E -- prefix list(s) ${E_LEFT} named ${PL_NAME} still exist after the rollback (before go-to-k/cdkd#8728 the abandoned CREATE's list was left untracked)" >&2
+  exit 1
+fi
+assert_gone "step E -- schedule group ${SCHED_GROUP} still exists after the rollback" \
+  aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}"
+assert_gone "step E -- the clean rollback kept the rollback journal" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+E_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | jq -c '.resources // {} | keys' 2>/dev/null || echo '[]')"
+if [ "${E_STATE}" != "[]" ]; then
+  echo "[verify] FAIL: step E -- state still records ${E_STATE} after the rollback (expected none)" >&2
+  exit 1
+fi
+echo "[verify] step E ok: the rollback followed ${LOGICAL_ID}'s abandoned CREATE and deleted it before ${LOGICAL_ID_SCHED} (rc=${DE_RC})"
+set +e
+env -u CCACR_SECOND CCACR_SG=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force \
+  > "${LOG_DIR}/destroy-e.log" 2>&1
+set -e
+
 echo "[verify] final gone-probes"
 assert_pl_gone_eventually "prefix list ${PL_A} still exists after the run" "${PL_A}"
 assert_pl_gone_eventually "prefix list ${PL_C} still exists after the run" "${PL_C}"
@@ -751,4 +824,4 @@ rm -rf "${LOG_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-abandoned-create-resume state teardown"
 
-echo "[verify] PASS -- an abandoned Cloud Control CREATE was taken over by the next deploy, a second one was settled and named by destroy (go-to-k/cdkd#3252), and a name-keyed one deleted out of band was settled as gone (go-to-k/cdkd#7975)"
+echo "[verify] PASS -- an abandoned Cloud Control CREATE was taken over by the next deploy, a second one was settled and named by destroy (go-to-k/cdkd#3252), a name-keyed one deleted out of band was settled as gone (go-to-k/cdkd#7975), and a failed deploy's rollback followed one to its end (go-to-k/cdkd#8728)"

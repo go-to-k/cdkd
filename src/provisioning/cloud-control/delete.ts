@@ -35,7 +35,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
 import { ccProtectionProperty, ccProtectionSite } from '../cc-protection-properties.js';
-import { slowCcOperationTimeoutMs } from '../slow-cc-operation-timeouts.js';
+import { innerWaitCapMs } from '../slow-cc-operation-timeouts.js';
 import type { ResourceDeleteResult, IndeterminateGuard } from '../../types/resource.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import {
@@ -675,10 +675,7 @@ export async function deleteThroughCloudControl(
         await deleteEc2VolumeDirect(volumeEc2Client, physicalId, logicalId, {
           logger: this.logger,
           sleep: (ms) => this.sleep(ms),
-          maxWaitMs: Math.max(
-            this.MAX_WAIT_TIME_MS,
-            slowCcOperationTimeoutMs(resourceType, 'DELETE')
-          ),
+          maxWaitMs: innerWaitCapMs(resourceType, 'DELETE', this.MAX_WAIT_TIME_MS),
           // The Cloud Control status poll's own grace and classifier, passed
           // in rather than re-derived so the two waits cannot drift apart.
           transientGraceMs: this.POLL_TRANSIENT_GRACE_MS,

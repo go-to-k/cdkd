@@ -45,6 +45,7 @@ import {
   unaddressableFailedCreateMessage,
 } from '../rollback/applied-nothing.js';
 import { deletedOutsideReadDeps } from '../rollback/deleted-outside-read.js';
+import { settleOwnPendingCreates } from '../rollback/own-pending-creates.js';
 import type { DeployRun } from './run.js';
 import { movedOutputs } from '../../rollback-executor/revision-readers.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -212,13 +213,24 @@ export async function rollbackFailedDeploy(
       'auto-rollback-started',
       initialDeploy
     );
+    // go-to-k/cdkd#8728: an abandoned Cloud Control CREATE is followed to its
+    // end first, so what it made is deleted before what it depends on.
+    const rollbackFailedOps = autoRollbackJournaled
+      ? await settleOwnPendingCreates(
+          engine,
+          stackName,
+          currentState,
+          newResources,
+          failedOperations
+        )
+      : failedOperations;
     const rollbackResult = await performRollback(
       engine.rollbackDeps(),
       completedOperations,
       newResources,
       stackName,
       currentState,
-      failedOperations,
+      rollbackFailedOps,
       currentState.orphans ?? [],
       // go-to-k/cdkd#5505: the revert acts on THIS run's marks only (never a
       // name an earlier deploy left), waits for an abandoned call of the
@@ -253,7 +265,7 @@ export async function rollbackFailedDeploy(
     // and in the segment a rollback that did not finish keeps. A clean
     // rollback whose settle then fails keeps that segment as first written.
     const ownMarksChanged = syncOwnUpdateMarks(engine, [
-      ...new Set([...failedOperations, ...rollbackResult.remainingFailedOps]),
+      ...new Set([...rollbackFailedOps, ...rollbackResult.remainingFailedOps]),
     ]);
     if (autoRollbackJournaled && !autoRollbackClean) {
       await journalOwnUpdateMarks(engine, stackName, ownMarksChanged);
