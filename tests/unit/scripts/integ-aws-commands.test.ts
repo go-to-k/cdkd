@@ -504,7 +504,9 @@ describe('integ fixture aws invocations (#1402)', () => {
     // (go-to-k/cdkd#7126's sagemaker-domain-vpc fixture crossed the old ceiling).
     // Raised 11810 -> 13420 with the ceiling below at a re-measured 14439
     // (go-to-k/cdkd#8037's vpclattice-vpc-association-sg fixture crossed the old ceiling).
-    expect(stats.total).toBeGreaterThan(13420);
+    // Raised 13420 -> 15250 with the ceiling below at a re-measured 16404
+    // (go-to-k/cdkd#8040 batch 11's fixtures crossed the old ceiling).
+    expect(stats.total).toBeGreaterThan(15250);
     // Re-tracked with the total (issue #2057): 55 / 290 sat 21% and 28% below
     // the measured 70 / 404, so either could have lost a fifth of its coverage
     // silently — the same argument the total's floor rests on. A floor is only
@@ -567,7 +569,9 @@ describe('integ fixture aws invocations (#1402)', () => {
     // (go-to-k/cdkd#7126). Same ~1.135x headroom.
     // Raised 14420 -> 16390 with the floor above, at a re-measured 14439
     // (go-to-k/cdkd#8037). Same ~1.135x headroom.
-    expect(stats.total).toBeLessThan(16390);
+    // Raised 16390 -> 18620 with the floor above, at a re-measured 16404
+    // (go-to-k/cdkd#8040 batch 11). Same ~1.135x headroom.
+    expect(stats.total).toBeLessThan(18620);
     // The highest-traffic services must always be represented.
     for (const svc of ['s3api', 'lambda', 'ec2', 'iam', 'logs']) {
       expect(stats.services.has(svc), `no aws ${svc} invocation parsed`).toBe(true);
