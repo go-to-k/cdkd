@@ -534,6 +534,37 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
     }
   });
 
+  // go-to-k/cdkd#8770: the record a replacement's pending CREATE replaces,
+  // valid only beside the pending request.
+  it('accepts pendingReplacementOf beside a pending request, and refuses it alone or malformed', () => {
+    const { physicalId: _p, ...noId } = op;
+    const pendingOp = {
+      ...noId,
+      changeType: 'CREATE',
+      pendingCloudControlRequest: { requestToken: 'a1b2-c3', abandonedAt: 1 },
+      pendingReplacementOf: { physicalId: 'old', resourceType: 'AWS::SQS::Queue', deleted: true },
+    };
+    expect(
+      parseRollbackJournal(journalWith([], [pendingOp]), 'S').segments[0]!.failedOperations![0]!
+        .pendingReplacementOf
+    ).toEqual({ physicalId: 'old', resourceType: 'AWS::SQS::Queue', deleted: true });
+    const { pendingCloudControlRequest: _t, ...alone } = pendingOp;
+    expect(messageOf(journalWith([], [alone]))).toContain(
+      'pendingReplacementOf is only valid beside pendingCloudControlRequest.'
+    );
+    for (const bad of [
+      'old',
+      null,
+      { physicalId: '', resourceType: 'AWS::SQS::Queue' },
+      { physicalId: 'old' },
+      { physicalId: 'old', resourceType: 'AWS::SQS::Queue', deleted: false },
+    ]) {
+      expect(messageOf(journalWith([], [{ ...pendingOp, pendingReplacementOf: bad }]))).toContain(
+        'pendingReplacementOf must be an object with a non-empty physicalId and resourceType'
+      );
+    }
+  });
+
   // go-to-k/cdkd#3252: lets a delete skip the identity proof, so only on a
   // Cloud Control proven orphan.
   it('accepts createdIdentifierUnique on a Cloud Control proven orphan only', () => {

@@ -5,6 +5,8 @@
  * re-exports every symbol it exported, so no importer changes.
  */
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import { abandonedRequestOf } from '../../../provisioning/wait-abandoned.js';
+import { isJournalRequestToken } from '../../../types/rollback-journal-pending-replacement.js';
 import { type RollbackRetainedCopy } from '../../kept-in-history.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
@@ -184,6 +186,30 @@ export class ReplacementRunState {
    * Cleared per `deploy()`.
    */
   attemptedNameGeneration = new Map<string, number>();
+  /**
+   * go-to-k/cdkd#8770: per logical id, the request token of a replacement's
+   * Cloud Control CREATE whose wait was abandoned, so the failed row journals
+   * it beside the record it replaces (`provision-node.ts`). Cleared per
+   * `deploy()`.
+   */
+  abandonedReplacementCreates = new Map<string, string>();
+
+  /**
+   * go-to-k/cdkd#8770: run a replacement's create, noting the request token
+   * of a Cloud Control CREATE whose wait it abandoned.
+   */
+  async noteAbandonedCreate<T>(logicalId: string, create: () => Promise<T>): Promise<T> {
+    try {
+      return await create();
+    } catch (error) {
+      // Only a token the parser accepts: an unreadable journal costs every entry.
+      const abandoned = abandonedRequestOf(error);
+      if (abandoned?.operation === 'CREATE' && isJournalRequestToken(abandoned.requestToken)) {
+        this.abandonedReplacementCreates.set(logicalId, abandoned.requestToken);
+      }
+      throw error;
+    }
+  }
 
   /**
    * Record what an in-place `update()` reported about replacing the resource:
@@ -242,6 +268,8 @@ export interface ReplacementDeps {
     },
     create: () => Promise<T>
   ) => Promise<T>;
+  /** go-to-k/cdkd#8770: see `ReplacementRunState.noteAbandonedCreate`. */
+  noteAbandonedCreate: <T>(logicalId: string, create: () => Promise<T>) => Promise<T>;
   /** Does the generated-name guard check `logicalId`'s create (its replacement included)? */
   generatedNameGuarded: (logicalId: string) => boolean;
   /**

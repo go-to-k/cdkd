@@ -72,8 +72,15 @@
 #      made lines, the list's delete line before the group's, no skip or
 #      left-in-AWS warning, then no list named `cdkd-ccacr`, the group gone,
 #      no journal and no state record of either.
+#   F. A REPLACEMENT whose Cloud Control create is abandoned (go-to-k/cdkd#8770).
+#      The list is deployed as `cdkd-ccacr`, then CCACR_F_NAME=true renames it to
+#      `cdkd-ccacr-f` with `--replace-resource PrefixList` (a replacement, created
+#      first since the name changes) under a 4s limit: the new copy's create is
+#      abandoned, journaled beside the old record, and the rollback follows it
+#      and deletes the new copy. Asserted: the rollback lines, state still on the
+#      old list (live), no list named `cdkd-ccacr-f`, and no pending request left.
 #
-# Cost: three empty customer-managed prefix lists (free), one EventBridge
+# Cost: up to five empty customer-managed prefix lists (free; step F adds two), one EventBridge
 # Scheduler schedule group (free) and one IAM role. On any failure, cleanup
 # deletes the role, destroys the stack and deletes every prefix list this run
 # names or created and the schedule group by its name.
@@ -238,7 +245,7 @@ cleanup() {
     (cd "${TEST_DIR}" && CCACR_SECOND=true CCACR_SG=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
     # Then by id: the abandoned creates' lists (no state record may hold
     # them), and any list under this run's names a failed destroy left.
-    leftover="$(named_prefix_lists "${PL_NAME},${PL_NAME_2}" 2>/dev/null)"
+    leftover="$(named_prefix_lists "${PL_NAME},${PL_NAME_2},${PL_NAME}-f" 2>/dev/null)"
     for id in ${PL_A} ${PL_C} ${PL_D} ${leftover}; do
       delete_pl "${id}"
     done
@@ -801,15 +808,74 @@ env -u CCACR_SECOND CCACR_SG=true ${CLI} destroy "${STACK}" --state-bucket "${ST
   > "${LOG_DIR}/destroy-e.log" 2>&1
 set -e
 
+echo "[verify] step F: a REPLACEMENT whose Cloud Control create is abandoned is followed by the rollback (go-to-k/cdkd#8770)"
+env -u CCACR_SECOND -u CCACR_SG ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/deploy-f1.log" 2>&1 \
+  || { sed 's/^/  /' "${LOG_DIR}/deploy-f1.log"; echo "[verify] FAIL: step F -- the initial IPv4 deploy failed (output above)" >&2; exit 1; }
+PL_F_OLD="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg l "${LOGICAL_ID}" '.resources[$l].physicalId // ""')"
+case "${PL_F_OLD}" in
+  pl-?*) ;;
+  *) echo "[verify] FAIL: step F -- state records ${LOGICAL_ID} as '${PL_F_OLD}' (expected a prefix-list id)" >&2; exit 1 ;;
+esac
+set +e
+env -u CCACR_SECOND -u CCACR_SG CCACR_F_NAME=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --replace-resource "${LOGICAL_ID}" --force-stateful-recreation \
+  --resource-timeout "${RESOURCE_TYPE}=4s" --resource-warn-after "${RESOURCE_TYPE}=2s" \
+  > "${LOG_DIR}/deploy-f2.log" 2>&1
+DF_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/deploy-f2.log" || true
+if [ "${DF_RC}" -eq 0 ]; then
+  echo "[verify] FAIL: step F -- the replacing deploy SUCCEEDED (expected the 4s limit to stop its nine-second create)" >&2
+  exit 1
+fi
+DF_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/deploy-f2.log" | tr '\n' ' ' | tr -s ' ')"
+for needle in \
+  "CREATE of ${LOGICAL_ID} was accepted by Cloud Control API, but cdkd stopped waiting for it" \
+  "This deploy stopped waiting for the Cloud Control CREATE of ${LOGICAL_ID} (${RESOURCE_TYPE}); the rollback checks how it ended first" \
+  "; the rollback deletes it unless its DeletionPolicy keeps it."; do
+  if ! grep -qF "${needle}" <<<"${DF_FLAT}"; then
+    echo "[verify] FAIL: step F -- the deploy's output lacks '${needle}' (before go-to-k/cdkd#8770 a replacement's abandoned CREATE was not journaled; output above)" >&2
+    exit 1
+  fi
+done
+PL_F_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg l "${LOGICAL_ID}" '.resources[$l].physicalId // ""')"
+if [ "${PL_F_STATE}" != "${PL_F_OLD}" ]; then
+  echo "[verify] FAIL: step F -- state records ${LOGICAL_ID} as '${PL_F_STATE}' after the rollback (expected the old ${PL_F_OLD})" >&2
+  exit 1
+fi
+assert_pl_live "step F" "${PL_F_OLD}" "the rollback keeps the replaced list"
+F_LEFT=""
+for _ in $(seq 1 30); do
+  F_LEFT="$(named_prefix_lists "${PL_NAME}-f")"
+  [ -z "${F_LEFT}" ] && break
+  sleep 5
+done
+if [ -n "${F_LEFT}" ]; then
+  echo "[verify] FAIL: step F -- prefix list(s) ${F_LEFT} named ${PL_NAME}-f still exist (the replacement's new copy was left untracked)" >&2
+  exit 1
+fi
+if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" >/dev/null 2>&1; then
+  F_PENDING="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - | jq '[.segments[]?.failedOperations[]? | select(.pendingCloudControlRequest != null)] | length')"
+  if [ "${F_PENDING}" != "0" ]; then
+    echo "[verify] FAIL: step F -- the journal still holds ${F_PENDING} pending request(s) after the rollback followed the create" >&2
+    exit 1
+  fi
+fi
+echo "[verify] step F ok: the rollback followed the replacement's abandoned CREATE and deleted its new copy (rc=${DF_RC})"
+set +e
+env -u CCACR_SECOND -u CCACR_SG ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/destroy-f.log" 2>&1
+set -e
+assert_pl_gone_eventually "step F -- ${PL_F_OLD} still exists after destroy" "${PL_F_OLD}"
+
 echo "[verify] final gone-probes"
 assert_pl_gone_eventually "prefix list ${PL_A} still exists after the run" "${PL_A}"
 assert_pl_gone_eventually "prefix list ${PL_C} still exists after the run" "${PL_C}"
 assert_pl_gone_eventually "prefix list ${PL_D} still exists after the run" "${PL_D}"
 assert_gone "schedule group ${SCHED_GROUP} still exists after the run" \
   aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}"
-LEFT_LISTS="$(named_prefix_lists "${PL_NAME},${PL_NAME_2}")"
+LEFT_LISTS="$(named_prefix_lists "${PL_NAME},${PL_NAME_2},${PL_NAME}-f")"
 if [ -n "${LEFT_LISTS}" ]; then
-  echo "[verify] FAIL: prefix list(s) ${LEFT_LISTS} named ${PL_NAME} / ${PL_NAME_2} still exist after the run" >&2
+  echo "[verify] FAIL: prefix list(s) ${LEFT_LISTS} named ${PL_NAME} / ${PL_NAME_2} / ${PL_NAME}-f still exist after the run" >&2
   exit 1
 fi
 assert_gone "state file ${STATE_KEY} still exists after destroy" \

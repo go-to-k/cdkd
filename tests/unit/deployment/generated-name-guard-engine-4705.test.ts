@@ -7,6 +7,7 @@
  * created as before; a dry run asks nothing.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { buildProgram } from '../../../src/cli/program.js';
@@ -254,7 +255,11 @@ describe('the generated-name guard through the deploy engine (go-to-k/cdkd#4705)
       resolvedProps: {},
     };
     const engineWith = (verdict: unknown) =>
-      ({ generatedNameGuard: guardOf(verdict), logger: getLogger() }) as never;
+      ({
+        generatedNameGuard: guardOf(verdict),
+        logger: getLogger(),
+        replacementRun: new ReplacementRunState(),
+      }) as never;
     await expect(
       guardedReplacementCreate(
         engineWith({ kind: 'licensed', holder: urlOf('App-Q2'), via: 'ledger' }),

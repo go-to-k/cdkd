@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { replaceDeleteFirstAndRecreate } from '../../../src/deployment/deploy-engine/replacement.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
+import { markWaitAbandoned } from '../../../src/provisioning/wait-abandoned.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -112,6 +113,19 @@ describe('a delete-first re-create is not aborted by a sibling failure (A5)', ()
 
     expect(attempts).toBe(2);
     expect(tableExists).toBe(true);
+  }, 20_000);
+
+  // go-to-k/cdkd#8770: an abandoned Cloud Control CREATE of the re-create is
+  // noted, so the failed row journals its token beside the replaced record.
+  it('notes the request token of a re-create whose Cloud Control wait was abandoned', async () => {
+    vi.mocked(provider.create).mockRejectedValue(
+      markWaitAbandoned(new Error('CREATE of Table: cdkd stopped waiting'), {
+        requestToken: 'tok-8770-planned',
+        operation: 'CREATE',
+      })
+    );
+    await expect(recreate()).rejects.toThrow(/stopped waiting/);
+    expect(engine.replacementRun.abandonedReplacementCreates.get('Table')).toBe('tok-8770-planned');
   }, 20_000);
 
   it("the user's interrupt still stops it", async () => {

@@ -23,6 +23,10 @@
  */
 
 import type { CompletedOperation, FailedOperation } from '../deployment/rollback-executor.js';
+import {
+  isJournalRequestToken,
+  pendingReplacementOfProblem,
+} from './rollback-journal-pending-replacement.js';
 import type { StackState } from './state.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
@@ -548,7 +552,7 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
       pending === null ||
       Array.isArray(pending) ||
       typeof p['requestToken'] !== 'string' ||
-      !/^[-A-Za-z0-9+/=]{1,128}$/.test(p['requestToken']) ||
+      !isJournalRequestToken(p['requestToken']) ||
       typeof p['abandonedAt'] !== 'number' ||
       !Number.isFinite(p['abandonedAt'])
     ) {
@@ -569,6 +573,12 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
       );
     }
   }
+  // go-to-k/cdkd#8770: beside a pending request only (rollback-journal-pending-replacement.ts).
+  const pendingOfProblem = pendingReplacementOfProblem(o['pendingReplacementOf'], pending);
+  if (pendingOfProblem?.field !== undefined)
+    fail(pendingOfProblem.field, o['pendingReplacementOf'], pendingOfProblem.text);
+  if (pendingOfProblem?.field === undefined && pendingOfProblem !== undefined)
+    refuseMalformed(shownStack, `${where}.${pendingOfProblem.text}`);
   // go-to-k/cdkd#4655: COMPUTED from the provider's read, on a proven orphan
   // only; it is compared, never sent to AWS.
   const identity: unknown = o['createdResourceIdentity'];

@@ -215,6 +215,14 @@ export interface PendingCloudControlRequest {
   abandonedAt: number;
 }
 
+/** go-to-k/cdkd#8770: the record a pending replacement CREATE replaces. */
+export interface PendingReplacementOf {
+  physicalId: string;
+  resourceType: string;
+  /** The replacement deleted it before the create (delete-first). */
+  deleted?: true | undefined;
+}
+
 export interface FailedOperation {
   /** Logical ID of the resource */
   logicalId: string;
@@ -267,6 +275,14 @@ export interface FailedOperation {
    * physical id. ADDITIVE, no `journalVersion` bump: an older binary ignores it.
    */
   pendingCloudControlRequest?: PendingCloudControlRequest | undefined;
+  /**
+   * go-to-k/cdkd#8770: beside {@link pendingCloudControlRequest}, the record a
+   * REPLACEMENT's abandoned CREATE was replacing. The settle that turns the op
+   * into a proven orphan writes these as `replacedPhysicalId` /
+   * `replacedResourceType` / `replacedResourceDeleted`, so it is a replacement
+   * orphan like a provider-proven one. ADDITIVE, no `journalVersion` bump.
+   */
+  pendingReplacementOf?: PendingReplacementOf | undefined;
   /**
    * go-to-k/cdkd#3252: on a Cloud Control proven orphan, `true` when its
    * settle proved the identifier unique — a component AWS minted (a

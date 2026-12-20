@@ -35,6 +35,7 @@ import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-s
 import { OWN_RECORD_READERS } from '../../../src/deployment/own-name-holder.js';
 import { markReplayMayCollide } from '../../../src/deployment/retryable-errors.js';
 import { withSkipPrefix, withStackScope } from '../../../src/provisioning/resource-name.js';
+import { markWaitAbandoned } from '../../../src/provisioning/wait-abandoned.js';
 
 // go-to-k/cdkd#4438: a Retain that leaves the old resource alive rotates the
 // stack's create-token nonce; the type filter lives in the ledger module.
@@ -628,6 +629,51 @@ describe('DeployEngine — create-first when a replacement moves its name (#3931
       expect(err!.message).toContain('Nothing was deleted');
       expect(isMarkedNonRetryable(err)).toBe(true);
       expect(h.callOrder).toEqual(['update', 'create']);
+    });
+  });
+
+  // go-to-k/cdkd#8770: each recreate arm notes the token of a replacement
+  // CREATE whose wait was abandoned, which provision-node journals beside the
+  // UPDATE; the destroy-then-create arm also notes the old copy is gone.
+  describe('an abandoned recreate CREATE (go-to-k/cdkd#8770)', () => {
+    const abandoned = (op: 'CREATE' | 'UPDATE' = 'CREATE') =>
+      markWaitAbandoned(new Error('cdkd stopped waiting'), { requestToken: 'tok-8770', operation: op });
+
+    it('the create-first arm (a moved name) notes the token, the old copy untouched', async () => {
+      h.createFailures = [abandoned()];
+      const engine = makeEngine(h, { recreateViaSdkProvider: true });
+      await provision(engine, { recorded: 'my-fn', desired: 'free-name' });
+      expect(h.callOrder).toEqual(['create']);
+      expect(engine.replacementRun.abandonedReplacementCreates.get('Fn')).toBe('tok-8770');
+      expect(engine.replacementRun.oldDeletedBeforeCreate.has('Fn')).toBe(false);
+    });
+
+    it('the destroy-then-create arm notes the token and that the old copy is gone', async () => {
+      h.createFailures = [abandoned()];
+      const engine = makeEngine(h, { recreateViaSdkProvider: true });
+      await provision(engine, { recorded: 'my-fn', desired: 'my-fn' });
+      expect(h.callOrder).toEqual(['delete', 'create']);
+      expect(engine.replacementRun.abandonedReplacementCreates.get('Fn')).toBe('tok-8770');
+      expect(engine.replacementRun.oldDeletedBeforeCreate.has('Fn')).toBe(true);
+    });
+
+    it('notes no token for an abandoned wait of another operation', async () => {
+      h.createFailures = [abandoned('UPDATE')];
+      const engine = makeEngine(h, { recreateViaSdkProvider: true });
+      await provision(engine, { recorded: 'my-fn', desired: 'free-name' });
+      expect(engine.replacementRun.abandonedReplacementCreates.has('Fn')).toBe(false);
+    });
+
+    it('notes no token the journal parser would refuse', async () => {
+      h.createFailures = [
+        markWaitAbandoned(new Error('cdkd stopped waiting'), {
+          requestToken: 'not a token!',
+          operation: 'CREATE',
+        }),
+      ];
+      const engine = makeEngine(h, { recreateViaSdkProvider: true });
+      await provision(engine, { recorded: 'my-fn', desired: 'free-name' });
+      expect(engine.replacementRun.abandonedReplacementCreates.has('Fn')).toBe(false);
     });
   });
 

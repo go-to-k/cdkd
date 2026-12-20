@@ -6,7 +6,7 @@ import {
   getCurrentStackInstanceId,
 } from '../../../provisioning/resource-name.js';
 import { timePhase } from '../../../utils/phase-timings.js';
-import { type ResourceChange } from '../../../types/state.js';
+import { type ResourceChange, type ResourceState } from '../../../types/state.js';
 import { DagExecutor } from '../../dag-executor.js';
 import { recordAfterMovedFailure } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { extractTemplateAttributes } from '../record-shape.js';
@@ -417,6 +417,28 @@ export async function provisionCreateUpdateNode(
       failedOperations.push(replacementOrphanOp);
       noteChildProgress(stackName, 'recorded');
     }
+    // go-to-k/cdkd#8770: a replacement's Cloud Control CREATE whose wait was
+    // abandoned is journaled as a plain one is, naming the record it
+    // replaces: the settle turns it into this replacement's orphan.
+    const abandonedReplacementToken =
+      replaced !== undefined && replacementCreatedId === undefined
+        ? engine.replacementRun.abandonedReplacementCreates.get(logicalId)
+        : undefined;
+    if (abandonedReplacementToken !== undefined && replaced !== undefined) {
+      failedOperations.push(
+        pendingReplacementOpFor(
+          engine,
+          template,
+          logicalId,
+          change.resourceType,
+          replaced,
+          abandonedReplacementToken,
+          refused,
+          attemptedGeneration
+        )
+      );
+      noteChildProgress(stackName, 'recorded');
+    }
     // go-to-k/cdkd#5511: this operation's deadline fired, which drops the
     // provider's later (marked) error, so what the provider reported to
     // `createdSink` when its create call returned stands in for the mark.
@@ -654,4 +676,43 @@ function notInvokedError(
       )
     )
   );
+}
+
+/**
+ * go-to-k/cdkd#8770: the journal entry for a replacement's Cloud Control
+ * CREATE whose wait was abandoned: a pending request, as a plain create's is
+ * (`provision-node.ts`), naming the record it replaces. The settle that proves
+ * what it made turns it into the {@link replacementOrphanOpFor} shape.
+ */
+function pendingReplacementOpFor(
+  engine: DeployRun['engine'],
+  template: CloudFormationTemplate,
+  logicalId: string,
+  resourceType: string,
+  record: ResourceState,
+  requestToken: string,
+  refused: boolean,
+  nameGeneration: number | undefined
+): FailedOperation {
+  return {
+    logicalId,
+    changeType: 'CREATE',
+    resourceType,
+    provisionedBy: 'cc-api',
+    pendingCloudControlRequest: { requestToken, abandonedAt: Date.now() },
+    pendingReplacementOf: {
+      physicalId: record.physicalId,
+      resourceType: record.resourceType,
+      ...(engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
+        deleted: true as const,
+      }),
+    },
+    deletionPolicy: journaledOrphanPolicy(
+      extractTemplateAttributes(template, logicalId).deletionPolicy
+    ),
+    ...(nameGeneration !== undefined && { nameGeneration }),
+    ...(!refused && {
+      attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
+    }),
+  };
 }

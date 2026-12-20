@@ -180,6 +180,8 @@ export function replacementDeps(this: DeployEngine): ReplacementDeps {
     inlinePolicyClaimedFor: (...args) => this.inlinePolicyClaimedFor(...args),
     recordEvent: (...args) => this.recordEvent(...args),
     guardedReplacementCreate: (input, create) => guardedReplacementCreate(this, input, create),
+    noteAbandonedCreate: (logicalId, create) =>
+      this.replacementRun.noteAbandonedCreate(logicalId, create),
     generatedNameGuarded: (logicalId) =>
       this.generatedNameGuard?.candidate(logicalId) !== undefined,
     ownStateRecords: () => this.replacementRun.supersededHost,

@@ -526,8 +526,11 @@ export async function guardedReplacementCreate<T>(
      */
     keepsName?: boolean;
   },
-  create: () => Promise<T>
+  createCall: () => Promise<T>
 ): Promise<T> {
+  // go-to-k/cdkd#8770: an abandoned Cloud Control CREATE's token is noted.
+  const create = (): Promise<T> =>
+    engine.replacementRun.noteAbandonedCreate(input.logicalId, createCall);
   const guard = engine.generatedNameGuard;
   if (input.keepsName === true || guard?.candidate(input.logicalId) === undefined) {
     return create();

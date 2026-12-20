@@ -209,6 +209,130 @@ describe('resolvePendingCloudControlRequests (#3252)', () => {
     expect(log.warn.mock.calls.join('\n')).toContain('my-group');
   });
 
+  // go-to-k/cdkd#8770: a replacement's pending CREATE settles into the
+  // replacement orphan shape, naming the record it replaced.
+  it('turns a replacement’s pending CREATE into a replacement orphan naming the replaced record', async () => {
+    const op: FailedOperation = {
+      ...pendingOp('Logs', 't1'),
+      pendingReplacementOf: { physicalId: 'old-group', resourceType: 'AWS::Logs::LogGroup', deleted: true },
+    };
+    const journal = memoryJournal(journalOf(op));
+    const settled = new Map<string, (o: FailedOperation) => FailedOperation>();
+    await resolvePendingCloudControlRequests({
+      ...base,
+      journal,
+      loaded: structuredClone(journal.current()),
+      reader: () => readerOf({ t1: { status: 'succeeded', identifier: 'new-group' } }),
+      logger: logger(),
+      stateResources: { Logs: { resourceType: 'AWS::Logs::LogGroup', physicalId: 'old-group' } },
+      onSettled: (token, settle) => settled.set(token, settle),
+    });
+    const [written] = journal.current()!.segments[0]!.failedOperations!;
+    expect(written).toMatchObject({
+      physicalId: 'new-group',
+      physicalIdRecoveredFromError: true,
+      replacedPhysicalId: 'old-group',
+      replacedResourceType: 'AWS::Logs::LogGroup',
+      replacedResourceDeleted: true,
+    });
+    expect(written).not.toHaveProperty('pendingReplacementOf');
+    expect(written).not.toHaveProperty('pendingCloudControlRequest');
+    // The caller's own copy settles the same way.
+    expect(settled.get('t1')!(op)).toMatchObject({
+      physicalId: 'new-group',
+      replacedPhysicalId: 'old-group',
+      replacedResourceDeleted: true,
+    });
+  });
+
+  it('a replacement’s pending CREATE that made nothing drops both the token and the replaced record', async () => {
+    const op: FailedOperation = {
+      ...pendingOp('Logs', 't1'),
+      pendingReplacementOf: { physicalId: 'old-group', resourceType: 'AWS::Logs::LogGroup' },
+    };
+    const journal = memoryJournal(journalOf(op));
+    await resolvePendingCloudControlRequests({
+      ...base,
+      journal,
+      loaded: structuredClone(journal.current()),
+      reader: () => readerOf({ t1: { status: 'failed' } }),
+      logger: logger(),
+    });
+    const [written] = journal.current()!.segments[0]!.failedOperations!;
+    expect(written).not.toHaveProperty('pendingReplacementOf');
+    expect(written).not.toHaveProperty('replacedPhysicalId');
+    expect(written).not.toHaveProperty('pendingCloudControlRequest');
+  });
+
+  // go-to-k/cdkd#8770: a new copy under the replaced copy's own id (state
+  // unread, as `cdkd rollback` without a record) is left in place rather
+  // than journaled as an orphan the parser refuses.
+  it('drops a replacement’s pending CREATE that made the id of the copy it replaced', async () => {
+    const op: FailedOperation = {
+      ...pendingOp('Logs', 't1'),
+      pendingReplacementOf: { physicalId: 'my-group', resourceType: 'AWS::Logs::LogGroup', deleted: true },
+    };
+    const journal = memoryJournal(journalOf(op));
+    const log = logger();
+    await resolvePendingCloudControlRequests({
+      ...base,
+      journal,
+      loaded: structuredClone(journal.current()),
+      reader: () => readerOf({ t1: { status: 'succeeded', identifier: 'my-group' } }),
+      logger: log,
+    });
+    const [written] = journal.current()!.segments[0]!.failedOperations!;
+    expect(written).not.toHaveProperty('physicalId');
+    expect(written).not.toHaveProperty('replacedPhysicalId');
+    expect(written).not.toHaveProperty('pendingCloudControlRequest');
+    expect(log.warn.mock.calls.join('\n')).toContain('the id of the resource it was replacing');
+  });
+
+  it('never tells a user to import a replacement’s non-unique new copy over the record', async () => {
+    const op: FailedOperation = {
+      ...pendingOp('Logs', 't1'),
+      pendingReplacementOf: { physicalId: 'old-group', resourceType: 'AWS::Logs::LogGroup' },
+    };
+    const journal = memoryJournal(journalOf(op));
+    const log = logger();
+    await resolvePendingCloudControlRequests({
+      ...base,
+      identifierUnique: () => Promise.resolve(false),
+      journal,
+      loaded: structuredClone(journal.current()),
+      stateResources: { Logs: { resourceType: 'AWS::Logs::LogGroup', physicalId: 'old-group' } },
+      resume: () => true,
+      reader: () => readerOf({ t1: { status: 'succeeded', identifier: 'new-group' } }),
+      logger: log,
+    });
+    const warned = log.warn.mock.calls.join('\n');
+    expect(warned).toContain('Do not import it as Logs');
+    expect(warned).not.toContain('Adopt it with');
+    expect(journal.current()!.segments[0]!.failedOperations![0]).toMatchObject({
+      physicalId: 'new-group',
+      replacedPhysicalId: 'old-group',
+    });
+  });
+
+  it('never tells a user to import an expired replacement request’s copy', async () => {
+    const op: FailedOperation = {
+      ...pendingOp('Logs', 't1'),
+      pendingReplacementOf: { physicalId: 'old-group', resourceType: 'AWS::Logs::LogGroup' },
+    };
+    const journal = memoryJournal(journalOf(op));
+    const log = logger();
+    await resolvePendingCloudControlRequests({
+      ...base,
+      journal,
+      loaded: structuredClone(journal.current()),
+      reader: () => readerOf({ t1: { status: 'not-found' } }),
+      logger: log,
+    });
+    const warned = log.warn.mock.calls.join('\n');
+    expect(warned).toContain('it was the new copy of a replacement');
+    expect(warned).not.toContain('cdkd import');
+  });
+
   it('a FAILED create that left a remnant is a proven orphan too', async () => {
     const journal = memoryJournal(journalOf(pendingOp('Logs', 't1')));
     await resolvePendingCloudControlRequests({

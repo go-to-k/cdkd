@@ -26,7 +26,10 @@ async function probe(plan: typeof plans[number], logicalId: string, currentResou
   } };
   const deps = {
     logger: { info: () => {} },
-    replacementRun: { oldDeletedBeforeCreate: new Set() },
+    replacementRun: {
+      oldDeletedBeforeCreate: new Set(),
+      noteAbandonedCreate: (_: string, fn: () => Promise<unknown>) => fn(),
+    },
     guardedReplacementCreate: (_: unknown, fn: () => Promise<unknown>) => fn(),
     withRetry: (fn: () => Promise<unknown>) => fn(),
     secretsRun: () => ({ secretNameNeedles: new Map(), perResourceSecrets: new Map() }),
