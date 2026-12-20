@@ -28,7 +28,7 @@
                     part of the patch (`partial`), deletes the resource
                     (`delete`), applies nothing (`nothing`), or finds no
                     resource (`notfound`, only when it is gone).  MarkSent
-                    (main): update.ts:689 -> markTouchedKeysOnFailure
+                    (main): update.ts:678 -> markTouchedKeysOnFailure
                     (failed-update-marks.ts:58) marks every key the accepted
                     patch touched unsettled, except on the handler's own
                     NotFound (failed-update-marks.ts:66).  The record keeps

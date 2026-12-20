@@ -3,6 +3,8 @@ import { numberParameterText } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import { healLegacyLiteralSpellings } from '../legacy-literal-heal.js';
 import { healZonelessDbInstanceRecords } from '../../zoneless-db-instance-heal.js';
+import { healMovedCcIdentifiers } from '../../../provisioning/cloud-control/moved-identifier.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { readDbInstanceAvailabilityZone } from '../../../provisioning/providers/rds/live-zone.js';
 import { freshNoEchoParametersWithDeclared, noEchoDiffComparison } from '../noecho.js';
 import { diffLogMasker, redactParametersForDiff } from '../masking.js';
@@ -115,6 +117,12 @@ export async function calculateDeployDiff(
     readLiveZone: (identifier) => readDbInstanceAvailabilityZone(identifier, engine.stackRegion),
     log: (line, level) => engine.logger[level](line),
   });
+  // go-to-k/cdkd#8695: a Cloud Control record still naming the identifier an update moved it off.
+  for (const logicalId of healMovedCcIdentifiers(currentState.resources)) {
+    engine.logger.debug(
+      safeMsg`${logicalId}: its record now names the identifier its properties form`
+    );
+  }
   const maskedInputSourcesForDiff = maskedInputSources(
     engine.resolverContextDeps(),
     effectiveTemplate,

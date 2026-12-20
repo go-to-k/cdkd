@@ -7,6 +7,7 @@
  * `rollback-executor.ts` (go-to-k/cdkd#5835).
  */
 
+import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
 import type { ReplayMoves } from './plan/classify.js';
 import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -244,6 +245,15 @@ export async function replaySingle(
       }
     }
   } catch (rollbackError) {
+    // go-to-k/cdkd#8701: a revert whose send moved the identifier, then failed.
+    if (op.changeType === 'UPDATE' && stateResources[op.logicalId] !== undefined) {
+      stateResources[op.logicalId] = recordAfterMovedFailure(
+        stateResources[op.logicalId]!,
+        rollbackError,
+        op.logicalId,
+        op.previousState?.properties
+      );
+    }
     if (onFailure?.(rollbackError) === true) return;
     refusedAsInvalid = refusedAsInvalidRequest(rollbackError);
     // Best-effort: warn and continue with remaining rollbacks.

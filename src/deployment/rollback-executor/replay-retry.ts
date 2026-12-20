@@ -1,3 +1,4 @@
+import { UPDATABLE_IDENTIFIER_FIELDS } from '../../provisioning/cloud-control/moved-identifier.js';
 import type { ResourceState } from '../../types/state.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
 import type {
@@ -605,7 +606,23 @@ function recordAfterRollbackUpdateUnsettled(
     result.wasReplaced && typeof result.physicalId === 'string' && result.physicalId !== ''
       ? result.physicalId
       : undefined;
-  if (!result.effectiveProperties && returned === undefined && replacedId === undefined) {
+  // go-to-k/cdkd#8701: an in-place revert that moved a Cloud Control identifier answers the moved one.
+  const movedId =
+    !result.wasReplaced &&
+    // Only a Cloud Control record: an SDK one reverted through Cloud Control (#6976) keeps its SDK id.
+    restored.provisionedBy === 'cc-api' &&
+    UPDATABLE_IDENTIFIER_FIELDS.has(restored.resourceType) &&
+    typeof result.physicalId === 'string' &&
+    result.physicalId !== '' &&
+    result.physicalId !== restored.physicalId
+      ? result.physicalId
+      : undefined;
+  if (
+    !result.effectiveProperties &&
+    returned === undefined &&
+    replacedId === undefined &&
+    movedId === undefined
+  ) {
     return restored;
   }
   // Copied, not aliased: the record outlives the call and a provider is free to
@@ -619,6 +636,7 @@ function recordAfterRollbackUpdateUnsettled(
   return {
     ...(returned === undefined && idChanged ? withoutAttributes : restored),
     ...(replacedId !== undefined && { physicalId: replacedId }),
+    ...(movedId !== undefined && { physicalId: movedId }),
     ...(result.effectiveProperties && {
       properties: copyClaimingProviderBag(result.effectiveProperties),
     }),

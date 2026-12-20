@@ -43,9 +43,9 @@
      fwd      create P, C, F (create.ts:355 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:232 sortRollbackCreates), best-effort continue
-              (replay-single.ts:259); each delete retried by
+              (replay-single.ts:260); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:395,
-              replay-retry.ts:475, budget replay-retry.ts:435)     RbDelBudget
+              replay-retry.ts:476, budget replay-retry.ts:436)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
      destroy  delete F, C, P (delete-resource.ts:423 maxAttempts 3); a failed
               delete still lets its producers run (delete-dag.ts:39-41)

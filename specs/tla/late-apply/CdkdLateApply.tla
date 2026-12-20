@@ -41,14 +41,14 @@
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
          patch gets an add of it (resender, unapplied-update.ts:209,
-         update.ts:259).  The previous side itself is left as it is.
-       - the read-back right after the call (update.ts:795) may lag
+         update.ts:256).  The previous side itself is left as it is.
+       - the read-back right after the call (update.ts:787) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
          keeps the previous side's value (withPreviousAtPaths,
          unapplied-update.ts:140).  MarkUnsettled = TRUE (main): the result
-         names P (`leftUnsettled`, update.ts:894), and the record marks it
-         (update-in-place.ts:702, :905; replay-retry.ts:571).
+         names P (`leftUnsettled`, update.ts:886), and the record marks it
+         (update-in-place.ts:702, :905; replay-retry.ts:572).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:457;
          update-in-place.ts:689; the revert's withUnprovenUnsettled).
@@ -56,7 +56,7 @@
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
        the forward record is saved, the journal keeps the pre-deploy record).
-     Revert  (replay-revert.ts:800, desired = the restored record, previous
+     Revert  (replay-revert.ts:801, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
        (classify.ts:585); ClassifyGate = TRUE (main) keeps a record naming
@@ -102,7 +102,7 @@
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
-         unapplied member (update.ts:884) instead of keeping it.
+         unapplied member (update.ts:876) instead of keeping it.
      A6  DetectRemoval stays FALSE in LA.cfg (main): #7099's detector leaves
          a removal out, as CloudFormation keeps some removed values by design.
          #8493 (revert) and #8509 (deploy) confirm the re-add instead.
@@ -223,8 +223,8 @@ Update(d, r, u, lagged, drop, vis, pend) ==
   IN <<vis1, pend1, RecO(val1, uns1, read)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:235;
-\* update.ts:137): reads until P has shown d for a window longer than any
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:236;
+\* update.ts:138): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps
 \* P unsettled; a deploy warns and records P unsettled (a value AWS never

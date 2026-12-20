@@ -816,6 +816,7 @@
         "rollback-replay-effective-props",
         "rollback-same-id-recreate",
         "rollback-sqs-cooldown",
+        "route53",
         "s3-bucket-policy-existing",
         "s3-lifecycle",
         "s3-vectors",
@@ -1645,7 +1646,8 @@
         "efs-replication",
         "eventbridge-archive",
         "force-delete-options",
-        "pipes-input-template-removal"
+        "pipes-input-template-removal",
+        "route53"
       ]
     },
     {
@@ -1746,6 +1748,7 @@
         "remove-protection",
         "replacement-rename-onto-holder",
         "rollback-replay-cc-generated-name",
+        "route53",
         "s3-bucket-policy-existing",
         "s3-tables",
         "s3-vectors",

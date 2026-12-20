@@ -1,5 +1,6 @@
 /** The failed-op replay, split out of `rollback-executor.ts` (go-to-k/cdkd#5835). */
 
+import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { identityWarner } from '../../provisioning/recorded-identity.js';
@@ -861,7 +862,7 @@ export async function replayFailedOperationsUnbound(
             {
               provider,
               logicalId: op.logicalId,
-              physicalId: current.physicalId,
+              physicalId: stateResources[op.logicalId]!.physicalId, // #8695: the id the revert left
               resourceType: op.resourceType,
               recordedProperties: current.properties ?? {},
               names: converge.unsettledProperties ?? new Set(),
@@ -941,6 +942,15 @@ export async function replayFailedOperationsUnbound(
         }
       }
     } catch (revertError) {
+      // go-to-k/cdkd#8701: a revert whose send moved the identifier, then failed.
+      if (op.changeType === 'UPDATE' && stateResources[op.logicalId] !== undefined) {
+        stateResources[op.logicalId] = recordAfterMovedFailure(
+          stateResources[op.logicalId]!,
+          revertError,
+          op.logicalId,
+          op.previousState?.properties
+        );
+      }
       // go-to-k/cdkd#6106 / #8642: a gone resource's force-revert is skipped or re-created.
       const scope = { ...skipScope, secrets, resolver, options, createRollbackRoute };
       await settleFailedOpRevertError(action, op, revertError, scope, pending);

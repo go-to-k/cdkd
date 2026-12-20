@@ -866,7 +866,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     {
       provider,
       logicalId: op.logicalId,
-      physicalId: current.physicalId,
+      physicalId: stateResources[op.logicalId]!.physicalId, // #8695: the id the revert left
       resourceType: op.resourceType,
       recordedProperties: current.properties ?? {},
       names: converge.unsettledProperties ?? new Set(),

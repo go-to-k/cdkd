@@ -54,6 +54,10 @@
 # any write: refusal text naming RecordSets[0].AZAffinity, the record not
 # live, the group's other change unapplied, state unchanged.
 #
+# go-to-k/cdkd#8695: Phase 2.8 moves a weighted record onto Cloud Control and
+# drops its SetIdentifier; the record must follow the identifier the update
+# moved it to (state, drift clean, destroyed in Phase 3).
+#
 # Issue #6549: Phase 3a protects a record (CreateResourceRecordSetProtections,
 # through the SDK) and asserts destroy FAILS on it, naming the protection,
 # with the record still live and still in state; Phase 3b lifts it and
@@ -1523,6 +1527,81 @@ if [ "${AZGROUP_STATE_ROW}" != "[3,0]" ]; then
   exit 1
 fi
 echo "    OK [2.7f]: the deploy was refused naming RecordSets[0].AZAffinity, and nothing was written"
+
+# --- Phase 2.8: a Cloud Control record whose update moves its identifier (#8695) ---
+# Cloud Control addresses a RecordSet by `<Name>|<HostedZoneId>|<Type>|<SetIdentifier>`.
+# CcWeightedRecord is created weighted, moved onto Cloud Control, then turned
+# into a simple record (SetIdentifier and Weight dropped). Pre-fix the state
+# kept `...|A|ccw-1`: the read-back failed (`[cc-cleared-sibling]` /
+# "could not read it back"), drift reported it DELETED, and destroy left it in
+# the zone. The record must name `...|A|` and drift must report it clean.
+CC_REC_RENAME=name,swap,insync,insync2
+cc_record_deploy() { # usage: cc_record_deploy <phase> <mode> <log> [deploy flags...]
+  local phase="$1" mode="$2" log="$3" rc
+  shift 3
+  set +e
+  CDKD_TEST_RENAME="${CC_REC_RENAME}" CDKD_TEST_CC_RECORD="${mode}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --yes "$@" >"${log}" 2>&1
+  rc=$?
+  set -e
+  cat "${log}"
+  if [ "${rc}" -ne 0 ]; then
+    echo "FAIL [${phase}]: the deploy failed (rc=${rc}, log above)" >&2
+    exit 1
+  fi
+}
+cc_record_state() { # prints "<provisionedBy> <physicalId>" of CcWeightedRecord
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
+    | jq -r '.resources.CcWeightedRecord | "\(.provisionedBy) \(.physicalId)"'
+}
+CC_REC_NAME="ccw.${ZONE_NAME}"
+CC_REC_LOG=$(mktemp)
+echo "==> Phase 2.8a: create CcWeightedRecord (weighted), then move it onto Cloud Control"
+cc_record_deploy 2.8a weighted "${CC_REC_LOG}"
+cc_record_deploy 2.8a weighted "${CC_REC_LOG}" --recreate-via-cc-api CcWeightedRecord --force-stateful-recreation
+CC_REC_STATE=$(cc_record_state)
+if [ "${CC_REC_STATE}" != "cc-api ${CC_REC_NAME}|${ZONE_ID}|A|ccw-1" ]; then
+  echo "FAIL [2.8a]: CcWeightedRecord state is '${CC_REC_STATE}', expected 'cc-api ${CC_REC_NAME}|${ZONE_ID}|A|ccw-1'" >&2
+  exit 1
+fi
+echo "    OK [2.8a]: CcWeightedRecord is on Cloud Control as ${CC_REC_NAME}|${ZONE_ID}|A|ccw-1"
+
+echo "==> Phase 2.8b: drop SetIdentifier and Weight on the Cloud Control route (#8695)"
+cc_record_deploy 2.8b simple "${CC_REC_LOG}" --pin-cc-api CcWeightedRecord
+# Sentinels: the two warnings a read-back at the old identifier printed pre-fix.
+if grep -E 'cc-cleared-sibling\] CcWeightedRecord |CcWeightedRecord .*could not read it back' "${CC_REC_LOG}" >&2; then
+  echo "FAIL [2.8b]: the update could not read CcWeightedRecord back (line above): it read the identifier it moved off (#8695)" >&2
+  exit 1
+fi
+CC_REC_STATE=$(cc_record_state)
+if [ "${CC_REC_STATE}" != "cc-api ${CC_REC_NAME}|${ZONE_ID}|A|" ]; then
+  echo "FAIL [2.8b]: CcWeightedRecord state is '${CC_REC_STATE}', expected 'cc-api ${CC_REC_NAME}|${ZONE_ID}|A|' (#8695)" >&2
+  exit 1
+fi
+CC_REC_RECORDS=$(list_zone_records)
+expect_records "${CC_REC_RECORDS}" "${CC_REC_NAME}" A "ccw-1" 0 "the weighted CcWeightedRecord is still live after 2.8b"
+expect_records "${CC_REC_RECORDS}" "${CC_REC_NAME}" A "" 1 "the simple CcWeightedRecord is not live after 2.8b"
+CC_REC_DRIFT_JSON=$(mktemp)
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --json >"${CC_REC_DRIFT_JSON}" 2>/dev/null
+CC_REC_DRIFT_RC=$?
+set -e
+CC_REC_DRIFT_BUCKET=$(jq -r '[.. | objects | to_entries[]
+  | select((.value | type) == "array") | .key as $bucket
+  | .value[]? | objects | select(.logicalId == "CcWeightedRecord") | $bucket] | join(",")' \
+  "${CC_REC_DRIFT_JSON}" 2>/dev/null || true)
+if [ "${CC_REC_DRIFT_BUCKET}" != "clean" ]; then
+  echo "FAIL [2.8b]: cdkd drift did not report CcWeightedRecord clean (bucket '${CC_REC_DRIFT_BUCKET}', rc=${CC_REC_DRIFT_RC}); pre-fix it was 'deleted' (#8695):" >&2
+  cat "${CC_REC_DRIFT_JSON}" >&2
+  exit 1
+fi
+rm -f "${CC_REC_DRIFT_JSON}" "${CC_REC_LOG}"
+echo "    OK [2.8b]: CcWeightedRecord records ${CC_REC_NAME}|${ZONE_ID}|A|, is live as a simple record and drifts clean"
+# Phase 3's destroy deletes it with the rest: the zone's delete fails on any
+# record left behind, which it asserts.
 
 # --- Phase 3: destroy -------------------------------------------------
 # Issue #6549: protect the renamed A record first. Route 53 refuses its DELETE
