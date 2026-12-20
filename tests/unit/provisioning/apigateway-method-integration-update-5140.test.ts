@@ -141,10 +141,10 @@ describe('methodChildCalls (go-to-k/cdkd#5140)', () => {
   });
 });
 
-describe('methodChildCalls leaves a read-back side alone (go-to-k/cdkd#5140 review)', () => {
-  // What `readCurrentState` emits for a method: the SDK's camelCase
-  // integration and a status-code-keyed map of method responses, as
-  // `cdkd drift --revert` passes it on either side.
+describe('methodChildCalls reads an SDK-shaped side in CloudFormation\'s shape (go-to-k/cdkd#8690)', () => {
+  // The SDK's camelCase integration and a status-code-keyed map of method
+  // responses: what `readCurrentState` emitted before go-to-k/cdkd#8690, and
+  // what a drift baseline captured then still holds.
   const readBack = {
     Integration: {
       type: 'AWS_PROXY',
@@ -156,18 +156,29 @@ describe('methodChildCalls leaves a read-back side alone (go-to-k/cdkd#5140 revi
   };
   const template = { Integration: integration(NEW_URI, [IR200]), MethodResponses: [MR200] };
 
-  it('plans nothing when either side is the read-back shape', () => {
-    expect(methodChildCalls(IDS, template, readBack)).toEqual([]);
-    expect(methodChildCalls(IDS, readBack, template)).toEqual([]);
-    expect(methodChildCalls(IDS, readBack, structuredClone(readBack))).toEqual([]);
+  it('plans the template against an SDK-shaped previous side', () => {
+    expect(shape(methodChildCalls(IDS, template, readBack))).toEqual([
+      'DeleteIntegrationResponseCommand 200',
+      'DeleteMethodResponseCommand 200',
+      'PutMethodResponseCommand 200',
+      `PutIntegrationCommand ${NEW_URI}`,
+      'PutIntegrationResponseCommand 200',
+    ]);
   });
 
-  it('never sends a PutIntegration with no type or a PutMethodResponse onto a read-back', () => {
-    const calls = [
-      ...methodChildCalls(IDS, template, readBack),
-      ...methodChildCalls(IDS, readBack, template),
-    ];
-    expect(calls.filter((c) => c.kind === 'put')).toEqual([]);
+  it('restores an SDK-shaped baseline over a CloudFormation-shaped live side', () => {
+    const live = { Integration: integration(NEW_URI, [{ StatusCode: '200' }]), MethodResponses: [{ StatusCode: '200' }] };
+    expect(shape(methodChildCalls(IDS, readBack, live))).toEqual([`PutIntegrationCommand ${OLD_URI}`, 'PutIntegrationResponseCommand 200']);
+  });
+
+  it('plans nothing when both sides hold the same values in different shapes', () => {
+    const same = { Integration: integration(OLD_URI, [{ StatusCode: '200' }]), MethodResponses: [{ StatusCode: '200' }] };
+    expect(methodChildCalls(IDS, readBack, same)).toEqual([]);
+    expect(methodChildCalls(IDS, same, readBack)).toEqual([]);
+  });
+
+  it('leaves a side in neither shape alone, never putting an integration with no type', () => {
+    expect(methodChildCalls(IDS, template, { Integration: 'x', MethodResponses: 'y' })).toEqual([]);
   });
 });
 
@@ -232,5 +243,13 @@ describe('ApiGatewayProvider.update Method applies the integration (go-to-k/cdkd
         { ...base, Integration: integration(OLD_URI) }
       )
     ).rejects.toThrow(/Failed to update API Gateway Method M/);
+  });
+});
+
+describe('methodChildCalls never reads a non-list IntegrationResponses as none (go-to-k/cdkd#8690 review)', () => {
+  it('plans nothing rather than deleting the live integration responses', () => {
+    const recorded = { Integration: { Type: 'MOCK', IntegrationResponses: { 'Fn::If': ['C', [], []] } } };
+    const live = { Integration: { Type: 'MOCK', IntegrationResponses: [{ StatusCode: '200' }] } };
+    expect(methodChildCalls(IDS, recorded, live)).toEqual([]);
   });
 });

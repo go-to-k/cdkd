@@ -86,6 +86,7 @@ import {
   importImpl,
 } from './apigateway/read-state.js';
 import { readApiGatewayAbsence } from './apigateway/absence.js';
+import { driftCfnMethodChildShape } from './apigateway/method-cfn-shape.js';
 
 export { resetApiGatewayCreateRetryStateForTests, methodChildCalls } from './apigateway/shared.js';
 
@@ -682,6 +683,20 @@ export class ApiGatewayProvider implements ResourceProvider {
     properties: Record<string, unknown>
   ): Record<string, unknown> {
     return canonicalizeDriftProperties.call(this, resourceType, properties);
+  }
+
+  /**
+   * A Method's response lists are compared in CloudFormation's shape and by
+   * status code, as drift compares them (go-to-k/cdkd#8690): AWS keys them by
+   * status code and reads them back in its own order.
+   */
+  canonicalizeUnsettledProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return resourceType === 'AWS::ApiGateway::Method'
+      ? driftCfnMethodChildShape(properties)
+      : properties;
   }
 
   getDriftUnknownPaths(resourceType: string): string[] {

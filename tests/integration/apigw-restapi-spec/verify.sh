@@ -89,7 +89,7 @@ cleanup() {
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   local n id
   if [ -n "${REVERT_WORK:-}" ]; then
-    rm -f "${REVERT_WORK}/revert-ids-3-before" "${REVERT_WORK}/revert-ids-3-after" "${REVERT_WORK}/revert-3.log"
+    rm -f "${REVERT_WORK}"/revert-ids-* "${REVERT_WORK}"/revert-*.log
     rmdir "${REVERT_WORK}" 2>/dev/null
   fi
   for n in "${INLINE_NAME}" "${ASSET_NAME}" "${CLONE_NAME}" "${PLAIN_NAME}" "${PLAIN_RENAMED}" "${POLICY_KEPT_NAME}"; do
@@ -175,6 +175,52 @@ expect_eq "removed Policy kept (CloudFormation keeps it)" "$(api_field "${POLICY
 echo "==> Phase 2: drift (expect none)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 
+echo "==> Phase 2b: drift --revert restores a Method's integration and responses (go-to-k/cdkd#8690)"
+# The root GET's Mock integration, its 200 integration response and its 200
+# method response are changed OUT OF BAND. The read-back was in the SDK's
+# shape, so the revert sent nothing, said "not applied by AWS" and exited 2.
+aws apigateway update-integration --rest-api-id "${PLAIN_ID}" --resource-id "${PLAIN_ROOT}" --http-method GET \
+  --region "${REGION}" --patch-operations op=replace,path=/timeoutInMillis,value=5000 >/dev/null
+aws apigateway update-integration-response --rest-api-id "${PLAIN_ID}" --resource-id "${PLAIN_ROOT}" --http-method GET \
+  --status-code 200 --region "${REGION}" --patch-operations op=replace,path=/selectionPattern,value=2.. >/dev/null
+aws apigateway update-method-response --rest-api-id "${PLAIN_ID}" --resource-id "${PLAIN_ROOT}" --http-method GET \
+  --status-code 200 --region "${REGION}" --patch-operations op=add,path=/responseParameters/method.response.header.X-Oob8690,value=false >/dev/null
+expect_eq "phase 2b premise: integration timeout changed" "$(aws apigateway get-integration --rest-api-id "${PLAIN_ID}" \
+  --resource-id "${PLAIN_ROOT}" --http-method GET --region "${REGION}" --query timeoutInMillis --output text)" "5000"
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_RC=$?
+set -e
+printf '%s\n' "${DRIFT_OUT}" | sed 's/^/    | /'
+expect_eq "phase 2b: cdkd drift exit code" "${DRIFT_RC}" "1"
+for path in Integration.TimeoutInMillis Integration.IntegrationResponses MethodResponses; do
+  grep -qF "${path}" <<<"${DRIFT_OUT}" || { echo "FAIL: phase 2b: the drift report does not name ${path}" >&2; exit 1; }
+done
+ROOT_GET_LID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -r --arg id "${PLAIN_ID}|${PLAIN_ROOT}|GET" \
+  '[.resources | to_entries[] | select(.value.resourceType == "AWS::ApiGateway::Method" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else empty end')"
+[ -n "${ROOT_GET_LID}" ] || { echo "FAIL: phase 2b premise: no single AWS::ApiGateway::Method record holds the root GET" >&2; exit 1; }
+REVERT_WORK="$(mktemp -d)"
+revert_identity_snapshot "${REVERT_WORK}/revert-ids-2b-before" "${STACK}" "${ROOT_GET_LID}" || exit 1
+set +e
+REVERT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert -y 2>&1)"
+REVERT_RC=$?
+set -e
+printf '%s\n' "${REVERT_OUT}" | sed 's/^/    | /'
+printf '%s\n' "${REVERT_OUT}" > "${REVERT_WORK}/revert-2b.log"
+revert_identity_verify "${REVERT_WORK}/revert-ids-2b-before" "${REVERT_WORK}/revert-ids-2b-after" 1 "${REVERT_WORK}/revert-2b.log" || exit 1
+expect_eq "phase 2b: cdkd drift --revert exit code" "${REVERT_RC}" "0"
+expect_eq "phase 2b: integration timeout restored" "$(aws apigateway get-integration --rest-api-id "${PLAIN_ID}" \
+  --resource-id "${PLAIN_ROOT}" --http-method GET --region "${REGION}" --query timeoutInMillis --output text)" "29000"
+expect_eq "phase 2b: integration request template kept" "$(aws apigateway get-integration --rest-api-id "${PLAIN_ID}" \
+  --resource-id "${PLAIN_ROOT}" --http-method GET --region "${REGION}" --query "requestTemplates.\"application/json\"" --output text)" '{"statusCode": 200}'
+expect_eq "phase 2b: integration response selection pattern restored" "$(aws apigateway get-integration-response \
+  --rest-api-id "${PLAIN_ID}" --resource-id "${PLAIN_ROOT}" --http-method GET --status-code 200 --region "${REGION}" \
+  --query 'selectionPattern || `none`' --output text)" "none"
+expect_eq "phase 2b: method response parameter removed" "$(aws apigateway get-method-response \
+  --rest-api-id "${PLAIN_ID}" --resource-id "${PLAIN_ROOT}" --http-method GET --status-code 200 --region "${REGION}" \
+  --query 'length(keys(responseParameters || `{}`))' --output text)" "0"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+
 echo "==> Phase 3: drift --revert refuses to replace a Resource (go-to-k/cdkd#6638)"
 # UpdateResource renames /items OUT OF BAND under the same resource id. The SDK
 # update() reaches a changed PathPart only by creating a new resource and
@@ -195,7 +241,6 @@ set -e
 printf '%s\n' "${DRIFT_OUT}" | sed 's/^/    | /'
 expect_eq "phase 3 premise: cdkd drift exit code" "${DRIFT_RC}" "1"
 grep -q "${ITEMS_LID}" <<<"${DRIFT_OUT}" || { echo "FAIL: phase 3 premise: the drift report does not name ${ITEMS_LID}" >&2; exit 1; }
-REVERT_WORK="$(mktemp -d)"
 revert_identity_snapshot "${REVERT_WORK}/revert-ids-3-before" "${STACK}" "${ITEMS_LID}" || exit 1
 set +e
 REVERT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert -y 2>&1)"

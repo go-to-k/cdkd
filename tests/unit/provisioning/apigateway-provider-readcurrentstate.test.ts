@@ -92,8 +92,8 @@ describe('ApiGatewayProvider.readCurrentState', () => {
       RequestValidatorId: '',
       RequestParameters: {},
       RequestModels: {},
-      Integration: { type: 'AWS_PROXY', uri: 'arn:aws:lambda:...' },
-      MethodResponses: {},
+      Integration: { Type: 'AWS_PROXY', Uri: 'arn:aws:lambda:...' },
+      MethodResponses: [],
     });
   });
 

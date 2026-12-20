@@ -16,6 +16,7 @@ import {
   type MaskedLogSinks,
 } from '../../masked-retry-logger.js';
 import { AmbiguousCreateLatch, RecentIdSet } from '../ambiguous-create.js';
+import { withCfnMethodChildShape } from './method-cfn-shape.js';
 
 /**
  * Retry-safety state for the API Gateway creates that mint their id and
@@ -452,6 +453,16 @@ export function putIntegrationInput(
   ids: MethodAddress,
   integration: Record<string, unknown>
 ): ConstructorParameters<typeof PutIntegrationCommand>[0] {
+  // `PutIntegration` replaces the whole integration, so an empty map or list
+  // and an absent one set the same thing. The empty one is what a read-back
+  // reports for an unset member, and `drift --revert` must not send a
+  // read-back placeholder (go-to-k/cdkd#7025, #8690).
+  const nonEmpty = <T>(value: T): T | undefined =>
+    value !== null &&
+    typeof value === 'object' &&
+    Object.keys(value as Record<string, unknown>).length === 0
+      ? undefined
+      : value;
   return {
     ...ids,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
@@ -462,14 +473,18 @@ export function putIntegrationInput(
     connectionType: integration['ConnectionType'] as any,
     connectionId: integration['ConnectionId'] as string | undefined,
     credentials: integration['Credentials'] as string | undefined,
-    requestParameters: integration['RequestParameters'] as Record<string, string> | undefined,
-    requestTemplates: integration['RequestTemplates'] as Record<string, string> | undefined,
+    requestParameters: nonEmpty(
+      integration['RequestParameters'] as Record<string, string> | undefined
+    ),
+    requestTemplates: nonEmpty(
+      integration['RequestTemplates'] as Record<string, string> | undefined
+    ),
     passthroughBehavior: integration['PassthroughBehavior'] as string | undefined,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
     contentHandling: integration['ContentHandling'] as any,
     timeoutInMillis: integration['TimeoutInMillis'] as number | undefined,
     cacheNamespace: integration['CacheNamespace'] as string | undefined,
-    cacheKeyParameters: integration['CacheKeyParameters'] as string[] | undefined,
+    cacheKeyParameters: nonEmpty(integration['CacheKeyParameters'] as string[] | undefined),
     // CFn emits TlsConfig.InsecureSkipVerification (PascalCase) but the
     // SDK input shape is { insecureSkipVerification } (camelCase);
     // passing the CFn object verbatim would silently drop the field.
@@ -533,11 +548,15 @@ export type MethodChildCall =
 /**
  * Whether `props` carries `Integration` / `MethodResponses` in CloudFormation's
  * shape (each absent, or an integration with a `Type` / an empty one, and an
- * array of method responses), not `readCurrentState`'s read-back shape.
+ * array of method responses), not a malformed one.
  */
 export function isCfnMethodChildShape(props: Record<string, unknown>): boolean {
   const integration = integrationBlock(props['Integration']);
   if (integration !== undefined && !('Type' in integration)) return false;
+  // A response map left unconverted (no SDK map) would read as an empty list,
+  // planning to delete every live integration response.
+  const integrationResponses = integration?.['IntegrationResponses'];
+  if (integrationResponses !== undefined && !Array.isArray(integrationResponses)) return false;
   const responses = props['MethodResponses'];
   return responses === undefined || Array.isArray(responses);
 }
@@ -587,14 +606,17 @@ export function integrationBlock(value: unknown): Record<string, unknown> | unde
  */
 export function methodChildCalls(
   ids: MethodAddress,
-  desired: Record<string, unknown>,
-  previous: Record<string, unknown>
+  desiredIn: Record<string, unknown>,
+  previousIn: Record<string, unknown>
 ): MethodChildCall[] {
-  // `cdkd drift --revert` hands either side as `readCurrentState` emits it:
-  // the SDK's camelCase `methodIntegration` and a status-code-keyed map of
-  // method responses. Read as CloudFormation's shape, that plans an
-  // integration with no type and a put of every existing method response.
-  // Such an update leaves both alone, as before go-to-k/cdkd#5140.
+  // `cdkd drift --revert` hands a side as `readCurrentState` emits it, or as
+  // a baseline an older cdkd captured in the SDK's shape (camelCase
+  // `methodIntegration`, a status-code-keyed map of method responses); both
+  // are read in CloudFormation's (go-to-k/cdkd#8690). A side in neither shape
+  // is left alone: read as CloudFormation's it would plan an integration with
+  // no type.
+  const desired = withCfnMethodChildShape(desiredIn);
+  const previous = withCfnMethodChildShape(previousIn);
   if (!isCfnMethodChildShape(desired) || !isCfnMethodChildShape(previous)) return [];
   const newInt = integrationBlock(desired['Integration']);
   const oldInt = integrationBlock(previous['Integration']);
@@ -607,12 +629,26 @@ export function methodChildCalls(
     const { IntegrationResponses: _dropped, ...rest } = b;
     return rest;
   };
-  const integrationChanged = !isDeepStrictEqual(withoutResponses(newInt), withoutResponses(oldInt));
+  // Structural: a bag the revert rebuilt around a masked leaf holds
+  // null-prototype objects, which `isDeepStrictEqual` alone tells apart from
+  // the same values in a plain object (go-to-k/cdkd#8690 review).
+  const plain = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(plain)
+      : v !== null && typeof v === 'object'
+        ? Object.fromEntries(
+            Object.entries(v)
+              .filter(([, m]) => m !== undefined)
+              .map(([k, m]) => [k, plain(m)])
+          )
+        : v;
+  const same = (a: unknown, b: unknown): boolean => isDeepStrictEqual(plain(a), plain(b));
+  const integrationChanged = !same(withoutResponses(newInt), withoutResponses(oldInt));
   const mrGoing = [...oldMr.keys()].filter(
-    (code) => !newMr.has(code) || !isDeepStrictEqual(newMr.get(code), oldMr.get(code))
+    (code) => !newMr.has(code) || !same(newMr.get(code), oldMr.get(code))
   );
   const mrComing = [...newMr.keys()].filter(
-    (code) => !oldMr.has(code) || !isDeepStrictEqual(newMr.get(code), oldMr.get(code))
+    (code) => !oldMr.has(code) || !same(newMr.get(code), oldMr.get(code))
   );
 
   const calls: MethodChildCall[] = [];
@@ -660,7 +696,7 @@ export function methodChildCalls(
       liveIr.clear();
     }
     for (const [code, ir] of newIr) {
-      if (liveIr.has(code) && isDeepStrictEqual(liveIr.get(code), ir)) continue;
+      if (liveIr.has(code) && same(liveIr.get(code), ir)) continue;
       calls.push({
         kind: 'put',
         command: new PutIntegrationResponseCommand(putIntegrationResponseInput(ids, ir)),

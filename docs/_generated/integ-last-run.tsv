@@ -18,7 +18,7 @@ apigatewayv2-update-removal	2026-12-12T05:20:51Z	PASS	235	verify.sh	#8092 PR #81
 apigw-cloudwatch-role-redeploy	2026-12-15T08:36:31Z	PASS	352	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 apigw-gateway-response	2026-11-29T11:32:19Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-parallel-deployments	2026-12-06T06:42:44Z	PASS	70	verify.sh	final sha 6ea640986, rc ok, orph clean
-apigw-restapi-spec	2026-12-08T15:38:25Z	PASS	451	verify.sh	final sha 4e5c447e8, rc ok, orph clean
+apigw-restapi-spec	2026-12-20T03:18:08Z	PASS	526	verify.sh	rc ok, orph clean; phase 2b Method integration revert (#8690)
 apigw-stage-api-replacement	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 apigw-stage-props	2026-12-19T13:39:14Z	PASS	531	verify.sh	rc ok, orph clean, #8652 phase 1d
 apigw-stage-throttling	2026-11-29T11:30:07Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep

@@ -473,9 +473,8 @@ describe('ApiGatewayProvider read-update round-trip', () => {
 
   it('Method update() with no diff sends no UpdateMethodCommand', async () => {
     // The drift --revert "no real change" round-trip case: if state
-    // already matches AWS (or the only diffs are on Integration /
-    // MethodResponses, which updateMethod intentionally ignores), no
-    // SDK call should fire.
+    // already matches AWS, no SDK call should fire. An empty Integration
+    // and responses (a method with neither) plan nothing either.
     const same = {
       RestApiId: 'api-1',
       ResourceId: 'res-1',
