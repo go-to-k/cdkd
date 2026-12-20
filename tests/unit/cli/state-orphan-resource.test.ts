@@ -395,8 +395,8 @@ describe('cdkd state orphan --resource', () => {
       return state;
     }
 
-    // go-to-k/cdkd#4648: the child drop carries the run's account flags.
-    it('the child drop carries --profile, the resolved bucket and the prefix (go-to-k/cdkd#4648)', async () => {
+    // go-to-k/cdkd#4648: the child line carries the run's account flags.
+    it('the child line carries --profile, the resolved bucket and the prefix (go-to-k/cdkd#4648)', async () => {
       mockGetState.mockImplementation(async () => ({ state: stateWithNested(), etag: 'e' }));
       mockListStacks.mockResolvedValue([
         { stackName: 'App', region: 'us-east-1' },
@@ -408,11 +408,11 @@ describe('cdkd state orphan --resource', () => {
         ])
       ).rejects.toThrow();
       expect(errors()).toMatch(
-        /Drop the child with: cdkd state orphan 'App~Child' --stack-region us-east-1 --profile prod --state-bucket test-bucket --state-prefix team-a$/m
+        /Inspect the child with: cdkd state show 'App~Child' --stack-region us-east-1 --profile prod --state-bucket test-bucket --state-prefix team-a$/m
       );
     });
 
-    it('a refused --profile is a described hole on the child drop (go-to-k/cdkd#4648)', async () => {
+    it('a refused --profile is a described hole on the child line (go-to-k/cdkd#4648)', async () => {
       mockGetState.mockImplementation(async () => ({ state: stateWithNested(), etag: 'e' }));
       mockListStacks.mockResolvedValue([
         { stackName: 'App', region: 'us-east-1' },
@@ -421,7 +421,7 @@ describe('cdkd state orphan --resource', () => {
       await expect(
         run(['orphan', 'App', '--resource', 'Child', '-y', '--profile', 'my profile'])
       ).rejects.toThrow();
-      expect(errors()).toMatch(/Drop the child with: .* --profile '<profile>' --state-bucket test-bucket$/m);
+      expect(errors()).toMatch(/Inspect the child with: .* --profile '<profile>' --state-bucket test-bucket$/m);
       expect(errors()).not.toContain('my profile');
       expect(errors()).toContain("The '--profile' value this run was given is not a plain identifier");
     });
@@ -437,9 +437,16 @@ describe('cdkd state orphan --resource', () => {
 
       expect(errors()).toMatch(/Child has a nested stack's state record of its own/);
       expect(errors()).toMatch(
-        /Drop the child with: cdkd state orphan 'App~Child' --stack-region us-east-1 --state-bucket test-bucket$/m
+        /Inspect the child with: cdkd state show 'App~Child' --stack-region us-east-1 --state-bucket test-bucket$/m
       );
       expect(errors()).not.toMatch(/other region/);
+      // go-to-k/cdkd#8756: a child a destroy left holding blocked records is
+      // finished by that destroy, not dropped whole.
+      expect(errors()).toContain(
+        "If a destroy left it (it kept blocked resources there, printed as 'not deleted'), finish that destroy instead"
+      );
+      // The pasteable line never drops the child whole.
+      expect(errors()).not.toMatch(/^.*: cdkd state orphan 'App~Child'/m);
       expect(mockSaveState).not.toHaveBeenCalled();
       expect(mockReleaseLock).toHaveBeenCalledWith('App', 'us-east-1');
     });
@@ -469,7 +476,7 @@ describe('cdkd state orphan --resource', () => {
       await expect(run(['orphan', 'App', '--resource', 'Child', '-y'])).rejects.toThrow();
 
       expect(errors()).toMatch(
-        /Drop the child with: cdkd state orphan 'App~Child' --stack-region eu-west-1 --state-bucket test-bucket$/m
+        /Inspect the child with: cdkd state show 'App~Child' --stack-region eu-west-1 --state-bucket test-bucket$/m
       );
       expect(mockSaveState).not.toHaveBeenCalled();
     });
@@ -486,7 +493,7 @@ describe('cdkd state orphan --resource', () => {
 
       expect(errors()).toMatch(/also has records in 1 other region\(s\)/);
       expect(errors()).toMatch(
-        /Drop the child with: cdkd state orphan 'App~Child' --stack-region eu-west-1 --state-bucket test-bucket$/m
+        /Inspect the child with: cdkd state show 'App~Child' --stack-region eu-west-1 --state-bucket test-bucket$/m
       );
     });
 
@@ -501,7 +508,7 @@ describe('cdkd state orphan --resource', () => {
       await expect(run(['orphan', 'App', '--resource', 'Child', '-y'])).rejects.toThrow();
 
       expect(errors()).toMatch(
-        /Drop the child with: cdkd state orphan 'App~Child' --stack-region us-east-1 --state-bucket test-bucket$/m
+        /Inspect the child with: cdkd state show 'App~Child' --stack-region us-east-1 --state-bucket test-bucket$/m
       );
     });
 
@@ -514,7 +521,7 @@ describe('cdkd state orphan --resource', () => {
 
       await expect(run(['orphan', 'App', '--resource', 'Child', '-y'])).rejects.toThrow();
 
-      expect(errors()).toMatch(/Drop the child with: cdkd state orphan 'App~Child' --state-bucket test-bucket$/m);
+      expect(errors()).toMatch(/Inspect the child with: cdkd state show 'App~Child' --state-bucket test-bucket$/m);
       expect(mockSaveState).not.toHaveBeenCalled();
     });
 

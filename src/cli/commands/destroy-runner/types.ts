@@ -388,9 +388,24 @@ export interface DestroyRunnerResult {
    * cannot be deleted on a re-run either. Their records stay in state, so a
    * re-run deletes them once the blocking resource is gone. Never counted in
    * `skippedCount` (the provider was never asked) or `errorCount` (nothing
-   * failed); the failed row already makes the run exit non-zero.
+   * failed); the failed row already makes the run exit non-zero. A skip whose
+   * retry needs what the resource depends on blocks the same way
+   * (go-to-k/cdkd#8756, `retryNeedsDependencies`).
    */
   blockedCount: number;
+  /**
+   * The share of `skippedCount` whose delete a later run retries and that
+   * retry needs the resource's dependencies (go-to-k/cdkd#8756): this run kept
+   * them. A nested stack's row reads it from its child's run, so the PARENT
+   * keeps what that row depends on too.
+   */
+  retrySkippedCount: number;
+  /**
+   * The nested child records (`<parent>~<child>`) whose run kept blocked
+   * resources (go-to-k/cdkd#8756): dropping one whole would leave those in AWS
+   * untracked, so the summary never offers it.
+   */
+  heldChildTargets?: string[];
   /** Number of resources that failed to delete. State is preserved on >0 errors. */
   errorCount: number;
   /**

@@ -108,13 +108,16 @@ on, directly or through others. They are counted as `blocked`.
 CloudFormation's `DELETE_FAILED` keeps them too: the failed resource may still
 need them to be deleted later, as an ECS gateway needs its infrastructure
 role. Resources that the failed resource does not depend on are still deleted.
+A custom resource whose handler refused the delete, or could not be reached,
+blocks the same way: the re-run sends the `Delete` to that handler again, so
+its Lambda function and role are kept for it.
 
 A run with skipped resources or errors exits `2` and keeps `state.json`, cut
 down to the resources that are left. Running the same command again continues
 from there. A failed delete is retried by the re-run, and the blocked resources
 are deleted once it succeeds. A
-[skipped resource](cli-destroy-skipped.md) needs its state entry repaired
-first.
+[skipped resource](cli-destroy-skipped.md) other than such a custom resource
+needs its state entry repaired first.
 
 ## What is left after a clean destroy
 

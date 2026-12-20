@@ -474,15 +474,14 @@ export async function destroyStackUnderLock({
     // DELETE_FAILED leaves them; resources unrelated to it are still deleted, as CloudFormation
     // also does. A dependency is never started before its dependent's delete settles (the delete
     // graph orders it after, and `blockingGraph` is a subset of it), so marking it then is in
-    // time. A SKIP does not block: like the deploy
-    // engine's DELETE phase, which keeps a failure's dependencies but not a skip's (#6969), the destroy still deletes
-    // what a skipped resource depends on -- the custom-resource skip flow relies on its backing
-    // Lambda being gone for the re-run.
+    // time. A skip blocks only when its retry needs the dependencies (#8756: a custom resource's
+    // handler, re-sent the Delete by a re-run, as CloudFormation's retry does); an unaddressable
+    // skip blocks nothing. Each blocked id maps to the line naming its blocker.
     const blockedBy = new Map<string, string>();
     const blockedIds: string[] = [];
-    const blockDependenciesOf = (logicalId: string): void => {
+    const blockDependenciesOf = (logicalId: string, reason: string): void => {
       for (const dependency of dagBuilder.getAllDependencies(blockingGraph, logicalId)) {
-        if (!blockedBy.has(dependency)) blockedBy.set(dependency, logicalId);
+        if (!blockedBy.has(dependency)) blockedBy.set(dependency, reason);
       }
     };
 
@@ -844,8 +843,8 @@ export async function destroyStackUnderLock({
       }
       if (result.blockedCount > 0) {
         logger.warn(
-          safeMsg`${result.blockedCount} resource(s) not deleted because the delete of a resource that ` +
-            'depends on them failed, as CloudFormation leaves them: ' +
+          safeMsg`${result.blockedCount} resource(s) not deleted because a resource that depends on ` +
+            'them was not deleted (its delete failed, or a re-run retries it), as CloudFormation leaves them: ' +
             safeMsg`${blockedIds.map((id) => plainOrDescribed(id, 'logical id')).join(', ')}. ` +
             'Their records are kept: once the resource blocking them is deleted, a re-run of ' +
             safeMsg`${proseQuoted(cdkdRemedy('cdkd destroy'))} / ${proseQuoted(cdkdRemedy('cdkd state destroy'))} deletes them.`

@@ -135,6 +135,11 @@ const DEPLOY_REMEDY =
   "CrResource, which drops only this record — never run it without --resource on a stack that " +
   'is still deployed';
 const BARE_FORM = "cdkd state orphan '<stack>' --stack-region '<region>',";
+// go-to-k/cdkd#8756: the handler arms keep the provider for a retry, so their
+// destroy remedy is a re-run, and giving up drops ONLY this record.
+const DESTROY_HANDLER_REMEDY =
+  "drop only this record with cdkd state orphan '<stack>' --stack-region '<region>' --resource " +
+  'CrResource (never without --resource here';
 
 const warnings = (): string => warnSpy.mock.calls.map((call) => String(call[0])).join('\n');
 const occurrences = (text: string, needle: string): number => text.split(needle).length - 1;
@@ -164,9 +169,19 @@ describe('CustomResourceProvider.delete skip remedy by phase (go-to-k/cdkd#4596)
         { stackDestroy: true }
       );
 
-      expect(result).toEqual({ outcome: 'skipped', reason });
+      expect(result).toEqual({
+        outcome: 'skipped',
+        reason,
+        ...(handlerArm && { retryNeedsDependencies: true }),
+      });
       const text = warnings();
-      expect(text).toContain(DESTROY_REMEDY);
+      if (handlerArm) {
+        expect(text).toContain(DESTROY_HANDLER_REMEDY);
+        expect(text).toContain('Fix what made the Delete fail and re-run');
+        expect(text).not.toContain(BARE_FORM);
+      } else {
+        expect(text).toContain(DESTROY_REMEDY);
+      }
       expect(text).not.toContain(DEPLOY_REMEDY);
       // Deploy-only advice has no place on a destroy, which has no such flag.
       expect(text).not.toContain('--allow-unaddressed');
@@ -187,7 +202,11 @@ describe('CustomResourceProvider.delete skip remedy by phase (go-to-k/cdkd#4596)
         );
 
         // Warning text only: the outcome is the same as on a destroy.
-        expect(result).toEqual({ outcome: 'skipped', reason });
+        expect(result).toEqual({
+          outcome: 'skipped',
+          reason,
+          ...(handlerArm && { retryNeedsDependencies: true }),
+        });
         const text = warnings();
         expect(text).not.toContain(DESTROY_REMEDY);
         expect(text).not.toContain(BARE_FORM);

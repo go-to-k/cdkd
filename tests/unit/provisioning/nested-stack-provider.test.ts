@@ -14,6 +14,7 @@ import {
 import {
   collectNestedChildUnaddressed,
   withNestedStackContext,
+  type NestedChildUnaddressedSlot,
   type NestedStackProviderContext,
 } from '../../../src/provisioning/nested-stack-context.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -1043,6 +1044,32 @@ describe('NestedStackProvider', () => {
       expect(destroyCalls.length).toBe(1);
     });
 
+    // go-to-k/cdkd#8756: a child that kept a record a re-run retries (a custom
+    // resource whose handler refused) makes the parent's row a retried skip
+    // too, so the parent keeps what the row depends on; any other child skip
+    // does not.
+    it.each([
+      ['carries retryNeedsDependencies when the child kept a retried record', 1, true],
+      ['carries no flag when every child skip is unaddressable', 0, false],
+    ] as const)('%s (#8756)', async (_label, retrySkippedCount, flagged) => {
+      childCounts.value = { deletedCount: 1, skippedCount: 1, retrySkippedCount };
+      const provider = new NestedStackProvider();
+      const ctx = makeContext();
+
+      const result = await withNestedStackContext(ctx, () =>
+        provider.delete(
+          'Child',
+          'arn:cdkd-local:us-east-1:123:nested-stack/Parent/Child',
+          'AWS::CloudFormation::Stack'
+        )
+      );
+
+      expect(result).toMatchObject({ outcome: 'skipped' });
+      expect((result as { retryNeedsDependencies?: true }).retryNeedsDependencies).toBe(
+        flagged ? true : undefined
+      );
+    });
+
     it('propagates a child INTERRUPT up as { outcome: "skipped" } (issue #1752 / #1777)', async () => {
       // Same data-loss shape as a skip, reached through a different field: a
       // SIGINT during the child's destroy leaves the child's state.json listing
@@ -1113,6 +1140,62 @@ describe('NestedStackProvider', () => {
         leftInPlace: 'nested stack Parent~Child left 2 resource(s) a failed deploy created in AWS',
       });
       expect(unaddressed).toEqual({ deleteSkipped: 2, updatePartial: 0 });
+    });
+
+    // go-to-k/cdkd#8756: a child whose run kept blocked records tells the
+    // parent's runner through the slot, on the throw AND the skip path, so the
+    // parent's summary never offers dropping the child's whole record.
+    it.each([
+      ['a FAILED child (the row throws)', { errorCount: 1, blockedCount: 3 }, 'throw'],
+      ['a child that kept a retried record (the row skips)', { skippedCount: 1, retrySkippedCount: 1, blockedCount: 3 }, 'skip'],
+      ['a child whose grandchild holds blocked records', { skippedCount: 1, heldChildTargets: ['Parent~Child~Gc'] }, 'skip'],
+    ] as const)('reports holdsBlocked for %s (#8756)', async (_label, counts, shape) => {
+      childCounts.value = { deletedCount: 0, ...counts } as unknown as Record<string, number | boolean>;
+      const provider = new NestedStackProvider();
+      const slot: NestedChildUnaddressedSlot = {};
+
+      const run = withNestedStackContext(makeContext(), () =>
+        collectNestedChildUnaddressed(
+          () =>
+            provider.delete(
+              'Child',
+              'arn:cdkd-local:us-east-1:123:nested-stack/Parent/Child',
+              'AWS::CloudFormation::Stack',
+              undefined,
+              { stackDestroy: true }
+            ),
+          slot
+        )
+      );
+      if (shape === 'throw') await expect(run).rejects.toThrow();
+      else await run;
+
+      expect(slot.last?.holdsBlocked).toBe(true);
+    });
+
+    it('reports no holdsBlocked when the child kept nothing blocked, or outside a stack destroy (#8756)', async () => {
+      const provider = new NestedStackProvider();
+      childCounts.value = { deletedCount: 0, skippedCount: 1, blockedCount: 0 };
+      const quiet: NestedChildUnaddressedSlot = {};
+      await withNestedStackContext(makeContext(), () =>
+        collectNestedChildUnaddressed(
+          () =>
+            provider.delete('Child', 'arn:cdkd-local:us-east-1:123:nested-stack/Parent/Child', 'AWS::CloudFormation::Stack', undefined, { stackDestroy: true }),
+          quiet
+        )
+      );
+      expect(quiet.last?.holdsBlocked).toBeUndefined();
+
+      childCounts.value = { deletedCount: 0, skippedCount: 1, blockedCount: 3 };
+      const deploy: NestedChildUnaddressedSlot = {};
+      await withNestedStackContext(makeContext(), () =>
+        collectNestedChildUnaddressed(
+          () =>
+            provider.delete('Child', 'arn:cdkd-local:us-east-1:123:nested-stack/Parent/Child', 'AWS::CloudFormation::Stack'),
+          deploy
+        )
+      );
+      expect(deploy.last?.holdsBlocked).toBeUndefined();
     });
 
     it('keeps the row skipped when the child skipped a recorded resource beside its journaled orphans (go-to-k/cdkd#4738)', async () => {

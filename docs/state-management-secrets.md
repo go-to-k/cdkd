@@ -344,8 +344,11 @@ again. That happens when:
   record from an earlier cdkd does. Run `cdkd deploy` or `cdkd scrub` once to
   record the positions, then destroy.
 
-After a skipped delete, remove what the handler manages by hand and drop the
-record with `cdkd state orphan`.
+After such a skip, a stack destroy keeps what the custom resource depends on
+(its handler included), so a `cdkd destroy` from the app retries the delete
+once it can re-resolve the value. To give up instead, remove what the handler
+manages by hand and drop only that record with
+`cdkd state orphan <stack> --stack-region <region> --resource <logicalId>`.
 
 ## Custom resource responses marked `NoEcho`
 

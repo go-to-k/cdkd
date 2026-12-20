@@ -205,7 +205,9 @@ describe('runDestroyForStack keeps the dependencies of a resource whose delete f
     // Transitive: Deeper is blocked by the same failure, not by Dep.
     expect(info).toContain('Deeper (AWS::SSM::Parameter) not deleted (Failing depends on it and its delete failed)');
     const warn = text(warnSpy);
-    expect(warn).toMatch(/2 resource\(s\) not deleted because the delete of a resource that depends on them failed/);
+    expect(warn).toMatch(
+      /2 resource\(s\) not deleted because a resource that depends on them was not deleted \(its delete failed, or a re-run retries it\)/
+    );
     expect(warn).toMatch(/partially destroyed \(2 deleted, 2 blocked, 1 errors\)/);
 
     const skippedEvents = recorded.filter((e) => e.eventType === 'RESOURCE_SKIPPED');
@@ -215,7 +217,7 @@ describe('runDestroyForStack keeps the dependencies of a resource whose delete f
     );
   });
 
-  it('a SKIPPED delete does not block: its dependencies are still deleted, as the deploy engine does', async () => {
+  it('a SKIPPED delete without retryNeedsDependencies does not block: its dependencies are still deleted', async () => {
     mockProviderDelete.mockImplementation(async (logicalId: string) =>
       logicalId === 'Failing' ? { outcome: 'skipped', reason: 'handler refused' } : undefined
     );

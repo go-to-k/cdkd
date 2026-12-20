@@ -635,6 +635,8 @@ export async function deleteSupersededEntry(
           ...(entry.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
           ...(input.removeProtection === true && { removeProtection: true }),
           ...(input.stackDestroy === true && { stackDestroy: true }),
+          // go-to-k/cdkd#8756: no record of its own is kept for this copy.
+          supersededCopy: true,
           recordedAttributes: record.attributes,
           recordedCreateOnlyDrops: record.acceptedCreateOnlyDrops,
           recordedNoEchoLeaves: record.noEchoLeaves,

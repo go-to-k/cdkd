@@ -652,6 +652,65 @@ describe('cdkd destroy: terminationProtection guard', () => {
     );
   });
 
+  it('withholds the whole-stack state orphan while the run kept blocked resources (go-to-k/cdkd#8756)', async () => {
+    mockSynthesize.mockResolvedValue({
+      manifest: {},
+      assemblyDir: '/tmp/cdk.out',
+      stacks: [makeStackInfo('Failer', 'us-east-1')],
+    });
+    mockListStacks.mockResolvedValue([{ stackName: 'Failer', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValue({ state: makeStackState('Failer'), etag: '"x"' });
+    mockRunDestroyForStack.mockResolvedValue({
+      stackName: 'Failer',
+      cancelled: false,
+      skippedEmpty: false,
+      deletedCount: 1,
+      retainedCount: 0,
+      skippedCount: 0,
+      blockedCount: 2,
+      errorCount: 1,
+      interrupted: false,
+    });
+
+    await expect(runDestroy(['Failer', '--yes'])).rejects.toThrow();
+    expect(exitSpy).toHaveBeenCalledWith(2);
+    const message = String(errorSpy.mock.calls[0]?.[0] ?? '');
+    expect(message).toContain('Destroy completed with 1 resource error(s)');
+    expect(message).toContain('This run kept resources because a resource that depends on them');
+    expect(message).toContain(
+      "cdkd state orphan '<stack>' --stack-region '<region>' --resource '<logicalId>' drops only its record"
+    );
+    expect(message).not.toContain("removes the stack's state in that region");
+  });
+
+  it('withholds the whole-stack state orphan when only a nested child kept blocked records (go-to-k/cdkd#8756)', async () => {
+    mockSynthesize.mockResolvedValue({
+      manifest: {},
+      assemblyDir: '/tmp/cdk.out',
+      stacks: [makeStackInfo('Failer', 'us-east-1')],
+    });
+    mockListStacks.mockResolvedValue([{ stackName: 'Failer', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValue({ state: makeStackState('Failer'), etag: '"x"' });
+    mockRunDestroyForStack.mockResolvedValue({
+      stackName: 'Failer',
+      cancelled: false,
+      skippedEmpty: false,
+      deletedCount: 1,
+      retainedCount: 0,
+      skippedCount: 0,
+      blockedCount: 0,
+      heldChildTargets: ['Failer~Child'],
+      errorCount: 1,
+      interrupted: false,
+    });
+
+    await expect(runDestroy(['Failer', '--yes'])).rejects.toThrow();
+    const message = String(errorSpy.mock.calls[0]?.[0] ?? '');
+    expect(message).toContain('This run kept resources because a resource that depends on them');
+    expect(message).toContain("--resource '<logicalId>' drops only its record");
+    expect(message).not.toContain("removes the stack's state in that region");
+  });
+
   it('exits 2 when the runner SKIPPED a resource, even with zero errors (issue #1752)', async () => {
     // A skip means cdkd left a resource whose delete it did not confirm and preserved
     // state — the stack is NOT destroyed. Exiting 0 there is exactly the
@@ -695,13 +754,17 @@ describe('cdkd destroy: terminationProtection guard', () => {
     expect(message).not.toContain('Repair the physicalId');
     expect(message).toContain(
       "whether repairing the record in state.json helps: where it does, repair it and re-run " +
-        "'cdkd destroy'; otherwise (for example a custom-resource Delete handler that reported " +
-        'FAILED), delete the resources by hand'
+        "'cdkd destroy'; a custom resource whose Delete handler reported FAILED, or whose request " +
+        'did not complete, kept what it depends on for a retry: fix what made it fail and re-run; ' +
+        "one skipped over a masked NoEcho value is retried the same way by 'cdkd destroy' from the " +
+        'app once the value resolves. To give up on one, or for any other skip, delete the resources by hand'
     );
     // Region-scoped: a bare `cdkd state orphan <stack>` drops that name's
     // record in EVERY region (go-to-k/cdkd#3996).
     expect(message).toContain(
-      "drop the records with cdkd state orphan '<stack>' --stack-region '<region>'."
+      // go-to-k/cdkd#8756: one record at a time, never the whole-stack form,
+      // which would also drop the records a destroy kept for a retry.
+      "drop each record with cdkd state orphan '<stack>' --stack-region '<region>' --resource '<logicalId>' (without --resource"
     );
 
     // The run-level record must agree with the exit code — a skip-only run is

@@ -580,6 +580,32 @@ export function printDestroySummary({
         'warning above, which says what to do with it). This stack no longer records them.'
     );
   }
+  // go-to-k/cdkd#8756: a whole-record `cdkd state orphan` would also drop the
+  // records a destroy kept blocked for a failed or retried delete, leaving
+  // those resources in AWS untracked. So it is never offered for THIS stack
+  // while it keeps any, nor for a nested child whose own run kept any
+  // (`heldChildTargets`, reported by the nested row's delete).
+  const heldChildren = result.heldChildTargets ?? [];
+  const droppable = (targets: readonly string[]): string[] =>
+    targets.filter(
+      (t) => !(result.blockedCount > 0 && t === stackName) && !heldChildren.includes(t)
+    );
+  const heldRecords = [
+    ...(result.blockedCount > 0
+      ? [`this stack's (${result.blockedCount} blocked resource(s))`]
+      : []),
+    ...[...new Set(heldChildren)].map((t) => `nested stack ${plainOrDescribed(t, 'stack name')}'s`),
+  ];
+  // EVERY "Drop the record with" line of every arm goes through this one
+  // helper, so no arm can offer a held record (Codex review X1).
+  const dropHint = (targets: readonly string[]): string =>
+    hintFor('cdkd state orphan', droppable(targets), 'Drop the record with');
+  const blockedDropNote =
+    heldRecords.length > 0
+      ? ` Do not drop the whole record of a stack that keeps blocked resources — ` +
+        `${heldRecords.join(', ')}: give up on one resource by dropping only its record with the ` +
+        `--resource form of 'cdkd state orphan', then re-run to delete what was kept.`
+      : '';
   if (!preserveState) {
     // go-to-k/cdkd#4658: with resources the failed deploy created left in
     // AWS the state is gone but the run exits 2, so not the green line:
@@ -595,17 +621,17 @@ export function printDestroySummary({
     );
   } else if (result.errorCount === 0) {
     // Skips only. Nothing FAILED, so "partially destroyed" with an error
-    // count would misdescribe the run — and the remedy is different too:
-    // a skip is not a retry, and which remedy fits depends on its cause
-    // (go-to-k/cdkd#2122), so the text names both and points at the lines
-    // carrying the cause.
+    // count would misdescribe the run — and the remedy depends on the cause
+    // (go-to-k/cdkd#2122): an unaddressable record is skipped again until it
+    // is repaired, a custom resource's handler is retried (go-to-k/cdkd#8756),
+    // so the text names each and points at the lines carrying the cause.
     const targets = [...skippedStateTargets];
     const showHint = hintFor('cdkd state show', targets, 'Inspect it with');
-    const orphanHint = hintFor('cdkd state orphan', targets, 'Drop the record with');
+    const orphanHint = dropHint(targets);
     logger.warn(
       `\n${yellow('⚠')} ${bold(`Stack ${plainOrDescribed(stackName, 'stack name')} partially destroyed`)} (${green(result.deletedCount)} deleted${retainedSuffix}${skippedSuffix}${guardSuffix}, ${result.errorCount} errors). ` +
         `cdkd did not confirm the skipped resource(s) were deleted, so they may still exist ` +
-        `in AWS. ${SKIPPED_REMEDY}` +
+        `in AWS. ${SKIPPED_REMEDY}${blockedDropNote}` +
         hintHolesClause(targets) +
         // Labelled lines, one command each, with NO trailing punctuation: a
         // command inside a sentence is copied WITH the period after it, and
@@ -627,17 +653,13 @@ export function printDestroySummary({
     const failedTargets = failedStateTargets.size > 0 ? [...failedStateTargets] : [stackName];
     // go-to-k/cdkd#4584: never while a journaled resource failed — dropping
     // the record deletes the journal, that resource's only record.
-    const orphanHint =
-      journaledOrphanFailures > 0
-        ? ''
-        : hintFor('cdkd state orphan', failedTargets, 'Drop the record with');
+    const orphanHint = journaledOrphanFailures > 0 ? '' : dropHint(failedTargets);
     // Issue #1777: a run can carry BOTH kinds at once, and this arm owns that
     // case (the skip-only arm above is unreachable once errorCount > 0). The
     // counters already print `, N skipped`, so saying nothing about them here
     // would name a remedy for the failures and silently drop #1752's guidance
-    // for the skips — whose remedy is DIFFERENT in kind: a skip is not
-    // retryable as it stands (go-to-k/cdkd#2122: which remedy fits depends
-    // on its cause).
+    // for the skips — whose remedy depends on the cause (go-to-k/cdkd#2122;
+    // a retried custom-resource handler, go-to-k/cdkd#8756).
     const skippedTargets = [...skippedStateTargets];
     const skippedClause =
       skippedTargets.length > 0
@@ -652,11 +674,11 @@ export function printDestroySummary({
     // go-to-k/cdkd#4584: dropping THIS stack's record deletes its journal,
     // the only record of a journaled resource whose delete failed — so its
     // own target is never offered while one did (a nested child's is).
-    const droppableSkipped =
-      journaledOrphanFailures > 0 ? skippedTargets.filter((t) => t !== stackName) : skippedTargets;
     const skippedCommands =
       hintFor('cdkd state show', skippedTargets, 'Inspect it with') +
-      hintFor('cdkd state orphan', droppableSkipped, 'Drop the record with');
+      dropHint(
+        journaledOrphanFailures > 0 ? skippedTargets.filter((t) => t !== stackName) : skippedTargets
+      );
     // ACROSS the two calls as well as within each: a stack with one FAILED
     // and one SKIPPED resource puts the same state target in both sets, and
     // `hintFor` cannot see the other call's output (m6 of the
@@ -673,10 +695,14 @@ export function printDestroySummary({
           : `If the same resource keeps failing, dropping the state record is the last resort: ` +
             `it removes the record without deleting AWS resources.`) +
         skippedClause +
+        blockedDropNote +
         // Only the targets that print a line: with a journaled failure the
         // drop is withheld, and a clause about holes in lines that are not
         // printed points at nothing (go-to-k/cdkd#4648 review).
-        hintHolesClause([...(orphanHint === '' ? [] : failedTargets), ...skippedTargets]) +
+        hintHolesClause([
+          ...(orphanHint === '' ? [] : droppable(failedTargets)),
+          ...skippedTargets,
+        ]) +
         dedupedCommands(orphanHint + skippedCommands)
     );
   }

@@ -8,7 +8,9 @@ import type { DeleteContext } from './region-check.js';
  * The whole-stack form, `cdkd state orphan <stack>`, drops the record of EVERY
  * resource in the stack. That is only a reasonable way out on a STACK DESTROY
  * (`DeleteContext.stackDestroy`), where the destroy has already deleted the
- * stack's other resources. Every other delete -- a `cdkd deploy` template
+ * stack's other resources -- except those it keeps BLOCKED for a failed or
+ * retried delete (go-to-k/cdkd#5670, go-to-k/cdkd#8756), which the provider
+ * cannot see, so the sentence says not to use it while any is kept. Every other delete -- a `cdkd deploy` template
  * removal, replacement or rollback, or a caller that passes no context -- runs
  * against a stack that is still deployed, where the whole-stack form makes the
  * next deploy re-create or collide with every resource in it. There the remedy
@@ -40,7 +42,8 @@ export function stateOrphanRecordRemedy(
     return (
       `${pasteableCommand('cdkd state orphan', [...target]).command}, which drops every record ` +
       `the stack still has in that region, not just this one (add ${proseQuoted(resourceArg)} to ` +
-      `drop only this one)`
+      `drop only this one), and never without --resource while this destroy keeps a resource it ` +
+      `printed as 'not deleted': that drops the kept record too and leaves it in AWS untracked`
     );
   }
   // ONE sentence: several callers place this inside a parenthesis.

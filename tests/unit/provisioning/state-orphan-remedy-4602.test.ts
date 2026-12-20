@@ -71,7 +71,10 @@ const DEPLOY: DeleteContext = { expectedRegion: 'us-east-1' };
 /** The whole-stack remedy a stack destroy names. */
 const wholeStack = (id: string): string =>
   "cdkd state orphan '<stack>' --stack-region '<region>', which drops every record the stack " +
-  `still has in that region, not just this one (add '--resource ${id}' to drop only this one)`;
+  `still has in that region, not just this one (add '--resource ${id}' to drop only this one)` +
+  // go-to-k/cdkd#8756: never while the destroy keeps a blocked resource.
+  ", and never without --resource while this destroy keeps a resource it printed as 'not " +
+  "deleted': that drops the kept record too and leaves it in AWS untracked";
 /** The single-record remedy every other delete names. */
 const single = (id: string): string =>
   `cdkd state orphan '<stack>' --stack-region '<region>' --resource ${id}, which drops only this record`;

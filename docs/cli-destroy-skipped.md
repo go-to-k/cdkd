@@ -19,14 +19,15 @@ a warning that says what survived and how to repair it. The summary names the
 state file to open.
 
 A skip is different from a failed delete. Running the destroy again retries a
-failed delete. A skipped resource is skipped again until you fix its cause,
-which is what this page covers. It is part of
+failed delete. Most skipped resources are skipped again until you fix their
+cause, which is what this page covers. A custom resource whose handler refused
+or could not be reached is retried, like a failed delete. It is part of
 [cdkd destroy](cli-destroy.md).
 
 ## Custom resources
 
 A custom resource is deleted by sending a `Delete` request to its handler, a
-Lambda function. When cdkd cannot confirm that the handler did its work, it
+Lambda function or an SNS topic. When cdkd cannot confirm that the handler did its work, it
 skips the resource. These are the skips most stacks can meet.
 
 In all three cases below cdkd found the resource correctly, so nothing in the
@@ -34,13 +35,32 @@ state record needs repair.
 
 ### `Delete handler reported FAILED — resource unproven`
 
-The handler ran and refused the delete. Tear down by hand whatever the handler
-manages, then drop the stack's record:
+The handler ran and refused the delete. The destroy keeps the handler's Lambda
+function, its role and policy, and everything else the custom resource depends
+on, in AWS and in the state record. Each of them prints a line saying it was
+not deleted:
+
+```text
+⚠ Put7F243C37 (Custom::AWS) skipped (Delete handler reported FAILED — resource unproven)
+⚠ AWS679f53fac002430cb0da5b7982bd22872D164C4C (AWS::Lambda::Function) not deleted (Put7F243C37 depends on it and a re-run retries its delete)
+```
+
+Fix what made the handler fail, then run the destroy again. It sends the
+`Delete` request to the same handler, and once the handler succeeds it deletes
+what it kept.
+
+To give up on the handler instead, tear down by hand whatever it manages, drop
+only that resource's record, then run the destroy again to delete what it kept:
 
 ```bash
-# drop the record, touch nothing in AWS
-cdkd state orphan MyStack --stack-region us-east-1
+# drop one record, touch nothing in AWS
+cdkd state orphan MyStack --stack-region us-east-1 --resource Put7F243C37
+cdkd destroy MyStack
 ```
+
+Do not drop the stack's whole record here (`cdkd state orphan` without
+`--resource`). That also drops the records of the Lambda function, role and
+policy the destroy kept, and leaves them in AWS with nothing tracking them.
 
 One case is not skipped: CDK's `Custom::S3AutoDeleteObjects`, which reports
 FAILED when you turn `autoDeleteObjects` off on a bucket that has no other tags.
@@ -50,8 +70,10 @@ was nothing to empty, so cdkd counts the delete as done.
 
 ### `Delete request to the handler did not complete — resource unproven`
 
-cdkd could not complete the call to the handler. Do the same: tear down what
-the handler manages, then drop the record.
+cdkd could not complete the call to the handler, for example because
+`lambda:InvokeFunction` was denied. The destroy keeps the handler and what the
+custom resource depends on, as above. Fix the cause and run the destroy again,
+or give up the same way.
 
 ### `backing Lambda function is gone — Delete handler not invoked`
 
@@ -59,20 +81,20 @@ The Lambda function named by the resource's recorded `ServiceToken` no longer
 exists, so nothing can receive the `Delete` request. You have two options:
 
 - Redeploy a function at that exact ARN and run the destroy again.
-- Confirm that what the handler managed is gone, then drop the record with
-  the command above.
+- Confirm that what the handler managed is gone, then drop the record:
 
-You usually see this line on the second run after one of the first two. The
-same destroy that skipped the custom resource normally deleted the handler's
-Lambda function too, so a second destroy does not retry the handler. It finds
-the function gone.
+  ```bash
+  cdkd state orphan MyStack --stack-region us-east-1 --resource Put7F243C37
+  ```
 
-You also see it when a shared provider stack was destroyed before the stacks
-that use it.
+You see this line when the function was deleted another way, for example a
+shared provider stack that was destroyed before the stacks that use it. The
+destroy does not delete a function whose custom resource it keeps for a retry.
 
-CloudFormation behaves the same way: a custom resource whose delete cannot be
-confirmed leaves the stack `DELETE_FAILED` until you retry with
-`RetainResources`.
+CloudFormation behaves the same way. A custom resource whose handler reports
+FAILED leaves the stack `DELETE_FAILED` with the handler's function still in
+place, and the next delete sends the request again. One whose function is gone
+cannot be deleted until you retry with `RetainResources`.
 
 ## A state record cdkd cannot address
 
@@ -90,7 +112,7 @@ to repair the entry in `state.json` and run the destroy again.
 | A composite `physicalId` does not decode | Repair it to the format the warning names |
 | A property the delete needs is missing | Repair the property |
 | A principal list is not a list of IAM names | Repair the list |
-| A property is stored as `***` or as a secret reference | Delete the resource by hand, then drop the entry |
+| A property is stored as `***` or as a secret reference | Delete the resource by hand, then drop the entry (a custom resource whose other properties hold a `NoEcho` mask is retried instead; see below) |
 | A nested stack's own destroy skipped a resource or was interrupted | Repair the nested stack's record |
 
 More on each row:
@@ -107,7 +129,14 @@ More on each row:
 - **`***` or a secret reference.** cdkd stores a secret as the mask `***` or
   as its `{{resolve:...}}` expression, and neither names anything in AWS.
   Repairing does not help here, because a redeploy records the same thing
-  again.
+  again. A custom resource whose properties other than `ServiceToken` hold the
+  `***` of a `NoEcho` value is retried instead (a masked or `{{resolve:...}}`
+  `ServiceToken` is not: it names no handler to retry): the destroy keeps what the custom resource depends on,
+  and `cdkd destroy` run from the app sends the `Delete` once it can
+  re-resolve the value (for a record `cdkd import` or `cdkd scrub` wrote,
+  after a `cdkd deploy` records which positions hold one). To give up on it,
+  tear down what the handler manages by hand and drop only its entry with
+  `cdkd state orphan ... --resource <logicalId>`.
 - **A nested stack.** Its record is named `<parent>~<childLogicalId>`, and
   the summary names it.
 
@@ -235,7 +264,9 @@ resource fails like any other failed delete:
 The command the summary prints targets the child's state file
 (`cdkd state orphan '<parent>~<child>'`), because the failed resource lives in
 the child. Do not orphan the parent instead: that would drop the entry that
-keeps the child reachable.
+keeps the child reachable. While the child's own destroy keeps resources
+blocked (printed as `not deleted`), the summary withholds that command: drop
+single entries in the child with `--resource`, or re-run the destroy.
 
 A run with both errors and skips prints each remedy separately.
 

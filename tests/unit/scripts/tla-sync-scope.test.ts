@@ -61,6 +61,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'create-settle/CdkdCreateSettle.tla',
       'dag/CdkdDag.tla',
       'delete-in-flight/CdkdDeleteInFlight.tla',
+      'destroy-holdback/CdkdDestroyHoldback.tla',
       'esm-residue/CdkdEsmResidue.tla',
       'failed-create-recovery/CdkdFailedCreateRecovery.tla',
       'failed-update-revert/CdkdFailedUpdateRevert.tla',

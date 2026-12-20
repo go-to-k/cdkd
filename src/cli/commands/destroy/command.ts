@@ -43,7 +43,7 @@ import { forwardSigtermToSigint, watchCommandInterrupt } from '../../../utils/in
 import { resolveStateBucketWithDefault } from '../../config-loader.js';
 import { describeStack, renderNotInAppWarning } from '../../stack-matcher.js';
 import { runDestroyForStack } from '../destroy-runner.js';
-import { skippedDestroyMessage } from '../destroy-skip-message.js';
+import { failedDestroyMessage, skippedDestroyMessage } from '../destroy-skip-message.js';
 import { TemplateNoEchoReresolver } from '../../../deployment/noecho-delete-reresolution.js';
 import { selectDestroyTargets, orderDestroyTargets, type DestroyTarget } from './select-targets.js';
 import {
@@ -275,6 +275,7 @@ export async function destroyCommand(
     // preserved state, so reporting success would tell CI the stack is gone
     // when it is not.
     let totalSkipped = 0;
+    let totalBlocked = 0; // go-to-k/cdkd#8756: resources kept for a failed or retried delete
     // The share of `totalSkipped` that keeps no state record: resources a
     // failed deploy created, left in AWS (go-to-k/cdkd#4738).
     let totalOrphanSkips = 0;
@@ -821,6 +822,7 @@ export async function destroyCommand(
           )
         );
         totalErrors += result.errorCount;
+        totalBlocked += result.blockedCount + (result.heldChildTargets?.length ?? 0);
         totalSkipped += result.skippedCount;
         totalOrphanSkips += result.journaledOrphanSkips;
         stackInterrupted = result.interrupted;
@@ -949,15 +951,9 @@ export async function destroyCommand(
     }
 
     if (totalErrors > 0) {
-      // Partial failure: per-stack runner already wrote the warning
-      // banner and preserved state.json. Surface this distinctly from
-      // "command crashed" so CI / bench scripts can detect the case
-      // via exit code (PartialFailureError → exit 2, vs general
-      // failures → exit 1).
+      // Partial failure: state preserved, exit 2 (PartialFailureError).
       throw new PartialFailureError(
-        `Destroy completed with ${totalErrors} resource error(s). State preserved — ` +
-          `inspect ${pasteableCommand('cdkd state show', [{ hole: 'stack' }]).command} and re-run ${proseQuoted(cdkdRemedy('cdkd destroy'))} to retry. ` +
-          `If the same resource keeps failing, ${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }]).command} removes the stack's state in that region (every resource's record) without deleting AWS resources.`
+        failedDestroyMessage(totalErrors, totalBlocked, 'cdkd destroy')
       );
     }
     if (interrupted || (interruptWatch.interrupted() && stoppedEarly)) {

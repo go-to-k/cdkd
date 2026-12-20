@@ -77,7 +77,8 @@ export function recordDestroyEvent(
  * could not ADDRESS the resource from its state record (issue #1752), where
  * repairing the record and re-running is the fix, and a custom-resource Delete
  * handler that RAN and refused (issue #2054) or whose invoke did not complete,
- * where the record is fine and editing it changes nothing. Even a record-shaped
+ * where the record is fine and editing it changes nothing: the destroy kept its
+ * provider, so a re-run after fixing the cause retries it (go-to-k/cdkd#8756). Even a record-shaped
  * cause is not always repairable (a masked or referenced ServiceToken whose
  * handler this destroy deletes, a secret-derived principal list), so the
  * summary defers to the per-resource warning, which says which applies.
@@ -87,8 +88,10 @@ export function recordDestroyEvent(
 export const SKIPPED_REMEDY =
   `Each 'skipped (...)' line above names its cause, and its warning says whether ` +
   `repairing the record in state.json helps. Where it does, repair it and re-run. ` +
-  `Otherwise (for example a custom-resource Delete handler that reported FAILED), ` +
-  `delete the resources by hand, then drop the records.`;
+  `A custom resource whose Delete handler reported FAILED, or whose request did not complete, ` +
+  `kept what it depends on for a retry: fix what made it fail and re-run; one skipped over a ` +
+  `masked NoEcho value is retried the same way by 'cdkd destroy' from the app once the value ` +
+  `resolves. To give up on one, or for any other skip, delete the resources by hand, then drop the records.`;
 
 /**
  * Count how many resources in a stack's recorded state appear to have
