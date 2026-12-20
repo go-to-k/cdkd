@@ -174,6 +174,59 @@ export function driftCfnMethodChildShape(props: Record<string, unknown>): Record
   return out;
 }
 
+/** Index of `code` in a status-code-keyed map read as a status-ordered list. */
+function listIndexOf(map: unknown, code: string | number | undefined): number | undefined {
+  if (!isPlainObject(map) || !isSdkResponseMap(map)) return undefined;
+  const index = Object.keys(map)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    .indexOf(String(code));
+  return index < 0 ? undefined : index;
+}
+
+/**
+ * A masked-leaf coordinate (`observedMaskedLeaves`) of an SDK-shaped baseline,
+ * re-pointed at the same leaf after {@link withCfnMethodChildShape}. A
+ * coordinate it cannot follow is returned as it is: it then points nowhere,
+ * which the mask walk skips while the leaf itself still holds the mask.
+ */
+function cfnMethodCoordinate(
+  coordinate: (string | number)[],
+  observed: Record<string, unknown>
+): (string | number)[] {
+  const [head, second, third, fourth, ...rest] = coordinate;
+  const rename = (key: string | number | undefined, names: Readonly<Record<string, string>>) =>
+    typeof key === 'string' ? (names[key] ?? `${key.charAt(0).toUpperCase()}${key.slice(1)}`) : key;
+  if (head === 'MethodResponses' && coordinate.length >= 2) {
+    const index = listIndexOf(observed['MethodResponses'], second);
+    if (index === undefined) return coordinate;
+    const tail = coordinate.slice(2);
+    return tail.length === 0
+      ? [head, index]
+      : [head, index, rename(tail[0], METHOD_RESPONSE_MEMBERS)!, ...tail.slice(1)];
+  }
+  if (head !== 'Integration' || coordinate.length < 2) return coordinate;
+  const integration = observed['Integration'];
+  if (!isPlainObject(integration) || !hasSdkSpelledMember(integration)) return coordinate;
+  if (second === 'integrationResponses' && coordinate.length >= 3) {
+    const index = listIndexOf(integration['integrationResponses'], third);
+    if (index === undefined) return coordinate;
+    return fourth === undefined
+      ? [head, 'IntegrationResponses', index]
+      : [
+          head,
+          'IntegrationResponses',
+          index,
+          rename(fourth, INTEGRATION_RESPONSE_MEMBERS)!,
+          ...rest,
+        ];
+  }
+  const member = rename(second, INTEGRATION_MEMBERS)!;
+  if (member === 'TlsConfig' && third !== undefined) {
+    return [head, member, rename(third, {})!, ...coordinate.slice(3)];
+  }
+  return [head, member, ...coordinate.slice(2)];
+}
+
 /**
  * `state` with every `AWS::ApiGateway::Method` record's `observedProperties`
  * in CloudFormation's shape. A baseline an older cdkd captured holds the SDK's
@@ -195,7 +248,14 @@ export function withCfnShapedMethodBaselines<S extends object>(state: S): S {
     const shaped = withCfnMethodChildShape(observed);
     if (shaped === observed) continue;
     healed ??= { ...resources };
-    healed[logicalId] = { ...record, ['observedProperties']: shaped };
+    const next: Record<string, unknown> = { ...record, ['observedProperties']: shaped };
+    const leaves = record['observedMaskedLeaves'];
+    if (Array.isArray(leaves)) {
+      next['observedMaskedLeaves'] = leaves.map((c: unknown) =>
+        Array.isArray(c) ? cfnMethodCoordinate(c as (string | number)[], observed) : c
+      );
+    }
+    healed[logicalId] = next;
   }
   return healed === undefined ? state : ({ ...state, ['resources']: healed } as S);
 }

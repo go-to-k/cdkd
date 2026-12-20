@@ -553,6 +553,10 @@ export type MethodChildCall =
 export function isCfnMethodChildShape(props: Record<string, unknown>): boolean {
   const integration = integrationBlock(props['Integration']);
   if (integration !== undefined && !('Type' in integration)) return false;
+  // A response map left unconverted (no SDK map) would read as an empty list,
+  // planning to delete every live integration response.
+  const integrationResponses = integration?.['IntegrationResponses'];
+  if (integrationResponses !== undefined && !Array.isArray(integrationResponses)) return false;
   const responses = props['MethodResponses'];
   return responses === undefined || Array.isArray(responses);
 }

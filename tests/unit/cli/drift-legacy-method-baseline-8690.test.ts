@@ -188,3 +188,46 @@ describe('withCfnShapedMethodBaselines (go-to-k/cdkd#8690 review)', () => {
     expect(withCfnShapedMethodBaselines(other)).toBe(other);
   });
 });
+
+describe('withCfnShapedMethodBaselines re-points masked-leaf coordinates (go-to-k/cdkd#8690 review)', () => {
+  it('follows each coordinate onto the renamed, status-ordered leaf', () => {
+    const s = {
+      resources: {
+        M: {
+          resourceType: METHOD,
+          observedProperties: {
+            Integration: {
+              type: 'MOCK',
+              requestTemplates: { 'application/json': '***' },
+              integrationResponses: {
+                '500': { statusCode: '500', responseTemplates: { 'application/json': '***' } },
+                '200': { statusCode: '200' },
+              },
+            },
+            MethodResponses: { '400': { statusCode: '400', responseModels: { a: '***' } } },
+          },
+          observedMaskedLeaves: [
+            ['Integration', 'requestTemplates', 'application/json'],
+            ['Integration', 'integrationResponses', '500', 'responseTemplates', 'application/json'],
+            ['MethodResponses', '400', 'responseModels', 'a'],
+            ['Other', 'x'],
+          ],
+        },
+      },
+    };
+    const healed = withCfnShapedMethodBaselines(s) as typeof s;
+    const coordinates = healed.resources.M.observedMaskedLeaves;
+    expect(coordinates).toEqual([
+      ['Integration', 'RequestTemplates', 'application/json'],
+      ['Integration', 'IntegrationResponses', 1, 'ResponseTemplates', 'application/json'],
+      ['MethodResponses', 0, 'ResponseModels', 'a'],
+      ['Other', 'x'],
+    ]);
+    // Each re-pointed coordinate names a leaf the healed bag holds as the mask.
+    const at = (bag: unknown, path: (string | number)[]): unknown =>
+      path.reduce<unknown>((cur, seg) => (cur as Record<string | number, unknown>)?.[seg], bag);
+    for (const c of coordinates.slice(0, 3)) {
+      expect(at(healed.resources.M.observedProperties, c)).toBe('***');
+    }
+  });
+});

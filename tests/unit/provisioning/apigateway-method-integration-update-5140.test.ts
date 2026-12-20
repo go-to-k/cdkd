@@ -245,3 +245,11 @@ describe('ApiGatewayProvider.update Method applies the integration (go-to-k/cdkd
     ).rejects.toThrow(/Failed to update API Gateway Method M/);
   });
 });
+
+describe('methodChildCalls never reads a non-list IntegrationResponses as none (go-to-k/cdkd#8690 review)', () => {
+  it('plans nothing rather than deleting the live integration responses', () => {
+    const recorded = { Integration: { Type: 'MOCK', IntegrationResponses: { 'Fn::If': ['C', [], []] } } };
+    const live = { Integration: { Type: 'MOCK', IntegrationResponses: [{ StatusCode: '200' }] } };
+    expect(methodChildCalls(IDS, recorded, live)).toEqual([]);
+  });
+});
