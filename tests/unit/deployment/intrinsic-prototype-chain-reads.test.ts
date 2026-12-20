@@ -429,14 +429,11 @@ describe('template-controlled bag reads do not walk the prototype chain (#2767)'
       // layer in, and each used to return the `Object` function as the resolved
       // attribute. After the fix neither finds anything, so both fall through to
       // the constructed-attribute path; the module mock above rejects its AWS
-      // call, leaving the guarded physical-id fallback. The pin is that VALUE,
-      // not merely "no function source": `toBe` states what the arm now answers.
-      const result = await resolver.resolve(
-        { 'Fn::GetAtt': ['Bucket', attributeName] },
-        withAttributes()
-      );
-
-      expect(result).toBe('b');
+      // call, leaving the guarded physical-id fallback, which refuses a name
+      // outside the schema (go-to-k/cdkd#8706): never the `Object` function.
+      await expect(
+        resolver.resolve({ 'Fn::GetAtt': ['Bucket', attributeName] }, withAttributes())
+      ).rejects.toThrow(/schema declares no property/);
     });
     it('still resolves genuine attributes, including one named constructor', async () => {
       const resolver = new IntrinsicFunctionResolver();

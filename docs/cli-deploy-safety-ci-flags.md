@@ -59,10 +59,12 @@ name:
 | --- | --- | --- |
 | Ends in `Arn` | Is not `arn:`-shaped | The deploy fails |
 | Ends in `Url` | Is not an http(s) URL | The deploy fails |
+| Not a property of the type's schema (`PrimaryNetworkInterfaceId` on an instance) | Any value | The deploy fails, as CloudFormation fails it |
 | Defined by CloudFormation for the type, on a resource cdkd's SDK provider created, and not the resource's own identifier or ARN | Any value | The deploy fails |
+| A writable property the type does not list as an attribute (an instance's `ImageId`), on a resource cdkd's SDK provider created whose record holds no value for it | Any value | The deploy fails |
 | Anything else | Any value | A warning; the deploy continues |
 
-A failure names the resource and the attribute and carries an issue link. The
+A failure names the resource and the attribute. The
 warning reads
 `Unknown attribute X for resource type Y, returning physical ID`.
 
@@ -75,6 +77,17 @@ few measured ones such as an EFS mount target's `Id`. A resource provisioned
 through Cloud Control keeps the warning, since cdkd records every attribute
 Cloud Control reports. The [SDK attribute coverage matrix](_generated/sdk-attr-coverage.md)
 lists most of the attributes cdkd cannot answer yet.
+
+A name the type's schema does not declare fails on either route: a
+CloudFormation deploy of the same template stops with `Requested attribute ...
+does not exist in schema`. The few attribute names the resource specification
+lists beyond the schema, and types whose schema cdkd does not carry (a
+`Custom::` type, a custom resource's `Data`), keep the warning. A writable property resolves to the property's value under CloudFormation
+(measured on `AWS::EC2::Instance`; other types follow the same rule
+unmeasured). cdkd answers a top-level one from the state record: the declared
+value, else the value AWS reported at the deploy, never a write-only or
+redacted one. When the record holds neither, or for a dotted path or an object
+value, a writable property the type does not list as an attribute fails.
 
 Other attribute names only warn because cdkd cannot tell a wrong value from a
 right one by its shape.

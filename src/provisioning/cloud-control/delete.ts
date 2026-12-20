@@ -65,6 +65,7 @@ import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
 import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snapshot.js';
 import { ipamPoolCidrReleaseBudgetMs, MAX_IPAM_RECHECKS } from '../ipam-pool-cidr-release.js';
 import { awaitIpamPoolCidrRelease, isCidrHasAllocationsRefusal } from './delete-ipam-release.js';
+import { confirmDeleteNotFound } from './delete-false-not-found.js';
 
 /**
  * go-to-k/cdkd#7394: types whose Cloud Control identifier is also the SDK
@@ -662,6 +663,7 @@ export async function deleteThroughCloudControl(
   let ipamRechecks = 0;
   let stageDetached = false;
   let unsettledResends = 0;
+  let falseNotFoundResends = 0;
   for (let attempt = 1; ; attempt++) {
     try {
       // Issue #3455: an EBS volume is deleted with EC2 `DeleteVolume`, never
@@ -802,6 +804,18 @@ export async function deleteThroughCloudControl(
           logicalId,
           physicalId
         );
+        // go-to-k/cdkd#8713: a NotFound for a resource Cloud Control still reads.
+        const notFound = await confirmDeleteNotFound.call(
+          this,
+          resourceType,
+          logicalId,
+          physicalId,
+          falseNotFoundResends
+        );
+        if (notFound === 'resend') {
+          falseNotFoundResends++;
+          continue;
+        }
         this.logger.debug(`Resource ${logicalId} already deleted (not found), treating as success`);
         // Still carries the guard: an unanswerable identity probe followed by
         // a `NotFound` delete is exactly the sequence a DENIED probe produces
@@ -813,10 +827,10 @@ export async function deleteThroughCloudControl(
       if (
         protectedEc2 !== undefined &&
         isTerminationProtectionPropagationError(err.message ?? '') &&
-        attempt - unsettledResends < maxAttempts
+        attempt - unsettledResends - falseNotFoundResends < maxAttempts
       ) {
         this.logger.debug(
-          `Cloud Control delete of ${logicalId} raced the DisableApiTermination flip-off (attempt ${attempt - unsettledResends}/${maxAttempts}); re-flipping and retrying`
+          `Cloud Control delete of ${logicalId} raced the DisableApiTermination flip-off (attempt ${attempt - unsettledResends - falseNotFoundResends}/${maxAttempts}); re-flipping and retrying`
         );
         await reDisableInstanceApiTermination(
           protectedEc2.client,
@@ -826,7 +840,7 @@ export async function deleteThroughCloudControl(
           this.logger
         );
         // go-to-k/cdkd#8063: a `NotStabilized` re-send is not a race attempt.
-        await this.sleep(3000 * (attempt - unsettledResends));
+        await this.sleep(3000 * (attempt - unsettledResends - falseNotFoundResends));
         continue;
       }
       // go-to-k/cdkd#5975: the pool refuses to deprovision this CIDR while a

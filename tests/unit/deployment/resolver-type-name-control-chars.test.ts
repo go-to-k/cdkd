@@ -201,8 +201,9 @@ describe('a hostile resource TYPE is sanitized where an arbitrary type reaches t
     expect(warn, `no stale-record warn: ${JSON.stringify(got)}`).toBeDefined();
     expectSanitized(warn ?? '', 'the stale-record warn');
 
-    const control = await getAtt('AWS::SQS::Queue', 'Whatever', { context: healer });
-    expect(control.lines.some((l) => l.startsWith('The state record for Thing (AWS::SQS::Queue) holds no'))).toBe(true);
+    // A control type with no committed schema: a schema's type refuses the name (go-to-k/cdkd#8706).
+    const control = await getAtt('AWS::Example::Widget', 'Whatever', { context: healer });
+    expect(control.lines.some((l) => l.startsWith('The state record for Thing (AWS::Example::Widget) holds no'))).toBe(true);
   });
 
   it("sanitizes guardedPhysicalIdFallback's unknown-attribute WARN, the most reachable of the four", async () => {
@@ -211,9 +212,9 @@ describe('a hostile resource TYPE is sanitized where an arbitrary type reaches t
     expect(warn, `no unknown-attribute warn: ${JSON.stringify(got)}`).toBeDefined();
     expectSanitized(warn ?? '', 'the unknown-attribute warn');
 
-    const control = await getAtt('AWS::SQS::Queue', 'Whatever');
+    const control = await getAtt('AWS::Example::Widget', 'Whatever');
     expect(control.lines).toContain(
-      'Unknown attribute Whatever for resource type AWS::SQS::Queue, returning physical ID'
+      'Unknown attribute Whatever for resource type AWS::Example::Widget, returning physical ID'
     );
   });
 

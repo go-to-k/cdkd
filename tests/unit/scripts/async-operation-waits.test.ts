@@ -50,6 +50,9 @@ const FROZEN_UNMEASURED: ReadonlySet<string> = new Set([
 const OUT_OF_SCOPE_SEND_SITES: readonly string[] = [
   'src/provisioning/cloud-control/create.ts cloudcontrol:CreateResource',
   'src/provisioning/cloud-control/delete.ts cloudcontrol:DeleteResource',
+  // go-to-k/cdkd#8707: the restart of an instance a failed update stopped;
+  // it polls DescribeInstances to `running` itself (`waitWhile`).
+  'src/provisioning/cloud-control/ec2-instance-restart.ts ec2:StartInstances',
   // #7125's location role switch, through the same `waitForOperation` poll.
   'src/provisioning/cloud-control/lakeformation-role-switch.ts cloudcontrol:CreateResource',
   'src/provisioning/cloud-control/lakeformation-role-switch.ts cloudcontrol:DeleteResource',

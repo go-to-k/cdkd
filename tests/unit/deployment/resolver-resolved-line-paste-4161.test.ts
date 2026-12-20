@@ -119,7 +119,8 @@ const TEMPLATE = {
   Mappings: { M: { a: { b: 'profile' } } },
   Resources: {
     Thing: { Type: 'AWS::S3::Bucket' },
-    Queue: { Type: 'AWS::SQS::Queue' },
+    // No committed schema: a schema's type refuses `Attr` (go-to-k/cdkd#8706).
+    Queue: { Type: 'AWS::Example::Widget' },
     Zone: { Type: 'AWS::Route53::HostedZone' },
     Param: { Type: 'AWS::SSM::Parameter' },
   },
@@ -138,7 +139,7 @@ function context(): ResolverContext {
     resources: {
       Thing: record('AWS::S3::Bucket', 'bucket', { Arn: 'id', Endpoint: { Port: 'prefix' } }),
       // No `Attr` recorded: the unknown attribute falls back to the physical id.
-      Queue: record('AWS::SQS::Queue', 'physicalId', {}),
+      Queue: record('AWS::Example::Widget', 'physicalId', {}),
       Zone: record('AWS::Route53::HostedZone', 'Z0000000000', { NameServers: 'name,id' }),
       // A record lacking `Arn`: the #1852 healer re-reads it from AWS.
       Param: record('AWS::SSM::Parameter', '/app/config', { Type: 'String', Value: 'v' }),
@@ -272,16 +273,16 @@ function hostileContext(v: string, over: Record<string, unknown> = {}): Resolver
       Mappings: { M: { a: { b: v, [v]: 'profile' }, [v]: { b: 'profile' } }, [v]: { a: { b: 'profile' } } },
       Resources: {
         Thing: { Type: 'AWS::S3::Bucket' },
-        [v]: { Type: 'AWS::S3::Bucket' },
-        Queue: { Type: 'AWS::SQS::Queue' },
+        [v]: { Type: 'AWS::Example::Widget' },
+        Queue: { Type: 'AWS::Example::Widget' },
         Zone: { Type: 'AWS::Route53::HostedZone' },
         Param: { Type: 'AWS::SSM::Parameter' },
       },
     } as unknown as CloudFormationTemplate,
     resources: {
       Thing: record('AWS::S3::Bucket', v, { Arn: v, [v]: 'id', Endpoint: { Port: v, [v]: 'id' } }),
-      [v]: record('AWS::S3::Bucket', 'bucket', {}),
-      Queue: record('AWS::SQS::Queue', v, {}),
+      [v]: record('AWS::Example::Widget', 'bucket', {}),
+      Queue: record('AWS::Example::Widget', v, {}),
       Zone: record('AWS::Route53::HostedZone', 'Z0000000000', { NameServers: v }),
       Param: record('AWS::SSM::Parameter', '/app/config', { Type: 'String', Value: 'v' }),
     },

@@ -1443,7 +1443,7 @@ describe('IntrinsicFunctionResolver - AWS::ECR::Repository Fn::GetAtt', () => {
     expect(result).toBe('123456789012.dkr.ecr.us-east-1.amazonaws.com/my-repo');
   });
 
-  it('falls back to physicalId for unknown ECR attributes', async () => {
+  it('refuses an ECR attribute the schema does not declare (#8706)', async () => {
     const template: CloudFormationTemplate = {
       Resources: {
         MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
@@ -1462,11 +1462,10 @@ describe('IntrinsicFunctionResolver - AWS::ECR::Repository Fn::GetAtt', () => {
       },
     };
 
-    const result = await resolver.resolve(
-      { 'Fn::GetAtt': ['MyRepo', 'NotAField'] },
-      context
-    );
-    expect(result).toBe('my-repo');
+    // go-to-k/cdkd#8706: a name the type's schema does not declare is refused, never the physical id.
+    await expect(
+      resolver.resolve({ 'Fn::GetAtt': ['MyRepo', 'NotAField'] }, context)
+    ).rejects.toThrow(/schema declares no property NotAField/);
   });
 });
 
@@ -1511,7 +1510,7 @@ describe('IntrinsicFunctionResolver - AWS::DynamoDB::GlobalTable Fn::GetAtt', ()
     );
   });
 
-  it('falls back to physicalId for unknown GlobalTable attributes', async () => {
+  it('refuses a GlobalTable attribute the schema does not declare (#8706)', async () => {
     const template: CloudFormationTemplate = {
       Resources: {
         MyTable: { Type: 'AWS::DynamoDB::GlobalTable', Properties: {} },
@@ -1530,11 +1529,10 @@ describe('IntrinsicFunctionResolver - AWS::DynamoDB::GlobalTable Fn::GetAtt', ()
       },
     };
 
-    const result = await resolver.resolve(
-      { 'Fn::GetAtt': ['MyTable', 'NotAField'] },
-      context
-    );
-    expect(result).toBe('MyStack-HistoryTable12345');
+    // go-to-k/cdkd#8706: a name the type's schema does not declare is refused, never the physical id.
+    await expect(
+      resolver.resolve({ 'Fn::GetAtt': ['MyTable', 'NotAField'] }, context)
+    ).rejects.toThrow(/schema declares no property NotAField/);
   });
 });
 
@@ -1780,19 +1778,18 @@ describe('IntrinsicFunctionResolver - per-type Arn handler sweep', () => {
     const ctx = makeContext('AWS::ApiGatewayV2::Api', 'abc123xyz');
     expect(await resolver.resolve({ 'Fn::GetAtt': ['Target', 'ApiId'] }, ctx)).toBe('abc123xyz');
     expect(resolver.getPhysicalIdFallbackCount()).toBe(0);
-    // Control: an attribute with no arm DOES take the fallback, so a zero above
-    // means the handler answered rather than the counter never moving at all.
-    await resolver.resolve({ 'Fn::GetAtt': ['Target', 'NotAnAttribute'] }, ctx);
-    expect(resolver.getPhysicalIdFallbackCount()).toBe(1);
+    // Control: an attribute with no arm DOES reach the fallback (refused there
+    // since go-to-k/cdkd#8706), so a zero above means the handler answered.
+    await expect(resolver.resolve({ 'Fn::GetAtt': ['Target', 'NotAnAttribute'] }, ctx)).rejects.toThrow(
+      /schema declares no property NotAnAttribute/
+    );
   });
 
-  it('falls back to physicalId for unknown attributes on the new handlers', async () => {
+  it('refuses an attribute the schema does not declare on the new handlers (#8706)', async () => {
     const ctx = makeContext('AWS::KMS::Key', 'abc-123');
-    const result = await resolver.resolve(
-      { 'Fn::GetAtt': ['Target', 'NotAField'] },
-      ctx
+    await expect(resolver.resolve({ 'Fn::GetAtt': ['Target', 'NotAField'] }, ctx)).rejects.toThrow(
+      /schema declares no property NotAField/
     );
-    expect(result).toBe('abc-123');
   });
 
   it('Events::Rule with EventBusName as an ARN extracts the bus name segment', async () => {
@@ -2272,13 +2269,11 @@ describe('IntrinsicFunctionResolver - nested attribute path fallback (Issue #381
       expect(result).toBe('cached-from-create');
     });
 
-    it('falls back to physicalId for unknown attributes on AWS::ECS::Service', async () => {
+    it('refuses an attribute the schema does not declare on AWS::ECS::Service (#8706)', async () => {
       const arn = 'arn:aws:ecs:us-east-1:111111111111:service/my-cluster/MyStack-MyService';
-      const result = await resolver.resolve(
-        { 'Fn::GetAtt': ['Svc', 'NotAnAttribute'] },
-        mkContext(arn)
-      );
-      expect(result).toBe(arn);
+      await expect(
+        resolver.resolve({ 'Fn::GetAtt': ['Svc', 'NotAnAttribute'] }, mkContext(arn))
+      ).rejects.toThrow(/schema declares no property NotAnAttribute/);
     });
   });
 });
@@ -3012,7 +3007,7 @@ describe('IntrinsicFunctionResolver - AWS::CloudWatch::CompositeAlarm Fn::GetAtt
     expect(mockEc2Send).not.toHaveBeenCalled();
   });
 
-  it('falls back to the physical id for a non-Arn attribute', async () => {
+  it('refuses a non-Arn attribute the schema does not declare (#8706)', async () => {
     const template: CloudFormationTemplate = {
       Resources: {
         MyComposite: { Type: 'AWS::CloudWatch::CompositeAlarm', Properties: {} },
@@ -3031,11 +3026,10 @@ describe('IntrinsicFunctionResolver - AWS::CloudWatch::CompositeAlarm Fn::GetAtt
       },
     };
 
-    const result = await resolver.resolve(
-      { 'Fn::GetAtt': ['MyComposite', 'SomethingElse'] },
-      context
-    );
-    expect(result).toBe('my-composite-alarm');
+    // go-to-k/cdkd#8706: a name the type's schema does not declare is refused, never the physical id.
+    await expect(
+      resolver.resolve({ 'Fn::GetAtt': ['MyComposite', 'SomethingElse'] }, context)
+    ).rejects.toThrow(/schema declares no property SomethingElse/);
   });
 });
 

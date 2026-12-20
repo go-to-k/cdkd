@@ -71,7 +71,9 @@ const URL = 'https://abc123.lambda-url.us-east-1.on.aws/';
  * `Endpoint.Address` is now refused). Vehicle for the heal-plumbing and
  * warn-wording tests below.
  */
-const WARN_ARM_ATTRIBUTE = 'Unmodeled.Address';
+// Its head is a writable property the specification lists as an attribute: a
+// name outside the schema is refused (go-to-k/cdkd#8706).
+const WARN_ARM_ATTRIBUTE = 'DBSystemId.Address';
 /** A physical id whose read AWS denies (go-to-k/cdkd#4163). */
 const DENIED = 'db-denied';
 

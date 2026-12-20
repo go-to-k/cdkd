@@ -102,9 +102,12 @@ function patchOf(cmd: Cmd): { path: string; value: unknown } {
 function script(type: string, s: Script): void {
   const entry = ccProtectionProperty(type)!;
   let delSent = 0;
+  // A delete answered NotFound reads as gone afterwards (go-to-k/cdkd#8713 confirms it).
+  let gone = false;
   ccSend.mockImplementation(async (cmd: Cmd) => {
     const name = cmd.constructor.name;
     if (name === 'GetResourceCommand') {
+      if (gone) throw Object.assign(new Error('gone'), { name: 'ResourceNotFoundException' });
       if (s.observe instanceof Error) throw s.observe;
       const props: Record<string, unknown> = { Identifier: ID };
       if (s.observe !== 'absent') props[entry.property] = s.observe;
@@ -140,6 +143,7 @@ function script(type: string, s: Script): void {
             : s.disableAbandons
               ? 'abandon'
               : (s.disableFails ?? 'SUCCESS');
+      if (typeof outcome === 'object' && outcome.code === 'NotFound') gone = true;
       if (outcome === 'abandon') {
         // A NON-transient poll failure abandons the wait at once.
         const e = new Error('User is not authorized to read the request status');

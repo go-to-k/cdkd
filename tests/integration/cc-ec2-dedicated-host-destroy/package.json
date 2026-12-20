@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-cc-ec2-dedicated-host-destroy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd destroy of a Dedicated Host beside the instance placed on it (go-to-k/cdkd#8713)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

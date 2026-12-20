@@ -282,11 +282,11 @@ describe('RDS DBInstance listener endpoint with none (go-to-k/cdkd#6242)', () =>
     expect(isMarkedNonRetryable(error)).toBe(true);
   });
 
-  it('leaves a DocDB / Neptune instance on the physical-id fallback (their schemas lack these)', async () => {
+  it('leaves a DocDB / Neptune instance out of the RDS arm (their schemas lack these: refused, go-to-k/cdkd#8706)', async () => {
     for (const type of ['AWS::DocDB::DBInstance', 'AWS::Neptune::DBInstance']) {
       await expect(
         resolveWith({ type, physicalId: 'mydb', attribute: 'DbiResourceId', healed: undefined, fallback: 'mydb' })
-      ).resolves.toBe('mydb');
+      ).rejects.toThrow(/schema declares no property DbiResourceId/);
     }
   });
 });

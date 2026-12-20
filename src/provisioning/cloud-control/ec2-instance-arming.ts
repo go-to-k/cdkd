@@ -10,6 +10,9 @@ import { detectedVolumesFor, revalidateArming } from '../providers/ec2/instance-
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { IdScrubLog } from './id-log.js';
 import { applyUpdateInIdLogScope } from './update.js';
+import { updateLiveModelOf } from './update-live-read.js';
+import { withUndeclaredInstanceVolumesKept } from './ec2-instance-volumes.js';
+import { changesInstanceStopKey, withFailedStopRestarted } from './ec2-instance-restart.js';
 
 /**
  * go-to-k/cdkd#8477: the Cloud Control route's counterpart of the SDK route's
@@ -165,9 +168,11 @@ function withArmingWithheld(
 }
 
 /**
- * `CloudControlProvider.updateInIdLogScope`: {@link ccInstanceArmingGate},
- * then the update with the bag it returns. Per attempt, so a re-run update
- * (`withRetry`, go-to-k/cdkd#8098's re-send) re-reads the instance too.
+ * `CloudControlProvider.updateInIdLogScope`: {@link ccInstanceArmingGate} and,
+ * for an instance, {@link withUndeclaredInstanceVolumesKept} (#8705), then the
+ * update with the bag they return, restarting an instance a failed update
+ * stopped ({@link withFailedStopRestarted}, #8707). Per attempt, so a re-run
+ * update (`withRetry`, go-to-k/cdkd#8098's re-send) re-reads the instance too.
  */
 export async function gatedUpdateInIdLogScope(
   this: CloudControlProvider,
@@ -203,18 +208,48 @@ export async function gatedUpdateInIdLogScope(
       warn: (message) => idLog.warn(message),
       debug: (message) => idLog.debug(message),
     });
+    // go-to-k/cdkd#8705: the volumes the template does not declare stay listed.
+    if (resourceType === 'AWS::EC2::Instance') {
+      const live = updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog);
+      gate = {
+        ...gate,
+        properties: await withUndeclaredInstanceVolumesKept(
+          gate.properties,
+          previousProperties,
+          live,
+          context?.desiredFromAwsReadback === true
+        ),
+      };
+    }
   } catch (error) {
     this.handleError(error, 'UPDATE', resourceType, logicalId, physicalId);
   }
-  const result = await applyUpdateInIdLogScope.call(
-    this,
-    logicalId,
-    physicalId,
-    resourceType,
-    gate.properties,
-    previousProperties,
-    context,
-    idLog
-  );
+  const sent = gate.properties;
+  const apply = (): Promise<ResourceUpdateResult> =>
+    applyUpdateInIdLogScope.call(
+      this,
+      logicalId,
+      physicalId,
+      resourceType,
+      sent,
+      previousProperties,
+      context,
+      idLog
+    );
+  // go-to-k/cdkd#8707: a failed update that stopped the instance starts it again.
+  const result =
+    resourceType === 'AWS::EC2::Instance' && changesInstanceStopKey(sent, previousProperties)
+      ? await withFailedStopRestarted(
+          {
+            logicalId,
+            physicalId,
+            ec2: () => this.ec2ClientInCcRegion(resourceType, logicalId, physicalId),
+            warn: (message) => idLog.warn(message),
+            debug: (message) => idLog.debug(message),
+            sleep: (ms) => this.sleep(ms),
+          },
+          apply
+        )
+      : await apply();
   return withArmingWithheld(result, gate);
 }
