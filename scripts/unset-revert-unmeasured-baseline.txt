@@ -1231,7 +1231,7 @@ cc-api AWS::MediaConvert::CertificateAssociation Arn
 cc-api AWS::MediaConvert::JobTemplate Name SettingsJson
 cc-api AWS::MediaConvert::Preset Name SettingsJson
 cc-api AWS::MediaConvert::Queue ConcurrentJobs MaximumConcurrentFeeds Name PricingPlan
-cc-api AWS::MediaLive::Channel AnywhereSettings CdiInputSpecification ChannelClass ChannelEngineVersion ChannelSecurityGroups Destinations DryRun EncoderSettings InferenceSettings InputAttachments InputSpecification LinkedChannelSettings LogLevel Maintenance Name RoleArn Tags Vpc
+cc-api AWS::MediaLive::Channel AnywhereSettings CdiInputSpecification ChannelClass ChannelEngineVersion ChannelSecurityGroups Destinations DryRun EncoderSettings InferenceSettings InputAttachments InputSpecification JpegXsInputSpecification LinkedChannelSettings LogLevel Maintenance Name RoleArn Tags Vpc
 cc-api AWS::MediaLive::ChannelPlacementGroup ClusterId Name Nodes Tags
 cc-api AWS::MediaLive::CloudWatchAlarmTemplate ComparisonOperator DatapointsToAlarm Description EvaluationPeriods MetricName Name Period Statistic Tags TargetResourceType Threshold TreatMissingData
 cc-api AWS::MediaLive::CloudWatchAlarmTemplateGroup Description Name Tags

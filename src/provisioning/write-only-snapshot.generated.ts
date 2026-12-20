@@ -1299,7 +1299,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::EC2::VPNGateway', []],
   ['AWS::EC2::VPNGatewayRoutePropagation', []],
   ['AWS::ECR::PublicPremiumRepository', []],
-  ['AWS::ECR::PublicRepository', []],
+  ['AWS::ECR::PublicRepository', [['RepositoryCatalogData', 'LogoImageBlob']]],
   [
     'AWS::ECR::PullThroughCacheRule',
     [['CredentialArn'], ['CustomRoleArn'], ['UpstreamRegistry'], ['UpstreamRoleArn']],
@@ -3732,12 +3732,7 @@ export const UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::DataZone::PolicyGrant', [['Principal']]],
   [
     'AWS::DataZone::Project',
-    [
-      ['DomainIdentifier'],
-      ['MembershipAssignments'],
-      ['ProjectExecutionRole'],
-      ['ProjectProfileId'],
-    ],
+    [['DomainIdentifier'], ['MembershipAssignments'], ['ProjectExecutionRole']],
   ],
   ['AWS::DataZone::ProjectMembership', [['Member']]],
   ['AWS::DataZone::ProjectProfile', [['UseDefaultConfigurations']]],

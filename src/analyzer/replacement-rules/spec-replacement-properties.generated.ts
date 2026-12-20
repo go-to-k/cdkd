@@ -16,6 +16,7 @@ export const SPEC_REPLACEMENT_PATHS: ReadonlyMap<
   ['AWS::AppConfig::ConfigurationProfile', [['Type']]],
   ['AWS::Batch::ComputeEnvironment', [['EksConfiguration']]],
   ['AWS::CloudFront::KeyValueStore', [['ImportSource']]],
+  ['AWS::DataZone::Project', [['ProjectProfileId']]],
   ['AWS::ElastiCache::ReplicationGroup', [['NodeGroupConfiguration'], ['NumNodeGroups']]],
   [
     'AWS::Elasticsearch::Domain',

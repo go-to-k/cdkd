@@ -16,7 +16,7 @@ what cdkd does; `update` and `baseline` rows keep the in-place update, and a `ha
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 486 (replace 34, update 334, baseline 13, hand rule 105).
+Candidates: 487 (replace 35, update 334, baseline 13, hand rule 105).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
@@ -102,6 +102,7 @@ Candidates: 486 (replace 34, update 334, baseline 13, hand rule 105).
 | `AWS::DataSync::LocationS3#S3StorageClass` | yes | update |
 | `AWS::DataSync::LocationS3#Subdirectory` | yes | update |
 | `AWS::DataSync::LocationSMB#ServerHostname` | yes | update |
+| `AWS::DataZone::Project#ProjectProfileId` | yes | replace |
 | `AWS::DocDB::DBCluster#EngineVersion` | yes | update |
 | `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.IndexName` | not-supported | update |
 | `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.KeySchema` | not-supported | update |

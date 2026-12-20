@@ -10,7 +10,7 @@
 # for the array / object paths a type's one-path property-shape verdict covers unprobed.
 # Measuring one deletes its line and lowers the ceiling (here and CEILING in the test). A line is
 # added only for an entry no measurement reaches today, raising both in the same reviewed PR.
-# Ceiling: 5072
+# Ceiling: 5074
 nested-required AWS::CustomerProfiles::IntentDefinition 61d84f0cbdd2
 nested-required AWS::DeviceFarm::DevicePool d7a6a0490a2e
 nested-required AWS::DeviceFarm::InstanceProfile d7a6a0490a2e
@@ -691,7 +691,6 @@ nested-required-orphan AWS::Bedrock::KnowledgeBase RedisEnterpriseCloudConfigura
 nested-required-orphan AWS::BedrockAgentCore::BrowserProfile BrowserProfileSummaries CreatedAt,LastUpdatedAt,Name,ProfileArn,ProfileId,Status
 nested-required-orphan AWS::CertificateManager::AcmeDomainValidation Tag Key,Value
 nested-required-orphan AWS::CertificateManager::AcmeExternalAccountBinding Tag Key,Value
-nested-required-orphan AWS::DataZone::Project EnvironmentResolvedAccount AwsAccountId,RegionName,SourceAccountPoolId
 nested-required-orphan AWS::DataZone::ProjectProfile DesignationConfiguration DesignationId
 nested-required-orphan AWS::DataZone::ProjectProfile ProjectScope Name
 nested-required-orphan AWS::ECR::PullThroughCacheRule PullThroughCacheRule EcrRepositoryPrefix,UpstreamRegistryUrl
@@ -2974,6 +2973,7 @@ not-validated-unsent AWS::MediaLive::Channel EncoderSettings.GlobalConfiguration
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.GlobalConfiguration.OutputLockingSettings.EpochLockingSettings - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.GlobalConfiguration.OutputLockingSettings.PipelineLockingSettings - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.MotionGraphicsConfiguration - closed
+not-validated-unsent AWS::MediaLive::Channel EncoderSettings.MotionGraphicsConfiguration.MotionGraphicsOverlays - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.MotionGraphicsConfiguration.MotionGraphicsSettings - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.NielsenConfiguration - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups - closed
@@ -2992,6 +2992,7 @@ not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.Output
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.CmafIngestGroupSettings.WatermarkingSettings.CmafIngestAbWatermarkerIrdetoSettings.AdditionalDestinationsAlternateDestinations - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.CmafIngestGroupSettings.WatermarkingSettings.CmafIngestAbWatermarkerIrdetoSettings.AlternateDestination - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.CmafIngestGroupSettings.WatermarkingSettings.CmafIngestAbWatermarkerIrdetoSettings.CustomProfile - closed
+not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.CmafIngestGroupSettings.WatermarkingSettings.CmafIngestAbWatermarkerIrdetoSettings.VmaskProfile - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.FrameCaptureGroupSettings - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.FrameCaptureGroupSettings.Destination - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.FrameCaptureGroupSettings.FrameCaptureCdnSettings - closed
@@ -3020,6 +3021,7 @@ not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.Output
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.MediaPackageGroupSettings.MediapackageV2GroupSettings.WatermarkingSettings.MediaPackageV2AbWatermarkerIrdetoSettings.AdditionalDestinationsAlternateDestinations - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.MediaPackageGroupSettings.MediapackageV2GroupSettings.WatermarkingSettings.MediaPackageV2AbWatermarkerIrdetoSettings.AlternateDestination - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.MediaPackageGroupSettings.MediapackageV2GroupSettings.WatermarkingSettings.MediaPackageV2AbWatermarkerIrdetoSettings.CustomProfile - closed
+not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.MediaPackageGroupSettings.MediapackageV2GroupSettings.WatermarkingSettings.MediaPackageV2AbWatermarkerIrdetoSettings.VmaskProfile - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.MsSmoothGroupSettings - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.MsSmoothGroupSettings.Destination - closed
 not-validated-unsent AWS::MediaLive::Channel EncoderSettings.OutputGroups.OutputGroupSettings.RtmpGroupSettings - closed
@@ -3145,6 +3147,7 @@ not-validated-unsent AWS::MediaLive::Channel InputAttachments.InputSettings.Capt
 not-validated-unsent AWS::MediaLive::Channel InputAttachments.InputSettings.CaptionSelectors.SelectorSettings.SmartSubtitleSourceSettings - closed
 not-validated-unsent AWS::MediaLive::Channel InputAttachments.InputSettings.CaptionSelectors.SelectorSettings.TeletextSourceSettings - closed
 not-validated-unsent AWS::MediaLive::Channel InputAttachments.InputSettings.CaptionSelectors.SelectorSettings.TeletextSourceSettings.OutputRectangle - closed
+not-validated-unsent AWS::MediaLive::Channel InputAttachments.InputSettings.CaptionSelectors.SelectorSettings.WebvttSourceSettings - closed
 not-validated-unsent AWS::MediaLive::Channel InputAttachments.InputSettings.NetworkInputSettings - closed
 not-validated-unsent AWS::MediaLive::Channel InputAttachments.InputSettings.NetworkInputSettings.HlsInputSettings - closed
 not-validated-unsent AWS::MediaLive::Channel InputAttachments.InputSettings.NetworkInputSettings.MulticastInputSettings - closed
@@ -4121,7 +4124,6 @@ property-shape-unprobed AWS::DataZone::EnvironmentBlueprintConfiguration 8 a05c1
 property-shape-unprobed AWS::DataZone::EnvironmentProfile 1 ce58686b5349
 property-shape-unprobed AWS::DataZone::Owner 2 f69b7d7b3ae8
 property-shape-unprobed AWS::DataZone::PolicyGrant 24 93125f0bc0df
-property-shape-unprobed AWS::DataZone::Project 9 c6e41cf14a45
 property-shape-unprobed AWS::DataZone::ProjectProfile 10 623793294740
 property-shape-unprobed AWS::DataZone::SubscriptionTarget 3 60729464cfc1
 property-shape-unprobed AWS::DataZone::UserProfile 2 88d2d14a7f15

@@ -2105,7 +2105,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::DataZone::Project',
-    '{"CreatedAt":"s","CreatedBy":"s","Description":"s","DomainId":"s","DomainIdentifier":"s","DomainUnitId":"s","GlossaryTerms":{"[]":"s"},"Id":"s","LastUpdatedAt":"s","MembershipAssignments":{"[]":{"Designation":"s","Member":{"GroupIdentifier":"s","UserIdentifier":"s"},"UserCreatedDesignationId":"s"}},"Name":"s","ProjectCategory":"s","ProjectExecutionRole":"s","ProjectProfileId":"s","ProjectProfileVersion":"s","ProjectStatus":"s","ResourceTags":{"[]":{"Key":"s","Value":"s"}},"UserParameters":{"[]":{"EnvironmentConfigurationName":"s","EnvironmentId":"s","EnvironmentParameters":{"[]":{"Name":"s","Value":"s"}}}}}',
+    '{"CreatedAt":"s","CreatedBy":"s","Description":"s","DomainId":"s","DomainIdentifier":"s","DomainUnitId":"s","GlossaryTerms":{"[]":"s"},"Id":"s","LastUpdatedAt":"s","MembershipAssignments":{"[]":{"Designation":"s","Member":{"GroupIdentifier":"s","UserIdentifier":"s"},"UserCreatedDesignationId":"s"}},"Name":"s","ProjectCategory":"s","ProjectExecutionRole":"s","ProjectProfileId":"s","ProjectProfileVersion":"s","ProjectStatus":"s","ResourceTags":{"[]":{"Key":"s","Value":"s"}},"UserParameters":{"[]":{"EnvironmentBlueprintId":"s","EnvironmentConfigurationName":"s","EnvironmentId":"s","EnvironmentParameters":{"[]":{"Name":"s","Value":"s"}},"EnvironmentResolvedAccount":{"AwsAccountId":"s","RegionName":"s","SourceAccountPoolId":"s"}}}}',
   ],
   [
     'AWS::DataZone::ProjectMembership',
@@ -2813,7 +2813,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::ECR::PublicRepository',
-    '{"Arn":"s","RepositoryCatalogData":{"AboutText":"s","Architectures":{"[]":"s"},"OperatingSystems":{"[]":"s"},"RepositoryDescription":"s","UsageText":"s"},"RepositoryName":"s","RepositoryUri":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+    '{"Arn":"s","RepositoryCatalogData":{"AboutText":"s","Architectures":{"[]":"s"},"LogoImageBlob":"s","OperatingSystems":{"[]":"s"},"RepositoryDescription":"s","UsageText":"s"},"RepositoryName":"s","RepositoryUri":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
   ],
   [
     'AWS::ECR::PullThroughCacheRule',

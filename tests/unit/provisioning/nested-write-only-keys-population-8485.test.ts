@@ -40,8 +40,8 @@ for (const [type, paths] of WRITE_ONLY_PATHS_SNAPSHOT) {
 
 describe('keysCarryingNoWriteOnlyValue over the write-only snapshot (go-to-k/cdkd#8485)', () => {
   it('sees the population the issue counted', () => {
-    expect(nestedOnly.length).toBe(127);
-    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(98);
+    expect(nestedOnly.length).toBe(128);
+    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(99);
     expect(topLevel.length).toBeGreaterThan(500);
   });
 
@@ -195,6 +195,7 @@ const LEDGER: ReadonlyMap<string, Entry> = new Map<string, Entry>([
   ['AWS::DMS::MigrationProject SourceDataProviderDescriptors', ['unmeasurable', 'config', "an instance profile's subnet group needs the account-level dms-vpc-role"]],
   ['AWS::DMS::MigrationProject TargetDataProviderDescriptors', ['unmeasurable', 'config', "an instance profile's subnet group needs the account-level dms-vpc-role"]],
   ['AWS::EC2::Instance BlockDeviceMappings', ['type-rule', 'delete-time', '#8482: ec2-instance-block-devices.ts']],
+  ['AWS::ECR::PublicRepository RepositoryCatalogData', ['resend-idempotent', 'config', 'Tags-only A/B: PutRepositoryCatalogData either way (CloudTrail); without the key the logo stayed, with it the same logo was re-uploaded']],
   ['AWS::EC2::VerifiedAccessTrustProvider NativeApplicationOidcOptions', ['resend-idempotent', 'secret', 'ModifyVerifiedAccessTrustProvider carried the options on a Tags-only update either way']],
   ['AWS::EC2::Volume MultiAvailabilityZoneConfiguration', ['resend-idempotent', 'one-shot', 'multi-AZ io2 volume, Tags-only A/B: CreateTags only either way (CloudTrail)']],
   ['AWS::ElasticLoadBalancingV2::Listener DefaultActions', ['resend-required', 'secret', 'an SslPolicy patch without it: "You must either specify a client secret or set UseExistingClientSecret"']],
@@ -281,7 +282,7 @@ describe('every residual nested write-only pair has one verdict (go-to-k/cdkd#84
       'create-only': 24,
       'cc-update-refused-member': 3,
       'resend-required': 10,
-      'resend-idempotent': 20,
+      'resend-idempotent': 21,
       'type-rule': 1,
       unreachable: 2,
       'cfn-parity': 1,

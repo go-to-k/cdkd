@@ -1275,7 +1275,6 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['MembershipAssignments'],
       ['ProjectCategory'],
       ['ProjectExecutionRole'],
-      ['ProjectProfileId'],
     ],
   ],
   ['AWS::DataZone::ProjectMembership', [['DomainIdentifier'], ['Member'], ['ProjectIdentifier']]],

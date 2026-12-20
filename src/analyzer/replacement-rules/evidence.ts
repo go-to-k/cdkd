@@ -879,6 +879,14 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   // create-only members (EksClusterArn, KubernetesNamespace) already planned
   // both changes as replacements; the row adds adding or dropping the block.
   ['AWS::Batch::ComputeEnvironment#EksConfiguration', replace('cfn-measured', 7083)],
+  // The registry schema stopped listing it create-only (#8747). CloudFormation
+  // A/B on a V2 domain: a change to another project profile planned
+  // `Conditional` replacement and failed "a custom-named resource requires
+  // replacing", with a new Name as well; the project kept its profile, so
+  // CloudFormation never replaced it and lost nothing. The verdict rests on
+  // the API: UpdateProject has no project profile member, and Cloud Control
+  // refused the patch (NotUpdatable on the required DomainIdentifier beside it).
+  ['AWS::DataZone::Project#ProjectProfileId', replace('aws-api', 8747)],
   // --- candidates only the reference names: "Updates are not supported"
   // (go-to-k/cdkd#8047). CloudFormation A/B (us-east-1): removing ImportSource
   // from a store created with it failed UPDATE_FAILED "CloudFormation cannot
