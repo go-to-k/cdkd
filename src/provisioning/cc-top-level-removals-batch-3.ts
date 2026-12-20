@@ -13,6 +13,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-3 (dated in scripts/cfn-verdicts.ts, #8006)
  */
+import { KEPT_11 } from './cc-top-level-removals-batch-11.js';
 import {
   MAINTENANCE_TASK_10,
   MANAGED_LOGIN_SETTINGS_10,
@@ -367,7 +368,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   ],
   ['AWS::CloudWatch::Experiment', { Description: RESET, Name: KEPT, Tags: RESET }],
   ['AWS::CloudWatch::InsightRule', { ApplyOnTransformedLogs: RESET, Tags: RESET }],
-  ['AWS::CloudWatch::Integration', { RoleArn: KEPT, Tags: RESET }],
+  ['AWS::CloudWatch::Integration', { RoleArn: KEPT, Tags: RESET, IntegrationAttributes: KEPT_11 }],
   [
     'AWS::CloudWatch::LogAlarm',
     {

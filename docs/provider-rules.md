@@ -1700,7 +1700,10 @@ Measured outcomes are rows of `CC_TOP_LEVEL_REMOVALS`
 refused at the deploy's plan, before any AWS call, and blocks `cdkd diff`.
 A row CloudFormation fails only beside a declared sibling carries
 `onlyWhileDeclared` (or `onlyWhileUndeclared` for the inverse), and is
-refused only while that holds on this deploy (#8040). `onlyWhileMemberDeclared`
+refused only while that holds on this deploy (#8040). `onlyWhileSetUnchanged`
+refuses only while a sibling is unchanged, where a change to it gives the
+handler something to send (an OpenSearch Serverless policy's `Description`
+beside an unchanged `Policy`). `onlyWhileMemberDeclared`
 refuses only while a sibling object declares a member (Lambda `Runtime`
 beside `Code.ZipFile`, #8673); any other row whose outcome depends on a
 sibling's VALUE (a policy type, a destination kind) is not recorded and
@@ -1713,7 +1716,10 @@ from both sides of the Cloud Control patch so AWS keeps it as CloudFormation
 does. Cloud Control may reject the removal (SSM Association `Name` or an
 EKS nodegroup block sent as an empty call, #8169; S3 `ObjectLockEnabled`,
 VPC endpoint `DnsOptions`, an AppSync merged API's
-`MergedApiExecutionRoleArn`, #8040) or clear the value. A Cognito user pool's
+`MergedApiExecutionRoleArn`, an RDS cluster's or DB instance's
+`MasterUserSecret`, #8040) or clear the value. An RDS cluster's `StorageType`
+is kept only while `Iops` and `AllocatedStorage` are undeclared, and an EC2
+capacity reservation's `EndDate` only while `EndDateType` is undeclared. A Cognito user pool's
 `WebAuthnRelyingPartyID` is kept only while the template omits
 `EnabledMfas`, `WebAuthnFactorConfiguration` and `WebAuthnUserVerification`,
 the shape #8040 measured.

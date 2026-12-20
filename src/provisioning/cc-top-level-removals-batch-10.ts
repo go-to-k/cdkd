@@ -13,6 +13,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-10 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_11 } from './cc-top-level-removals-batch-11.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_10 = { measuredOn: '2026-12-19', evidence: '#8040' } as const;
@@ -561,6 +562,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
         'keep Topics in the template, or replace the mapping'
       ),
       TumblingWindowInSeconds: RESET_10,
+      DocumentDBEventSourceConfig: KEPT_11,
     },
   ],
   ['AWS::Lambda::Url', { Cors: RESET_10, InvokeMode: KEPT_10 }],

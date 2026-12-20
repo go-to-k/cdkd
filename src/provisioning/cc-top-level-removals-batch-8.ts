@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_11, RESET_11, refused11, refusedViaCc11 } from './cc-top-level-removals-batch-11.js';
 import {
   ALARM_10,
   KEPT_10,
@@ -347,7 +348,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       VpnEcmpSupport: KEPT_10,
     },
   ],
-  ['AWS::EC2::VerifiedAccessInstance', { Description: KEPT, FipsEnabled: KEPT, Tags: RESET }],
+  [
+    'AWS::EC2::VerifiedAccessInstance',
+    {
+      Description: KEPT,
+      FipsEnabled: KEPT,
+      Tags: RESET,
+      CidrEndpointsCustomSubDomain: KEPT_11,
+      LoggingConfigurations: RESET_11,
+      VerifiedAccessTrustProviderIds: RESET_11,
+    },
+  ],
   ['AWS::ElastiCache::UserGroup', { Tags: RESET }],
   ['AWS::EventSchemas::Discoverer', { Description: KEPT, Tags: RESET }],
   ['AWS::EventSchemas::Schema', { Tags: RESET }],
@@ -434,6 +445,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       Timeout: RESET_10,
       TracingConfig: RESET_10,
       VpcConfig: RESET_10,
+      CapacityProviderConfig: refusedViaCc11(
+        'Lambda cannot remove CapacityProviderConfig from a function',
+        'keep CapacityProviderConfig in the template, or replace the function'
+      ),
+      FunctionScalingConfig: RESET_11,
+      ImageConfig: RESET_11,
+      RuntimeConfig: KEPT_11,
     },
   ],
   ['AWS::Lex::Bot', { BotTags: RESET, Description: RESET }],
@@ -456,13 +474,30 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   ],
   ['AWS::MediaLive::Network', { Routes: KEPT, Tags: RESET }],
   ['AWS::MediaLive::SdiSource', { Mode: KEPT, Tags: RESET }],
-  ['AWS::MemoryDB::ACL', { Tags: RESET }],
+  [
+    'AWS::MemoryDB::ACL',
+    {
+      Tags: RESET,
+      UserNames: refused11(
+        'MemoryDB rejects an ACL update without user names ("Please specify the list of user names to be added or removed")',
+        'keep UserNames in the template'
+      ),
+    },
+  ],
   ['AWS::NetworkMonitor::Monitor', { Tags: RESET }],
   ['AWS::Omics::RunCache', { Description: KEPT, Name: KEPT }],
   ['AWS::Omics::SequenceStore', { Description: KEPT, PropagatedSetLevelTags: RESET, Tags: RESET }],
   [
     'AWS::Redshift::EventSubscription',
-    { EventCategories: KEPT, Severity: KEPT, SnsTopicArn: KEPT, SourceType: KEPT, Tags: RESET },
+    {
+      EventCategories: KEPT,
+      Severity: KEPT,
+      SnsTopicArn: KEPT,
+      SourceType: KEPT,
+      Tags: RESET,
+      Enabled: KEPT_11,
+      SourceIds: KEPT_11,
+    },
   ],
   ['AWS::Redshift::SnapshotSchedule', { Tags: RESET }],
   ['AWS::Rekognition::Collection', { Tags: RESET }],
@@ -544,7 +579,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
     },
   ],
   ['AWS::Transcribe::VocabularyFilter', { Tags: RESET }],
-  ['AWS::Transfer::Profile', { Tags: RESET }],
+  ['AWS::Transfer::Profile', { Tags: RESET, CertificateIds: KEPT_11 }],
   ['AWS::VerifiedPermissions::PolicyStore', { Description: RESET, Schema: KEPT, Tags: RESET }],
   ['AWS::VerifiedPermissions::PolicyTemplate', { Description: RESET }],
 ];

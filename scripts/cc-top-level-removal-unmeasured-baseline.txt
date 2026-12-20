@@ -87,7 +87,7 @@ AWS::Athena::DataCatalog Parameters Status
 AWS::Athena::SystemTables Tags
 AWS::AuditManager::Assessment AssessmentReportsDestination Roles Status Tags
 AWS::AuditManager::AssessmentFramework ComplianceType Description Tags
-AWS::AutoScaling::AutoScalingGroup AvailabilityZoneDistribution AvailabilityZoneIds AvailabilityZoneImpairmentPolicy AvailabilityZones CapacityRebalance CapacityReservationSpecification Context Cooldown DefaultInstanceWarmup DeletionProtection DesiredCapacity DesiredCapacityType HealthCheckGracePeriod HealthCheckType InstanceLifecyclePolicy InstanceMaintenancePolicy LaunchConfigurationName LaunchTemplate LifecycleHookSpecificationList LoadBalancerNames MaxInstanceLifetime MetricsCollection MixedInstancesPolicy NewInstancesProtectedFromScaleIn NotificationConfiguration NotificationConfigurations PlacementGroup ServiceLinkedRoleARN Tags TargetGroupARNs TerminationPolicies TrafficSources VPCZoneIdentifier
+AWS::AutoScaling::AutoScalingGroup AvailabilityZoneIds AvailabilityZones Context LaunchConfigurationName NotificationConfiguration ServiceLinkedRoleARN
 AWS::AutoScaling::ScalingPolicy AdjustmentType PolicyType PredictiveScalingConfiguration ScalingAdjustment StepAdjustments TargetTrackingConfiguration
 AWS::B2BI::Capability InstructionsDocuments Tags
 AWS::B2BI::Partnership CapabilityOptions Tags
@@ -201,13 +201,11 @@ AWS::CloudHSM::Cluster BackupRetentionPolicy Tags
 AWS::CloudTrail::Channel Destinations Name Tags
 AWS::CloudTrail::Dashboard Widgets
 AWS::CloudTrail::EventDataStore AdvancedEventSelectors BillingMode ContextKeySelectors FederationEnabled FederationRoleArn IngestionEnabled InsightSelectors InsightsDestination KmsKeyId MaxEventSize MultiRegionEnabled Name OrganizationEnabled RetentionPeriod Tags TerminationProtectionEnabled
-AWS::CloudTrail::Trail AdvancedEventSelectors AggregationConfigurations CloudWatchLogsLogGroupArn CloudWatchLogsRoleArn EnableLogFileValidation EventSelectors IncludeGlobalServiceEvents InsightSelectors IsMultiRegionTrail IsOrganizationTrail KMSKeyId RecursiveLogging S3KeyPrefix SnsTopicName Tags
-AWS::CloudWatch::AccessProfile Description Tags
+AWS::CloudTrail::Trail AggregationConfigurations IsOrganizationTrail
 AWS::CloudWatch::Alarm ThresholdMetricId
 AWS::CloudWatch::Alert Description NotificationRules NotificationsEnabled Tags
-AWS::CloudWatch::Domain IdentityProviderConfiguration Tags
+AWS::CloudWatch::Domain IdentityProviderConfiguration
 AWS::CloudWatch::DomainForOrganization IdentityProviderConfiguration Tags
-AWS::CloudWatch::Integration IntegrationAttributes
 AWS::CloudWatch::LogAlarm ActionLogLineRoleArn
 AWS::CloudWatch::OTelEnrichment EnableTagEnrichment ExcludeFilters IncludeFilters
 AWS::CloudWatch::ResourceMetricsConfiguration MetricSelections
@@ -231,9 +229,8 @@ AWS::Comprehend::EntityRecognizer Tags
 AWS::Comprehend::EntityRecognizerEndpoint DataAccessRoleArn ModelArn Tags
 AWS::Comprehend::Flywheel ActiveModelArn DataSecurityConfig Tags
 AWS::ComputeOptimizer::AutomationRule Criteria Description OrganizationConfiguration Priority Tags
-AWS::Config::AggregationAuthorization Tags
 AWS::Config::ConfigRule Compliance Description EvaluationModes InputParameters MaximumExecutionFrequency Scope
-AWS::Config::ConfigurationAggregator AccountAggregationSources OrganizationAggregationSource Tags
+AWS::Config::ConfigurationAggregator OrganizationAggregationSource
 AWS::Config::ConfigurationRecorder RecordingGroup RecordingMode
 AWS::Config::ConformancePack ConformancePackInputParameters DeliveryS3Bucket DeliveryS3KeyPrefix Scope Tags
 AWS::Config::Connector Tags
@@ -318,19 +315,16 @@ AWS::DataBrew::Ruleset Tags
 AWS::DataExchange::DataSet Tags
 AWS::DataExchange::EventAction Tags
 AWS::DataPipeline::Pipeline Activate ParameterObjects ParameterValues PipelineObjects PipelineTags
-AWS::DataSync::Agent AgentName Tags
-AWS::DataSync::LocationAzureBlob AgentArns AzureAccessTier AzureBlobType CmkSecretConfig CustomSecretConfig FederatedIdentity Tags
+AWS::DataSync::LocationAzureBlob AzureBlobType CmkSecretConfig CustomSecretConfig
 AWS::DataSync::LocationEFS AccessPointArn FileSystemAccessRoleArn InTransitEncryption Tags
 AWS::DataSync::LocationFSxLustre Tags
 AWS::DataSync::LocationFSxONTAP Tags
 AWS::DataSync::LocationFSxOpenZFS Tags
 AWS::DataSync::LocationFSxWindows CmkSecretConfig CustomSecretConfig Domain Tags
-AWS::DataSync::LocationHDFS BlockSize CmkSecretConfig CustomSecretConfig KerberosPrincipal KmsKeyProviderUri QopConfiguration ReplicationFactor SimpleUser Tags
-AWS::DataSync::LocationNFS MountOptions Tags
-AWS::DataSync::LocationObjectStorage AccessKey AgentArns CmkSecretConfig CustomSecretConfig FederatedIdentity ServerCertificate ServerPort ServerProtocol Tags
-AWS::DataSync::LocationS3 S3StorageClass Tags
-AWS::DataSync::LocationSMB AuthenticationType CmkSecretConfig CustomSecretConfig DnsIpAddresses Domain KerberosPrincipal MountOptions Tags User
-AWS::DataSync::Task CloudWatchLogGroupArn Excludes Includes ManifestConfig Name Options Schedule Tags TaskReportConfig
+AWS::DataSync::LocationHDFS CmkSecretConfig CustomSecretConfig QopConfiguration
+AWS::DataSync::LocationObjectStorage CmkSecretConfig CustomSecretConfig ServerCertificate
+AWS::DataSync::LocationSMB CmkSecretConfig CustomSecretConfig
+AWS::DataSync::Task CloudWatchLogGroupArn
 AWS::DataZone::Connection Description
 AWS::DataZone::DataSource Description EnableSetting PublishOnImport Recommendation Schedule
 AWS::DataZone::Domain Description DomainExecutionRole SingleSignOn Tags
@@ -380,26 +374,17 @@ AWS::DynamoDB::GlobalTable AttributeDefinitions BillingMode GlobalTableWitnesses
 AWS::DynamoDB::Table BillingMode LocalSecondaryIndexes ProvisionedThroughput
 AWS::EC2::ApplicationStatusCheck HealthCheckPaths
 AWS::EC2::CapacityManagerDataExport Tags
-AWS::EC2::CapacityReservation EndDate EndDateType InstanceMatchCriteria TagSpecifications
-AWS::EC2::CapacityReservationFleet TagSpecifications TotalTargetCapacity
 AWS::EC2::CarrierGateway Tags
 AWS::EC2::ClientVpnEndpoint AuthorizationPolicy ClientConnectOptions ClientLoginBannerOptions ClientRouteEnforcementOptions Description DisconnectOnSessionTimeout DnsServers SecurityGroupIds SelfServicePortal SessionTimeoutHours SplitTunnel VpcId VpnPort
 AWS::EC2::EC2Fleet Context ExcessCapacityTerminationPolicy TargetCapacitySpecification
 AWS::EC2::EIP Domain PublicIpv4Pool
-AWS::EC2::FcaPolicy Description InstanceFcaPolicyDocument NatFcaPolicyDocument PcxFcaPolicyDocument ShowBackEnabled Tags
 AWS::EC2::FpgaImage Description Name Tags
-AWS::EC2::GatewayRouteTableAssociation RouteTableId
 AWS::EC2::Host AutoPlacement HostMaintenance HostRecovery Tags
-AWS::EC2::IPAM DefaultResourceDiscoveryOrganizationalUnitExclusions Description EnablePrivateGua MeteredAccount OperatingRegions Tags Tier
-AWS::EC2::IPAMPool AllocationDefaultNetmaskLength AllocationMaxNetmaskLength AllocationMinNetmaskLength AllocationResourceTags AutoImport Description ProvisionedCidrs Tags
-AWS::EC2::IPAMPrefixListResolver Description Rules Tags
-AWS::EC2::IPAMPrefixListResolverTarget DesiredVersion Tags
-AWS::EC2::IPAMResourceDiscovery Description OperatingRegions OrganizationalUnitExclusions Tags
-AWS::EC2::IPAMResourceDiscoveryAssociation Tags
-AWS::EC2::IPAMScope Description ExternalAuthorityConfiguration Tags
-AWS::EC2::IPv4Pool Tags
-AWS::EC2::Instance Affinity CreditSpecification DisableApiTermination EbsOptimized HostId IamInstanceProfile InstanceInitiatedShutdownBehavior InstanceType KernelId MetadataOptions Monitoring PrivateDnsNameOptions RamdiskId SecurityGroupIds SourceDestCheck SsmAssociations Tags Tenancy UserData Volumes
-AWS::EC2::IpamExternalResourceVerificationToken Tags
+AWS::EC2::IPAM DefaultResourceDiscoveryOrganizationalUnitExclusions
+AWS::EC2::IPAMPrefixListResolverTarget DesiredVersion
+AWS::EC2::IPAMResourceDiscovery OperatingRegions OrganizationalUnitExclusions
+AWS::EC2::IPAMScope ExternalAuthorityConfiguration
+AWS::EC2::Instance EbsOptimized InstanceType KernelId PrivateDnsNameOptions RamdiskId SecurityGroupIds SsmAssociations Tenancy Volumes
 AWS::EC2::IpamInternetRegistryAssociation Tags
 AWS::EC2::LocalGatewayRoute LocalGatewayVirtualInterfaceGroupId NetworkInterfaceId
 AWS::EC2::LocalGatewayRouteTable Tags
@@ -408,39 +393,21 @@ AWS::EC2::LocalGatewayRouteTableVirtualInterfaceGroupAssociation Tags
 AWS::EC2::LocalGatewayVirtualInterface Tags
 AWS::EC2::LocalGatewayVirtualInterfaceGroup Tags
 AWS::EC2::NatGateway AvailabilityZoneAddresses
-AWS::EC2::NetworkInsightsAccessScope Tags
-AWS::EC2::NetworkInsightsAccessScopeAnalysis Tags
-AWS::EC2::NetworkInsightsAnalysis AdditionalAccounts Tags
-AWS::EC2::NetworkInsightsPath Tags
-AWS::EC2::NetworkInterfaceAttachment DeleteOnTermination EnaQueueCount EnaSrdSpecification
+AWS::EC2::NetworkInsightsAnalysis AdditionalAccounts
+AWS::EC2::NetworkInterfaceAttachment EnaSrdSpecification
 AWS::EC2::Route CarrierGatewayId CoreNetworkArn LocalGatewayId OdbNetworkArn VpcEndpointId
-AWS::EC2::RouteServer PersistRoutes SnsNotificationsEnabled Tags
-AWS::EC2::RouteServerEndpoint Tags
-AWS::EC2::RouteServerPeer Tags
-AWS::EC2::SecondaryNetwork Tags
-AWS::EC2::Snapshot Tags
 AWS::EC2::SpotFleet Tags
 AWS::EC2::SqlHaStandbyDetectedInstance SqlServerCredentials
-AWS::EC2::TrafficMirrorSession Description OwnerId PacketLength Tags VirtualNetworkId
-AWS::EC2::TransitGatewayAttachment Options Tags
-AWS::EC2::TransitGatewayAttachmentNatConfiguration NatSystemRouteSupport
-AWS::EC2::TransitGatewayConnect Tags
-AWS::EC2::TransitGatewayConnectPeer Tags
+AWS::EC2::TrafficMirrorSession OwnerId
 AWS::EC2::TransitGatewayMeteringPolicy MiddleboxAttachmentIds Tags
-AWS::EC2::TransitGatewayMulticastDomain Options Tags
-AWS::EC2::TransitGatewayNetworkFunctionAttachment AvailabilityZoneIds AvailabilityZones Tags
-AWS::EC2::TransitGatewayPeeringAttachment Tags
-AWS::EC2::TransitGatewayPolicyTable Tags
-AWS::EC2::VPCBlockPublicAccessExclusion Tags
-AWS::EC2::VPCEncryptionControl Mode Tags
+AWS::EC2::TransitGatewayNetworkFunctionAttachment AvailabilityZoneIds AvailabilityZones
 AWS::EC2::VPCEndpoint SecurityGroupIds
 AWS::EC2::VPCEndpointService PayerResponsibility PrivateDnsNameConfiguration
 AWS::EC2::VPNConcentrator Tags
 AWS::EC2::VPNConnection TunnelBandwidth
-AWS::EC2::VerifiedAccessEndpoint CidrOptions Description LoadBalancerOptions NetworkInterfaceOptions PolicyDocument PolicyEnabled RdsOptions SseSpecification Tags
-AWS::EC2::VerifiedAccessGroup Description PolicyDocument PolicyEnabled SseSpecification Tags
-AWS::EC2::VerifiedAccessInstance CidrEndpointsCustomSubDomain LoggingConfigurations VerifiedAccessTrustProviderIds VerifiedAccessTrustProviders
-AWS::EC2::VerifiedAccessTrustProvider Description OidcOptions SseSpecification Tags
+AWS::EC2::VerifiedAccessEndpoint CidrOptions LoadBalancerOptions NetworkInterfaceOptions PolicyDocument RdsOptions
+AWS::EC2::VerifiedAccessInstance VerifiedAccessTrustProviders
+AWS::EC2::VerifiedAccessTrustProvider OidcOptions
 AWS::ECR::PublicPremiumRepository RepositoryCatalogData RepositoryPolicyText State Tags
 AWS::ECR::PublicRepository RepositoryPolicyText
 AWS::ECR::Repository ImageTagMutabilityExclusionFilters
@@ -460,9 +427,9 @@ AWS::EMRContainers::SecurityConfiguration Tags
 AWS::EMRContainers::VirtualCluster Tags
 AWS::EMRServerless::Application AutoStartConfiguration IdentityCenterConfiguration ImageConfiguration InitialCapacity InteractiveConfiguration MaximumCapacity MonitoringConfiguration NetworkConfiguration ReleaseLabel WorkerTypeSpecifications
 AWS::EVS::Environment Tags
-AWS::ElastiCache::CacheCluster AZMode AutoMinorVersionUpgrade CacheParameterGroupName EngineVersion IpDiscovery LogDeliveryConfigurations NotificationTopicArn PreferredAvailabilityZones PreferredMaintenanceWindow SnapshotRetentionLimit SnapshotWindow Tags TransitEncryptionEnabled VpcSecurityGroupIds
+AWS::ElastiCache::CacheCluster AZMode IpDiscovery LogDeliveryConfigurations NotificationTopicArn PreferredAvailabilityZones
 AWS::ElastiCache::GlobalReplicationGroup Engine GlobalReplicationGroupDescription Tags
-AWS::ElastiCache::ReplicationGroup AutoMinorVersionUpgrade AutomaticFailoverEnabled CacheNodeType ClusterMode Durability Engine IpDiscovery LogDeliveryConfigurations MultiAZEnabled NumCacheClusters ReplicasPerNodeGroup SnapshotRetentionLimit SnapshotWindow SnapshottingClusterId Tags TransitEncryptionEnabled TransitEncryptionMode UserGroupIds
+AWS::ElastiCache::ReplicationGroup ClusterMode Durability Engine IpDiscovery LogDeliveryConfigurations NumCacheClusters ReplicasPerNodeGroup SnapshottingClusterId
 AWS::ElastiCache::ServerlessCache CacheUsageLimits DailySnapshotTime Description Endpoint MajorEngineVersion ReaderEndpoint SecurityGroupIds SnapshotRetentionLimit Tags UserGroupId
 AWS::ElastiCache::ServerlessCacheSnapshot Tags
 AWS::ElastiCache::Snapshot Tags
@@ -519,7 +486,7 @@ AWS::GameLiftStreams::Application ApplicationLogOutputUri ApplicationLogPaths De
 AWS::GameLiftStreams::StreamGroup DefaultApplication Description LocationConfigurations Tags
 AWS::GlobalAccelerator::Accelerator FlowLogsS3Bucket FlowLogsS3Prefix IpAddresses
 AWS::GlobalAccelerator::CrossAccountAttachment Name Principals Tags
-AWS::Glue::Catalog AllowFullTableExternalDataAccess CreateDatabaseDefaultPermissions CreateTableDefaultPermissions Description FederatedCatalog Parameters Tags TargetRedshiftCatalog
+AWS::Glue::Catalog TargetRedshiftCatalog
 AWS::Glue::IdentityCenterConfiguration Scopes UserBackgroundSessionsEnabled
 AWS::Glue::Integration DataFilter Description Tags
 AWS::Glue::IntegrationResourceProperty SourceProcessingProperties
@@ -662,12 +629,9 @@ AWS::KinesisVideo::SignalingChannel Type
 AWS::LakeFormation::DataLakeSettings Admins AllowExternalDataFiltering AllowFullTableExternalDataAccess AuthorizedSessionTagValueList CreateDatabaseDefaultPermissions CreateTableDefaultPermissions ExternalDataFilteringAllowList Parameters ReadOnlyAdmins TrustedResourceOwners
 AWS::LakeFormation::Resource HybridAccessEnabled RoleArn WithFederation
 AWS::Lambda::EventInvokeConfig DestinationConfig MaximumEventAgeInSeconds MaximumRetryAttempts
-AWS::Lambda::EventSourceMapping AmazonManagedKafkaEventSourceConfig DocumentDBEventSourceConfig Queues SelfManagedKafkaEventSourceConfig
-AWS::Lambda::Function AcceleratorConfig CapacityProviderConfig DurableConfig FunctionScalingConfig ImageConfig RuntimeConfig
-AWS::Lambda::MicrovmImage Tags
-AWS::Lambda::NetworkConnector OperatorRole Tags
-AWS::Lambda::Version FunctionScalingConfig
-AWS::Lambda::WebFunctionEndpoint Description RevisionWeights ScalingConfig ThrottleConfig
+AWS::Lambda::EventSourceMapping AmazonManagedKafkaEventSourceConfig Queues SelfManagedKafkaEventSourceConfig
+AWS::Lambda::Function AcceleratorConfig DurableConfig
+AWS::Lambda::WebFunctionEndpoint Description
 AWS::LaunchWizard::Deployment Tags
 AWS::Lex::Bot DataPrivacy ErrorLogSettings IdleSessionTTLInSeconds Name RoleArn
 AWS::Lex::BotAlias BotVersion ConversationLogSettings SentimentAnalysisSettings
@@ -767,16 +731,9 @@ AWS::MediaTailor::PlaybackConfiguration AdConditioningConfiguration AdsPersonali
 AWS::MediaTailor::PrefetchSchedule Tags
 AWS::MediaTailor::Program AdBreaks AudienceMedia
 AWS::MediaTailor::SourceLocation AccessConfiguration
-AWS::MemoryDB::ACL UserNames
-AWS::MemoryDB::Cluster AutoMinorVersionUpgrade ClusterEndpoint Description Engine EngineVersion IpDiscovery MaintenanceWindow NumReplicasPerShard NumShards ParameterGroupName SecurityGroupIds SnapshotRetentionLimit SnapshotWindow SnsTopicArn SnsTopicStatus Tags
+AWS::MemoryDB::Cluster ClusterEndpoint IpDiscovery SnsTopicStatus
 AWS::MemoryDB::MultiRegionCluster Description Engine NumShards Tags
-AWS::MemoryDB::Snapshot Tags
-AWS::MemoryDB::SubnetGroup Description
-AWS::Neptune::DBCluster AssociatedRoles BackupRetentionPeriod CopyTagsToSnapshot DBClusterParameterGroupName DBPort DeletionProtection EnableCloudwatchLogsExports EngineVersion IamAuthEnabled NetworkType PreferredBackupWindow PreferredMaintenanceWindow ServerlessScalingConfiguration Tags VpcSecurityGroupIds
-AWS::Neptune::DBInstance AutoMinorVersionUpgrade DBParameterGroupName PreferredMaintenanceWindow PubliclyAccessible Tags
-AWS::Neptune::DBSubnetGroup Tags
-AWS::Neptune::EventSubscription Enabled EventCategories SourceIds SourceType Tags
-AWS::Neptune::GlobalCluster DeletionProtection EngineVersion Tags
+AWS::Neptune::EventSubscription SourceIds
 AWS::NeptuneGraph::Graph DeletionProtection PublicConnectivity Tags
 AWS::NeptuneGraph::GraphSnapshot Tags
 AWS::NetworkFirewall::ContainerAssociation Description Tags
@@ -838,17 +795,9 @@ AWS::Omics::Workflow Description Name StorageType Tags
 AWS::Omics::WorkflowVersion Description StorageCapacity StorageType Tags
 AWS::OpenSearch::DataSource Description
 AWS::OpenSearchMemory::Space EventExpiryDays ExtractionModelId MemoryExpiryDays MemoryStrategies Tags
-AWS::OpenSearchServerless::AccessPolicy Description
-AWS::OpenSearchServerless::Collection DeletionProtection Description Tags VectorOptions
-AWS::OpenSearchServerless::CollectionGroup CapacityLimits Description Tags
-AWS::OpenSearchServerless::CollectionIndex IndexSchema
-AWS::OpenSearchServerless::Index Mappings
-AWS::OpenSearchServerless::LifecyclePolicy Description
 AWS::OpenSearchServerless::SecurityConfig Description IamFederationOptions IamIdentityCenterOptions SamlOptions
-AWS::OpenSearchServerless::SecurityPolicy Description
-AWS::OpenSearchServerless::VpcEndpoint SecurityGroupIds
 AWS::OpenSearchService::Application AppConfigs DataSources Endpoint IamIdentityCenterOptions Tags
-AWS::OpenSearchService::Domain AIMLOptions AccessPolicies AdvancedOptions AutomatedSnapshotPauseOptions ClusterConfig CognitoOptions DeploymentStrategyOptions DomainEndpointOptions EBSOptions EncryptionAtRestOptions EngineVersion IPAddressType IdentityCenterOptions LogPublishingOptions NodeToNodeEncryptionOptions OffPeakWindowOptions SkipShardMigrationWait SnapshotOptions SoftwareUpdateOptions Tags UseCase VPCOptions
+AWS::OpenSearchService::Domain DomainEndpointOptions EncryptionAtRestOptions IdentityCenterOptions NodeToNodeEncryptionOptions SkipShardMigrationWait VPCOptions
 AWS::Organizations::Account ParentIds Tags
 AWS::Organizations::Organization FeatureSet
 AWS::Organizations::OrganizationalUnit Tags
@@ -917,14 +866,10 @@ AWS::QuickSight::VPCConnection AvailabilityStatus DnsResolvers Name RoleArn Secu
 AWS::RAM::Permission Status
 AWS::RAM::ResourceShare ResourceShareConfiguration
 AWS::RDS::CustomDBEngineVersion Description Status Tags
-AWS::RDS::DBCluster AllocatedStorage AssociatedRoles AutoMinorVersionUpgrade AvailabilityZones BacktrackWindow BackupRetentionPeriod CopyTagsToSnapshot DBClusterInstanceClass DBClusterParameterGroupName DatabaseInsightsMode DeletionProtection Domain DomainIAMRoleName EnableCloudwatchLogsExports EnableGlobalWriteForwarding EnableHttpEndpoint EnableIAMDatabaseAuthentication EnableInternetAccessGateway EnableLocalWriteForwarding EnableVPCNetworking Engine EngineLifecycleSupport EngineVersion GlobalClusterIdentifier Iops ManageMasterUserPassword MasterUserSecret MasterUsername MonitoringInterval MonitoringRoleArn NetworkType PerformanceInsightsEnabled PerformanceInsightsKmsKeyId PerformanceInsightsRetentionPeriod Port PreferredBackupWindow PreferredMaintenanceWindow ReplicationSourceIdentifier ScalingConfiguration ServerlessV2ScalingConfiguration StorageType Tags VpcSecurityGroupIds
+AWS::RDS::DBCluster AvailabilityZones BacktrackWindow EnableGlobalWriteForwarding EnableInternetAccessGateway EnableVPCNetworking GlobalClusterIdentifier NetworkType ScalingConfiguration
 AWS::RDS::DBClusterEndpoint ExcludedMembers StaticMembers
-AWS::RDS::DBInstance AdditionalStorageVolumes AllocatedStorage AssociatedRoles AutoMinorVersionUpgrade AutomaticBackupReplicationRegion AutomaticBackupReplicationRetentionPeriod AvailabilityZone BackupRetentionPeriod CACertificateIdentifier CopyTagsToSnapshot DBClusterSnapshotIdentifier DBInstanceClass DBParameterGroupName DBSecurityGroups DatabaseInsightsMode DedicatedLogVolume DeletionProtection Domain DomainAuthSecretArn DomainDnsIps DomainFqdn DomainIAMRoleName DomainOu EnableCloudwatchLogsExports EnableIAMDatabaseAuthentication EnablePerformanceInsights Engine EngineLifecycleSupport EngineVersion Iops LicenseModel ManageMasterUserPassword MasterUserSecret MaxAllocatedStorage MonitoringInterval MonitoringRoleArn MultiAZ NetworkType OptionGroupName PerformanceInsightsKMSKeyId PerformanceInsightsRetentionPeriod Port PreferredBackupWindow PreferredMaintenanceWindow ProcessorFeatures PromotionTier PubliclyAccessible ReplicaMode SourceDBClusterIdentifier StorageThroughput StorageType Tags TdeCredentialArn VPCSecurityGroups
-AWS::RDS::DBProxy Auth DebugLogging DefaultAuthScheme IdleClientTimeout RequireTLS RoleArn Tags VpcSecurityGroupIds
-AWS::RDS::DBProxyEndpoint Tags TargetRole VpcSecurityGroupIds
+AWS::RDS::DBInstance AdditionalStorageVolumes AutomaticBackupReplicationRegion AutomaticBackupReplicationRetentionPeriod AvailabilityZone DBClusterSnapshotIdentifier DBSecurityGroups Domain DomainAuthSecretArn DomainDnsIps DomainFqdn DomainIAMRoleName DomainOu LicenseModel ProcessorFeatures PubliclyAccessible ReplicaMode SourceDBClusterIdentifier TdeCredentialArn
 AWS::RDS::DBProxyTargetGroup ConnectionPoolConfigurationInfo DBClusterIdentifiers DBInstanceIdentifiers Tags
-AWS::RDS::DBShardGroup ComputeRedundancy Tags
-AWS::RDS::DBSubnetGroup Tags
 AWS::RDS::GlobalCluster EngineLifecycleSupport
 AWS::RDS::Integration DataRules
 AWS::RTBFabric::InboundExternalLink LinkAttributes Tags
@@ -937,18 +882,13 @@ AWS::RUM::AppMonitor CwLogEnabled DeobfuscationConfiguration ResourcePolicy
 AWS::Rbin::Rule Status
 AWS::Redshift::Cluster AllowVersionUpgrade AquaConfigurationStatus AutomatedSnapshotRetentionPeriod AvailabilityZone AvailabilityZoneRelocation AvailabilityZoneRelocationStatus ClusterParameterGroupName ClusterSecurityGroups ClusterVersion DeferMaintenanceEndTime DeferMaintenanceStartTime DestinationRegion ElasticIp Encrypted Endpoint EnhancedVpcRouting HsmClientCertificateIdentifier HsmConfigurationIdentifier IamRoles KmsKeyId LoggingProperties MaintenanceTrackName ManualSnapshotRetentionPeriod MasterPasswordSecretKmsKeyId MultiAZ NamespaceResourcePolicy NumberOfNodes Port PreferredMaintenanceWindow PubliclyAccessible ResourceAction RevisionTarget RotateEncryptionKey SnapshotCopyGrantName SnapshotCopyManual SnapshotCopyRetentionPeriod Tags VpcSecurityGroupIds
 AWS::Redshift::EndpointAuthorization VpcIds
-AWS::Redshift::EventSubscription Enabled SourceIds
 AWS::Redshift::Integration IntegrationName Tags
 AWS::Redshift::QEV2IdcApplication Tags
 AWS::Redshift::RedshiftIdcApplication AuthorizedTokenIssuerList IdentityNamespace Tags
-AWS::Redshift::ScheduledAction Enable EndTime IamRole Schedule ScheduledActionDescription StartTime TargetAction
-AWS::Redshift::Snapshot ManualSnapshotRetentionPeriod Tags
-AWS::Redshift::SnapshotCopyGrant Tags
-AWS::Redshift::UsageLimit BreachAction Tags
-AWS::RedshiftServerless::ExpressConfiguration ConfigParameters MaxCapacity
-AWS::RedshiftServerless::Namespace AdminPasswordSecretKmsKeyId AdminUsername DbName DefaultIamRoleArn IamRoles KmsKeyId LogExports NamespaceResourcePolicy SnapshotCopyConfigurations Tags
-AWS::RedshiftServerless::Snapshot RetentionPeriod
-AWS::RedshiftServerless::Workgroup BaseCapacity EnhancedVpcRouting MaxCapacity Port PricePerformanceTarget PubliclyAccessible Tags TrackName Workgroup
+AWS::Redshift::ScheduledAction Schedule TargetAction
+AWS::RedshiftServerless::ExpressConfiguration MaxCapacity
+AWS::RedshiftServerless::Namespace NamespaceResourcePolicy
+AWS::RedshiftServerless::Workgroup Workgroup
 AWS::RefactorSpaces::Application Tags
 AWS::RefactorSpaces::Environment Tags
 AWS::RefactorSpaces::Route Tags
@@ -970,9 +910,8 @@ AWS::RoboMaker::SimulationApplication CurrentRevisionId Environment Tags
 AWS::RolesAnywhere::CRL AliasName Enabled Tags TrustAnchorArn
 AWS::RolesAnywhere::Profile AcceptRoleSessionName AliasName AttributeMappings DurationSeconds Enabled ManagedPolicyArns SessionPolicy Tags
 AWS::RolesAnywhere::TrustAnchor AliasName CrlDpRevocationEnabled Enabled NotificationSettings Tags
-AWS::Route53::HealthCheckSource Tags
-AWS::Route53::HostedZone HostedZoneConfig HostedZoneFeatures HostedZoneTags QueryLoggingConfig VPCs
-AWS::Route53::RecordSet AZAffinity AliasTarget CidrRoutingConfig Failover GeoLocation HealthCheckId MultiValueAnswer Region ResourceRecords SetIdentifier TTL Weight
+AWS::Route53::HostedZone QueryLoggingConfig
+AWS::Route53::RecordSet HealthCheckId SetIdentifier
 AWS::Route53GlobalResolver::AccessSource Cidr IpAddressType Name Tags
 AWS::Route53GlobalResolver::AccessToken Name Tags
 AWS::Route53GlobalResolver::CoreNetworkEndpoint Name Tags
@@ -1134,12 +1073,10 @@ AWS::Timestream::InfluxDBInstance AllocatedStorage DbInstanceType DbParameterGro
 AWS::Timestream::ScheduledQuery Tags
 AWS::Timestream::Table MagneticStoreWriteProperties RetentionProperties Schema Tags
 AWS::Transcribe::MedicalVocabulary Tags
-AWS::Transfer::Agreement BaseDirectory CustomDirectories Description EnforceMessageSigning PreserveFilename Status Tags
-AWS::Transfer::Connector As2Config EgressConfig EgressType IpAddressType LoggingRole SecurityPolicyName SftpConfig Tags Url
-AWS::Transfer::HostKey Description StorageType Tags
-AWS::Transfer::Profile CertificateIds
-AWS::Transfer::Server Certificate EndpointDetails EndpointType IdentityProviderDetails IdentityProviderType IpAddressType LoggingRole PostAuthenticationLoginBanner PreAuthenticationLoginBanner ProtocolDetails Protocols S3StorageOptions SecurityPolicyName StructuredLogDestinations Tags WorkflowDetails
-AWS::Transfer::User HomeDirectory HomeDirectoryMappings HomeDirectoryType Policy PosixProfile SshPublicKeys Tags
+AWS::Transfer::Connector EgressConfig EgressType
+AWS::Transfer::HostKey StorageType
+AWS::Transfer::Server Certificate EndpointType Protocols
+AWS::Transfer::User PosixProfile
 AWS::Transfer::WebApp AccessEndpoint Tags WebAppCustomization WebAppUnits
 AWS::Translate::ParallelData Tags
 AWS::Translate::Terminology Description Tags

@@ -31,7 +31,6 @@ AWS::FSx::FileCache.LustreConfiguration LogConfiguration MountName
 AWS::FraudDetector::Detector.AssociatedModels *.Arn
 AWS::GameLift::ContainerFleet.Locations *.PlayerGatewayStatus
 AWS::GameLift::Fleet.Locations *.PlayerGatewayStatus
-AWS::Glue::Catalog.FederatedCatalog SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.CrawlerArn SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error.ErrorCode SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error.ErrorMessage SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Status SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.CrawlerArn SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error.ErrorCode SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error.ErrorMessage SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Status
 AWS::IoTFleetWise::SignalCatalog.NodeCounts TotalActuators TotalAttributes TotalBranches TotalNodes TotalSensors
 AWS::Lightsail::Container.PrivateRegistryAccess EcrImagePullerRole.PrincipalArn
 AWS::Lightsail::Disk.Location AvailabilityZone RegionName
@@ -52,9 +51,7 @@ AWS::ObservabilityAdmin::S3TableIntegration.LogSources *.Identifier
 AWS::OpenSearchServerless::SecurityConfig.IamIdentityCenterOptions ApplicationArn ApplicationDescription ApplicationName
 AWS::OpenSearchService::Domain.IdentityCenterOptions IdentityCenterApplicationARN IdentityStoreId
 AWS::Panorama::Package.StorageLocation BinaryPrefixLocation Bucket GeneratedPrefixLocation ManifestPrefixLocation RepoPrefixLocation
-AWS::RDS::DBCluster.MasterUserSecret SecretArn
 AWS::RDS::DBInstance.AdditionalStorageVolumes *.StorageOperationPercentProgress *.StorageOperationStatus
-AWS::RDS::DBInstance.MasterUserSecret SecretArn
 AWS::Redshift::Cluster.Endpoint Address Port
 AWS::RedshiftServerless::Workgroup.Workgroup BaseCapacity ConfigParameters CreationDate Endpoint.Address Endpoint.Port Endpoint.VpcEndpoints.*.NetworkInterfaces.*.AvailabilityZone Endpoint.VpcEndpoints.*.NetworkInterfaces.*.NetworkInterfaceId Endpoint.VpcEndpoints.*.NetworkInterfaces.*.PrivateIpAddress Endpoint.VpcEndpoints.*.NetworkInterfaces.*.SubnetId Endpoint.VpcEndpoints.*.VpcEndpointId Endpoint.VpcEndpoints.*.VpcId EnhancedVpcRouting MaxCapacity NamespaceName PubliclyAccessible SecurityGroupIds Status SubnetIds TrackName WorkgroupArn WorkgroupId WorkgroupName
 AWS::S3::Bucket.MetadataTableConfiguration S3TablesDestination.TableArn S3TablesDestination.TableNamespace

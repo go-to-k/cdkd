@@ -77,10 +77,10 @@ describe('CacheCluster NotificationTopicArn on the Cloud Control route (go-to-k/
     });
     // Another omitted key of the type keeps the class's refusal.
     expect(
-      decideCcReadbackOmittedRemoval(CC, 'PreferredMaintenanceWindow', {
+      decideCcReadbackOmittedRemoval(CC, 'IpDiscovery', {
         ...record,
-        properties: { PreferredMaintenanceWindow: 'sun:05:00-sun:06:00' },
-        ccReadModelOmittedKeys: ['PreferredMaintenanceWindow'],
+        properties: { IpDiscovery: 'ipv6' },
+        ccReadModelOmittedKeys: ['IpDiscovery'],
       }).refused
     ).toBe(true);
   });

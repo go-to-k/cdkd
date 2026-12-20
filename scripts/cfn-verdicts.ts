@@ -234,6 +234,24 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'remove one route target, one load balancer subnet list, or one IAM inline policy document, each with no sibling declared in its place',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-11',
+    file: 'src/provisioning/cc-top-level-removals-batch-11.ts',
+    subject: 'the eleventh #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals (types up to EC2)',
+    kind: 'plan-time',
+    measuredOn: '2026-12-20',
+    evidence: '#8040',
+    remeasure: 'remove DisableApiTermination from an EC2 instance, one CloudTrail CloudWatch Logs setting, or one FCA policy document with no other member declared',
+  },
+  {
+    id: 'cc-top-level-removal-refusals-batch-11b',
+    file: 'src/provisioning/cc-top-level-removals-batch-11b.ts',
+    subject: 'the eleventh #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals (types after EC2)',
+    kind: 'plan-time',
+    measuredOn: '2026-12-20',
+    evidence: '#8040',
+    remeasure: 'remove Weight from a weighted Route 53 record, the IAM role name from a directory-joined RDS cluster, or Description from an unchanged OpenSearch Serverless policy',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:

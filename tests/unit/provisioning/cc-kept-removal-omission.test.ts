@@ -102,6 +102,25 @@ describe('ccKeptRemovalKeysToOmit (#8169)', () => {
     expect([...ccKeptRemovalKeysToOmit(pool, { WebAuthnUserVerification: 'required' }, previous)]).toEqual([]);
   });
 
+  it('omits the removals #8040 batch 11 measured kept by CloudFormation, each in its measured shape', () => {
+    const cases: ReadonlyArray<readonly [string, string, unknown, readonly string[] | undefined]> = [
+      ['AWS::RDS::DBCluster', 'MasterUserSecret', { KmsKeyId: 'k' }, undefined],
+      ['AWS::RDS::DBInstance', 'MasterUserSecret', { KmsKeyId: 'k' }, undefined],
+      ['AWS::RDS::DBCluster', 'StorageType', 'io1', ['AllocatedStorage', 'Iops']],
+      ['AWS::EC2::CapacityReservation', 'EndDate', '2027-12-31T00:00:00Z', ['EndDateType']],
+      ['AWS::DataSync::LocationObjectStorage', 'Subdirectory', '/s', undefined],
+    ];
+    for (const [type, key, value, lifting] of cases) {
+      const previous = { [key]: value, Kept: 'k' };
+      expect([...ccKeptRemovalKeysToOmit(type, { Kept: 'k' }, previous)], `${type} ${key}`).toEqual([key]);
+      expect([...ccKeptRemovalKeysToOmit(type, { Kept: 'k', [key]: value }, previous)]).toEqual([]);
+      // Outside the measured shape (the sibling declared) the removal is sent.
+      for (const sibling of lifting ?? []) {
+        expect([...ccKeptRemovalKeysToOmit(type, { Kept: 'k', [sibling]: 'x' }, previous)]).toEqual([]);
+      }
+    }
+  });
+
   it('omits a flagged key only when the desired side lacks it and the previous side holds it', () => {
     const omit = (desired: Record<string, unknown> | undefined, previous?: Record<string, unknown>) =>
       [...ccKeptRemovalKeysToOmit('AWS::Test::Thing', desired, previous, table)];

@@ -679,12 +679,22 @@
       "scenarios": []
     },
     {
+      "name": "cc-capacity-reservation-end-date",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-cleared-sibling-resend",
       "annotated": false,
       "scenarios": []
     },
     {
       "name": "cc-cognito-removals",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cc-datasync-object-storage-subdirectory",
       "annotated": false,
       "scenarios": []
     },
@@ -5072,8 +5082,10 @@
     "cc-api-fallback",
     "cc-api-fallback-transitions",
     "cc-api-lookup",
+    "cc-capacity-reservation-end-date",
     "cc-cleared-sibling-resend",
     "cc-cognito-removals",
+    "cc-datasync-object-storage-subdirectory",
     "cc-ec2-dedicated-host-destroy",
     "cc-ec2-volume-iops",
     "cc-elbv2-attributes",
