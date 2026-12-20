@@ -189,7 +189,8 @@ them. Every path that consults this guard:
 | A resource that reads a recreated resource through create-only properties | Before anything is touched |
 | [`--replace-resource`](#replace-resource-deploy), and a resource that reads its target through create-only properties | Before anything is touched |
 | A create-only property or the `Type` changed in the template | Before anything is touched |
-| A create-only property whose value is known only during the deploy (a moved reference, a secret or `NoEcho` value) | Mid-deploy, once the value is known |
+| A create-only property that is exactly a `Ref` or `Fn::GetAtt` of a resource the template renames, through a read that embeds the name (an EventBridge bus's `Arn`, a queue's `QueueUrl`, ...) | Before anything is touched |
+| A create-only property whose value is known only during the deploy (any other moved reference, a secret or `NoEcho` value) | Mid-deploy, once the value is known |
 | `--replace`, after an update AWS has no call for | Mid-deploy |
 | The Cloud Control fallback, after an update it cannot perform | Mid-deploy |
 
