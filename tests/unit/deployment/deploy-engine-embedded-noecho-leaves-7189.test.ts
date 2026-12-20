@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { resolveUpdateInputs } from '../../../src/deployment/deploy-engine/update/resolve-inputs.js';
 import {
   SECRET_MASK,
   clearRecoverableMaskedOutputs,
@@ -216,6 +217,36 @@ describe('DeployEngine - a leaf EMBEDDING a NoEcho custom-resource value is posi
       etag: 'etag-old',
     };
   }
+
+  it.each(['ResponseModels', 'ResponseTemplates'])('positions shortened and embedded %s on an update', async (member) => {
+    const resourceType = 'AWS::ApiGateway::Method';
+    const method = member === 'ResponseModels';
+    const path = method ? ['MethodResponses'] : ['Integration', 'IntegrationResponses'];
+    const bag = (list: unknown[]) => method ? { MethodResponses: list } : { Integration: { IntegrationResponses: list } };
+    const response = (code: unknown, value: unknown) => ({ StatusCode: code, [member]: { 'application/json': value } });
+    for (const shortened of [true, false]) {
+      const engine = makeEngine();
+      engine.noEchoRun.noEchoAttributeResources.set('Cr', new Set(['Secret']));
+      const value = shortened ? getAtt('Secret') : { 'Fn::Join': ['', ['prefix-', getAtt('Secret')]] };
+      const desiredProperties = bag([
+        ...(shortened ? [{ Ref: 'AWS::NoValue' }] : []),
+        response({ Ref: 'Code' }, value),
+      ]);
+      const currentProperties = bag([response(shortened ? SECRET_MASK : '200', SECRET_MASK)]);
+      const state = priorState({ resourceType, properties: currentProperties,
+        noEchoLeaves: [shortened ? path : [...path, 0, member, 'application/json']] }).state;
+      state.resources['Cr']!.attributes = CR_ATTRIBUTES;
+      const inputs = await resolveUpdateInputs(engine, 'Param', {
+        logicalId: 'Param', changeType: 'UPDATE', resourceType, desiredProperties, currentProperties,
+      }, state.resources, STACK, {
+        Parameters: { Code: { Type: 'String' } },
+        Resources: { Cr: template.Resources['Cr']!, Param: { Type: resourceType, Properties: desiredProperties } },
+      }, { Code: '200' });
+      expect(inputs.resolvedProps).toEqual(bag([response('200', shortened ? GENERATED : 'prefix-' + GENERATED)]));
+      expect(inputs.attributeCoordinates).toEqual(shortened ? [path] : []);
+      expect(inputs.staleCoordinates).toEqual([]);
+    }
+  });
 
   it('records the coordinate where the containment rule masked the leaf, and not where it spared a public one', async () => {
     mockDiffCalculator.calculateDiff.mockResolvedValue(

@@ -2,12 +2,14 @@ import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-sec
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import {
   canonicalCoordinates,
+  isSameGenerationBag,
   maskAtCoordinates,
   maskReadbackAtCoordinates,
   maskWholeValue,
   noEchoCoordinatesOf,
   noEchoLeavesOf,
   readsNoEchoSource,
+  statusCodeKeyedListAt,
   type NoEchoPositionSources,
   isSingleDynamicReferenceToken,
   recordNoEchoParameterFreshValue,
@@ -128,9 +130,19 @@ export function planScrubNoEcho(
           (own !== undefined && own.length > 0 ? own : undefined) ??
             // go-to-k/cdkd#7189: a leaf embedding a declared `NoEcho` attribute,
             // where the stored bag holds it wholly as the mask.
-            noEchoCoordinatesOf(templateProps.get(logicalId), record.properties, from, undefined, {
-              maskedAt: record.properties,
-            })
+            noEchoCoordinatesOf(
+              templateProps.get(logicalId),
+              record.properties,
+              {
+                ...from,
+                resourceType: record.resourceType,
+                resolverOrder: isSameGenerationBag(record.properties),
+              },
+              undefined,
+              {
+                maskedAt: record.properties,
+              }
+            )
         );
         leavesOf.set(logicalId, leaves);
         for (const [name, attribute] of Object.entries(record.attributes ?? {})) {
@@ -180,7 +192,14 @@ export function planScrubNoEcho(
     for (const coordinate of leaves) {
       const value = valueAtCoordinate(record.properties, coordinate);
       if (value === undefined || value === null || persisted(value)) continue;
-      stored.push({ coordinate, value, needle: needleCoordinates.has(JSON.stringify(coordinate)) });
+      // A mask widened to the response list covers public values too.
+      stored.push({
+        coordinate,
+        value,
+        needle:
+          !statusCodeKeyedListAt(record.resourceType, coordinate).length &&
+          needleCoordinates.has(JSON.stringify(coordinate)),
+      });
     }
     byLogicalId.set(logicalId, { leaves, stored, attributeNames });
     const unmaskedAttribute = attributeNames.some(
@@ -332,7 +351,8 @@ export function applyScrubNoEcho(
       observedProperties: maskReadbackAtCoordinates(
         scrubbed.observedProperties,
         record.properties,
-        leaves
+        leaves,
+        record.resourceType
       ),
     }),
   };

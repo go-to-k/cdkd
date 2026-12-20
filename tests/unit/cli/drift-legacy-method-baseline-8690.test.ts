@@ -8,7 +8,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 // survive as `credentials`, and one changed template would replace the map.
 
 vi.mock('../../../src/utils/logger.js', () => {
-  const logger = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const logger = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), getLevel: () => 'info', error: vi.fn() };
   return { reserveStdoutForPayload: vi.fn(), getLogger: () => ({ ...logger, child: () => logger }) };
 });
 vi.mock('../../../src/cli/config-loader.js', () => ({
@@ -252,4 +252,60 @@ describe('a masked-leaf coordinate under an IntegrationResponses that is no SDK 
     const healed = withCfnShapedMethodBaselines(s) as typeof s;
     expect(healed.resources.M.observedMaskedLeaves).toEqual([['Integration', 'IntegrationResponses', 'odd', 'x']]);
   });
+});
+
+describe('drift with NoEcho response templates (#8698)', () => {
+  const response = (StatusCode: string, text: string) => ({ StatusCode, ResponseTemplates: { 'application/json': text } });
+  const bag = (IntegrationResponses: unknown[]) => ({ ...base, Integration: { Type: 'MOCK', IntegrationResponses } });
+  const target = { StatusCode: '500', SelectionPattern: '5..' };
+  const declared = bag([target, response('400', '***'), response('200', '***')]);
+  const live = [response('200', 'live200'), response('400', 'live400')];
+  it('keeps the stored whole-list mask when a provider narrows a sibling of the unverified list', async () => {
+    const loaded = state();
+    const masked = response('***', '***');
+    const original = [masked, masked, { StatusCode: '***', SelectionPattern: '***' }];
+    const withTimeout = (items: unknown[], timeout: number) => ({
+      ...base, Integration: { ...bag(items).Integration, TimeoutInMillis: timeout },
+    });
+    loaded.state.resources['M'] = {
+      ...record(), properties: withTimeout(declared.Integration.IntegrationResponses, 3000),
+      noEchoLeaves: [1, 2].map((i) => ['Integration', 'IntegrationResponses', i, 'ResponseTemplates', 'application/json']),
+      observedProperties: withTimeout(original, 3000),
+    };
+    mockGetState.mockResolvedValue(loaded);
+    const effective = withTimeout([...live, target], 3100);
+    provider.readCurrentState.mockResolvedValueOnce(withTimeout([...live, target], 5000)).mockResolvedValue(effective);
+    provider.update.mockResolvedValue({ physicalId: 'api-1|res-1|GET', attributes: {}, effectiveProperties: effective });
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect(mockSaveState).toHaveBeenCalledTimes(1);
+    const saved = mockSaveState.mock.calls[0]![2].resources['M']!;
+    expect(saved.observedProperties).toEqual(withTimeout(original, 3100));
+    expect(JSON.stringify(saved)).not.toMatch(/live200|live400/);
+  });
+  for (const legacy of [false, true]) {
+    it('reverts the public pattern and preserves both live templates (legacy=' + legacy + ')', async () => {
+      const loaded = state();
+      const masked = response('***', '***');
+      loaded.state.resources['M'] = {
+        ...record(), properties: declared,
+        noEchoLeaves: [1, 2].map((i) => ['Integration', 'IntegrationResponses', i, 'ResponseTemplates', 'application/json']),
+        observedProperties: legacy ? bag([masked, masked, { StatusCode: '***', SelectionPattern: '***' }]) : declared,
+      };
+      mockGetState.mockResolvedValue(loaded);
+      provider.readCurrentState
+        .mockResolvedValueOnce(bag([...live, { ...target, SelectionPattern: '5x' }]))
+        .mockResolvedValue(bag([...live, target]));
+      provider.update.mockResolvedValue({ physicalId: 'api-1|res-1|GET', attributes: {} });
+      await runDrift(['--revert', '--yes']);
+      expect(provider.update).toHaveBeenCalledTimes(1);
+      expect(provider.readCurrentState).toHaveBeenCalledTimes(2);
+      const sent = provider.update.mock.calls[0]![3];
+      expect(sent.Integration.IntegrationResponses).toHaveLength(3);
+      expect(sent.Integration.IntegrationResponses).toEqual(expect.arrayContaining([...live, target]));
+      expect(exitSpy.mock.calls.filter((call: unknown[]) => call[0] !== 0 && call[0] !== undefined)).toEqual([]);
+      expect(JSON.stringify(mockSaveState.mock.calls)).not.toContain('live200');
+      expect(JSON.stringify(mockSaveState.mock.calls)).not.toContain('live400');
+    });
+  }
 });

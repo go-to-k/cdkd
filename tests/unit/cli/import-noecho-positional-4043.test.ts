@@ -185,7 +185,7 @@ describe('cdkd import positions a NoEcho parameter (go-to-k/cdkd#4043 Phase C)',
 
   // Review round 4 (#4764), m4: a Fn::GetAtt consumer resolved BEFORE its
   // producer is still positioned, once the producer's echo is declared.
-  it('positions a Fn::GetAtt consumer of an echoing producer whatever the record order', async () => {
+  it.each([false, true])('positions a Fn::GetAtt consumer before its echoing producer (fallback: %s)', async (fallback) => {
     const tpl = template('q7z');
     tpl.Resources = {
       Consumer: {
@@ -204,10 +204,35 @@ describe('cdkd import positions a NoEcho parameter (go-to-k/cdkd#4043 Phase C)',
       } as ResourceState,
       ...state.resources,
     };
-    await resolveImportedProperties(state, tpl, 'us-east-1', {} as never, getLogger());
+    walk.throws = fallback;
+    try {
+      const refused = await resolveImportedProperties(state, tpl, 'us-east-1', {} as never, getLogger());
+      if (fallback) expect(refused.has('Consumer')).toBe(true);
+    } finally {
+      walk.throws = false;
+    }
     expect(state.resources['Param']!.noEchoAttributeNames).toEqual(['Value']);
     expect(state.resources['Consumer']!.properties['Value']).toBe('***');
     expect(state.resources['Consumer']!.noEchoLeaves).toEqual([['Value']]);
+  });
+
+  it.each(['ResponseModels', 'ResponseTemplates'])('masks a shortened Method list containing a short attribute in %s', async (member) => {
+    const tpl = template('q7z');
+    const type = 'AWS::ApiGateway::Method';
+    const list = [{ Ref: 'AWS::NoValue' }, { StatusCode: '200', [member]: { 'application/json': { 'Fn::GetAtt': ['Param', 'Value'] } } }];
+    const method = member === 'ResponseModels';
+    const properties = method ? { MethodResponses: list } : { Integration: { IntegrationResponses: list } };
+    tpl.Resources = { Consumer: { Type: type, Properties: properties }, ...tpl.Resources };
+    const state = stateFrom(tpl, { Value: 'q7z', Type: 'String' });
+    state.resources = {
+      Consumer: { physicalId: 'api|root|POST', resourceType: type, properties: structuredClone(properties) },
+      ...state.resources,
+    };
+    await resolveImportedProperties(state, tpl, 'us-east-1', {} as never, getLogger());
+    const record = state.resources['Consumer']!;
+    expect(record.noEchoLeaves).toEqual([method ? ['MethodResponses'] : ['Integration', 'IntegrationResponses']]);
+    const masked = [{ StatusCode: '***', [member]: { 'application/json': '***' } }];
+    expect(record.properties).toEqual(method ? { MethodResponses: masked } : { Integration: { IntegrationResponses: masked } });
   });
 
   it('G9: an attribute equal to the physical id is not taken as an echo', async () => {

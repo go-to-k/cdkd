@@ -420,7 +420,12 @@ export async function captureObservedForImportedResources(
               observed,
               redactForState(
                 marked.length > 0
-                  ? maskReadbackAtCoordinates(observed, resource.properties ?? {}, marked)
+                  ? maskReadbackAtCoordinates(
+                      observed,
+                      resource.properties ?? {},
+                      marked,
+                      resource.resourceType
+                    )
                   : observed,
                 {
                   provenance: 'state-baseline',

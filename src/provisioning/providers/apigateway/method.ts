@@ -24,8 +24,17 @@ import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
-import { getPriorAttempts } from '../../../deployment/prior-attempt-scope.js';
 import {
+  getPriorAttempts,
+  markRefusedBeforeApplying,
+} from '../../../deployment/prior-attempt-scope.js';
+import { hasResponseIdentities } from '../../../deployment/secret-redaction/identity-keys.js';
+import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
+import { readCurrentStateMethod } from './read-state.js';
+import { withCfnMethodChildShape } from './method-cfn-shape.js';
+import {
+  integrationBlock,
+  responsesByStatus,
   APIGW_METHOD_ID_FORMAT,
   isMethodAlreadyExists,
   appendMapPatchOps,
@@ -542,13 +551,74 @@ export async function updateMethod(
   patchOperations.push(...scopeOps.adds, ...scopeOps.removes);
 
   const ids = { restApiId: restApiId!, resourceId: resourceId!, httpMethod: httpMethod! };
-  const childCalls = methodChildCalls(ids, properties, previousProperties);
-  if (patchOperations.length === 0 && childCalls.length === 0) {
-    log.debug(`No changes detected for API Gateway Method ${logicalId}`);
-    return { physicalId, wasReplaced: false };
-  }
-
+  let writing = false;
   try {
+    const previous = withCfnMethodChildShape(previousProperties);
+    const integration = integrationBlock(previous['Integration']);
+    const needsRead = (list: unknown): boolean =>
+      Array.isArray(list) && !hasResponseIdentities(list);
+    const methodUnknown = needsRead(previous['MethodResponses']);
+    const integrationUnknown = needsRead(integration?.['IntegrationResponses']);
+    let comparison = previous;
+    if (methodUnknown || integrationUnknown) {
+      // A masked status is not a DELETE target. Read once and use only the
+      // ambiguous lists. Never claim a live response absent from the template.
+      const live = await readCurrentStateMethod.call(this, physicalId);
+      if (live === RESOURCE_NOT_FOUND) {
+        throw new ProvisioningError(
+          'GetMethod could not find the API Gateway Method. Check the recorded method ID and restore the missing method before retrying.',
+          resourceType,
+          logicalId,
+          physicalId
+        );
+      }
+      const desired = withCfnMethodChildShape(properties);
+      const verified = (list: unknown, wanted: unknown): unknown => {
+        // A successful GetMethod can omit an empty response map. Require
+        // evidence of the method itself before treating that as add-only.
+        const current = list === undefined && live?.['HttpMethod'] === httpMethod ? [] : list;
+        const codes = responsesByStatus(wanted);
+        if (
+          !Array.isArray(current) ||
+          (current.length === 0 && live?.['HttpMethod'] !== httpMethod) ||
+          !hasResponseIdentities(current) ||
+          !hasResponseIdentities(wanted === undefined ? [] : wanted) ||
+          [...responsesByStatus(current).keys()].some((code) => !codes.has(code))
+        ) {
+          throw new ProvisioningError(
+            'Cannot identify API Gateway Method responses from the stored status codes. Check GetMethod access and reconcile the live responses with the template before retrying.',
+            resourceType,
+            logicalId,
+            physicalId
+          );
+        }
+        return current;
+      };
+      comparison = { ...previous };
+      if (methodUnknown)
+        comparison['MethodResponses'] = verified(
+          live?.['MethodResponses'],
+          desired['MethodResponses']
+        );
+      if (integrationUnknown) {
+        const parent = integrationBlock(live?.['Integration']);
+        const responses = verified(
+          parent?.['IntegrationResponses'],
+          integrationBlock(desired['Integration'])?.['IntegrationResponses']
+        );
+        // GetMethod distinguishes an absent integration from one with no
+        // responses. Only the former needs PutIntegration before its children.
+        if (parent === undefined) delete comparison['Integration'];
+        else comparison['Integration'] = { ...integration, IntegrationResponses: responses };
+      }
+    }
+    const childCalls = methodChildCalls(ids, properties, comparison);
+    if (patchOperations.length === 0 && childCalls.length === 0) {
+      log.debug(`No changes detected for API Gateway Method ${logicalId}`);
+      return { physicalId, wasReplaced: false };
+    }
+
+    writing = true;
     if (patchOperations.length > 0) {
       // Not idempotent: should the SDK retry a call AWS already applied, a
       // repeated `remove /authorizationScopes` fails with "doesn't contain
@@ -577,19 +647,26 @@ export async function updateMethod(
     );
     return { physicalId, wasReplaced: false };
   } catch (error) {
+    // Rollback must not treat a rejected plan as evidence we wrote it.
+    // A retry's failed read cannot rule out a previous attempt's writes.
+    const attempts = getPriorAttempts(logicalId);
+    if (writing) attempts?.notePossiblyLanded();
+    const refused = !writing && !attempts?.possiblyLanded();
+    if (error instanceof ProvisioningError) {
+      if (refused) markRefusedBeforeApplying(error);
+      throw error;
+    }
     const cause = error instanceof Error ? error : undefined;
-    throw this.wrapMaskedError(
-      log.mask,
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to update API Gateway Method ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          physicalId,
-          cause
-        )
-    );
+    throw this.wrapMaskedError(log.mask, error, (text) => {
+      const failure = new ProvisioningError(
+        `Failed to update API Gateway Method ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        physicalId,
+        cause
+      );
+      return refused ? markRefusedBeforeApplying(failure) : failure;
+    });
   }
 }
 

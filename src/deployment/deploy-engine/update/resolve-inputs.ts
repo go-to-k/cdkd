@@ -349,8 +349,10 @@ export async function resolveUpdateInputs(
       ? []
       : canonicalCoordinates(
           noEchoCoordinatesOf(desiredProps, resolvedProps, {
+            ...noEchoSources,
+            resourceType,
+            resolverOrder: true,
             parameters: new Set(),
-            attributeIsNoEcho: noEchoSources.attributeIsNoEcho,
           })
         );
   const noEchoCoordinates = canonicalCoordinates([
@@ -373,7 +375,7 @@ export async function resolveUpdateInputs(
       : noEchoCoordinatesOf(
           desiredProps,
           resolvedProps,
-          { parameters: new Set(), attributeIsNoEcho: noEchoSources.attributeIsNoEcho },
+          { ...noEchoSources, parameters: new Set(), resourceType, resolverOrder: true },
           undefined,
           { maskedAt: currentProps, only: true }
         );

@@ -34,6 +34,7 @@ import {
   isDriftSecretRefusal,
 } from './secret-resolution.js';
 import {
+  driftBaselineOf,
   partitionNoEchoParameterChanges,
   partitionMaskedEchoChanges,
   partitionDerivedSecretChanges,
@@ -120,7 +121,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   // state-keys-only walk so AWS-side defaults the user did not
   // template don't fire false positives on every run.
   const useObserved = resource.observedProperties !== undefined;
-  const baseline = useObserved ? resource.observedProperties! : (resource.properties ?? {});
+  const baseline = driftBaselineOf(resource);
   // The map that resolution fills is declared ABOVE the guard (see the
   // `secrets` declaration and issue #1914's note there); the two path sets
   // below stay here, where they are used.

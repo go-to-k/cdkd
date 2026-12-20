@@ -406,6 +406,37 @@ arms above therefore answer differently, and none of them needs a
   resolves for nobody — vouch for nothing, so a list whose only other values
   are such tokens refuses too.
 
+For an API Gateway REST API method, cdkd matches `MethodResponses` and
+`Integration.IntegrationResponses` by status code. A `NoEcho` response template
+stays masked while drift can still detect and revert a change to another
+response's selection pattern. If cdkd cannot match a marked response
+unambiguously, it masks the entire list. Rollback also checks the status
+codes in the current record before updating the method. The provider uses
+them to delete individual responses, so a masked or duplicate code stops
+the update before any response is removed.
+
+When a deploy encounters a saved response list with missing, masked or
+duplicate status codes, it calls API Gateway's `GetMethod` once to recover
+that list. An empty list on a confirmed method allows additions. A failed
+read, ambiguous target codes or a live response missing from the target
+stops the update before any write. This also applies when rollback would
+remove a newly added response whose ownership the masked list cannot prove.
+If the rollback target masks an entire response list, rollback refuses to
+copy today's list over it. Even equal lengths cannot prove which status
+codes the previous version declared. This can happen with distinct literal
+codes when `AWS::NoValue` removes an entry beside a secret and shifts the
+template positions. In that case, deploy the intended version with the
+response entries and their codes explicit. Rollback cannot infer them
+from a masked snapshot, even if only a different property changed.
+Check the live responses and reconcile them with the target before retrying.
+When checking whether AWS already holds a new `NoEcho` value, deploy also
+matches the response by status code so a swap between responses is applied.
+
+If a saved snapshot masks the whole list, including the status codes, cdkd
+can compare and revert that list using the recorded template. This requires
+unique status codes, matching response shapes and the original `NoEcho`
+masks. A partially masked snapshot keeps its own public values.
+
 A position a `NoEcho` template PARAMETER fills is different: the record names
 it (state schema `version: 11`), so the report lists it under
 `notCompared: noEchoParameter` by path only, it does not affect the exit code,

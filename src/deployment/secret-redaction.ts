@@ -178,7 +178,11 @@ export {
   mixedLiteralAnswered,
   withLegacyMixedScan,
 } from './secret-redaction/positions.js';
-export { identityKeyFor } from './secret-redaction/identity-keys.js';
+export {
+  identityKeyFor,
+  readbackIdentityKeyFor,
+  statusCodeKeyedListAt,
+} from './secret-redaction/identity-keys.js';
 export {
   pathCrossesDottedKey,
   isUncertifiedBaselineMaskPosition,

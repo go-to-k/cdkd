@@ -201,7 +201,12 @@ export class ObservedCapture {
             ? ((missed.value = true), undefined)
             : maskAt === undefined || observed === undefined || maskAt.coordinates.length === 0
               ? observed
-              : maskReadbackAtCoordinates(observed, maskAt.properties, maskAt.coordinates),
+              : maskReadbackAtCoordinates(
+                  observed,
+                  maskAt.properties,
+                  maskAt.coordinates,
+                  resourceType
+                ),
         (err: unknown) => {
           missed.value = true;
           // go-to-k/cdkd#4043 (review M6): masked with the resource's bag, its

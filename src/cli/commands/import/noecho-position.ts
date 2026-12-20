@@ -71,22 +71,30 @@ export function positionImportedNoEcho(
     ...(Object.keys(conditions).length > 0 && { conditions }),
   };
   const leavesOf = new Map<string, NoEchoCoordinate[]>();
-  const failed = new Map<string, NoEchoCoordinate[]>();
+  const failed = new Set<string>();
   for (let round = 0; round <= inputs.size; round++) {
     let grew = false;
     for (const [id, input] of inputs) {
-      let leaves = failed.get(id);
-      if (leaves === undefined) {
+      let leaves: NoEchoCoordinate[];
+      if (failed.has(id)) {
+        // A later producer may have declared another secret attribute since
+        // this consumer fell back. Only the failed walk is safe to cache.
+        leaves = topLevelNoEchoProperties(input.template, sources);
+      } else {
         try {
           leaves = canonicalCoordinates(
-            noEchoCoordinatesOf(input.template, input.resolved, sources)
+            noEchoCoordinatesOf(input.template, input.resolved, {
+              ...sources,
+              ...(Object.hasOwn(resources, id) && { resourceType: resources[id]!.resourceType }),
+              resolverOrder: true,
+            })
           );
         } catch (err) {
           logger.debug(
             safeMsg`NoEcho position walk failed for imported ${id}: ${err instanceof Error ? err.name : typeof err} — masking each property that reads a NoEcho source whole and refusing its baseline, fail-closed.`
           );
           leaves = topLevelNoEchoProperties(input.template, sources);
-          failed.set(id, leaves);
+          failed.add(id);
           refusals.add(id);
         }
       }

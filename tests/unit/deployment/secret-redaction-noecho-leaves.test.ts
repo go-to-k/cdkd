@@ -119,6 +119,27 @@ describe('noEchoCoordinatesOf', () => {
 });
 
 describe('masking', () => {
+  it('masks the import fallback even when the position walk exhausted the stack', () => {
+    const depth = 20_000;
+    const token = '{{resolve:ssm-secure:secret:1}}';
+    let value: unknown = JSON.parse('{"__proto__":"private"}');
+    for (let i = 0; i < depth; i++) value = { child: [value] };
+    const masked = maskAtCoordinates({ Deep: value, Token: token }, [['Deep'], ['Token']]);
+    expect(masked.Token).toBe(token);
+    let node: unknown = masked.Deep;
+    for (let i = 0; i < depth; i++) node = (node as { child: unknown[] }).child[0];
+    expect(Object.getOwnPropertyDescriptor(node, '__proto__')?.value).toBe(SECRET_MASK);
+    expect(Object.getPrototypeOf(node)).toBe(Object.prototype);
+  });
+
+  it('masks cycles without treating a shared branch as a cycle', () => {
+    const child: Record<string, unknown> = { key: 'private' };
+    child.self = child;
+    const masked = maskWholeValue([child, child]) as unknown[];
+    expect(masked).toEqual(Array(2).fill({ key: SECRET_MASK, self: SECRET_MASK }));
+    expect(masked[0]).not.toBe(masked[1]);
+  });
+
   it('maskWholeValue keeps shape and masks every scalar', () => {
     expect(maskWholeValue('abc')).toBe(SECRET_MASK);
     expect(maskWholeValue(42)).toBe(SECRET_MASK);
@@ -138,7 +159,7 @@ describe('masking', () => {
   it('maskReadbackAtCoordinates finds a reordered element by its identity field, never by bare index (review B4)', () => {
     const properties = { Env: [{ Name: 'A', Value: 'one' }, { Name: 'B', Value: 'secret' }] };
     const readback = { Env: [{ Name: 'B', Value: 'secret' }, { Name: 'A', Value: 'one' }] };
-    expect(maskReadbackAtCoordinates(readback, properties, [['Env', 1, 'Value']])).toEqual({
+    expect(maskReadbackAtCoordinates(readback, properties, [['Env', 1, 'Value']], 'Custom::Test')).toEqual({
       Env: [{ Name: 'B', Value: SECRET_MASK }, { Name: 'A', Value: 'one' }],
     });
   });
@@ -151,21 +172,21 @@ describe('masking', () => {
     ['a list', { Doc: [{ PW: 'ab' }] }, { Doc: [{ PW: SECRET_MASK }] }],
   ])('masks the whole node when %s stands where an object was expected', (_l, readback, masked) => {
     expect(
-      maskReadbackAtCoordinates(readback, { Doc: { PW: SECRET_MASK } }, [['Doc', 'PW']])
+      maskReadbackAtCoordinates(readback, { Doc: { PW: SECRET_MASK } }, [['Doc', 'PW']], 'Custom::Test')
     ).toEqual(masked);
   });
 
   it('leaves a readback alone where the key is ABSENT', () => {
     const readback = { Other: 'kept' };
     expect(
-      maskReadbackAtCoordinates(readback, { Doc: { PW: SECRET_MASK } }, [['Doc', 'PW']])
+      maskReadbackAtCoordinates(readback, { Doc: { PW: SECRET_MASK } }, [['Doc', 'PW']], 'Custom::Test')
     ).toEqual({ Other: 'kept' });
   });
 
   it('masks the WHOLE readback list when no identity field pairs the two lists', () => {
     const properties = { L: ['one', 'secret'] };
     const readback = { L: ['secret', 'one'] };
-    expect(maskReadbackAtCoordinates(readback, properties, [['L', 1]])).toEqual({
+    expect(maskReadbackAtCoordinates(readback, properties, [['L', 1]], 'Custom::Test')).toEqual({
       L: [SECRET_MASK, SECRET_MASK],
     });
   });

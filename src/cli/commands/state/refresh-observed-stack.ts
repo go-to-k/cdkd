@@ -493,13 +493,18 @@ export async function refreshObservedForStack(
             const redacted = keepRecordedLiteralLeaves(
               observed,
               redactForState(
-                maskReadbackAtCoordinates(observed, resource.properties ?? {}, [
-                  // A record naming no coordinate (pre-v11, imported, scrubbed)
-                  // still holds `***` where the value stood: mask there too, as
-                  // the deploy-start refresh does.
-                  ...maskedLeafCoordinatesOf(resource.properties ?? {}),
-                  ...(noEchoLeavesOf(resource) ?? []),
-                ]),
+                maskReadbackAtCoordinates(
+                  observed,
+                  resource.properties ?? {},
+                  [
+                    // A record naming no coordinate (pre-v11, imported, scrubbed)
+                    // still holds `***` where the value stood: mask there too, as
+                    // the deploy-start refresh does.
+                    ...maskedLeafCoordinatesOf(resource.properties ?? {}),
+                    ...(noEchoLeavesOf(resource) ?? []),
+                  ],
+                  resource.resourceType
+                ),
                 {
                   provenance: 'state-baseline',
                   secrets: publicSsmProof,

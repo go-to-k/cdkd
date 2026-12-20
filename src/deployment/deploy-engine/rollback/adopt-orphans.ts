@@ -45,10 +45,17 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
     // when the resource recorded none.
     const sources =
       templateProps === undefined ? undefined : noEchoPositionSources(deps.noEchoRun());
-    const byPosition = <B>(bag: B): B =>
+    const byPosition = <B>(bag: B, resolverOrder: boolean): B =>
       sources === undefined || templateProps === undefined
         ? bag
-        : maskAtCoordinates(bag, noEchoCoordinatesOf(templateProps, bag, sources));
+        : maskAtCoordinates(
+            bag,
+            noEchoCoordinatesOf(templateProps, bag, {
+              ...sources,
+              resourceType: op.resourceType,
+              resolverOrder,
+            })
+          );
     if ((!secrets || secrets.size === 0) && !op.previousState && sources === undefined) return op;
     const ownSecrets = secrets ?? new Map<string, string>();
     const next = { ...op } as CompletedOperation & FailedOperation;
@@ -67,7 +74,8 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
               source: templateProps,
               // Leaf-certified `effectiveProperties` too (go-to-k/cdkd#5063).
               generation: redactionClaimOf(properties),
-            })
+            }),
+        isSameGenerationBag(properties)
       );
     }
     if (next.attemptedProperties) {
@@ -86,7 +94,8 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
               secrets: ownSecrets,
               source: templateProps,
               generation: 'same-generation',
-            })
+            }),
+        true
       );
     }
     if (next.previousState) {

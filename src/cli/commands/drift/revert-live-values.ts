@@ -10,7 +10,8 @@ import {
 import { equalModuloMask } from '../../../analyzer/drift-calculator.js';
 import { hasPlainPrototype, hasOwnKey, ownValue, defineOwnKey } from '../../../utils/own-keys.js';
 import {
-  identityKeyFor,
+  readbackIdentityKeyFor,
+  statusCodeKeyedListAt,
   SECRET_MASK,
   isSingleDynamicReferenceToken as isWholeDynamicReference,
   type RecordedSecretValues,
@@ -48,7 +49,7 @@ import { deepEqualUnordered } from './revert-payload.js';
  * and DELETING the password variable from the live task definition.
  *
  * So the alignment must be one AWS's own reordering cannot break:
- * {@link identityKeyFor} — the same rule the redaction walk pairs by, so the
+ * {@link readbackIdentityKeyFor} — the same rule the redaction walk pairs by, so the
  * two can never disagree about which elements correspond. It is asked FIRST and
  * with NO length test, which is a change from the first cut of this function: a
  * length test ahead of it refuses a list AWS legitimately ADDED an element to,
@@ -174,7 +175,7 @@ export function pairedLiveItems(
 ): readonly unknown[] | undefined {
   if (!Array.isArray(live)) return undefined;
   if (acceptForcedSingleton && send.length === 1 && live.length === 1) return live;
-  const key = identityKeyFor(send, live, scopedIdentityKeys);
+  const key = readbackIdentityKeyFor(send, live, scopedIdentityKeys);
   if (key !== undefined) {
     const byIdentity = new Map<unknown, unknown>();
     for (const item of live) byIdentity.set((item as Record<string, unknown>)[key], item);
@@ -512,19 +513,10 @@ function withValueAtPath(
   return out;
 }
 
-/**
- * The keys a list at `path` of a `resourceType` record pairs by besides the
- * shared ones (go-to-k/cdkd#8693). API Gateway keys a method's
- * `MethodResponses` and `Integration.IntegrationResponses` by status code (one
- * per code) and reads them back in its own order. Scoped to those two paths of
- * that one type: a `StatusCode` inside arbitrary JSON (a state machine
- * definition, a document's content) is no identity.
- */
-export function statusCodeKeyedListAt(resourceType: string | undefined, path: string): string[] {
-  return resourceType === 'AWS::ApiGateway::Method' &&
-    (path === 'MethodResponses' || path === 'Integration.IntegrationResponses')
-    ? ['StatusCode']
-    : [];
+function renderRevertPath(path: readonly (string | number)[]): string {
+  return path
+    .map((key, i) => (typeof key === 'number' ? `[${key}]` : i === 0 ? key : `.${key}`))
+    .join('');
 }
 
 /**
@@ -647,10 +639,15 @@ export function preserveLiveValuesAtMaskedLeaves(
   if (!holdsMaskLeaf(send)) return { properties: send, unpreservablePaths: [] };
   const unpreservablePaths: string[] = [];
   let changed = false;
-  const walk = (value: unknown, corr: unknown, live: unknown, path: string): unknown => {
+  const walk = (
+    value: unknown,
+    corr: unknown,
+    live: unknown,
+    path: (string | number)[]
+  ): unknown => {
     if (isMaskLeaf(value)) {
       if (live === undefined) {
-        unpreservablePaths.push(path);
+        unpreservablePaths.push(renderRevertPath(path));
         return value;
       }
       changed = true;
@@ -687,7 +684,7 @@ export function preserveLiveValuesAtMaskedLeaves(
               false,
               statusCodeKeyedListAt(resourceType, path)
             );
-      return value.map((item, i) => walk(item, corrItems?.[i], liveItems?.[i], `${path}[${i}]`));
+      return value.map((item, i) => walk(item, corrItems?.[i], liveItems?.[i], [...path, i]));
     }
     if (value !== null && typeof value === 'object') {
       // A non-plain object is a LEAF returned BY IDENTITY — same guard and
@@ -705,7 +702,7 @@ export function preserveLiveValuesAtMaskedLeaves(
         // reaches this today (this module writes masks only at string leaves
         // of plain containers), but the day one does, the resource is
         // REFUSED, not corrupted.
-        if (holdsMaskLeaf(value)) unpreservablePaths.push(path);
+        if (holdsMaskLeaf(value)) unpreservablePaths.push(renderRevertPath(path));
         return value;
       }
       const liveObject = isPlainRecord(live) ? live : undefined;
@@ -721,14 +718,14 @@ export function preserveLiveValuesAtMaskedLeaves(
           v,
           corrObject === undefined ? undefined : ownValue(corrObject, k),
           liveObject === undefined ? undefined : ownValue(liveObject, k),
-          path === '' ? k : `${path}.${k}`
+          [...path, k]
         );
       }
       return out;
     }
     return value;
   };
-  const properties = walk(send, corroborationSource, awsProperties, '') as Record<string, unknown>;
+  const properties = walk(send, corroborationSource, awsProperties, []) as Record<string, unknown>;
   if (!changed && unpreservablePaths.length === 0) return { properties: send, unpreservablePaths };
   return { properties, unpreservablePaths };
 }

@@ -9,13 +9,9 @@ import {
   type RecordedSecretValues,
   isSingleDynamicReferenceToken as isWholeDynamicReference,
   liveMatchesUnresolvedTokenFrame,
-} from '../../../deployment/secret-redaction.js';
-import {
-  pairedLiveItems,
-  isTokenOrMaskLeaf,
-  carriesTokenOrMask,
   statusCodeKeyedListAt,
-} from './revert-live-values.js';
+} from '../../../deployment/secret-redaction.js';
+import { pairedLiveItems, isTokenOrMaskLeaf, carriesTokenOrMask } from './revert-live-values.js';
 
 /**
  * A top-level property NAME that carries tags.
@@ -557,7 +553,7 @@ export function preserveLiveValuesAtUnresolvedTokens(
   // way (go-to-k/cdkd#8693).
   resourceType?: string
 ): Record<string, unknown> {
-  const walk = (value: unknown, live: unknown, path = ''): unknown => {
+  const walk = (value: unknown, live: unknown, path: (string | number)[] = []): unknown => {
     if (typeof value === 'string' && mentionsDynamicReference(value)) {
       // A leaf whose WHOLE value is not one token — a token EMBEDDED in a
       // longer string (`"jdbc:...password={{resolve:...}}"`), or a MIXED leaf
@@ -652,7 +648,7 @@ export function preserveLiveValuesAtUnresolvedTokens(
         true,
         statusCodeKeyedListAt(resourceType, path)
       );
-      return value.map((item, i) => walk(item, liveItems?.[i], `${path}[${i}]`));
+      return value.map((item, i) => walk(item, liveItems?.[i], [...path, i]));
     }
     if (value !== null && typeof value === 'object') {
       // A non-plain object (`Date`, `Uint8Array`, a class instance) is a LEAF
@@ -670,11 +666,10 @@ export function preserveLiveValuesAtUnresolvedTokens(
       // `__proto__` key must stay an own key, not become the prototype.
       const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        out[k] = walk(
-          v,
-          liveObject === undefined ? undefined : ownValue(liveObject, k),
-          path === '' ? k : `${path}.${k}`
-        );
+        out[k] = walk(v, liveObject === undefined ? undefined : ownValue(liveObject, k), [
+          ...path,
+          k,
+        ]);
       }
       return out;
     }

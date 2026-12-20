@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { isRefusedBeforeApplying, priorAttemptLookup, withPriorAttempts } from '../../../src/deployment/prior-attempt-scope.js';
 import {
   DeleteIntegrationResponseCommand,
+  GetMethodCommand,
   NotFoundException,
   PutIntegrationCommand,
   UpdateMethodCommand,
@@ -191,6 +193,97 @@ describe('ApiGatewayProvider.update Method applies the integration (go-to-k/cdkd
     HttpMethod: 'GET',
     AuthorizationType: 'NONE',
   };
+
+  it.each([{}, { replayingState: true }, { desiredFromAwsReadback: true }])('reads masked response targets before any writes (%j)', async (context) => {
+    const provider = new ApiGatewayProvider();
+    const previous = { ...base, MethodResponses: [{ StatusCode: '***' }],
+      Integration: { Type: 'MOCK', IntegrationResponses: [{ StatusCode: '***', SelectionPattern: '***' }] } };
+    const desired = { ...base, MethodResponses: [{ StatusCode: '200' }],
+      Integration: { Type: 'MOCK', IntegrationResponses: [{ StatusCode: '200', SelectionPattern: 'ok' }] } };
+    mockSend.mockResolvedValueOnce({
+      methodResponses: { '200': { statusCode: '200' } },
+      methodIntegration: { type: 'MOCK', integrationResponses: { '200': { statusCode: '200', selectionPattern: 'old' } } },
+    }).mockResolvedValue({});
+    await provider.update('M', 'api|res|GET', 'AWS::ApiGateway::Method', desired, previous, context);
+    expect(mockSend.mock.calls.map(([c]) => c.constructor.name)).toEqual(['GetMethodCommand', 'PutIntegrationResponseCommand']);
+    expect(mockSend.mock.calls[1]![0].input.statusCode).toBe('200');
+    expect(previous.MethodResponses[0]!.StatusCode).toBe('***');
+    const live = (method: string, integration: string) => ({
+      methodResponses: { [method]: { statusCode: method } },
+      methodIntegration: { type: 'MOCK', integrationResponses: { [integration]: { statusCode: integration } } },
+    });
+    for (const read of [{}, live('500', '200'), live('200', '500'), new Error('read failed')]) {
+      mockSend.mockReset();
+      if (read instanceof Error) mockSend.mockRejectedValueOnce(read);
+      else mockSend.mockResolvedValueOnce(read);
+      await expect(provider.update('M', 'api|res|GET', 'AWS::ApiGateway::Method',
+        { ...desired, ApiKeyRequired: true }, previous, context)).rejects.toThrow();
+      expect(mockSend).toHaveBeenCalledTimes(1);
+      expect(mockSend.mock.calls[0]![0]).toBeInstanceOf(GetMethodCommand);
+    }
+  });
+
+  const responseBag = (method: string, integration: string) => ({
+    ...base, MethodResponses: [{ StatusCode: method }],
+    Integration: { Type: 'MOCK', IntegrationResponses: [{ StatusCode: integration }] },
+  });
+  const known = responseBag('200', '200');
+  const masked = responseBag('***', '***');
+  const send = (previous = masked, desired = known) =>
+    new ApiGatewayProvider().update('M', 'api|res|GET', 'AWS::ApiGateway::Method', desired, previous);
+
+  it.each([true, false])('reads only the unknown list (unknown MethodResponses: %s)', async (method) => {
+    const entries = (unknown: boolean) => ({ '200': {}, ...(!unknown && { '400': {} }) });
+    mockSend.mockResolvedValueOnce({
+      methodResponses: entries(method),
+      methodIntegration: { type: 'MOCK', integrationResponses: entries(!method) },
+    });
+    await send(method ? responseBag('***', '200') : responseBag('200', '***'));
+    expect(mockSend.mock.calls.map(([c]) => c.constructor.name)).toEqual(['GetMethodCommand']);
+  });
+
+  it('allows additions when GetMethod confirms an empty response set', async () => {
+    mockSend.mockResolvedValueOnce({ httpMethod: 'GET', methodIntegration: { type: 'MOCK' } }).mockResolvedValue({});
+    await send();
+    expect(mockSend.mock.calls.map(([c]) => c.constructor.name)).toEqual([
+      'GetMethodCommand', 'PutMethodResponseCommand', 'PutIntegrationResponseCommand',
+    ]);
+  });
+
+  it('recreates the missing integration before its responses', async () => {
+    mockSend.mockResolvedValueOnce({ httpMethod: 'GET' }).mockResolvedValue({});
+    await send();
+    expect(mockSend.mock.calls.map(([c]) => c.constructor.name)).toEqual([
+      'GetMethodCommand', 'PutMethodResponseCommand', 'PutIntegrationCommand', 'PutIntegrationResponseCommand',
+    ]);
+  });
+
+  it('keeps rejected plans out of rollback evidence unless a previous write may have landed', async () => {
+    const attempts = priorAttemptLookup('M', async () => []);
+    const rejected = async (desired = known) => {
+      const failure = await withPriorAttempts(attempts, () => send(masked, desired)).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      return isRefusedBeforeApplying(failure, 'M');
+    };
+    for (const error of [new Error('read failed'), new NotFoundException({ message: 'gone', $metadata: {} })]) {
+      mockSend.mockRejectedValueOnce(error);
+      expect(await rejected()).toBe(true);
+    }
+    mockSend.mockResolvedValueOnce({ httpMethod: 'GET', methodResponses: { '400': {} } });
+    expect(await rejected()).toBe(true);
+    for (const duplicate of [
+      { ...known, MethodResponses: [...known.MethodResponses, ...known.MethodResponses] },
+      { ...known, Integration: { Type: 'MOCK', IntegrationResponses: [...known.Integration.IntegrationResponses, ...known.Integration.IntegrationResponses] } },
+    ]) {
+      mockSend.mockResolvedValueOnce({ httpMethod: 'GET' });
+      expect(await rejected(duplicate)).toBe(true);
+    }
+    expect(mockSend.mock.calls.every(([command]) => command instanceof GetMethodCommand)).toBe(true);
+    mockSend.mockResolvedValueOnce({ httpMethod: 'GET' }).mockRejectedValueOnce(new Error('write interrupted'));
+    expect(await rejected()).toBe(false);
+    mockSend.mockRejectedValueOnce(new Error('read failed on retry'));
+    expect(await rejected()).toBe(false);
+  });
 
   it('sends the new Uri to AWS without an UpdateMethod when only the integration changed', async () => {
     mockSend.mockResolvedValue({});

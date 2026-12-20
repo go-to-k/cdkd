@@ -130,6 +130,72 @@ export class ApigwRestApiSpecStack extends cdk.Stack {
       integrationResponses: [{ statusCode: '200' }],
       requestTemplates: { 'application/json': '{"statusCode": 200}' },
     }), { methodResponses: [{ statusCode: '200' }] });
+    // Two masked templates and a third response with a public drift target (#8698).
+    if (isUpdate) {
+      const swapMode = process.env.CDKD_TEST_RESPONSE_SWAP;
+      const token = swapMode ? '' : new cdk.CfnParameter(this, 'ResponseToken', {
+        type: 'String',
+        noEcho: true,
+        default: 'fixture-response-8698',
+      }).valueAsString;
+      const post = plain.root.addMethod('POST', new apigw.MockIntegration({
+        integrationResponses: [
+          { statusCode: '500', selectionPattern: '5..' },
+          { statusCode: '400', selectionPattern: '4..', responseTemplates: { 'application/json': `error-${token}` } },
+          { statusCode: '200', responseTemplates: { 'application/json': `ok-${token}` } },
+        ],
+        requestTemplates: { 'application/json': '{"statusCode": 200}' },
+      }), { methodResponses: ['500', '400', '200'].map((statusCode) => ({ statusCode })) });
+      const method = post.node.defaultChild as apigw.CfnMethod;
+      method.overrideLogicalId('ResponseMethod');
+      if (process.env.CDKD_TEST_RESPONSE_FAIL === 'true') {
+        // Reorder the two templates as well as changing a public field.
+        method.addPropertyOverride('Integration.IntegrationResponses', [
+          { StatusCode: '200', ResponseTemplates: { 'application/json': `ok-${token}` } },
+          { StatusCode: '500', SelectionPattern: '5x' },
+          { StatusCode: '400', SelectionPattern: '4..', ResponseTemplates: { 'application/json': `error-${token}` } },
+        ]);
+        // API Gateway rejects a slash inside one path segment. The dependency
+        // ensures the Method update has finished before the failure.
+        const failing = new apigw.CfnResource(this, 'InvalidResponsePath', {
+          restApiId: plain.restApiId, parentId: plain.root.resourceId, pathPart: 'invalid/segment',
+        });
+        failing.addResourceDependency(method);
+      }
+      if (process.env.CDKD_TEST_RESPONSE_SHORT === 'true') {
+        // A dropped first member invalidates the old template indexes.
+        // A separate change ensures that both deploys update this Method.
+        method.addPropertyOverride('OperationName', 'ShortenedResponses');
+        const model = new cdk.CfnParameter(this, 'ResponseModel', {
+          type: 'String', noEcho: true, default: 'Empty',
+        });
+        method.addPropertyOverride('MethodResponses', [
+          { Ref: 'AWS::NoValue' },
+          { StatusCode: '500' },
+          { StatusCode: '400' },
+          { StatusCode: '200', ResponseModels: { 'application/json': model.valueAsString } },
+        ]);
+        method.addPropertyOverride('Integration.IntegrationResponses', [
+          { Ref: 'AWS::NoValue' },
+          { StatusCode: '500', SelectionPattern: '5x' },
+          { StatusCode: '400', SelectionPattern: '4..', ResponseTemplates: { 'application/json': `error-${token}` } },
+          { StatusCode: '200', ResponseTemplates: { 'application/json': `ok-${token}` } },
+        ]);
+      }
+      if (swapMode) {
+        // Keep each Ref unchanged. Only the defaults move. In the second
+        // deploy, comparing by index would match the old AWS order exactly.
+        const swap = swapMode === 'swap';
+        const parameter = (id: string, prefix: string) => new cdk.CfnParameter(this, id, {
+          type: 'String', noEcho: true, default: `${prefix}-fixture-response-8698`,
+        }).valueAsString;
+        method.addPropertyOverride('Integration.IntegrationResponses', [
+          { StatusCode: '400', SelectionPattern: '4..', ResponseTemplates: { 'application/json': parameter('ErrorBody', swap ? 'ok' : 'error') } },
+          { StatusCode: '200', ResponseTemplates: { 'application/json': parameter('OkBody', swap ? 'error' : 'ok') } },
+          { StatusCode: '500', SelectionPattern: '5..' },
+        ]);
+      }
+    }
     plain.root.addResource('items').addMethod('GET', new apigw.MockIntegration({
       integrationResponses: [{ statusCode: '200' }],
       requestTemplates: { 'application/json': '{"statusCode": 200}' },

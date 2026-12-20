@@ -581,7 +581,9 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                 ...(outcome.noEchoParameterPaths ?? []),
                 ...(outcome.derivedSecretPaths ?? []),
               ],
-              revertBaseline
+              // An uncertified path must keep the stored mask, even where
+              // drift compared a legacy Method list against the template.
+              stateResource.observedProperties ?? stateResource.properties ?? {}
             )
           );
         }

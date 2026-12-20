@@ -2,9 +2,16 @@ import { type RecordedSecretValues, SECRET_MASK } from './pairs.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 import { recordLogOnlyValue } from './log-only.js';
 import { isPlainObject, isSingleDynamicReferenceToken } from './rules.js';
-import { identityKeyFor } from './identity-keys.js';
+import {
+  METHOD_RESPONSE_PATHS,
+  readbackIdentityKeyFor,
+  responsePositionsFor,
+  statusCodeKeyedListAt,
+} from './identity-keys.js';
 import { DYNAMIC_REFERENCE_TOKEN_SCAN } from './redact-path.js';
 import { carriesSecretMask } from './mask-only.js';
+import { maskWholeValue } from './mask-whole-value.js';
+export { maskWholeValue } from './mask-whole-value.js';
 
 /**
  * The POSITIONAL arm of `NoEcho` redaction (go-to-k/cdkd#4043, Phase B): which
@@ -27,6 +34,10 @@ export type NoEchoCoordinate = readonly (string | number)[];
 
 /** What counts as a `NoEcho` source when reading a template bag. */
 export interface NoEchoPositionSources {
+  /** Scopes the identities of service-specific lists. */
+  readonly resourceType?: string;
+  /** This bag is the resolver's own output, before any provider reordering. */
+  readonly resolverOrder?: boolean;
   /** The `NoEcho: true` parameters of the template the bag came from. */
   readonly parameters: ReadonlySet<string>;
   /**
@@ -148,13 +159,9 @@ function literalIndex(index: unknown): number | undefined {
  *
  * The two bags are walked together: a plain object descends by its own keys, a
  * literal array pairs element by element when the lengths agree (an
- * `AWS::NoValue` element that dropped out makes them disagree, and then the
- * whole array is the coordinate), and an intrinsic node is a coordinate as a
- * whole when it reads a source. Two intrinsics are opened instead, because
- * their result IS one of their operands: an `Fn::If` with a known verdict (its
- * selected branch is walked against the same resolved node), and an
- * `Fn::Select` with a literal index over a literal list. A leaf the resolution
- * dropped (`resolved` holds nothing there) is no coordinate.
+ * `AWS::NoValue` omission can shift indexes). A known `Fn::If` or literal
+ * `Fn::Select` follows its selected operand. Other intrinsics are read whole.
+ * A leaf the resolution dropped is no coordinate.
  *
  * `onCoordinate` also hands each coordinate's TEMPLATE node to a caller that
  * re-resolves it (go-to-k/cdkd#4682); the returned list is unchanged by it.
@@ -188,7 +195,8 @@ export function noEchoCoordinatesOf(
     isPlainObject(node) &&
     intrinsicKeyOf(node) === 'Fn::GetAtt' &&
     getAttReadsNoEcho(node['Fn::GetAtt'], sources);
-  // `masked` is the persisted bag's node at the same path, walked alongside.
+  const maskedAttribute = (node: unknown, masked: unknown): boolean =>
+    carriesSecretMask(masked) && readsNoEchoSource(node, { ...sources, parameters: new Set() });
   const embedsMasked = (node: unknown, masked: unknown): boolean =>
     masked !== undefined && isWhollyMask(masked) && readsNoEchoSource(node, sources);
   // A leaf a parameter or a bare declared `GetAtt` positions, else one the
@@ -219,7 +227,21 @@ export function noEchoCoordinatesOf(
     try {
       if (Array.isArray(source)) {
         if (!readsNoEchoSource(source, sources)) return;
-        if (Array.isArray(value) && value.length === source.length) {
+        const keys = statusCodeKeyedListAt(sources.resourceType, path);
+        const sameLength = Array.isArray(value) && value.length === source.length;
+        if (keys.length && !(sources.resolverOrder && sameLength)) {
+          // AWS::NoValue can shift a nested GetAtt. A previous generation
+          // or effectiveProperties can reorder even an equal-length list.
+          // Without a pairing any masked leaf could embed the attribute.
+          const positions = responsePositionsFor(value, source);
+          if (!positions) {
+            push(path, source, maskedAttribute(source, masked));
+            return;
+          }
+          positions.forEach((i, j) =>
+            walk(source[j], childOf(value, i), [...path, i], childOf(masked, i))
+          );
+        } else if (sameLength) {
           source.forEach((item, index) =>
             walk(item, value[index], [...path, index], childOf(masked, index))
           );
@@ -253,6 +275,17 @@ export function noEchoCoordinatesOf(
           const verdict = conditionVerdict(sources, argument[0]);
           if (verdict !== undefined) {
             walk(verdict ? argument[1] : argument[2], value, path, masked);
+            return;
+          }
+          // Export can lack the verdict for a partially masked response list.
+          if (
+            embedded?.only &&
+            sources.resourceType === 'AWS::ApiGateway::Method' &&
+            METHOD_RESPONSE_PATHS.some(
+              (list) => isMarkedCoordinate(list, [path]) || isMarkedCoordinate(path, [list])
+            )
+          ) {
+            for (const branch of argument.slice(1)) walk(branch, value, path, masked);
             return;
           }
           // Unknown verdict: either branch being a bare declared GetAtt
@@ -386,35 +419,6 @@ export function recordedNoEchoValuesOf(
   return bag;
 }
 
-/**
- * The persisted form of a leaf a `NoEcho` source served: every scalar becomes
- * {@link SECRET_MASK}, and a container keeps its shape with each leaf masked,
- * so a list stays a list of the same length (the comparison sides and
- * `carriesSecretMask` both still read it). `null` / `undefined` carry no value
- * and are kept, and so is a whole `{{resolve:...}}` expression.
- */
-export function maskWholeValue(value: unknown): unknown {
-  if (value === null || value === undefined) return value;
-  // A whole `{{resolve:...}}` token is an EXPRESSION, never plaintext: the
-  // dynamic-reference arm persists it so a reader can re-resolve it (a nested
-  // child's `NoEcho` parameter fed a parent's secret reference).
-  if (typeof value === 'string' && isSingleDynamicReferenceToken(value)) return value;
-  if (Array.isArray(value)) return value.map(maskWholeValue);
-  if (isPlainObject(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value)) {
-      Object.defineProperty(out, key, {
-        value: maskWholeValue(child),
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-    return out;
-  }
-  return SECRET_MASK;
-}
-
 function readAt(bag: unknown, coordinate: NoEchoCoordinate): { found: boolean; value: unknown } {
   let node: unknown = bag;
   for (const segment of coordinate) {
@@ -542,18 +546,19 @@ export function replaceAtCoordinates<T>(
  * Mask an AWS READBACK (`observedProperties`) at the coordinates `properties`
  * names (go-to-k/cdkd#4043 B4). A readback's lists may come back REORDERED, so
  * a numeric segment never addresses the readback by bare index: the element
- * is found by the identity field the two lists share ({@link identityKeyFor}),
+ * is found by the identity field the two lists share ({@link readbackIdentityKeyFor}),
  * and where no such field pairs them the WHOLE readback list is masked. A key
  * the readback lacks has nothing to mask.
  */
 export function maskReadbackAtCoordinates(
   readback: Record<string, unknown>,
   properties: unknown,
-  coordinates: readonly NoEchoCoordinate[]
+  coordinates: readonly NoEchoCoordinate[],
+  resourceType: string
 ): Record<string, unknown> {
   let result: Record<string, unknown> = readback;
   for (const coordinate of coordinates) {
-    const target = readbackPathFor(result, properties, coordinate);
+    const target = readbackPathFor(result, properties, coordinate, resourceType);
     if (target !== undefined) result = maskAtCoordinates(result, [target]);
   }
   return result;
@@ -570,7 +575,8 @@ export function maskReadbackAtCoordinates(
 export function readbackPathFor(
   readback: unknown,
   properties: unknown,
-  coordinate: NoEchoCoordinate
+  coordinate: NoEchoCoordinate,
+  resourceType: string
 ): NoEchoCoordinate | undefined {
   const path: (string | number)[] = [];
   let live: unknown = readback;
@@ -578,9 +584,17 @@ export function readbackPathFor(
   for (const segment of coordinate) {
     if (typeof segment === 'number') {
       if (!Array.isArray(live)) return path.length === 0 ? undefined : path;
-      const key = Array.isArray(desired) ? identityKeyFor(live, desired) : undefined;
+      const key = Array.isArray(desired)
+        ? readbackIdentityKeyFor(live, desired, statusCodeKeyedListAt(resourceType, path))
+        : undefined;
       const element = Array.isArray(desired) ? (desired[segment] as unknown) : undefined;
       if (key === undefined || !isPlainObject(element)) return path;
+      // A marked identity cannot anchor the list in the persisted baseline.
+      if (
+        key === 'StatusCode' &&
+        (coordinate.length === path.length + 1 || coordinate[path.length + 1] === key)
+      )
+        return path;
       const identity = element[key];
       const index = live.findIndex((item) => isPlainObject(item) && item[key] === identity);
       // Not found (AWS may normalize the identity value): mask the whole list.
@@ -807,13 +821,18 @@ export function noEchoComparison(options: {
    */
   publicTokens?: ReadonlySet<string>;
 }): (input: {
+  resourceType?: string;
   templateProperties: Record<string, unknown>;
   desired: Record<string, unknown>;
   current: Record<string, unknown>;
 }) => { desired: Record<string, unknown>; current: Record<string, unknown> } | undefined {
   const { sources, values, minNeedleLength, publicTokens } = options;
-  return ({ templateProperties, desired, current }) => {
-    const coordinates = noEchoCoordinatesOf(templateProperties, desired, sources);
+  return ({ templateProperties, desired, current, resourceType }) => {
+    const coordinates = noEchoCoordinatesOf(
+      templateProperties,
+      desired,
+      resourceType ? { ...sources, resourceType, resolverOrder: true } : sources
+    );
     const needles: string[] = [];
     for (const name of noEchoParametersReadBy(templateProperties, sources)) {
       const value = values[name];
