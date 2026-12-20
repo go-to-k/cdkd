@@ -66,7 +66,7 @@
               A record with no snapshot is refreshed at deploy start
               (deploy-flow.ts:398, observed-capture.ts:398) and drained on
               success only.
-       UPDATE  (update-in-place.ts:430) the provider's write of P:
+       UPDATE  (update-in-place.ts:429) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
             which is the RECORD's value, or AWS's live value when the record
             omits P (kinesis/update.ts:247-254, readLiveRetentionHours, #7563;
@@ -76,7 +76,7 @@
             value read as Default.
           - t declared, P unsettled: the previous side is what AWS holds now
             (settleUnsettledPrevious, unsettled-convergence.ts:129,
-            update-in-place.ts:326), so t is sent unless AWS holds it.
+            update-in-place.ts:325), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
             (apply-diffs.ts:613, kinesis/update.ts:226, retention-restore.ts:39,
             lambda-event-invoke-config-provider.ts:527 -- with another
@@ -105,7 +105,7 @@
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
             (`currentRecordObservedProperties`, unsettled-marks.ts:11,
-            update-in-place.ts:492, retention-restore.ts:40,
+            update-in-place.ts:491, retention-restore.ts:40,
             pipes/removal-restore.ts:110); no usable snapshot: send nothing
             and warn (retention-restore.ts:54, pipes/removal-restore.ts:133).
             BlindUnsettledReset = TRUE: #7545's first design, Default.
@@ -362,7 +362,7 @@ FwdTarget(t, r, L) ==
   ELSE IF r.obs # None THEN <<r.obs, FALSE>>          \* currentRecordObservedProperties
   ELSE <<None, TRUE>>                                 \* no usable reading: warn
 \* The previous side the provider compares the target with: the record's
-\* value, or (P unsettled) what AWS holds now (update-in-place.ts:326).
+\* value, or (P unsettled) what AWS holds now (update-in-place.ts:325).
 FwdOld(r, L) == IF r.uns THEN L ELSE EffOld(r.decl, L)
 \* LegacyLevelLess configs model the Step Functions provider, whose update
 \* sends every declared config with the definition (update.ts:83-109), so a

@@ -35,7 +35,7 @@
    CODE MAP (main):
      Update  one Cloud Control `update()` of R, desired d, from the record r:
        - the engine's convergence step (settleUnsettledPrevious,
-         unsettled-convergence.ts:129; update-in-place.ts:326,
+         unsettled-convergence.ts:129; update-in-place.ts:325,
          replay-retry.ts:91): an unsettled P's previous side becomes what a
          read of AWS returns (unsettled-convergence.ts:191).
        - P is sent when the previous side differs from d, or, Resend = TRUE
