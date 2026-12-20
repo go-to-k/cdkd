@@ -10,6 +10,8 @@ tree lists none, #8149).
 ```
 /check           # typecheck, lint, build, tests
 /check-docs      # only if the lane touched README / AGENTS.md / docs/ / .claude/rules/**
+# every ci.yml :check task, which rx's suite never runs (#8774); prints nothing:
+grep -oE 'vp run [a-z0-9:-]+:check' .github/workflows/ci.yml | sort -u | xargs -I{} bash -c '{} >/dev/null 2>&1 || echo "FAIL {}"'
 ```
 
 A touched `.claude/rules/**` or skill file ends no larger than
@@ -23,8 +25,8 @@ same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
 - **`vp check --fix` WRITES** the WORKING TREE while `git commit` commits the
   INDEX: run `git add -u` after it, checking the SECOND column of
   `git status --porcelain` (`^ M` misses `MM`).
-- **Start every verification command with `cd <worktree> &&`**: a cwd does
-  not persist; the `integ-destroy` marker store is PER-WORKTREE.
+- **Start every verification command with `cd <worktree> &&`**: the
+  `integ-destroy` marker store is PER-WORKTREE.
 - **A hook-gated command carries no SIDE-EFFECTING preamble, and "gated" means
   EVERY PreToolUse hook in `.claude/settings.json`**: a denial aborts the whole
   string, so a write redirect, `cp` or `mv` is lost SILENTLY. Write the file
@@ -33,9 +35,9 @@ same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
     so verify a restore in the same call; and make
     `/tmp` consumables per LANE (`mktemp`, its path passed LITERALLY to the
     next call), or a retry eats another's.
-- **"All green" is the EXIT CODE, not the summary** — a run can print every test
-  passing and exit 1 (test-file type errors show as `Errors`), and
-  `vp run typecheck` skips `**/*.test.ts`: run `typecheck:test`, read ITS rc.
+- **"All green" is the EXIT CODE, not the summary** — a run printing every test
+  passing can exit 1 (test-file type errors show as `Errors`); run
+  `typecheck:test`, as `vp run typecheck` skips `**/*.test.ts`.
   Lint's rc 0 passes WARNINGS: read those in the diff (#5593).
 
 All green, then commit. The PR TITLE is release-please's subject: a
@@ -44,10 +46,8 @@ All green, then commit. The PR TITLE is release-please's subject: a
 #6255), then STOP: the CI wait (`ship.md`'s poll) is
 the parent's or a probe lane's.
 A `gh pr merge` refused over a PEER's (unattributed or stale) sentinel is never
-routed around: wait out a LIVE hunt with a BACKGROUND poll until the files the
-refusal NAMES are gone (`find`, never a zsh glob; #6928): peers' live hunts
-may keep the dir non-empty. Then retry
-the verb ONCE; a stale one: ask, then destroy under
+routed around: BACKGROUND-poll a LIVE hunt until the files the refusal NAMES
+are gone (`find`, never a zsh glob; #6928), then retry the verb ONCE; a stale one: ask, then destroy under
 `CDKD_BUGHUNT_OWNER=<that owner>` (#6227).
 
 **Whoever writes the PR BODY last owns re-checking it, and the TITLE**: the
@@ -59,10 +59,9 @@ hangul (what `scripts/check-gh-body-english.ts` refuses, NOT non-ASCII),
 says. Edit the body BEFORE the push: an edit re-runs required checks,
 CANCELLING in-flight ones (`ship.md` §9).
 
-**Full-suite failures that pass in isolation are HOST LOAD, not a
-regression.** Check `uptime`, `ps -axo command= | grep -cE '(^|/)node .*vitest'`,
-re-run the file alone, read the failure KIND: a load artifact is all `Test
-timed out` with no `AssertionError`. Under load CI decides; a KILLED run has no verdict.
+**Full-suite failures that pass in isolation are HOST LOAD**: check `uptime`
+and `ps -axo command= | grep -cE '(^|/)node .*vitest'`, re-run the file alone;
+a load artifact is all `Test timed out`, no `AssertionError`. Then CI decides.
 
 ## 7. If main advanced while you worked
 
@@ -79,11 +78,8 @@ git -C "<LANE_TREE>" rebase origin/main   # the launch-mode probe's recorded pat
 **After the rebase OR the merge below, BEFORE the push**: `vp install
 --frozen-lockfile` (#6813), a rebuild, `vp run gen:all-matrices` and
 `vp run integ-ledger-normalize`; commit what they changed until
-`git status --porcelain` is empty (#6810); re-run §6's checks (`/check`): a
-pre-rebase green attests to a tree that no longer exists. Run every `:check`
-task `ci.yml` runs, which rx's suite never does (#8774):
-`grep -oE 'vp run [a-z0-9:-]+:check' .github/workflows/ci.yml | sort -u | xargs -I{} bash -c '{} >/dev/null 2>&1 || echo "FAIL {}"'`
-prints nothing. Then
+`git status --porcelain` is empty (#6810); re-run ALL of §6's checks: a
+pre-rebase green attests to a tree that no longer exists. Then
 `git push --force-with-lease origin <branch>`, and confirm the PR head as
 `ship.md` §9 says. If the harness denies it,
 `git checkout -B <branch> origin/<branch>`, `git merge origin/main`, the same
@@ -103,8 +99,6 @@ git show origin/main:<file> | grep -cF "<a distinctive phrase from THEIR change>
 
 Never `git pull`: with `pull.rebase` unset it aborts on divergence.
 
-Marker mechanics: `-F` is load-bearing; `grep -c` exits 1 on zero matches,
-so do not chain the two; pick
-a ONE-LINE marker; take YOURS from your commit and THEIRS from their merge
-commit, never a draft. The lane that merged LAST reads its own marker out of the
-tip, so that arm proves nothing.
+Markers: keep `-F`; `grep -c` exits 1 on zero matches, so never chain the
+two; ONE-LINE markers, YOURS from your commit and THEIRS from their merge
+commit. The lane merging LAST reads its own marker from the tip: no proof.

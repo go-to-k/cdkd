@@ -3,8 +3,7 @@
 ## 9. Ship: merge → pull → rebuild → cleanup
 
 The PARENT's serialization point: run your own review round on a merge-ready
-lane (`verify.md` §8-i — before EVERY merge, even when the lane's
-reviewers passed; #3906). Grant it its turn only once that round AND its
+lane (`verify.md` §8-i, before EVERY merge; #3906). Grant it its turn only once that round AND its
 delta reviews are CLEAN, since every fix round voids an integ started beside
 them (#5337). Run `/run-integ` and `gh pr merge` yourself FROM THAT LANE'S
 WORKTREE — never the lane agent: integs of lanes on DIFFERENT fixtures run in
@@ -29,10 +28,9 @@ merges at once, nor two integs on the SAME fixture (one stack name, one state
 prefix; another REGION is no isolation: cdkd refuses
 "state in multiple regions", #6048): queue
 the later lane behind the earlier one's merge and rebase it. A
-merge during another lane's integ is allowed, but it moves `main` under that
-lane (#4864): before ITS merge, re-read its marker per `verify.md` §8-b and
+merge during another lane's integ moves `main` under it (#4864): before ITS merge, re-read its marker per `verify.md` §8-b and
 re-run when main changed a scoped file it changes or code its fixture
-exercises. A turn blocked on a fixture fix never blocks the other lanes.
+exercises. A fixture fix blocks no other lane.
 **Every integ in flight across lanes is ONE parallel set under `/run-integ`
 step 4** — its isolation rules are not per-lane:
 - a `SAFETY NOTE` fixture gets its OWN region;
@@ -178,9 +176,8 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   non-null, disarm in its OWN call:
   `gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{pullRequestId:"<id>"}){clientMutationId}}'`, `<id>` from `--json id`
   (`--disable-auto` trips `integ-destroy-gate` on a stale marker, #5475). Re-arm once that suite passes and, when it lists a scope,
-  `mise exec -- markgate status integ-destroy` reads `match`; the turn holds to `MERGED`,
-  waiting with Merge's loop, not a state poll: an armed PR with a FAILED check sits
-  open forever (#8774).
+  `mise exec -- markgate status integ-destroy` reads `match`; the turn holds to `MERGED`
+  on Merge's loop, never a state poll a FAILED check leaves open (#8774).
 
 ### Merge
 

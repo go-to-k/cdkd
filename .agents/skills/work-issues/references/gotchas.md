@@ -17,21 +17,19 @@
     filesystem**: a refusal aborts the WHOLE call, so a later `cd`'s `mkdir`
     never ran — run `pwd`. A BACKGROUNDED call starts from the session cwd
     too: EDIT by absolute path.
-  - **Its worst form is a FALSE GREEN**: a check run from the main tree verifies
-    unmodified `main` and passes, so an unexpectedly clean or short result (the
-    tell is the test COUNT) calls for a `pwd`, not a pass.
+  - **Its worst form is a FALSE GREEN**: a check run from the main tree passes
+    on unmodified `main`; a short test COUNT calls for a `pwd`, not a pass.
   - **After a stray main-tree edit the obvious repair is refused** (`git
     checkout` trips `dirty-path-restore-gate`): re-apply the edit in the
     worktree by ABSOLUTE path, then
     `git -C <main> stash push -m <label> -- <path>`, dropping that stash only
     once `stash@{0}` is yours.
-- **An EMPTY or UNSPLIT test-file list runs the FULL suite** — a lane's run and
-  the parent's own ad hoc one alike: `vp test run $(grep -rl ...)` matching
-  nothing, a zsh substitution aborted by an unquoted glob
-  (`--include=*.test.ts`: "no matches found"), or a bare `vp test run $FILES`,
-  which zsh passes as ONE argument that filters nothing. Quote globs, join the
-  list onto ONE line (a newline inside `bash -c` starts a new command), and run
-  ONLY this guarded form, never `$FILES` outside `bash -c`:
+- **An EMPTY test-file list runs the FULL suite; an UNSPLIT one matches no
+  file** — a lane's run and the parent's own alike: `$(grep -rl ...)` matching
+  nothing, or a zsh substitution aborted by an unquoted glob
+  (`--include=*.test.ts`: "no matches found"), leaves a bare `vp test run`, and
+  zsh passes a bare `$FILES` as ONE argument. Quote globs, join the list onto
+  ONE line (a newline inside `bash -c` starts a new command), and use ONLY:
   `FILES=$(grep -rl ... | tr '\n' ' ')`, then
   `[ -n "$FILES" ] && bash -c "vp test run --maxWorkers=2 $FILES"`. Over 20
   files is never run locally: push and read the PR's CI (#8391).

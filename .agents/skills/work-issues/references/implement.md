@@ -250,8 +250,8 @@ A subagent's Bash bypasses the PreToolUse hooks.
   locally before the first rx (#8568); the rest are rx's and CI's. Before
   EVERY push the lane runs `vp run gen:all-matrices` plus
   `vp run integ-ledger-normalize`, committing until `git status --porcelain`
-  is empty — fix rounds and `verify.sh`-only edits too (3 CI rounds lost, #7683
-  batch 8).
+  is empty, then `gates-and-pr.md` §6's `:check` one-liner — fix rounds and
+  `verify.sh`-only edits too (#7683).
 - **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**:
   none of its cases is reason (a) (#7462).
 - A lane is killed at 600s of silence inside a tool call: background long runs
