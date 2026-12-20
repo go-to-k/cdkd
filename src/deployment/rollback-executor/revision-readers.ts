@@ -130,20 +130,29 @@ function holdsValue(value: unknown, values: readonly string[]): boolean {
   return false;
 }
 
+/**
+ * go-to-k/cdkd#8768: ONE pass over the original text, the leftmost match
+ * first and the longest at a position, never pair after pair. A pair whose
+ * `from` sits inside another's (a name inside its ARN,
+ * `connection/<name>/<uuid>`) would otherwise rewrite the longer value
+ * before its own pair matched, joining the new name to the old uuid; and no
+ * replacement is matched again by a later pair.
+ */
 function substituteString(text: string, moves: ReadonlyMap<string, string>): string {
-  let out = text;
+  const hits: { at: number; end: number; to: string }[] = [];
   for (const [from, to] of moves) {
-    const at = occurrences(out, from);
-    if (at.length === 0) continue;
-    let next = '';
-    let cursor = 0;
-    for (const index of at) {
-      next += out.slice(cursor, index) + to;
-      cursor = index + from.length;
-    }
-    out = next + out.slice(cursor);
+    for (const at of occurrences(text, from)) hits.push({ at, end: at + from.length, to });
   }
-  return out;
+  if (hits.length === 0) return text;
+  hits.sort((a, b) => a.at - b.at || b.end - a.end);
+  let out = '';
+  let cursor = 0;
+  for (const hit of hits) {
+    if (hit.at < cursor) continue;
+    out += text.slice(cursor, hit.at) + hit.to;
+    cursor = hit.end;
+  }
+  return out + text.slice(cursor);
 }
 
 /**

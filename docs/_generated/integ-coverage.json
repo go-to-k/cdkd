@@ -13187,6 +13187,7 @@
         "rollback-nested-cross-region-secret",
         "rollback-observed-baseline-refresh",
         "rollback-orphan-reader-keep",
+        "rollback-recreated-connection-readers",
         "rollback-regenerated-secret",
         "rollback-replacement-retain",
         "rollback-replay-cc-generated-name",
@@ -13644,6 +13645,9 @@
         "rollback-orphan-reader-keep": [
           "l1",
           "literal"
+        ],
+        "rollback-recreated-connection-readers": [
+          "l1"
         ],
         "rollback-regenerated-secret": [
           "l1",
@@ -14649,6 +14653,7 @@
         "remote-nested-stack-refusal",
         "replacement-immutable-name",
         "resource-policy-fresh-principal",
+        "rollback-recreated-connection-readers",
         "rollback-regenerated-secret",
         "schema-v17-to-v18-migration",
         "secret-substring-literal",
@@ -14780,6 +14785,9 @@
           "literal"
         ],
         "resource-policy-fresh-principal": [
+          "l2"
+        ],
+        "rollback-recreated-connection-readers": [
           "l2"
         ],
         "rollback-regenerated-secret": [
