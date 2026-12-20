@@ -119,7 +119,7 @@ aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" \
 
 echo "==> Step 1: deploy (ElastiCache ReplicationGroup via Cloud Control)"
 set +e
-env -u CDKD_TEST_RESHARD -u CDKD_TEST_DROP_AUTH_TOKEN -u CDKD_TEST_DROP_CLUSTER_REPLICAS -u CDKD_TEST_DROP_CLUSTER_MODE node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_RESHARD -u CDKD_TEST_DROP_AUTH_TOKEN -u CDKD_TEST_DROP_CLUSTER_REPLICAS -u CDKD_TEST_DROP_CLUSTER_MODE -u CDKD_TEST_DROP_CLUSTER_ENGINE_VERSION node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
 DEPLOY_RC=$?
 set -e
@@ -227,6 +227,28 @@ if [ "${MODE_ID}" != "${CLUSTER_RG_ID}" ] || [ "${MODE_LIVE}" != "enabled" ]; th
 fi
 export CDKD_TEST_DROP_CLUSTER_MODE=true
 echo "    OK: ClusterMode removed from the template; ${CLUSTER_RG_ID} kept, ClusterMode still enabled"
+
+echo "==> Step 2a3 (#8743): removing the cluster-mode group's EngineVersion deploys; AWS keeps 7.0"
+set +e
+env -u CDKD_TEST_RESHARD -u CDKD_TEST_DROP_AUTH_TOKEN CDKD_TEST_DROP_CLUSTER_ENGINE_VERSION=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
+ENGINE_RC=$?
+set -e
+if [ "${ENGINE_RC}" -ne 0 ]; then
+  echo "FAIL: #8743: the EngineVersion removal exited ${ENGINE_RC} (pre-fix: refused as a write-only property removal)" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+ENGINE_ID=$( (aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null || true) | jq -r '.resources.ClusterRedis.physicalId // "None"')
+ENGINE_LIVE="$(aws elasticache describe-replication-groups --replication-group-id "${CLUSTER_RG_ID}" --region "${REGION}" \
+  --query 'ReplicationGroups[0].MemberClusters[0]' --output text | xargs -I{} aws elasticache describe-cache-clusters --cache-cluster-id {} --region "${REGION}" --query 'CacheClusters[0].EngineVersion' --output text)" \
+  || { echo "FAIL: #8743: could not read ${CLUSTER_RG_ID}'s engine version" >&2; exit 1; }
+case "${ENGINE_ID}:${ENGINE_LIVE}" in
+  "${CLUSTER_RG_ID}":7.0*) ;;
+  *) echo "FAIL: #8743: expected ${CLUSTER_RG_ID} kept at 7.0.x (as CloudFormation keeps it), got ${ENGINE_ID} '${ENGINE_LIVE}'" >&2; exit 1 ;;
+esac
+export CDKD_TEST_DROP_CLUSTER_ENGINE_VERSION=true
+echo "    OK: EngineVersion removed from the template; ${CLUSTER_RG_ID} keeps ${ENGINE_LIVE}"
 
 echo "==> Step 2b (#7100): a NumNodeGroups change must be refused before any call (stateful replacement)"
 rg_ids() {

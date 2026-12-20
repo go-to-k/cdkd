@@ -21,6 +21,8 @@ import type { Construct } from 'constructs';
  *   WOS_TAG   the namespace's `phase` tag value: a Tags-only change per phase.
  *   WOS_FAIL  'after': a queue AWS refuses, created after the namespace update
  *             (the rollback then reverts the namespace).
+ *   WOS_DROP_ADMIN 'true': drops AdminUsername and AdminUserPassword together
+ *             (phase 10, go-to-k/cdkd#8743).
  *
  * covers: AWS::RedshiftServerless::Namespace
  * covers: AWS::RedshiftServerless::Workgroup
@@ -48,8 +50,12 @@ export class CcWriteOnlySecretVersionStack extends cdk.Stack {
 
     const namespace = new redshiftserverless.CfnNamespace(this, 'Ns', {
       namespaceName: 'cdkd-wo-secret-ns',
-      adminUsername: 'cdkdadmin',
-      adminUserPassword: secret.secretValueFromJson('password').unsafeUnwrap(),
+      // go-to-k/cdkd#8743: WOS_DROP_ADMIN=true removes both admin credential
+      // keys, which CloudFormation completes with the user name kept.
+      ...(process.env.WOS_DROP_ADMIN !== 'true' && {
+        adminUsername: 'cdkdadmin',
+        adminUserPassword: secret.secretValueFromJson('password').unsafeUnwrap(),
+      }),
       dbName: 'dev',
       tags,
     });

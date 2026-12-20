@@ -74,6 +74,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 NS_NAME="cdkd-wo-secret-ns"
+# go-to-k/cdkd#8743: only phase 10 removes the admin credentials.
+unset WOS_DROP_ADMIN
 WG_NAME="cdkd-wo-secret-wg"
 QUEUE_NAME="CdkdCcWriteOnlySecretVersion-failing"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -480,6 +482,14 @@ done
 [ "$(password_calls "${P2_START}" "${P2_END}")" = "0" ] || { echo "FAIL: phase 2 sent the password" >&2; exit 1; }
 [ "$(password_calls "${P7B_START}" "${P7B_END}")" = "0" ] || { echo "FAIL: phase 7b sent the password" >&2; exit 1; }
 echo "    OK: no password call in the left-out windows"
+
+echo "==> Phase 10 (#8743): remove AdminUsername and AdminUserPassword together -- completes, AWS keeps the user name"
+export WOS_DROP_ADMIN=true
+expect_deploy p10 fourteen
+ADMIN_LEFT="$(aws redshift-serverless get-namespace --namespace-name "${NS_NAME}" --region "${REGION}" --query 'namespace.adminUsername' --output text)"
+[ "${ADMIN_LEFT}" = "cdkdadmin" ] || { echo "FAIL: #8743: the namespace's admin user is '${ADMIN_LEFT}', expected cdkdadmin kept (as CloudFormation keeps it)" >&2; exit 1; }
+no_plaintext_in p10
+echo "    OK: the combined removal deployed; ${NS_NAME} keeps cdkdadmin"
 
 echo "==> Destroy"
 env -u WOS_FAIL node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
