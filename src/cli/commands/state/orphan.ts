@@ -600,9 +600,9 @@ async function stateOrphanResources(
             `leave that record behind with nothing that removes it. Inspect the child's record ` +
             `with the command below first. If a destroy left it (it kept blocked resources there, ` +
             `printed as 'not deleted'), finish that destroy instead: re-run it, or drop single ` +
-            `records in the child with 'cdkd state orphan' and --resource, since dropping the ` +
+            `records in the child with ${proseQuoted(cdkdRemedy('cdkd state orphan'))} and --resource, since dropping the ` +
             `child's whole record leaves every resource it still lists in AWS untracked. Otherwise ` +
-            `drop the child's record with 'cdkd state orphan' on the same name and region (it keeps ` +
+            `drop the child's record with ${proseQuoted(cdkdRemedy('cdkd state orphan'))} on the same name and region (it keeps ` +
             `the child's AWS resources; a child with nested stacks of its own has records under ` +
             `'<child>~<logicalId>' too), then re-run.` +
             withheldTargetClause(childCommand, 'stack', 'cdkd state show') +
