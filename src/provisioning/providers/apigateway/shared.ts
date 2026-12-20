@@ -625,12 +625,20 @@ export function methodChildCalls(
     const { IntegrationResponses: _dropped, ...rest } = b;
     return rest;
   };
-  const integrationChanged = !isDeepStrictEqual(withoutResponses(newInt), withoutResponses(oldInt));
+  // Structural: a bag the revert rebuilt around a masked leaf holds
+  // null-prototype objects, which `isDeepStrictEqual` alone tells apart from
+  // the same values in a plain object (go-to-k/cdkd#8690 review).
+  const same = (a: unknown, b: unknown): boolean =>
+    isDeepStrictEqual(
+      a === undefined ? a : (JSON.parse(JSON.stringify(a)) as unknown),
+      b === undefined ? b : (JSON.parse(JSON.stringify(b)) as unknown)
+    );
+  const integrationChanged = !same(withoutResponses(newInt), withoutResponses(oldInt));
   const mrGoing = [...oldMr.keys()].filter(
-    (code) => !newMr.has(code) || !isDeepStrictEqual(newMr.get(code), oldMr.get(code))
+    (code) => !newMr.has(code) || !same(newMr.get(code), oldMr.get(code))
   );
   const mrComing = [...newMr.keys()].filter(
-    (code) => !oldMr.has(code) || !isDeepStrictEqual(newMr.get(code), oldMr.get(code))
+    (code) => !oldMr.has(code) || !same(newMr.get(code), oldMr.get(code))
   );
 
   const calls: MethodChildCall[] = [];
@@ -678,7 +686,7 @@ export function methodChildCalls(
       liveIr.clear();
     }
     for (const [code, ir] of newIr) {
-      if (liveIr.has(code) && isDeepStrictEqual(liveIr.get(code), ir)) continue;
+      if (liveIr.has(code) && same(liveIr.get(code), ir)) continue;
       calls.push({
         kind: 'put',
         command: new PutIntegrationResponseCommand(putIntegrationResponseInput(ids, ir)),

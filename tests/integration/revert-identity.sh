@@ -243,6 +243,10 @@ _revert_identity_probe() {
     AWS::ApiGateway::Resource)
       # physicalId is the generated resource id; ctx is the owning RestApiId.
       cls=gen-id; val="$(_revert_identity_aws apigateway get-resource --region "${region}" --rest-api-id "${ctx:?no RestApiId}" --resource-id "${pid}" --query 'id')" || rc=$? ;;
+    AWS::ApiGateway::Method)
+      # physicalId is the composite <restApiId>|<resourceId>|<httpMethod>, which
+      # a re-create keeps; a method has no id of its own, so only its presence.
+      cls=no-id; val="$(IFS='|' read -r _a _r _m <<<"${pid}"; _revert_identity_aws apigateway get-method --region "${region}" --rest-api-id "${_a}" --resource-id "${_r}" --http-method "${_m}" --query 'httpMethod')" || rc=$? ;;
     AWS::EC2::SecurityGroupIngress)
       # physicalId is the composite <GroupId>|<proto>|<from>|<to>, which a
       # re-create keeps; ctx is the recorded sgr- rule id, which it does not.

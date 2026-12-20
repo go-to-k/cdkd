@@ -68,6 +68,7 @@ import {
   restoreEntryOrder,
 } from './not-compared-policies.js';
 import { withoutRecordedOidcSecrets } from '../../../provisioning/providers/elbv2/oidc-secret.js';
+import { withCfnShapedMethodBaselines } from '../../../provisioning/providers/apigateway/method-cfn-shape.js';
 import type { CrossStackWriterLoader } from './cross-stack-writers.js';
 
 /**
@@ -113,6 +114,10 @@ export async function runDriftForStack(
   // (which writes the record back) nor `--revert` (whose desired bag it is)
   // carries or resends it.
   result.state = withoutRecordedOidcSecrets(result.state);
+  // go-to-k/cdkd#8690: an API Gateway Method baseline an older cdkd captured
+  // in the SDK's shape is read in CloudFormation's, as `--accept` patches and
+  // `--revert` matches it.
+  result.state = withCfnShapedMethodBaselines(result.state);
 
   // go-to-k/cdkd#5064: detection derives names in the stack's lifetime.
   // `runRevert` runs after this scope closes; every `update()` it reaches

@@ -81,6 +81,21 @@ function hasSdkSpelledMember(value: Record<string, unknown>): boolean {
   return Object.keys(value).some((key) => /^[a-z]/.test(key));
 }
 
+/**
+ * Whether `value` is an SDK response map: every key a status code, every entry
+ * an object whose `statusCode`, when present, is its key. Anything else (an
+ * unresolved `Fn::If` an import recorded, say) is left as it is, never read as
+ * a map that would plan deleting the method's responses.
+ */
+function isSdkResponseMap(value: Record<string, unknown>): boolean {
+  return Object.entries(value).every(
+    ([code, entry]) =>
+      /^[1-5]\d{2}$/.test(code) &&
+      isPlainObject(entry) &&
+      (entry['statusCode'] === undefined || entry['statusCode'] === code)
+  );
+}
+
 /** A status-code-keyed SDK response map as a CloudFormation list, by status code. */
 function responseMapToList(
   value: Record<string, unknown>,
@@ -89,8 +104,7 @@ function responseMapToList(
   return Object.entries(value)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([code, entry]) => {
-      if (!isPlainObject(entry)) return entry;
-      const renamed = renameMembers(entry, names);
+      const renamed = renameMembers(entry as Record<string, unknown>, names);
       return 'StatusCode' in renamed ? renamed : { StatusCode: code, ...renamed };
     });
 }
@@ -100,7 +114,7 @@ export function cfnMethodIntegration(value: unknown): unknown {
   if (!isPlainObject(value) || !hasSdkSpelledMember(value)) return value;
   const out = renameMembers(value, INTEGRATION_MEMBERS);
   const responses = out['IntegrationResponses'];
-  if (isPlainObject(responses)) {
+  if (isPlainObject(responses) && isSdkResponseMap(responses)) {
     out['IntegrationResponses'] = responseMapToList(responses, INTEGRATION_RESPONSE_MEMBERS);
   }
   const tls = out['TlsConfig'];
@@ -110,7 +124,7 @@ export function cfnMethodIntegration(value: unknown): unknown {
 
 /** CloudFormation-shaped `MethodResponses` from either shape. */
 export function cfnMethodResponses(value: unknown): unknown {
-  if (!isPlainObject(value)) return value;
+  if (!isPlainObject(value) || !isSdkResponseMap(value)) return value;
   return responseMapToList(value, METHOD_RESPONSE_MEMBERS);
 }
 
@@ -158,4 +172,30 @@ export function driftCfnMethodChildShape(props: Record<string, unknown>): Record
     };
   }
   return out;
+}
+
+/**
+ * `state` with every `AWS::ApiGateway::Method` record's `observedProperties`
+ * in CloudFormation's shape. A baseline an older cdkd captured holds the SDK's
+ * shape; `cdkd drift` applies this on load, so `--accept` patches its CFn-named
+ * change paths into a CFn-shaped bag (patching them into the SDK-shaped one
+ * would leave a stale `credentials` beside them, or replace a whole
+ * `requestTemplates` map with one key), and `--revert` matches its masked
+ * leaves against the CFn-shaped read-back. Rename only: no value is added or
+ * dropped. Identity when nothing applies.
+ */
+export function withCfnShapedMethodBaselines<S extends object>(state: S): S {
+  const resources = (state as Record<string, unknown>)['resources'];
+  if (!isPlainObject(resources)) return state;
+  let healed: Record<string, unknown> | undefined;
+  for (const [logicalId, record] of Object.entries(resources)) {
+    if (!isPlainObject(record) || record['resourceType'] !== 'AWS::ApiGateway::Method') continue;
+    const observed = record['observedProperties'];
+    if (!isPlainObject(observed)) continue;
+    const shaped = withCfnMethodChildShape(observed);
+    if (shaped === observed) continue;
+    healed ??= { ...resources };
+    healed[logicalId] = { ...record, ['observedProperties']: shaped };
+  }
+  return healed === undefined ? state : ({ ...state, ['resources']: healed } as S);
 }

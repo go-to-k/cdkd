@@ -179,12 +179,15 @@ describe('readCurrentState(AWS::ApiGateway::Method) in CloudFormation shape (go-
   it('round-trips into the same PutIntegration request the SDK answered', async () => {
     const answer = fullGetMethod();
     const result = await readBack(answer);
-    const ids = { restApiId: 'api-1', resourceId: 'res-1', httpMethod: 'POST' };
+    // The method's own verb differs from the integration's, so a member read
+    // onto the wrong field shows.
+    const ids = { restApiId: 'api-1', resourceId: 'res-1', httpMethod: 'GET' };
     const input = putIntegrationInput(ids, result['Integration'] as Record<string, unknown>) as unknown as Record<string, unknown>;
     const sdk = answer['methodIntegration'] as Record<string, unknown>;
     for (const member of sdkMembers('Integration')) {
       if (member === 'integrationResponses') continue; // put one by one
-      expect(input[member], member).toEqual(sdk[member]);
+      const field = member === 'httpMethod' ? 'integrationHttpMethod' : member;
+      expect(input[field], member).toEqual(sdk[member]);
     }
     // And the write path plans nothing for a read-back against itself.
     expect(methodChildCalls(ids, result, structuredClone(result))).toEqual([]);
@@ -288,5 +291,32 @@ describe('the deploy own-write capture reads Method responses by status code (go
       readback: { ...base, MethodResponses: ordered },
     });
     expect(keys).toEqual([]);
+  });
+});
+
+describe('method-cfn-shape leaves what is not an SDK response map alone (go-to-k/cdkd#8690 review)', () => {
+  const IDS = { restApiId: 'api', resourceId: 'res', httpMethod: 'GET' };
+  const live = {
+    Integration: { Type: 'MOCK', IntegrationResponses: [{ StatusCode: '200' }] },
+    MethodResponses: [{ StatusCode: '200' }],
+  };
+
+  it('never reads an unresolved intrinsic as a response map', () => {
+    const recorded = {
+      Integration: { Type: 'MOCK', IntegrationResponses: { 'Fn::If': ['C', [], []] } },
+      MethodResponses: { 'Fn::If': ['C', [{ StatusCode: '200' }], []] },
+    };
+    expect(withCfnMethodChildShape(recorded)).toEqual(recorded);
+    expect(methodChildCalls(IDS, recorded, live)).toEqual([]);
+  });
+
+  it('plans nothing for equal responses held in null-prototype objects', () => {
+    const nullProto = (o: Record<string, unknown>): Record<string, unknown> =>
+      Object.assign(Object.create(null) as Record<string, unknown>, o);
+    const rebuilt = {
+      Integration: nullProto({ Type: 'MOCK', IntegrationResponses: [nullProto({ StatusCode: '200' })] }),
+      MethodResponses: [nullProto({ StatusCode: '200' })],
+    };
+    expect(methodChildCalls(IDS, rebuilt, live)).toEqual([]);
   });
 });

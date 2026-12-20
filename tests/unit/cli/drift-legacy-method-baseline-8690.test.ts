@@ -1,0 +1,190 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+
+// go-to-k/cdkd#8690 review: an API Gateway Method record whose baseline an
+// older cdkd captured in the SDK's shape (`credentials`, a `requestTemplates`
+// map). `drift --accept` patches CFn-named change paths into the baseline it
+// writes back: patched into the SDK-shaped bag, a removed `Credentials` would
+// survive as `credentials`, and one changed template would replace the map.
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const logger = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  return { reserveStdoutForPayload: vi.fn(), getLogger: () => ({ ...logger, child: () => logger }) };
+});
+vi.mock('../../../src/cli/config-loader.js', () => ({
+  resolveStateBucketWithDefault: vi.fn(async () => 'test-bucket'),
+}));
+vi.mock('../../../src/utils/aws-clients.ts', () => ({
+  AwsClients: vi.fn(() => ({
+    get s3() {
+      return {};
+    },
+    get iam() {
+      return { send: vi.fn() };
+    },
+    destroy: vi.fn(),
+  })),
+  setAwsClients: vi.fn(),
+  runWithStackAwsClients: (_clients: unknown, fn: () => unknown) => fn(),
+  getAwsClients: vi.fn(),
+}));
+
+const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
+const mockSaveState = vi.fn<(s: string, r: string, state: StackState) => Promise<string>>();
+vi.mock('../../../src/state/s3-state-backend.js', () => ({
+  S3StateBackend: vi.fn(() => ({
+    destroyClient: vi.fn(),
+    getState: mockGetState,
+    listStacks: vi.fn(async () => [{ stackName: 'TestStack', region: 'us-east-1' }]),
+    verifyBucketExists: vi.fn(async () => undefined),
+    saveState: mockSaveState,
+  })),
+}));
+vi.mock('../../../src/state/lock-manager.js', () => ({
+  LockManager: vi.fn(() => ({
+    acquireLock: vi.fn(async () => true),
+    getLockInfo: vi.fn(async () => undefined),
+    releaseLock: vi.fn(async () => undefined),
+  })),
+}));
+
+const provider = vi.hoisted(() => ({
+  readCurrentState: vi.fn(),
+  update: vi.fn(),
+  canonicalizeDriftProperties: undefined as unknown,
+}));
+vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+  ProviderRegistry: vi.fn(() => ({
+    getProvider: () => provider,
+    getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+    shouldSkipResource: () => false,
+    setCustomResourceResponseBucket: vi.fn(),
+  })),
+}));
+vi.mock('../../../src/provisioning/register-providers.js', () => ({
+  loadProviderClasses: vi.fn(async () => ({})),
+  registerAllProviders: vi.fn(),
+}));
+vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
+  CloudControlProvider: vi.fn(() => ({ readCurrentState: vi.fn(async () => undefined) })),
+}));
+
+import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+import { canonicalizeDriftProperties } from '../../../src/provisioning/providers/apigateway/read-state.js';
+import { withCfnShapedMethodBaselines } from '../../../src/provisioning/providers/apigateway/method-cfn-shape.js';
+
+const METHOD = 'AWS::ApiGateway::Method';
+const ROLE = 'arn:aws:iam::123456789012:role/integration';
+const base = { RestApiId: 'api-1', ResourceId: 'res-1', HttpMethod: 'GET', AuthorizationType: 'NONE' };
+const record = (): ResourceState =>
+  ({
+    physicalId: 'api-1|res-1|GET',
+    resourceType: METHOD,
+    provisionedBy: 'sdk',
+    properties: { ...base, Integration: { Type: 'MOCK' } },
+    observedProperties: {
+      ...base,
+      Integration: {
+        type: 'MOCK',
+        credentials: ROLE,
+        requestTemplates: { 'application/json': '{"a":1}', 'text/plain': 'keep' },
+        timeoutInMillis: 29000,
+      },
+      MethodResponses: {},
+    },
+  }) as ResourceState;
+const state = (): { state: StackState; etag: string } => ({
+  state: {
+    version: 2,
+    stackName: 'TestStack',
+    region: 'us-east-1',
+    resources: { M: record() },
+    outputs: {},
+    lastModified: 0,
+  } as StackState,
+  etag: '"etag-1"',
+});
+
+async function runDrift(args: string[]): Promise<void> {
+  const original = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (() => true) as typeof process.stdout.write;
+  try {
+    const cmd = createDriftCommand();
+    cmd.exitOverride();
+    await cmd.parseAsync(['TestStack', '--state-bucket', 'b', '--region', 'us-east-1', ...args], {
+      from: 'user',
+    });
+  } catch {
+    // drift exits non-zero over drift; the assertions read what it did
+  } finally {
+    process.stdout.write = original;
+  }
+}
+
+let exitSpy: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  provider.canonicalizeDriftProperties = (type: string, p: Record<string, unknown>) =>
+    canonicalizeDriftProperties.call({} as never, type, p);
+  mockGetState.mockReset().mockResolvedValue(state());
+  mockSaveState.mockReset().mockResolvedValue('"etag-2"');
+  // Out of band: the credentials removed and one request template changed.
+  provider.readCurrentState.mockReset().mockResolvedValue({
+    ...base,
+    Integration: {
+      Type: 'MOCK',
+      RequestTemplates: { 'application/json': '{"a":2}', 'text/plain': 'keep' },
+      TimeoutInMillis: 29000,
+    },
+    MethodResponses: [],
+  });
+  provider.update.mockReset();
+  exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+    throw new Error('__exit__');
+  }) as never);
+});
+afterEach(() => exitSpy.mockRestore());
+
+describe('drift --accept over an SDK-shaped Method baseline (go-to-k/cdkd#8690 review)', () => {
+  it('writes back the live integration, without the removed credentials or a dropped template', async () => {
+    await runDrift(['--accept', '--yes']);
+    expect(mockSaveState).toHaveBeenCalledTimes(1);
+    const saved = mockSaveState.mock.calls[0]![2].resources['M']!.observedProperties!;
+    expect(saved['Integration']).toEqual({
+      Type: 'MOCK',
+      RequestTemplates: { 'application/json': '{"a":2}', 'text/plain': 'keep' },
+      TimeoutInMillis: 29000,
+    });
+    expect(saved['MethodResponses']).toEqual([]);
+  });
+
+  it('reports no drift when the old-shape baseline holds what AWS holds', async () => {
+    provider.readCurrentState.mockResolvedValue({
+      ...base,
+      Integration: {
+        Type: 'MOCK',
+        Credentials: ROLE,
+        RequestTemplates: { 'application/json': '{"a":1}', 'text/plain': 'keep' },
+        TimeoutInMillis: 29000,
+      },
+      MethodResponses: [],
+    });
+    await runDrift(['--accept', '--yes']);
+    expect(mockSaveState).not.toHaveBeenCalled();
+  });
+});
+
+describe('withCfnShapedMethodBaselines (go-to-k/cdkd#8690 review)', () => {
+  it('renames only a Method baseline, and is identity when nothing applies', () => {
+    const s = state().state;
+    const healed = withCfnShapedMethodBaselines(s);
+    expect(healed.resources['M']!.observedProperties!['Integration']).toEqual({
+      Type: 'MOCK',
+      Credentials: ROLE,
+      RequestTemplates: { 'application/json': '{"a":1}', 'text/plain': 'keep' },
+      TimeoutInMillis: 29000,
+    });
+    expect(withCfnShapedMethodBaselines(healed)).toBe(healed);
+    const other = { resources: { Q: { resourceType: 'AWS::SQS::Queue', observedProperties: { type: 'x' } } } };
+    expect(withCfnShapedMethodBaselines(other)).toBe(other);
+  });
+});
