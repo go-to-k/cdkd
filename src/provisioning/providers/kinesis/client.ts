@@ -1,4 +1,5 @@
 import type { KinesisStreamProvider } from '../kinesis-provider.js';
+import { sdkWaitPolls } from '../../resource-timeout-registry.js';
 import {
   KinesisClient,
   type MetricsName,
@@ -142,8 +143,10 @@ export async function readStreamStatusForDelete(
 export async function waitForStreamActive(
   this: KinesisStreamProvider,
   streamName: string,
-  maxAttempts = 30
+  ownMaxAttempts = 30
 ): Promise<{ streamArn: string | undefined; summary: StreamDescriptionSummary | undefined }> {
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it (2 s polls).
+  const maxAttempts = sdkWaitPolls('AWS::Kinesis::Stream', ownMaxAttempts, 2_000);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     // DescribeStreamSummary rather than DescribeStream (go-to-k/cdkd#6242):
     // the same status and ARN without the shard list, and the ACTIVE answer

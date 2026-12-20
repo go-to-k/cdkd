@@ -18,6 +18,7 @@ import {
   isAdministrativeActionInProgress,
   isTransientFsxError,
 } from './shared.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
  * go-to-k/cdkd#5469: apply a Windows `Aliases` change. Disassociate first
@@ -153,7 +154,7 @@ export async function waitForNoAdministrativeAction(
     await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
   }
   throw new ProvisioningError(
-    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} administrative actions (${running.join(', ') || 'unknown'}) to finish before changing its DNS aliases (${Math.round(this.maxWaitMs / 60000)} min). Re-deploy once they complete.`,
+    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} administrative actions (${running.join(', ') || 'unknown'}) to finish before changing its DNS aliases (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min). Re-deploy once they complete.`,
     resourceType,
     logicalId,
     physicalId
@@ -193,7 +194,7 @@ export async function sendAliasCall(
           // The refusal is the error to report; the names are best-effort.
         }
         throw new ProvisioningError(
-          safeMsg`Timed out changing FSx FileSystem ${physicalId} DNS aliases: FSx kept refusing the call while an administrative action (${running.join(', ') || 'unknown'}) is in progress (${Math.round(this.maxWaitMs / 60000)} min). Re-deploy once it completes.`,
+          safeMsg`Timed out changing FSx FileSystem ${physicalId} DNS aliases: FSx kept refusing the call while an administrative action (${running.join(', ') || 'unknown'}) is in progress (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min). Re-deploy once it completes.`,
           resourceType,
           logicalId,
           physicalId,
@@ -274,7 +275,7 @@ export async function waitForAliases(
     await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
   }
   throw new ProvisioningError(
-    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} DNS aliases ${names.join(', ')} to be ${target} (${Math.round(this.maxWaitMs / 60000)} min)`,
+    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} DNS aliases ${names.join(', ')} to be ${target} (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)`,
     resourceType,
     logicalId,
     physicalId

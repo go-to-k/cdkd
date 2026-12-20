@@ -8,6 +8,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { FAILED_STATES, READY_STATES, toNumber } from './shared.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
  * Per-dimension target capacities.
@@ -99,7 +100,8 @@ export async function waitForFleetReady(
   const settled = (provisioned: number, want: number, had: number): boolean =>
     want >= had ? provisioned >= want : provisioned <= want;
 
-  while (Date.now() - startTime < this.maxWaitMs) {
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::InstanceFleetConfig', this.maxWaitMs)) {
     const fleet = await this.findFleetForPoll(clusterId, fleetId, transientState);
     const state = fleet?.Status?.State;
     const onDemand = fleet?.ProvisionedOnDemandCapacity ?? 0;
@@ -151,7 +153,7 @@ export async function waitForFleetReady(
 
   throw new ProvisioningError(
     `Timed out waiting for EMR instance fleet ${fleetId} to reach RUNNING with capacity ` +
-      `${target.onDemand} on-demand / ${target.spot} spot (${Math.round(this.maxWaitMs / 60000)} min)`,
+      `${target.onDemand} on-demand / ${target.spot} spot (${Math.round(sdkWaitCapMs('AWS::EMR::InstanceFleetConfig', this.maxWaitMs) / 60000)} min)`,
     resourceType,
     logicalId,
     fleetId

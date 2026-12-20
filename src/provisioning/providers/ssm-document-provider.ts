@@ -38,7 +38,7 @@ import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
 import { resolveExplicitPhysicalId, normalizeAwsTagsToCfn } from '../import-helpers.js';
 import { generatedNameFor } from '../resource-name.js';
-import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
+import { halfTimeoutWaitCapMs } from '../resource-timeout-registry.js';
 import { planTagDiff, refuseMalformedDesiredTags, tagPlanWarning } from '../tag-list.js';
 import type {
   CreateContext,
@@ -436,11 +436,7 @@ export class SSMDocumentProvider implements ResourceProvider {
     mask: MaskerFn
   ): Promise<DocumentDescription | undefined> {
     const { pollIntervalMs, sleep } = this.statusWait;
-    const userTimeoutMs = resolvedResourceTimeoutMs(RESOURCE_TYPE);
-    const timeoutMs =
-      userTimeoutMs === undefined
-        ? this.statusWait.timeoutMs
-        : Math.min(this.statusWait.timeoutMs, userTimeoutMs / 2);
+    const timeoutMs = halfTimeoutWaitCapMs(RESOURCE_TYPE, this.statusWait.timeoutMs);
     const deadline = Date.now() + timeoutMs;
     const watch = startInterruptWatch(`SSM document ${logicalId} ${operation} wait`);
     try {

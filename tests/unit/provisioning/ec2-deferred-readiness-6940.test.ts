@@ -53,6 +53,10 @@ import {
   withDeferredReadinessScope,
   type DeferredReadinessScope,
 } from '../../../src/provisioning/deferred-readiness.js';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
 
 /**
  * go-to-k/cdkd#6940: a provider that skips a readiness wait under
@@ -227,5 +231,51 @@ describe('Elastic IP association under --no-wait (#6940 rule 3)', () => {
     );
     expect(order).toContain('instance ready');
     expect(order.indexOf('AssociateAddressCommand')).toBeGreaterThan(order.indexOf('instance ready'));
+  });
+});
+
+// go-to-k/cdkd#8731: the NAT gateway's available waiter honours an explicit
+// `--resource-timeout` larger than its own 15-minute cap.
+describe('NAT gateway available waiter cap (#8731)', () => {
+  const maxWaitTimeOf = async (): Promise<number> => {
+    mockSend.mockReset();
+    waitUntilNatGatewayAvailableMock.mockReset();
+    waitUntilNatGatewayAvailableMock.mockResolvedValue({ state: 'SUCCESS' });
+    respond({
+      CreateNatGatewayCommand: ok({ NatGateway: { NatGatewayId: 'nat-8731', State: 'pending' } }),
+    });
+    delete process.env['CDKD_NO_WAIT'];
+    await new EC2Provider().create('Nat', 'AWS::EC2::NatGateway', {
+      SubnetId: 'subnet-a',
+      AllocationId: 'eipalloc-a',
+    });
+    const [config] = waitUntilNatGatewayAvailableMock.mock.calls[0]!;
+    return (config as { maxWaitTime: number }).maxWaitTime;
+  };
+
+  afterEach(() => {
+    clearResolvedResourceTimeouts();
+  });
+
+  it('keeps 15 minutes with no flag', async () => {
+    expect(await maxWaitTimeOf()).toBe(15 * 60);
+  });
+
+  it('raises the wait to an explicit larger per-type value', async () => {
+    try {
+      setResolvedResourceTimeouts({ perTypeMs: { 'AWS::EC2::NatGateway': 2 * 60 * 60 * 1000 } });
+      expect(await maxWaitTimeOf()).toBe(2 * 60 * 60);
+    } finally {
+      clearResolvedResourceTimeouts();
+    }
+  });
+
+  it('never lowers it for a smaller explicit value', async () => {
+    try {
+      setResolvedResourceTimeouts({ perTypeMs: { 'AWS::EC2::NatGateway': 60 * 1000 } });
+      expect(await maxWaitTimeOf()).toBe(15 * 60);
+    } finally {
+      clearResolvedResourceTimeouts();
+    }
   });
 });

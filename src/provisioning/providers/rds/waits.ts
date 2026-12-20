@@ -10,6 +10,7 @@ import {
   parameterGroupSettledStatuses,
 } from './instance-members.js';
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
  * Issue #1160: wait out a member instance's transition (`transitional`) after
@@ -24,7 +25,8 @@ export async function waitForMemberAfterClusterChange(
   clusterLogicalId: string,
   transitional: ReadonlySet<string>,
   change: string,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
@@ -84,7 +86,8 @@ export async function waitForClusterPortApplied(
   dbClusterIdentifier: string,
   logicalId: string,
   port: number,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
@@ -114,7 +117,8 @@ export async function waitForSecurityGroupsApplied(
   dbClusterIdentifier: string,
   logicalId: string,
   expected: readonly string[],
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
 ): Promise<void> {
   const want = [...new Set(expected)].sort().join(' ');
   const startTime = Date.now();
@@ -161,7 +165,8 @@ export async function waitForClusterState(
   change: string,
   // The limit with no enclosing resource deadline (a rollback replay or
   // `drift --revert` runs without one).
-  unboundedMaxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  unboundedMaxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
 ): Promise<void> {
   const remaining = enclosingDeadlineRemainingMs();
   const maxWaitMs = Number.isFinite(remaining) ? remaining : unboundedMaxWaitMs;
@@ -192,7 +197,8 @@ export async function waitForClusterAvailable(
   this: RDSProvider,
   logicalId: string,
   dbClusterIdentifier: string,
-  maxWaitMs = 1_800_000,
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000),
   doing = 'being created',
   signal?: AbortSignal
 ): Promise<void> {
@@ -228,7 +234,8 @@ export async function waitForClusterDeleted(
   this: RDSProvider,
   logicalId: string,
   dbClusterIdentifier: string,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
@@ -316,7 +323,10 @@ export async function waitForInstanceState(
   signal?: AbortSignal
 ): Promise<DBInstance> {
   const remaining = enclosingDeadlineRemainingMs();
-  const maxWaitMs = Number.isFinite(remaining) ? remaining : 1_800_000;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const maxWaitMs = Number.isFinite(remaining)
+    ? remaining
+    : sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000);
   const startTime = Date.now();
   let delay = 5_000;
   while (Date.now() - startTime < maxWaitMs) {
@@ -351,7 +361,8 @@ export async function waitForInstanceAvailable(
   this: RDSProvider,
   logicalId: string,
   dbInstanceIdentifier: string,
-  maxWaitMs = 1_800_000,
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000),
   doing = 'being created',
   signal?: AbortSignal
 ): Promise<void> {
@@ -387,7 +398,8 @@ export async function waitForInstanceDeleted(
   this: RDSProvider,
   logicalId: string,
   dbInstanceIdentifier: string,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;

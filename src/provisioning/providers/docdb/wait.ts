@@ -14,6 +14,7 @@ import {
 } from '../deletion-protection-compensation.js';
 import { SETTLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, CLUSTER_AVAILABLE_MAX_WAIT_MS } from './shared.js';
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
  * Poll until each change AWS accepted reads back, so the observed baseline the
@@ -81,7 +82,8 @@ export async function waitForMemberAfterClusterChange(
   clusterLogicalId: string,
   transitional: ReadonlySet<string>,
   change: string,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
@@ -141,7 +143,8 @@ export async function waitForClusterPortApplied(
   dbClusterIdentifier: string,
   logicalId: string,
   port: number,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBCluster', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
@@ -172,7 +175,8 @@ export async function waitForSecurityGroupsApplied(
   dbClusterIdentifier: string,
   logicalId: string,
   expected: readonly string[],
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBCluster', 1_800_000)
 ): Promise<void> {
   const want = [...new Set(expected)].sort().join(' ');
   const startTime = Date.now();
@@ -246,7 +250,8 @@ export async function waitForClusterAvailable(
   this: DocDBProvider,
   logicalId: string,
   dbClusterIdentifier: string,
-  maxWaitMs = CLUSTER_AVAILABLE_MAX_WAIT_MS,
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBCluster', CLUSTER_AVAILABLE_MAX_WAIT_MS),
   signal?: AbortSignal
 ): Promise<void> {
   const startTime = Date.now();
@@ -283,7 +288,8 @@ export async function waitForClusterDeleted(
   this: DocDBProvider,
   logicalId: string,
   dbClusterIdentifier: string,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBCluster', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
@@ -319,7 +325,8 @@ export async function waitForInstanceAvailable(
   this: DocDBProvider,
   logicalId: string,
   dbInstanceIdentifier: string,
-  maxWaitMs = 1_800_000,
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBInstance', 1_800_000),
   signal?: AbortSignal
 ): Promise<void> {
   const startTime = Date.now();
@@ -352,7 +359,8 @@ export async function waitForInstanceAvailable(
 export async function waitForInstanceDeleted(
   this: DocDBProvider,
   dbInstanceIdentifier: string,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;

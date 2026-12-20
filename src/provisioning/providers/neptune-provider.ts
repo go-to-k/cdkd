@@ -102,7 +102,6 @@ import {
   importDBSubnetGroup,
 } from './neptune/import.js';
 import {
-  CLUSTER_AVAILABLE_MAX_WAIT_MS,
   CLUSTER_KEPT_ON_REMOVAL,
   CLUSTER_UNMEASURED_ON_REMOVAL,
   type ClusterRestore,
@@ -734,7 +733,7 @@ export class NeptuneProvider implements ResourceProvider {
   waitForMemberAfterSecurityGroupChange(
     dbInstanceIdentifier: string,
     clusterLogicalId: string,
-    maxWaitMs = 1_800_000
+    maxWaitMs?: number
   ): Promise<void> {
     return waitForMemberAfterSecurityGroupChange.call(
       this,
@@ -752,7 +751,7 @@ export class NeptuneProvider implements ResourceProvider {
     dbClusterIdentifier: string,
     logicalId: string,
     expected: readonly string[],
-    maxWaitMs = 1_800_000
+    maxWaitMs?: number
   ): Promise<void> {
     return waitForSecurityGroupsApplied.call(
       this,
@@ -775,7 +774,7 @@ export class NeptuneProvider implements ResourceProvider {
     logicalId: string,
     dbClusterIdentifier: string,
     during = 'being created',
-    maxWaitMs = CLUSTER_AVAILABLE_MAX_WAIT_MS,
+    maxWaitMs?: number,
     signal?: AbortSignal
   ): Promise<void> {
     return waitForClusterAvailable.call(
@@ -791,7 +790,7 @@ export class NeptuneProvider implements ResourceProvider {
   waitForClusterDeleted(
     logicalId: string,
     dbClusterIdentifier: string,
-    maxWaitMs = 1_800_000
+    maxWaitMs?: number
   ): Promise<void> {
     return waitForClusterDeleted.call(this, logicalId, dbClusterIdentifier, maxWaitMs);
   }
@@ -799,13 +798,13 @@ export class NeptuneProvider implements ResourceProvider {
   waitForInstanceAvailable(
     logicalId: string,
     dbInstanceIdentifier: string,
-    maxWaitMs = 1_800_000,
+    maxWaitMs?: number,
     signal?: AbortSignal
   ): Promise<void> {
     return waitForInstanceAvailable.call(this, logicalId, dbInstanceIdentifier, maxWaitMs, signal);
   }
 
-  waitForInstanceDeleted(dbInstanceIdentifier: string, maxWaitMs = 1_800_000): Promise<void> {
+  waitForInstanceDeleted(dbInstanceIdentifier: string, maxWaitMs?: number): Promise<void> {
     return waitForInstanceDeleted.call(this, dbInstanceIdentifier, maxWaitMs);
   }
 

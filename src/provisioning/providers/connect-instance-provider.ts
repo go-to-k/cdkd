@@ -36,7 +36,7 @@ import { isInterruptedWaitError, startInterruptWatch } from '../interrupt-watch.
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
 import { normalizeAwsTagsToCfn, readNameProperty } from '../import-helpers.js';
-import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
+import { halfTimeoutWaitCapMs } from '../resource-timeout-registry.js';
 import { planTagDiff, refuseMalformedDesiredTags, tagPlanWarning } from '../tag-list.js';
 import { acquireIdempotencyToken } from './idempotency-token.js';
 import { connectInstanceIdOf } from '../connect-instance-id.js';
@@ -480,11 +480,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
 
   /** The wall-clock end of one operation's waits, capped by `--resource-timeout`. */
   private deadline(): number {
-    const userTimeoutMs = resolvedResourceTimeoutMs(RESOURCE_TYPE);
-    const timeoutMs =
-      userTimeoutMs === undefined
-        ? this.instanceWait.timeoutMs
-        : Math.min(this.instanceWait.timeoutMs, userTimeoutMs / 2);
+    const timeoutMs = halfTimeoutWaitCapMs(RESOURCE_TYPE, this.instanceWait.timeoutMs);
     return Date.now() + timeoutMs;
   }
 

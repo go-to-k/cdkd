@@ -8,6 +8,7 @@ import {
   UntagResourceCommand,
   ResourceNotFoundException,
 } from '@aws-sdk/client-kinesis';
+import { halfTimeoutWaitCapMs, sdkWaitPolls } from '../resource-timeout-registry.js';
 import { getLogger } from '../../utils/logger.js';
 import { deployReplaceCommand } from '../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -532,7 +533,7 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
       describe: () => this.readConsumerStatusForDelete(physicalId),
       logger: this.logger,
       pollIntervalMs: CONSUMER_DELETE_POLL_INTERVAL_MS,
-      maxWaitMs: CONSUMER_DELETE_MAX_WAIT_MS,
+      maxWaitMs: halfTimeoutWaitCapMs(resourceType, CONSUMER_DELETE_MAX_WAIT_MS),
     });
     this.logger.debug(`Successfully deregistered Kinesis stream consumer ${logicalId}`);
   }
@@ -698,7 +699,9 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
    * attempts (1 minute total) which is bounded above by the per-resource
    * `--resource-timeout` deadline.
    */
-  private async waitForConsumerActive(consumerArn: string, maxAttempts = 60): Promise<void> {
+  private async waitForConsumerActive(consumerArn: string, ownMaxAttempts = 60): Promise<void> {
+    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+    const maxAttempts = sdkWaitPolls('AWS::Kinesis::StreamConsumer', ownMaxAttempts, 1000);
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const resp = await this.getClient().send(
         new DescribeStreamConsumerCommand({ ConsumerARN: consumerArn })

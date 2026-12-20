@@ -22,6 +22,7 @@ import {
   ACTIVE_POLL_MAX_ATTEMPTS,
   ACTIVE_DEADLINE_MARGIN_MS,
 } from './shared.js';
+import { sdkWaitPolls } from '../../resource-timeout-registry.js';
 
 /**
  * The failure wrap this provider's create, update and delete catches throw.
@@ -158,7 +159,13 @@ export async function waitForActive(
     // The engine's deadline does not cancel this create, so the wait ends
     // itself before the deadline fires (see above).
     let deadlineNear = false;
-    for (let attempt = 1; attempt <= ACTIVE_POLL_MAX_ATTEMPTS; attempt++) {
+    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+    const maxAttempts = sdkWaitPolls(
+      'AWS::KinesisFirehose::DeliveryStream',
+      ACTIVE_POLL_MAX_ATTEMPTS,
+      ACTIVE_POLL_INTERVAL_MS
+    );
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
       if (enclosingDeadlineRemainingMs() <= ACTIVE_DEADLINE_MARGIN_MS) {
         deadlineNear = true;
@@ -197,7 +204,7 @@ export async function waitForActive(
         );
       }
       this.logger.debug(
-        `Firehose ${logicalId} status: ${last} (attempt ${attempt}/${ACTIVE_POLL_MAX_ATTEMPTS})`
+        `Firehose ${logicalId} status: ${last} (attempt ${attempt}/${maxAttempts})`
       );
       if (watch.isInterrupted()) throw watch.onInterrupted();
       if (enclosingDeadlineRemainingMs() <= ACTIVE_POLL_INTERVAL_MS + ACTIVE_DEADLINE_MARGIN_MS) {

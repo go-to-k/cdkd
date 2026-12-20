@@ -1,4 +1,5 @@
 import type { PipesPipeProvider } from '../pipes-provider.js';
+import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import { DeletePipeCommand, NotFoundException } from '@aws-sdk/client-pipes';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -60,7 +61,7 @@ export async function deleteImpl(
     failedStatus: deleteFailureClassifier(resourceType, logicalId, physicalId),
     logger: this.logger,
     pollIntervalMs: PIPE_POLL_INTERVAL_MS,
-    maxWaitMs: PIPE_DELETE_MAX_WAIT_MS,
+    maxWaitMs: halfTimeoutWaitCapMs(resourceType, PIPE_DELETE_MAX_WAIT_MS),
     sleep: this.sleep,
     now: this.now,
   });

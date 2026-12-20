@@ -14,6 +14,7 @@ import {
   type VpcEncryptionControlMode,
   type VpcEncryptionControlExclusionStateInput,
 } from '@aws-sdk/client-ec2';
+import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   CdkdError,
@@ -879,7 +880,7 @@ async function ipamAllocationReleaseWaitWith(
     },
     logger: waiter.logger,
     pollIntervalMs: vpcIpamReleaseWait.pollIntervalMs,
-    maxWaitMs: vpcIpamReleaseWait.maxWaitMs,
+    maxWaitMs: halfTimeoutWaitCapMs(resourceType, vpcIpamReleaseWait.maxWaitMs),
   });
 }
 

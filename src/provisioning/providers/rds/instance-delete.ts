@@ -29,7 +29,7 @@ import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
 import type { RDSProvider } from '../rds-provider.js';
 import { declaredReplicaSource, isLiveReadReplica } from './read-replica.js';
 import { RDS_DELETE_WAIT_MS, deleteAutomatedBackupsInput } from './shared.js';
-import { innerWaitCapMs } from '../../slow-cc-operation-timeouts.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   declaresBackupReplication,
   replicatedBackupsOf,
@@ -279,7 +279,7 @@ export async function deleteDBInstanceOnce(
       logicalId,
       physicalId,
       // go-to-k/cdkd#8728: an explicit larger --resource-timeout raises it.
-      innerWaitCapMs('AWS::RDS::DBInstance', 'DELETE', RDS_DELETE_WAIT_MS)
+      sdkWaitCapMs('AWS::RDS::DBInstance', RDS_DELETE_WAIT_MS)
     );
     flip.deleteAccepted = true;
     const left = replicatedBackupsWarning(logicalId, replicated, context?.maskSecrets);

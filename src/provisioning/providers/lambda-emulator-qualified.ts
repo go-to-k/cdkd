@@ -13,6 +13,7 @@ import { getLogger } from '../../utils/logger.js';
 import { configIntegerRefusal, coerceCfnInteger } from '../config-shape.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { errorNamed } from '../resource-absence.js';
+import { sdkWaitCapMs } from '../resource-timeout-registry.js';
 
 /**
  * What the emulator-only `AWS::Lambda::Version` and `AWS::Lambda::Alias`
@@ -150,7 +151,9 @@ export async function putProvisionedConcurrency(
   const shown = mask(qualifier);
   const watch = startInterruptWatch(mask(`provisioned concurrency on ${shown}`));
   try {
-    const deadline = Date.now() + PROVISIONED_CONCURRENCY_WAIT_MS;
+    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+    const deadline =
+      Date.now() + sdkWaitCapMs('AWS::Lambda::Alias', PROVISIONED_CONCURRENCY_WAIT_MS);
     for (;;) {
       const out = await client.send(
         new GetProvisionedConcurrencyConfigCommand({
@@ -170,7 +173,7 @@ export async function putProvisionedConcurrency(
       if (Date.now() >= deadline) {
         throw new Error(
           mask(
-            `provisioned concurrency on ${shown} was not READY after ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (status ${out.Status ?? 'unknown'}).`
+            `provisioned concurrency on ${shown} was not READY after ${sdkWaitCapMs('AWS::Lambda::Alias', PROVISIONED_CONCURRENCY_WAIT_MS) / 60_000} minutes (status ${out.Status ?? 'unknown'}).`
           )
         );
       }
@@ -195,7 +198,9 @@ export async function waitForVersionSettled(
   const shown = maskedQualifiedArn(versionArn, mask);
   const watch = startInterruptWatch(mask(`version ${shown}`));
   try {
-    const deadline = Date.now() + PROVISIONED_CONCURRENCY_WAIT_MS;
+    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+    const deadline =
+      Date.now() + sdkWaitCapMs('AWS::Lambda::Version', PROVISIONED_CONCURRENCY_WAIT_MS);
     for (;;) {
       const cfg = await client.send(
         new GetFunctionConfigurationCommand({ FunctionName: versionArn })
@@ -213,7 +218,7 @@ export async function waitForVersionSettled(
       if (Date.now() >= deadline) {
         throw new Error(
           mask(
-            `version ${shown} did not settle within ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (State ${cfg.State ?? 'unknown'}).`
+            `version ${shown} did not settle within ${sdkWaitCapMs('AWS::Lambda::Version', PROVISIONED_CONCURRENCY_WAIT_MS) / 60_000} minutes (State ${cfg.State ?? 'unknown'}).`
           )
         );
       }

@@ -17,8 +17,8 @@
    Code map:
      Create    create.ts:78 CreatePipe; recorded at once (reportCreatedResource,
                create.ts:112), so a live pipe is never unrecorded
-     Settle    create.ts:138 waitForSettled; settle.ts:74 a *_FAILED read
-               throws, settle.ts:99 marks the role-permission reason
+     Settle    create.ts:138 waitForSettled; settle.ts:70 a *_FAILED read
+               throws, settle.ts:95 marks the role-permission reason
      Retire    create.ts:144 retireFailedCreate: DeletePipe (create.ts:253),
                then the gone wait (create.ts:265); `gone` only on a NotFound
                read (create.ts:257, :287)

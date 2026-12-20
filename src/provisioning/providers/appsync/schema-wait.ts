@@ -10,7 +10,7 @@ import {
 } from '../../../deployment/retryable-errors.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
-import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
+import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
 /** The longest pause between two `GetSchemaCreationStatus` reads. */
@@ -62,11 +62,7 @@ export async function waitForSchemaCreation(
   mask: MaskerFn,
   startStatus?: string
 ): Promise<void> {
-  const userTimeoutMs = resolvedResourceTimeoutMs(resourceType);
-  const maxWaitMs =
-    userTimeoutMs === undefined
-      ? SCHEMA_WAIT_MAX_MS
-      : Math.min(SCHEMA_WAIT_MAX_MS, userTimeoutMs / 2);
+  const maxWaitMs = halfTimeoutWaitCapMs(resourceType, SCHEMA_WAIT_MAX_MS);
   const wrapRefusedError = (status: string, details: string | undefined): ProvisioningError => {
     const reason = describeAwsStatusReason({ message: details }, '');
     const build = (text: string, cause?: Error): ProvisioningError =>

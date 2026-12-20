@@ -52,6 +52,7 @@ import {
   refuseManagedInstancesPropertiesWithoutCapacityProvider,
   refuseImageFunctionUnsupported,
 } from './shared.js';
+import { sdkWaitCapMs, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -376,7 +377,12 @@ export async function create(
             await waitUntilFunctionActiveV2(
               {
                 client: this.lambdaClient,
-                maxWaitTime: this.functionUpdateMaxWaitSeconds,
+                // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+                maxWaitTime: sdkWaiterSeconds(
+                  'AWS::Lambda::Function',
+                  this.functionUpdateMaxWaitSeconds * 1000,
+                  1
+                ),
                 minDelay: 1,
                 maxDelay: 5,
               },
@@ -679,8 +685,9 @@ export async function waitForLatestPublishedSettled(
   phase: 'before' | 'after'
 ): Promise<void> {
   const { logicalId, resourceType, functionName } = target;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   const budgetMs = Math.min(
-    this.functionUpdateMaxWaitSeconds * 1000,
+    sdkWaitCapMs('AWS::Lambda::Function', this.functionUpdateMaxWaitSeconds * 1000),
     enclosingDeadlineRemainingMs() - this.latestPublishedDeadlineMarginMs
   );
   const deadline = Date.now() + budgetMs;

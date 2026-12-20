@@ -27,6 +27,7 @@ import {
 } from '../../../deployment/retryable-errors.js';
 import type { ResourceCreateResult } from '../../../types/resource.js';
 import { type MaskedLogSinks } from '../../masked-retry-logger.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { withPasteableAwsProfile } from '../../../utils/pasteable-aws-profile.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
@@ -462,7 +463,8 @@ export async function waitForFileSystemAvailable(
   log: MaskedLogSinks
 ): Promise<FileSystemDescription> {
   const pollIntervalMs = 2000;
-  const maxWaitMs = 60000;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const maxWaitMs = sdkWaitCapMs('AWS::EFS::FileSystem', 60000);
   const startTime = Date.now();
 
   while (Date.now() - startTime < maxWaitMs) {

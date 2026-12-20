@@ -8,6 +8,7 @@ import {
   type Tag,
   type StateMachineType,
 } from '@aws-sdk/client-sfn';
+import { halfTimeoutWaitCapMs } from '../resource-timeout-registry.js';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -447,7 +448,7 @@ export class StepFunctionsProvider implements ResourceProvider {
         consequence: SFN_DELETE_WAIT_CONSEQUENCE,
         logger: this.logger,
         pollIntervalMs: SFN_DELETE_POLL_INTERVAL_MS,
-        maxWaitMs: SFN_DELETE_MAX_WAIT_MS,
+        maxWaitMs: halfTimeoutWaitCapMs(resourceType, SFN_DELETE_MAX_WAIT_MS),
       });
     }
     this.logger.debug(`Successfully deleted Step Functions state machine ${logicalId}`);

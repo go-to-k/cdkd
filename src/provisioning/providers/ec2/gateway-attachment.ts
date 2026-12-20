@@ -23,6 +23,7 @@ import type {
 import { safeMsg } from '../../../utils/display-safe.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import { isEc2NotFoundCode, isNamedError } from './common.js';
 import {
@@ -187,6 +188,8 @@ export async function waitForVpnGatewayAttachment(
   redetach?: () => Promise<unknown>
 ): Promise<void> {
   const started = Date.now();
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const waitMs = sdkWaitCapMs('AWS::EC2::VPCGatewayAttachment', VPN_GATEWAY_ATTACHMENT_WAIT_MS);
   let redetachSent = false;
   let delay = 2000;
   let last = 'unknown';
@@ -223,10 +226,10 @@ export async function waitForVpnGatewayAttachment(
       }
     }
     last = states.length === 0 ? 'absent' : states.join(', ');
-    if (Date.now() - started >= VPN_GATEWAY_ATTACHMENT_WAIT_MS) {
+    if (Date.now() - started >= waitMs) {
       throw new Error(
         `VPN gateway ${vpnGatewayId} attachment to ${vpcId} did not reach '${target}' within ` +
-          `${VPN_GATEWAY_ATTACHMENT_WAIT_MS / 60000} minutes (last state: ${last}) for ${logicalId}`
+          `${waitMs / 60000} minutes (last state: ${last}) for ${logicalId}`
       );
     }
     await this.sleep(delay);

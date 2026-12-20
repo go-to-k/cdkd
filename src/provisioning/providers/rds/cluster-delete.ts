@@ -46,6 +46,7 @@ import {
 } from './express-writer.js';
 import { isRestoredRecord, recordedCreateOnlyDropsOf } from './cluster-restore.js';
 import { restoredOutsideGlobalCluster } from './cluster-global-membership.js';
+import { sdkWaitCapMs, withinEnclosingDeadlineMs } from '../../resource-timeout-registry.js';
 import {
   RDS_DELETE_WAIT_MS,
   deleteAutomatedBackupsInput,
@@ -335,7 +336,12 @@ export async function deleteDBClusterOnce(
     this.logger.debug(`Successfully initiated deletion of DBCluster ${logicalId}`);
 
     // Wait for cluster to be fully deleted
-    await this.waitForClusterDeleted(logicalId, physicalId, RDS_DELETE_WAIT_MS);
+    await this.waitForClusterDeleted(
+      logicalId,
+      physicalId,
+      // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+      sdkWaitCapMs('AWS::RDS::DBCluster', RDS_DELETE_WAIT_MS)
+    );
     flip.deleteAccepted = true;
   } catch (error) {
     // go-to-k/cdkd#6655: the identity refusals, already worded (no AWS text)
@@ -519,9 +525,14 @@ export async function detachFromGlobalCluster(
   }
 
   const startTime = Date.now();
+  // The protection flip may be down: the detach fails, and the flip is put
+  // back, inside the deadline even with no flag (go-to-k/cdkd#8731 review).
+  const detachWaitMs = withinEnclosingDeadlineMs(
+    sdkWaitCapMs('AWS::RDS::DBCluster', RDS_DELETE_WAIT_MS)
+  );
   let delay = 5_000;
   const backOff = async (): Promise<void> => {
-    if (Date.now() - startTime >= RDS_DELETE_WAIT_MS) {
+    if (Date.now() - startTime >= detachWaitMs) {
       throw new GlobalClusterDetachError(
         safeMsg`timed out waiting for ${physicalId} to leave global cluster ${globalClusterId}`
       );

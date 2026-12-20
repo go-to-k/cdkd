@@ -49,7 +49,8 @@ type WaitLogger = { debug(message: string): void; warn(message: string): void };
  * first. `maxWaitMs` (the caller's own cap) sits well under the default 30-min
  * deadline; an EXPLICIT `--resource-timeout` for the type (or the global one)
  * lowers the cap to half of it, leaving the other half for the delete call and
- * the last poll.
+ * the last poll. A caller whose cap is its own fixed constant passes
+ * `halfTimeoutWaitCapMs(type, cap)` so a raised value reaches it too (#8731).
  */
 export async function waitForGoneAfterDelete(opts: {
   /** Human-readable subject for log lines, e.g. `Kinesis stream my-stream`. */

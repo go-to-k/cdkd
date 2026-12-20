@@ -1,4 +1,5 @@
 import type { FirehoseProvider } from '../firehose-provider.js';
+import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   DeleteDeliveryStreamCommand,
   DescribeDeliveryStreamCommand,
@@ -84,7 +85,7 @@ export async function deleteImpl(
         : undefined,
     logger: this.logger,
     pollIntervalMs: FIREHOSE_DELETE_POLL_INTERVAL_MS,
-    maxWaitMs: FIREHOSE_DELETE_MAX_WAIT_MS,
+    maxWaitMs: halfTimeoutWaitCapMs(resourceType, FIREHOSE_DELETE_MAX_WAIT_MS),
   });
   this.logger.debug(`Successfully deleted Firehose delivery stream ${logicalId}`);
 }

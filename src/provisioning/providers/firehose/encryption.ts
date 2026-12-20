@@ -24,6 +24,7 @@ import {
   ENCRYPTION_POLL_MAX_ATTEMPTS,
   terminalEncryptionFailures,
 } from './shared.js';
+import { sdkWaitPolls } from '../../resource-timeout-registry.js';
 
 /**
  * Apply a changed `DeliveryStreamEncryptionConfigurationInput` (issue
@@ -198,7 +199,13 @@ export async function waitForEncryption(
   try {
     let last: string | undefined;
     let sawInProgress = false;
-    for (let attempt = 1; attempt <= ENCRYPTION_POLL_MAX_ATTEMPTS; attempt++) {
+    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+    const maxAttempts = sdkWaitPolls(
+      'AWS::KinesisFirehose::DeliveryStream',
+      ENCRYPTION_POLL_MAX_ATTEMPTS,
+      ENCRYPTION_POLL_INTERVAL_MS
+    );
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
       // The engine's deadline does not cancel this update, so a wait that
       // outlived it would keep polling with nobody waiting on it. Checked

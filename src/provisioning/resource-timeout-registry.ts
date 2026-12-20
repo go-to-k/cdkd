@@ -1,3 +1,4 @@
+import { enclosingDeadlineRemainingMs } from '../deployment/resource-deadline.js';
 /**
  * Process-wide registry of the user's resolved `--resource-timeout` input.
  *
@@ -64,6 +65,69 @@ export function resolvedResourceTimeoutMs(resourceType: string): number | undefi
  */
 export function resolvedPerTypeResourceTimeoutMs(resourceType: string): number | undefined {
   return resolved?.perTypeMs?.[resourceType];
+}
+
+/**
+ * The cap of an SDK provider's wait for its resource's own create, update or
+ * delete (go-to-k/cdkd#8731). With no explicit `--resource-timeout` for the
+ * type, the wait's own cap, unchanged. With one, the larger of the two, so a
+ * value the user raised reaches the wait, but ending a little before the
+ * per-resource deadline enclosing the wait: that deadline counts from the start
+ * of the operation and does not stop it, so a wait outliving it would act (or
+ * leave a guard down) after the run reported the resource failed. Outside a
+ * deadline (a rollback, `drift --revert`) nothing bounds it further.
+ */
+export function sdkWaitCapMs(resourceType: string, ownCapMs: number): number {
+  const explicit = resolvedResourceTimeoutMs(resourceType);
+  if (explicit === undefined) return ownCapMs;
+  return withinEnclosingDeadlineMs(Math.max(ownCapMs, explicit));
+}
+
+/**
+ * `capMs`, ending a little before the per-resource deadline enclosing the
+ * caller, if any: for a wait that runs with a guard lowered, whose failure
+ * path (the guard's restore) must still run inside the deadline.
+ */
+export function withinEnclosingDeadlineMs(capMs: number): number {
+  const remainingMs = enclosingDeadlineRemainingMs();
+  if (!Number.isFinite(remainingMs)) return capMs;
+  return Math.min(
+    capMs,
+    Math.max(0, remainingMs - Math.min(DEADLINE_HEADROOM_MS, remainingMs / 4))
+  );
+}
+
+/** What {@link sdkWaitCapMs} leaves of an enclosing deadline: one poll and the failure path. */
+const DEADLINE_HEADROOM_MS = 30_000;
+
+/**
+ * The cap of a wait that must leave half of an explicit `--resource-timeout`
+ * for the rest of its operation: half that value, lower or higher than the
+ * wait's own cap (go-to-k/cdkd#8731: these waits used to take only the lower
+ * of the two, so a raised value never reached them). The own cap without one.
+ */
+export function halfTimeoutWaitCapMs(resourceType: string, ownCapMs: number): number {
+  const explicit = resolvedResourceTimeoutMs(resourceType);
+  return explicit === undefined ? ownCapMs : explicit / 2;
+}
+
+/**
+ * {@link sdkWaitCapMs} as an SDK waiter's `maxWaitTime` in seconds: never at
+ * or below the waiter's `minDelay`, which the waiter rejects as a configuration
+ * error instead of timing out (a deadline nearly used up).
+ */
+export function sdkWaiterSeconds(
+  resourceType: string,
+  ownCapMs: number,
+  minDelaySeconds: number
+): number {
+  return Math.max(minDelaySeconds + 1, sdkWaitCapMs(resourceType, ownCapMs) / 1000);
+}
+
+/** {@link sdkWaitCapMs} for a wait bounded by a number of polls `pollMs` apart. */
+export function sdkWaitPolls(resourceType: string, ownPolls: number, pollMs: number): number {
+  // At least one read, even with the deadline nearly used up.
+  return Math.max(1, Math.ceil(sdkWaitCapMs(resourceType, ownPolls * pollMs) / pollMs));
 }
 
 /** Test-only: reset to the unseeded state. */

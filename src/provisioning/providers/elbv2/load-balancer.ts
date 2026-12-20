@@ -48,6 +48,7 @@ import {
   loadBalancerAttributes,
   loadBalancerProtectionSite,
 } from './shared.js';
+import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 
 // ─── AWS::ElasticLoadBalancingV2::LoadBalancer ─────────────────────
 
@@ -187,7 +188,17 @@ export async function createLoadBalancer(
           // per the #1177 poll-cap sweep: an ALB reaches `active` in
           // 90-180s, so a 120s-apart late poll can add minutes of dead
           // time to every deploy that creates one.
-          { client: this.getClient(), maxWaitTime: 600, minDelay: 5, maxDelay: 10 },
+          // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+          {
+            client: this.getClient(),
+            maxWaitTime: sdkWaiterSeconds(
+              'AWS::ElasticLoadBalancingV2::LoadBalancer',
+              600 * 1000,
+              5
+            ),
+            minDelay: 5,
+            maxDelay: 10,
+          },
           { LoadBalancerArns: [lbArn] }
         );
         this.logger.debug(`LoadBalancer ${logicalId} is active`);
@@ -200,7 +211,12 @@ export async function createLoadBalancer(
           waitUntilLoadBalancerAvailable(
             {
               client: this.getClient(),
-              maxWaitTime: 600,
+              // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+              maxWaitTime: sdkWaiterSeconds(
+                'AWS::ElasticLoadBalancingV2::LoadBalancer',
+                600 * 1000,
+                5
+              ),
               minDelay: 5,
               maxDelay: 10,
               abortSignal: signal,
@@ -376,8 +392,9 @@ export async function waitForCapacityReservationProvisioned(
   lbArn: string,
   logicalId: string
 ): Promise<void> {
-  const maxAttempts = 40;
   const intervalMs = 15_000;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const maxAttempts = sdkWaitPolls('AWS::ElasticLoadBalancingV2::LoadBalancer', 40, intervalMs);
   this.logger.debug(`Waiting for capacity reservation of ${logicalId} to provision...`);
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     // A transient Describe failure (throttle, network blip) is treated as
