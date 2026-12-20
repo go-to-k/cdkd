@@ -27,7 +27,7 @@
    Code map:
      Create      the create's capture: K unset (empty, or absent on a key
                  another resource type writes), skipped by drift
-                 (drift-calculator.ts:287)
+                 (drift-calculator.ts:294)
      AddWriter   the writer's create sets K on the parent
      Recapture   an in-place update of a declared property (the drain,
                  observed-capture.ts:337) or a rollback revert

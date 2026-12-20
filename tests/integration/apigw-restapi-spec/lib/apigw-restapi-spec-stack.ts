@@ -133,7 +133,11 @@ export class ApigwRestApiSpecStack extends cdk.Stack {
     plain.root.addResource('items').addMethod('GET', new apigw.MockIntegration({
       integrationResponses: [{ statusCode: '200' }],
       requestTemplates: { 'application/json': '{"statusCode": 200}' },
-    }), { methodResponses: [{ statusCode: '200' }] });
+    }), {
+      methodResponses: [{ statusCode: '200' }],
+      // go-to-k/cdkd#8692: a request parameter is a map key holding dots.
+      requestParameters: { 'method.request.header.X-Id8692': false },
+    });
 
     new apigw.CfnRestApi(this, 'Clone', {
       name: `${this.stackName}-clone`,
