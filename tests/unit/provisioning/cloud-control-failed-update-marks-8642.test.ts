@@ -8,7 +8,8 @@
  * top-level keys of every patch Cloud Control accepted whose wait did not
  * succeed — and nothing when the update succeeded, when `UpdateResource`
  * refused it synchronously (no handler ran), or when the handler said the
- * resource was not there (`NotFound`: it changed nothing).
+ * resource was not there (`NotFound`: it changed nothing) or refused the patch
+ * while validating it (`NotUpdatable`, go-to-k/cdkd#8750).
  *
  * Driven through the real provider and its real patch generation, with the
  * Cloud Control client faked at the SDK boundary.
@@ -80,7 +81,8 @@ const outcomeArb: fc.Arbitrary<Outcome> = fc.oneof(
       'GeneralServiceException',
       'HandlerInternalFailure',
       'ServiceInternalError',
-      'NotFound'
+      'NotFound',
+      'NotUpdatable'
     )
     .map((code): Outcome => ({ kind: 'failed', code }))
 );
@@ -126,7 +128,8 @@ function touchedKeys(ops: Sent['ops']): string[] {
 /** Whether a send's own wait ended in anything the mark rule marks for. */
 function marksFor(outcome: Outcome): boolean {
   if (outcome.kind === 'missing') return true;
-  return outcome.kind === 'failed' && outcome.code !== 'NotFound';
+  // #8750: NotUpdatable is the handler's validation refusal: nothing applied.
+  return outcome.kind === 'failed' && outcome.code !== 'NotFound' && outcome.code !== 'NotUpdatable';
 }
 
 function fakeCloudControl(

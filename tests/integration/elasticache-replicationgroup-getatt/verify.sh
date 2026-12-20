@@ -250,6 +250,38 @@ esac
 export CDKD_TEST_DROP_CLUSTER_ENGINE_VERSION=true
 echo "    OK: EngineVersion removed from the template; ${CLUSTER_RG_ID} keeps ${ENGINE_LIVE}"
 
+echo "==> Step 2a4 (#8750): a record a pre-#8745 failure left with NumNodeGroups unsettled deploys, and heals"
+SEEDED="$( (aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null || true) | jq '.resources.ClusterRedis.unsettledProperties = ["NumNodeGroups"]')" \
+  || { echo "FAIL: #8750 premise: the state is not JSON" >&2; exit 1; }
+[ -n "${SEEDED}" ] || { echo "FAIL: #8750 premise: could not read the state to seed" >&2; exit 1; }
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+set +e
+env -u CDKD_TEST_RESHARD -u CDKD_TEST_DROP_AUTH_TOKEN node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
+SEED_RC=$?
+set -e
+if [ "${SEED_RC}" -ne 0 ]; then
+  echo "FAIL: #8750: the deploy over the seeded record exited ${SEED_RC} (pre-fix: the unsettled re-send added NumNodeGroups, refused Immutable)" >&2
+  grep -F 'patch operations for ClusterRedis' "${DEPLOY_LOG}" >&2 || true
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+if grep -F 'patch operations for ClusterRedis' "${DEPLOY_LOG}" | grep -qF '"/NumNodeGroups"'; then
+  echo "FAIL: #8750: the deploy re-sent the unchanged NumNodeGroups" >&2
+  exit 1
+fi
+SEED_LEFT="$( (aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null || true) | jq -c '[.resources.ClusterRedis.physicalId, (.resources.ClusterRedis.unsettledProperties // [])]')" \
+  || { echo "FAIL: #8750: could not read the state after the deploy" >&2; exit 1; }
+case "${SEED_LEFT}" in
+  "[\"${CLUSTER_RG_ID}\","*) ;;
+  *) echo "FAIL: #8750: ClusterRedis is no longer ${CLUSTER_RG_ID} (${SEED_LEFT}): replaced, not updated" >&2; exit 1 ;;
+esac
+case "${SEED_LEFT}" in
+  *NumNodeGroups*) echo "FAIL: #8750: the record still names NumNodeGroups unsettled (${SEED_LEFT})" >&2; exit 1 ;;
+esac
+echo "    OK: deployed over the seeded record without re-sending NumNodeGroups; the record no longer names it"
+
 echo "==> Step 2b (#7100): a NumNodeGroups change must be refused before any call (stateful replacement)"
 rg_ids() {
   aws elasticache describe-replication-groups --region "${REGION}" \

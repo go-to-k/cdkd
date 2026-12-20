@@ -671,9 +671,7 @@ const ROW_KEYS_MEASURED_APART: ReadonlyMap<string, ReadonlySet<string>> = new Ma
   // `AuthenticationMode` sent alone (a password change): succeeded, access
   // string kept (us-east-1, go-to-k/cdkd#8085).
   ['AWS::MemoryDB::User', new Set(['AccessString'])],
-  // Re-sent unchanged, either FAILED NotUpdatable alone and beside the other
-  // keys re-added (#8739); a sibling row key's change (unmeasured) never re-adds them.
-  ['AWS::ElastiCache::ReplicationGroup', new Set(['NumNodeGroups', 'NodeGroupConfiguration'])],
+  // The replication group's shard keys: `write-only-kept-immutable.ts` (#8739, #8750).
   ...NESTED_MEMBER_MEASURED_APART,
   ...IMMUTABLE_ON_RESEND_APART,
 ]);
