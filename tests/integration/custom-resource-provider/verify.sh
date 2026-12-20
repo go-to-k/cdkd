@@ -297,37 +297,52 @@ disarm_refusal() {
 # go-to-k/cdkd#8756: the trap's last resort when the record still holds the
 # handler's Lambda, role and policies (the disarm or the destroy failed):
 # delete them DIRECTLY, by the names the record holds, before the record is
-# dropped, so dropping it never leaves them in AWS untracked. Best effort,
-# each step logged; only `DeleteRefusalHandler*` records of this stack.
+# dropped. Only `DeleteRefusalHandler*` records of this stack. A step AWS
+# refuses for any reason but "already gone" leaves a SURVIVOR: the helper
+# names each on stderr and returns non-zero, and the caller then keeps the
+# record (dropping it would leave the survivor untracked) and fails the run.
 delete_held_handler() {
   ( set +eu
-    local state fn role policy name roles r
+    local state fn role policy name roles r out survivors=""
+    # One AWS step; "already gone" counts as done, anything else is a survivor.
+    step() { # usage: step "<what>" aws <args...>
+      local what="$1"
+      shift
+      echo "    cleanup: ${what}"
+      if ! out="$("$@" 2>&1)" && ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+        survivors="${survivors}${survivors:+, }${what}"
+      fi
+    }
     state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)" || exit 0
     fn="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::Lambda::Function") | .value.physicalId][0] // empty' <<<"${state}")"
     role="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::IAM::Role") | .value.physicalId][0] // empty' <<<"${state}")"
-    [ -n "${fn}" ] && echo "    cleanup: deleting the held handler function ${fn}" && \
-      aws lambda delete-function --region "${REGION}" --function-name "${fn}" >/dev/null
+    [ -n "${fn}" ] && step "delete the held handler function ${fn}" \
+      aws lambda delete-function --region "${REGION}" --function-name "${fn}"
     if [ -n "${role}" ]; then
-      for policy in $(aws iam list-role-policies --role-name "${role}" --query 'PolicyNames[]' --output text); do
-        echo "    cleanup: deleting inline policy ${policy} of the held role ${role}"
-        aws iam delete-role-policy --role-name "${role}" --policy-name "${policy}"
+      for policy in $(aws iam list-role-policies --role-name "${role}" --query 'PolicyNames[]' --output text 2>/dev/null); do
+        step "delete inline policy ${policy} of the held role ${role}" \
+          aws iam delete-role-policy --role-name "${role}" --policy-name "${policy}"
       done
-      for policy in $(aws iam list-attached-role-policies --role-name "${role}" --query 'AttachedPolicies[].PolicyArn' --output text); do
-        echo "    cleanup: detaching ${policy} from the held role ${role}"
-        aws iam detach-role-policy --role-name "${role}" --policy-arn "${policy}"
+      for policy in $(aws iam list-attached-role-policies --role-name "${role}" --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null); do
+        step "detach ${policy} from the held role ${role}" \
+          aws iam detach-role-policy --role-name "${role}" --policy-arn "${policy}"
       done
-      echo "    cleanup: deleting the held role ${role}"
-      aws iam delete-role --role-name "${role}"
+      step "delete the held role ${role}" aws iam delete-role --role-name "${role}"
     fi
     # A standalone policy on a role this record does not name (none today).
-    jq -r '.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::IAM::Policy") | [.value.properties.PolicyName, ((.value.properties.Roles // []) | join(" "))] | @tsv' <<<"${state}" |
-      while IFS=$'\t' read -r name roles; do
-        for r in ${roles}; do
-          [ "${r}" = "${role}" ] && continue
-          echo "    cleanup: deleting policy ${name} from role ${r}"
+    while IFS=$'\t' read -r name roles; do
+      for r in ${roles}; do
+        [ "${r}" = "${role}" ] && continue
+        step "delete policy ${name} from role ${r}" \
           aws iam delete-role-policy --role-name "${r}" --policy-name "${name}"
-        done
       done
+    done < <(jq -r '.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::IAM::Policy") | [.value.properties.PolicyName, ((.value.properties.Roles // []) | join(" "))] | @tsv' <<<"${state}")
+    if [ -n "${survivors}" ]; then
+      echo "FAIL: cleanup could not remove what the destroy kept for its retry: ${survivors}." >&2
+      echo "    The state record is KEPT so they stay tracked; remove them by hand, then" >&2
+      echo "    drop the record (s3://${STATE_BUCKET}/${STATE_KEY})." >&2
+      exit 1
+    fi
   )
 }
 
@@ -354,17 +369,24 @@ cleanup() {
       --region "${REGION}" \
       --yes
     # Still recorded after that destroy: delete the held handler by hand
-    # BEFORE the record goes (go-to-k/cdkd#8756).
-    delete_held_handler
-    # A record whose delete keeps being refused survives `state destroy`; the
-    # orphan command is the remedy cdkd's own skip warning names.
-    node "${LOCAL_DIST}" state orphan "${STACK}" \
-      --state-bucket "${STATE_BUCKET:-}" \
-      --stack-region "${REGION}" \
-      --force
+    # BEFORE the record goes (go-to-k/cdkd#8756). If any of it survives, the
+    # record is KEPT and the run fails below.
+    if ! delete_held_handler; then
+      held_survivors=1
+    else
+      # A record whose delete keeps being refused survives `state destroy`; the
+      # orphan command is the remedy cdkd's own skip warning names.
+      node "${LOCAL_DIST}" state orphan "${STACK}" \
+        --state-bucket "${STATE_BUCKET:-}" \
+        --stack-region "${REGION}" \
+        --force
+    fi
   fi
   if [ -n "${STATE_BUCKET:-}" ]; then
-    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
+    # Never while a held handler resource survived: the record tracks it.
+    if [ "${held_survivors:-0}" != 1 ]; then
+      aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
+    fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
     # Arm D: the sentinel rule this run planted on the SHARED state bucket.
     if ! lc_teardown; then
@@ -375,6 +397,11 @@ cleanup() {
   fi
   sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
   set -eu
+  # go-to-k/cdkd#8756: a held handler resource cleanup could not remove fails
+  # the run, whatever it was going to exit with.
+  if [ "${held_survivors:-0}" = 1 ]; then
+    exit 1
+  fi
 }
 
 trap cleanup EXIT

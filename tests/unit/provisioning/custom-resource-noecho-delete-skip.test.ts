@@ -101,7 +101,7 @@ describe('CustomResourceProvider.delete: a NoEcho mask in the recorded propertie
     // go-to-k/cdkd#8756: this run holds no template, so the destroy keeps what
     // the custom resource depends on for a `cdkd destroy` from the app, and
     // giving up drops only this record.
-    expect(text).toContain("'cdkd destroy' from the app may");
+    expect(text).toContain("re-run 'cdkd destroy' from the app, which sends the Delete");
     expect(text).toContain('tear down by hand what the handler manages');
     expect(text).toContain("cdkd state orphan '<stack>' --stack-region '<region>' --resource SeedCr");
     expect(send).not.toHaveBeenCalled();
@@ -138,7 +138,13 @@ describe('CustomResourceProvider.delete: a NoEcho mask in the recorded propertie
       { ServiceToken: LAMBDA_ARN, Password: 'plain', Other: SECRET_MASK },
       { stackDestroy: true }
     );
-    expect(result).toEqual({ outcome: 'skipped', reason: CR_MASKED_PROPERTIES_SKIP_REASON });
+    expect(result).toEqual({
+      outcome: 'skipped',
+      reason: CR_MASKED_PROPERTIES_SKIP_REASON,
+      // go-to-k/cdkd#8756: on a stack destroy, retried after a deploy records
+      // the coordinates.
+      retryNeedsDependencies: true,
+    });
     expect(send).not.toHaveBeenCalled();
   });
 });

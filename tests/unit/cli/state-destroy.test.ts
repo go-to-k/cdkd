@@ -794,6 +794,26 @@ describe('cdkd state destroy', () => {
     expect(message).not.toContain("removes the stack's state in that region");
   });
 
+  it('withholds the whole-stack state orphan when only a nested child kept blocked records (go-to-k/cdkd#8756)', async () => {
+    mockListStacks.mockResolvedValue([{ stackName: 'Bad', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValue({ state: makeStackState('Bad', 'us-east-1'), etag: '"x"' });
+    mockRunDestroyForStack.mockResolvedValueOnce({
+      stackName: 'Bad',
+      cancelled: false,
+      skippedEmpty: false,
+      deletedCount: 0,
+      errorCount: 1,
+      blockedCount: 0,
+      heldChildTargets: ['Bad~Child'],
+    });
+
+    await expect(runStateDestroy(['destroy', 'Bad', '--yes'])).rejects.toThrow();
+    const message = String(errorSpy.mock.calls[0]?.[0] ?? '');
+    expect(message).toContain('This run kept resources because a resource that depends on them');
+    expect(message).toContain("--resource '<logicalId>' drops only its record");
+    expect(message).not.toContain("removes the stack's state in that region");
+  });
+
   it('exits 2 when the runner SKIPPED a resource, even with zero errors (issue #1752)', async () => {
     // Twin of the destroy.ts branch: nothing FAILED, but cdkd left resources
     // whose delete it did not confirm and preserved their state records.
@@ -834,9 +854,10 @@ describe('cdkd state destroy', () => {
     expect(message).not.toContain('Repair the physicalId');
     expect(message).toContain(
       "whether repairing the record in state.json helps: where it does, repair it and re-run " +
-        "'cdkd state destroy'; a custom-resource Delete handler that reported FAILED, or whose request " +
-        'did not complete, kept its provider for a retry: fix what made it fail and re-run. ' +
-        'Otherwise delete the resources by hand'
+        "'cdkd state destroy'; a custom resource whose Delete handler reported FAILED, or whose request " +
+        'did not complete, kept what it depends on for a retry: fix what made it fail and re-run; ' +
+        "one skipped over a masked NoEcho value is retried the same way by 'cdkd destroy' from the " +
+        'app once the value resolves. To give up on one, or for any other skip, delete the resources by hand'
     );
     expect(message).toContain(
       // go-to-k/cdkd#8756: one record at a time, never the whole-stack form,

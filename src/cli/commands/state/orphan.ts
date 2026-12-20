@@ -573,7 +573,11 @@ async function stateOrphanResources(
         const otherRegions = childRefs.length - 1;
         // The CHILD's own region selects its record, which need not be the
         // parent's.
-        const childCommand = pasteableCommand('cdkd state orphan', [
+        // go-to-k/cdkd#8756: the pasteable line INSPECTS the child, never drops
+        // it whole: a destroy may have kept blocked resources in the child's
+        // record (nothing in state says so), and the whole drop would leave
+        // them in AWS untracked.
+        const childCommand = pasteableCommand('cdkd state show', [
           { value: child, hole: 'stack', opts: { plainIdent: true } },
           ...(childRef.region !== undefined
             ? [
@@ -585,27 +589,29 @@ async function stateOrphanResources(
                 },
               ]
             : []),
-          // The run's account flags (go-to-k/cdkd#4648): the drop removes the
-          // child record in the bucket this run read.
+          // The run's account flags (go-to-k/cdkd#4648): the record read is
+          // the one in the bucket this run read.
           ...accountArgs(recovery),
         ]);
         const accountClause = withheldAccountClause(recovery, 'the command below prints').trimEnd();
         throw new Error(
           `${capitalize(plainOrDescribed(id, 'logical id'))} has a nested stack's state record ` +
             `of its own. The child's resources are recorded there, and removing this row would ` +
-            `leave that record behind with nothing that removes it. Drop the child's record ` +
-            `first (it keeps the child's AWS resources; a child with nested stacks of its own ` +
-            `has records under '<child>~<logicalId>' too), then re-run. If a destroy left the child's ` +
-            `record (it kept blocked resources there), finish that destroy instead: ` +
-            `re-run it, or drop single records in the child with --resource, since dropping the child's ` +
-            `whole record leaves every resource it still lists in AWS untracked.` +
-            withheldTargetClause(childCommand, 'stack', 'cdkd state orphan') +
+            `leave that record behind with nothing that removes it. Inspect the child's record ` +
+            `with the command below first. If a destroy left it (it kept blocked resources there, ` +
+            `printed as 'not deleted'), finish that destroy instead: re-run it, or drop single ` +
+            `records in the child with 'cdkd state orphan' and --resource, since dropping the ` +
+            `child's whole record leaves every resource it still lists in AWS untracked. Otherwise ` +
+            `drop the child's record with 'cdkd state orphan' on the same name and region (it keeps ` +
+            `the child's AWS resources; a child with nested stacks of its own has records under ` +
+            `'<child>~<logicalId>' too), then re-run.` +
+            withheldTargetClause(childCommand, 'stack', 'cdkd state show') +
             (otherRegions > 0
               ? ` The child also has records in ${otherRegions} other region(s); ` +
-                `${proseQuoted(cdkdRemedy('cdkd state list'))} shows them, and each needs the same drop.`
+                `${proseQuoted(cdkdRemedy('cdkd state list'))} shows them, and each needs the same check.`
               : '') +
             (accountClause === '' ? '' : ` ${accountClause}`) +
-            `\nDrop the child with: ${childCommand.command}`
+            `\nInspect the child with: ${childCommand.command}`
         );
       }
 

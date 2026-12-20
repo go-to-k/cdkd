@@ -596,6 +596,10 @@ export function printDestroySummary({
       : []),
     ...[...new Set(heldChildren)].map((t) => `nested stack ${plainOrDescribed(t, 'stack name')}'s`),
   ];
+  // EVERY "Drop the record with" line of every arm goes through this one
+  // helper, so no arm can offer a held record (Codex review X1).
+  const dropHint = (targets: readonly string[]): string =>
+    hintFor('cdkd state orphan', droppable(targets), 'Drop the record with');
   const blockedDropNote =
     heldRecords.length > 0
       ? ` Do not drop the whole record of a stack that keeps blocked resources — ` +
@@ -623,7 +627,7 @@ export function printDestroySummary({
     // so the text names each and points at the lines carrying the cause.
     const targets = [...skippedStateTargets];
     const showHint = hintFor('cdkd state show', targets, 'Inspect it with');
-    const orphanHint = hintFor('cdkd state orphan', droppable(targets), 'Drop the record with');
+    const orphanHint = dropHint(targets);
     logger.warn(
       `\n${yellow('⚠')} ${bold(`Stack ${plainOrDescribed(stackName, 'stack name')} partially destroyed`)} (${green(result.deletedCount)} deleted${retainedSuffix}${skippedSuffix}${guardSuffix}, ${result.errorCount} errors). ` +
         `cdkd did not confirm the skipped resource(s) were deleted, so they may still exist ` +
@@ -649,10 +653,7 @@ export function printDestroySummary({
     const failedTargets = failedStateTargets.size > 0 ? [...failedStateTargets] : [stackName];
     // go-to-k/cdkd#4584: never while a journaled resource failed — dropping
     // the record deletes the journal, that resource's only record.
-    const orphanHint =
-      journaledOrphanFailures > 0
-        ? ''
-        : hintFor('cdkd state orphan', droppable(failedTargets), 'Drop the record with');
+    const orphanHint = journaledOrphanFailures > 0 ? '' : dropHint(failedTargets);
     // Issue #1777: a run can carry BOTH kinds at once, and this arm owns that
     // case (the skip-only arm above is unreachable once errorCount > 0). The
     // counters already print `, N skipped`, so saying nothing about them here
@@ -673,13 +674,11 @@ export function printDestroySummary({
     // go-to-k/cdkd#4584: dropping THIS stack's record deletes its journal,
     // the only record of a journaled resource whose delete failed — so its
     // own target is never offered while one did (a nested child's is).
-    const droppableSkipped =
-      journaledOrphanFailures > 0
-        ? skippedTargets.filter((t) => t !== stackName)
-        : droppable(skippedTargets);
     const skippedCommands =
       hintFor('cdkd state show', skippedTargets, 'Inspect it with') +
-      hintFor('cdkd state orphan', droppableSkipped, 'Drop the record with');
+      dropHint(
+        journaledOrphanFailures > 0 ? skippedTargets.filter((t) => t !== stackName) : skippedTargets
+      );
     // ACROSS the two calls as well as within each: a stack with one FAILED
     // and one SKIPPED resource puts the same state target in both sets, and
     // `hintFor` cannot see the other call's output (m6 of the

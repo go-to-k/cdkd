@@ -145,11 +145,11 @@ const ARMS: Arm[] = [
     },
     lambda: functionActive,
   },
-  // A run that holds the template and still could not re-resolve it: no
-  // later destroy will either, so nothing is held.
+  // A run that holds the template and still could not re-resolve it: a
+  // binding that failed here can resolve next run, so it is held too.
   {
     reason: skipReasons.CR_NOECHO_PROPERTIES_SKIP_REASON,
-    retry: false,
+    retry: true,
     record: {
       properties: { ServiceToken: SERVICE_TOKEN, Password: SECRET_MASK },
       noEchoLeaves: [['Password']],
@@ -164,9 +164,10 @@ const ARMS: Arm[] = [
       },
     },
   },
+  // Retried after a deploy records which positions hold a NoEcho value.
   {
     reason: skipReasons.CR_MASKED_PROPERTIES_SKIP_REASON,
-    retry: false,
+    retry: true,
     record: { properties: { ServiceToken: SERVICE_TOKEN, Password: SECRET_MASK } },
     lambda: functionActive,
   },

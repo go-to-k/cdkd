@@ -94,21 +94,21 @@ export function noEchoPropertiesRemedy(
   logicalId: string
 ): string {
   if (context?.supersededCopy === true) return CR_SUPERSEDED_COPY_REMEDY;
+  // ONE predicate decides both this text and the outcome's flag.
   if (noEchoSkipIsRetry(context)) {
     return (
-      `cdkd is KEEPING the state record and the run exits non-zero. This run holds no template to ` +
-      `re-resolve the value; ${proseQuoted(cdkdRemedy('cdkd destroy'))} from the app may (see above), ` +
-      `so the destroy KEPT every resource of this stack the custom resource depends on for that ` +
-      `run to reach the handler. ${crGiveUpOneRecord(logicalId)}`
+      `cdkd is KEEPING the state record and the run exits non-zero, and the destroy KEPT every ` +
+      `resource of this stack the custom resource depends on: once the values can be ` +
+      `re-resolved (see above), re-run ${proseQuoted(cdkdRemedy('cdkd destroy'))} from the app, ` +
+      `which sends the Delete. ${crGiveUpOneRecord(logicalId)}`
     );
   }
-  return context?.stackDestroy === true
-    ? `cdkd is KEEPING the state record and the run exits non-zero, and every re-run skips it again. ` +
-        `Tear down what the handler manages by hand, then drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
-    : `This delete is not part of a stack destroy (a 'cdkd deploy' template removal, replacement or rollback, ` +
-        `or a 'cdkd rollback'). For a resource removed from the template the record is KEPT and every ` +
-        `'cdkd deploy' skips it again: tear down what the handler manages by hand. ` +
-        crDeploySkipTail(logicalId);
+  return (
+    `This delete is not part of a stack destroy (a 'cdkd deploy' template removal, replacement or rollback, ` +
+    `or a 'cdkd rollback'). For a resource removed from the template the record is KEPT and every ` +
+    `'cdkd deploy' skips it again: tear down what the handler manages by hand. ` +
+    crDeploySkipTail(logicalId)
+  );
 }
 
 /**
@@ -309,20 +309,17 @@ export const CR_SUPERSEDED_COPY_REMEDY =
   `first), and keeps nothing for a retry. Tear down what the handler manages by hand.`;
 
 /**
- * The NoEcho-mask skip on a stack destroy that holds no template to
- * re-resolve the value (`DeleteContext.noEchoReresolver` and
- * `noEchoDeleteValues` both absent: `cdkd state
- * destroy`, or `cdkd destroy` of a stack its app no longer synthesizes). A
- * `cdkd destroy` from the app may re-resolve it (`NOECHO_RERESOLUTION_BOUND`)
- * and reach the handler, so the skip is a retry (go-to-k/cdkd#8756, C5).
+ * Whether a custom resource's NoEcho-mask skip (a coordinate left unresolved,
+ * or a mask no coordinate names) is a RETRY on this delete (go-to-k/cdkd#8756):
+ * on every stack destroy of the resource's own record. Whether this run held
+ * a template proves nothing permanent (a parameter binding that failed here
+ * can resolve next run, and a `cdkd deploy` records an unannotated mask's
+ * coordinates), so the destroy holds what the resource depends on: holding
+ * more is the safe side. ONE predicate for the warning text and the
+ * outcome's flag. Not on a replaced old copy, which keeps no record.
  */
 export function noEchoSkipIsRetry(context: DeleteContext | undefined): boolean {
-  return (
-    context?.stackDestroy === true &&
-    context.supersededCopy !== true &&
-    context.noEchoReresolver === undefined &&
-    context.noEchoDeleteValues === undefined
-  );
+  return context?.stackDestroy === true && context.supersededCopy !== true;
 }
 
 export const DEPLOY_SKIP_CAVEAT =

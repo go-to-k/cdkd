@@ -176,7 +176,8 @@ export async function deleteImpl(
     return {
       outcome: 'skipped',
       reason: CR_NOECHO_PROPERTIES_SKIP_REASON,
-      // go-to-k/cdkd#8756: a destroy from the app may re-resolve the value.
+      // go-to-k/cdkd#8756: retried once the values resolve; the warning's
+      // remedy reads the same predicate.
       ...(noEchoSkipIsRetry(context) && { retryNeedsDependencies: true as const }),
     };
   }
@@ -197,7 +198,12 @@ export async function deleteImpl(
         `sends the delete. ` +
         safeMsg`${noEchoPropertiesRemedy(context, logicalId)}`
     );
-    return { outcome: 'skipped', reason: CR_MASKED_PROPERTIES_SKIP_REASON };
+    return {
+      outcome: 'skipped',
+      reason: CR_MASKED_PROPERTIES_SKIP_REASON,
+      // go-to-k/cdkd#8756: retried after a deploy records the coordinates.
+      ...(noEchoSkipIsRetry(context) && { retryNeedsDependencies: true as const }),
+    };
   }
   // The re-resolved values' masker, for every message below that can carry
   // a payload value (the handler's reason, its log, an invoke error).

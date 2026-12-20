@@ -127,12 +127,16 @@ describe('CustomResourceProvider.delete: re-resolved NoEcho coordinates (go-to-k
         stackDestroy: true,
       }
     );
-    // A caller that held the template and still could not re-resolve every
-    // coordinate: no later destroy will either, so nothing is held (#8756).
-    expect(result).toEqual({ outcome: 'skipped', reason: CR_NOECHO_PROPERTIES_SKIP_REASON });
+    // go-to-k/cdkd#8756: a binding that failed in this run can resolve in the
+    // next, so the destroy holds what the custom resource depends on.
+    expect(result).toEqual({
+      outcome: 'skipped',
+      reason: CR_NOECHO_PROPERTIES_SKIP_REASON,
+      retryNeedsDependencies: true,
+    });
     expect(mockLambdaSend).not.toHaveBeenCalled();
     const text = logged.join('\n');
-    expect(text).toContain('every re-run skips it again');
+    expect(text).toContain('once the values can be re-resolved (see above)');
     // Names only the coordinate left unresolved, and when cdkd re-resolves.
     expect(text).toContain('recorded in state with B holding');
     expect(text).toContain("only where it holds the template ('cdkd destroy'");
@@ -175,7 +179,13 @@ describe('CustomResourceProvider.delete: re-resolved NoEcho coordinates (go-to-k
           ...(offered !== undefined && { noEchoDeleteValues: values(offered) }),
         }
       );
-      expect(result).toEqual({ outcome: 'skipped', reason: CR_MASKED_PROPERTIES_SKIP_REASON });
+      expect(result).toEqual({
+      outcome: 'skipped',
+      reason: CR_MASKED_PROPERTIES_SKIP_REASON,
+      // go-to-k/cdkd#8756: on a stack destroy, retried after a deploy records
+      // the coordinates.
+      retryNeedsDependencies: true,
+    });
       expect(mockLambdaSend).not.toHaveBeenCalled();
       expect(logged.join('\n')).toContain('which no NoEcho coordinate of the record names');
       // The import / scrub remedy: a deploy records the positions first.

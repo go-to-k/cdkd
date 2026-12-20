@@ -88,9 +88,10 @@ export function recordDestroyEvent(
 export const SKIPPED_REMEDY =
   `Each 'skipped (...)' line above names its cause, and its warning says whether ` +
   `repairing the record in state.json helps. Where it does, repair it and re-run. ` +
-  `A custom-resource Delete handler that reported FAILED, or whose request did not complete, ` +
-  `kept its provider for a retry: fix what made it fail and re-run. ` +
-  `Otherwise delete the resources by hand, then drop the records.`;
+  `A custom resource whose Delete handler reported FAILED, or whose request did not complete, ` +
+  `kept what it depends on for a retry: fix what made it fail and re-run; one skipped over a ` +
+  `masked NoEcho value is retried the same way by 'cdkd destroy' from the app once the value ` +
+  `resolves. To give up on one, or for any other skip, delete the resources by hand, then drop the records.`;
 
 /**
  * Count how many resources in a stack's recorded state appear to have

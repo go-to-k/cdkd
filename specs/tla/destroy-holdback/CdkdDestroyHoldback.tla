@@ -26,8 +26,8 @@
                    retryNeedsDependencies (delete-resource.ts:682).
      outcome       what the provider answers, fixed per resource: deleted;
                    failed; a skip whose retry needs the dependencies (the
-                   custom-resource handler arms, delete.ts:318, :364, and
-                   its NoEcho arm in a run holding no template, :180; a
+                   custom-resource handler arms, delete.ts:324, :370, and
+                   its two NoEcho-mask arms on a stack destroy, :181, :205; a
                    nested stack row whose child kept one, nested-stack/
                    delete.ts:347); a skip that blocks nothing (an
                    unaddressable record, a backing Lambda already gone).

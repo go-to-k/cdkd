@@ -27,7 +27,7 @@ or could not be reached is retried, like a failed delete. It is part of
 ## Custom resources
 
 A custom resource is deleted by sending a `Delete` request to its handler, a
-Lambda function. When cdkd cannot confirm that the handler did its work, it
+Lambda function or an SNS topic. When cdkd cannot confirm that the handler did its work, it
 skips the resource. These are the skips most stacks can meet.
 
 In all three cases below cdkd found the resource correctly, so nothing in the
@@ -112,7 +112,7 @@ to repair the entry in `state.json` and run the destroy again.
 | A composite `physicalId` does not decode | Repair it to the format the warning names |
 | A property the delete needs is missing | Repair the property |
 | A principal list is not a list of IAM names | Repair the list |
-| A property is stored as `***` or as a secret reference | Delete the resource by hand, then drop the entry |
+| A property is stored as `***` or as a secret reference | Delete the resource by hand, then drop the entry (a custom resource is retried instead; see below) |
 | A nested stack's own destroy skipped a resource or was interrupted | Repair the nested stack's record |
 
 More on each row:
@@ -129,10 +129,13 @@ More on each row:
 - **`***` or a secret reference.** cdkd stores a secret as the mask `***` or
   as its `{{resolve:...}}` expression, and neither names anything in AWS.
   Repairing does not help here, because a redeploy records the same thing
-  again. One case is retried instead: a custom resource whose properties hold
-  a `NoEcho` parameter's value. `cdkd destroy` run from the app re-resolves
-  it and sends the `Delete`, so a destroy without the app (`cdkd state
-  destroy`) keeps what the custom resource depends on for that run.
+  again. A custom resource whose properties hold the `***` of a `NoEcho` value
+  is retried instead: the destroy keeps what the custom resource depends on,
+  and `cdkd destroy` run from the app sends the `Delete` once it can
+  re-resolve the value (for a record `cdkd import` or `cdkd scrub` wrote,
+  after a `cdkd deploy` records which positions hold one). To give up on it,
+  tear down what the handler manages by hand and drop only its entry with
+  `cdkd state orphan ... --resource <logicalId>`.
 - **A nested stack.** Its record is named `<parent>~<childLogicalId>`, and
   the summary names it.
 
@@ -260,7 +263,9 @@ resource fails like any other failed delete:
 The command the summary prints targets the child's state file
 (`cdkd state orphan '<parent>~<child>'`), because the failed resource lives in
 the child. Do not orphan the parent instead: that would drop the entry that
-keeps the child reachable.
+keeps the child reachable. While the child's own destroy keeps resources
+blocked (printed as `not deleted`), the summary withholds that command: drop
+single entries in the child with `--resource`, or re-run the destroy.
 
 A run with both errors and skips prints each remedy separately.
 

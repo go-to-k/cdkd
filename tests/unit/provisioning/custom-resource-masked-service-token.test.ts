@@ -177,7 +177,7 @@ describe('CustomResourceProvider.delete: a masked ServiceToken (issue #3938)', (
           ServiceToken: LAMBDA_ARN,
           Upstream: SECRET_MASK,
         }, STACK_DESTROY)
-      ).resolves.toEqual({ outcome: 'skipped', reason: CR_MASKED_PROPERTIES_SKIP_REASON });
+      ).resolves.toMatchObject({ outcome: 'skipped', reason: CR_MASKED_PROPERTIES_SKIP_REASON });
 
       expect(send).not.toHaveBeenCalled();
     });

@@ -35,8 +35,10 @@ export function skippedDestroyMessage(
         ? cdkdRemedy('cdkd destroy')
         : cdkdRemedy('cdkd state destroy')
     }'; ` +
-    `a custom-resource Delete handler that reported FAILED, or whose request did not complete, ` +
-    `kept its provider for a retry: fix what made it fail and re-run. Otherwise delete the ` +
+    `a custom resource whose Delete handler reported FAILED, or whose request did not complete, ` +
+    `kept what it depends on for a retry: fix what made it fail and re-run; one skipped over a ` +
+    `masked NoEcho value is retried the same way by 'cdkd destroy' from the app once the value ` +
+    `resolves. To give up on one, or for any other skip, delete the ` +
     `resources by hand and drop each record with ${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }, { flag: '--resource', hole: 'logicalId' }]).command} ` +
     `(without --resource it also drops the records a destroy kept for a retry, leaving those resources in AWS untracked).` +
     (totalOrphanSkips > 0 ? ` Separately, ${orphanSentence}` : '')
