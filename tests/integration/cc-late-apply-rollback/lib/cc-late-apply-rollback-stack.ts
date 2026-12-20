@@ -22,8 +22,15 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  *             a removal of an unsettled property)
  * - `nodescfail`: `nodesc` plus the refused queue (go-to-k/cdkd#8493: the
  *             rollback re-adds the description the forward update removed)
+ * - `taskfail`: the base values, the task's run-command parameters gaining a
+ *             `Comment` only this phase declares, plus the refused queue
+ *             (go-to-k/cdkd#8726: the rollback removes that member)
+ *
+ * Every phase also declares a Cloud Control-routed maintenance window task
+ * with a nested `TaskInvocationParameters` block.
  *
  * covers: AWS::SSM::MaintenanceWindow
+ * covers: AWS::SSM::MaintenanceWindowTask
  * covers: AWS::SQS::Queue
  */
 export class CcLateApplyRollbackStack extends cdk.Stack {
@@ -60,9 +67,15 @@ export class CcLateApplyRollbackStack extends cdk.Stack {
         duration: 2,
         allowUnassociatedTargets: false,
       },
+      taskfail: {
+        schedule: 'cron(0 2 ? * SAT *)',
+        duration: 2,
+        allowUnassociatedTargets: false,
+        description: 'mw base',
+      },
     }[phase];
     if (values === undefined) {
-      throw new Error(`unknown phase '${phase}' (base | fail | fail2 | nodesc | nodescfail)`);
+      throw new Error(`unknown phase '${phase}' (base | fail | fail2 | nodesc | nodescfail | taskfail)`);
     }
 
     const mw = new ssm.CfnMaintenanceWindow(this, 'Mw', {
@@ -70,6 +83,29 @@ export class CcLateApplyRollbackStack extends cdk.Stack {
       cutoff: 1,
       ...values,
     });
+
+    // go-to-k/cdkd#8726: `Comment` is declared by the `taskfail` phase only.
+    const task = new ssm.CfnMaintenanceWindowTask(this, 'Task', {
+      windowId: mw.ref,
+      taskArn: 'AWS-RunShellScript',
+      taskType: 'RUN_COMMAND',
+      priority: 1,
+      maxConcurrency: '1',
+      maxErrors: '1',
+      targets: [{ key: 'InstanceIds', values: ['i-0123456789abcdef0'] }],
+      taskInvocationParameters: {
+        maintenanceWindowRunCommandParameters: {
+          timeoutSeconds: 600,
+          parameters: { commands: ['echo hi'] },
+          ...(phase === 'taskfail' && { comment: 'forward-added' }),
+        },
+      },
+    });
+    if (phase === 'taskfail') {
+      // The deploy fails after the task's update (the dependency) completed.
+      const bad = new sqs.CfnQueue(this, 'Bad', { messageRetentionPeriod: 1 });
+      bad.addDependency(task);
+    }
 
     if (phase === 'fail' || phase === 'fail2' || phase === 'nodescfail') {
       // MessageRetentionPeriod must be 60..1209600; AWS refuses 1, so the

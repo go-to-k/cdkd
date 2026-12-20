@@ -61,7 +61,7 @@
               success path (deploy-flow.ts:777, observed-capture.ts:257-325),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
-              is the record at deploy start (provision-node.ts:90, :465).
+              is the record at deploy start (provision-node.ts:91, :466).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
               (deploy-flow.ts:398, observed-capture.ts:403) and drained on
@@ -231,7 +231,7 @@
           when it has one (replay-observed-refresh.ts:115-122); P stays
           unsettled only if declared and not shown, or undeclared while the
           read still shows the forward value, not the snapshot
-          (replay-revert.ts:870, #8464).
+          (replay-revert.ts:867, #8464).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:754 passes the

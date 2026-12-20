@@ -442,6 +442,10 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
       expect(messageOf(journalWith([{ ...op, properties: bad }]))).toContain(
         `segments[0].operations[0].properties must be an object when present (got ${k}).`
       );
+      // go-to-k/cdkd#8726: the revert's re-send reads it as a bag too.
+      expect(messageOf(journalWith([{ ...op, forwardUnsettledValues: bad }]))).toContain(
+        `segments[0].operations[0].forwardUnsettledValues must be an object when present (got ${k}).`
+      );
     }
     // `oldResourceRetained` selects the readopt arm through `??`, so a truthy
     // non-boolean skips the re-create and re-points state at the old id.

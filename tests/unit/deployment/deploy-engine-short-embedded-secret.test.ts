@@ -372,6 +372,60 @@ describe('DeployEngine - an embedded 1-3 character secret persists as its token 
     );
   });
 
+  it('a completed UPDATE that left a key unsettled journals its template value redacted (go-to-k/cdkd#8726)', async () => {
+    // The revert of a completed update reads the forward template's value of
+    // each key it left unsettled: the record holds the PREVIOUS value there.
+    // A new journal field, so it is walked like `attemptedProperties`.
+    mockStateBackend.getState!.mockResolvedValue({
+      state: priorState({ Handler: 'old.handler' }),
+      etag: 'etag-1',
+    });
+    mockDagBuilder.getExecutionLevels!.mockReturnValue([['Fn'], ['Bad']]);
+    mockDagBuilder.getDirectDependencies!.mockImplementation((_dag: unknown, id: string) =>
+      id === 'Bad' ? ['Fn'] : []
+    );
+    mockProvider.update!.mockResolvedValue({
+      physicalId: 'fn-phys',
+      wasReplaced: false,
+      leftUnsettled: ['Environment'],
+    });
+    mockProvider.create!.mockRejectedValue(new Error('AWS rejected the CREATE'));
+    const twoResources: CloudFormationTemplate = {
+      Resources: {
+        Fn: { Type: RESOURCE_TYPE, Properties: DESIRED },
+        Bad: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'bad' } },
+      },
+    };
+    mockDiffCalculator.calculateDiff!.mockResolvedValue(
+      new Map<string, ResourceChange>([
+        ...changeMap('UPDATE', { Handler: 'old.handler' }),
+        [
+          'Bad',
+          {
+            logicalId: 'Bad',
+            changeType: 'CREATE',
+            resourceType: 'AWS::SQS::Queue',
+            desiredProperties: { QueueName: 'bad' },
+          },
+        ],
+      ])
+    );
+
+    await makeEngine({ noRollback: true })
+      .deploy(stackName, twoResources)
+      .catch(() => undefined);
+
+    const segment = mockStateBackend.appendRollbackJournalSegment!.mock.calls.at(-1)![2] as {
+      operations?: Array<{ logicalId: string; forwardUnsettledValues?: Record<string, unknown> }>;
+    };
+    const completed = segment.operations!.find((op) => op.logicalId === 'Fn')!;
+    expect(Object.keys(completed.forwardUnsettledValues ?? {})).toEqual(['Environment']);
+    expect(envOf(completed.forwardUnsettledValues)['PORT_LITERAL']).toBe(PORT_LITERAL_SOURCE);
+    expect(envOf(completed.forwardUnsettledValues)['PIN_WHOLE']).toBe(PIN_EXPR_STAGED);
+    expect(JSON.stringify(segment)).not.toContain(PORT_LITERAL_PLAINTEXT);
+    expect(JSON.stringify(segment)).not.toContain(JSON.stringify(PIN));
+  });
+
   it('a FAILED op\'s journaled attemptedProperties is the resolver\'s own output and holds the token', async () => {
     // The provider threw, so `propertiesToRecord` never ran for this bag; the
     // journal's `attemptedProperties` is `resolvedProps` itself, redacted by

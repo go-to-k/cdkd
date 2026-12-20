@@ -69,7 +69,7 @@ cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean
 cc-kept-removal-omission	2026-12-15T16:37:04Z	PASS	450	verify.sh	rc ok, orph clean, us-east-1
-cc-late-apply-rollback	2026-12-17T07:40:11Z	PASS	1518	verify.sh	all 8 arms pass at d1540d31d (arm 7 deploy-readd #8509; pre-fix tree fails arm 7), destroy 0 errors, orph clean
+cc-late-apply-rollback	2026-12-20T18:23:35Z	PASS	1413	verify.sh	rc ok incl. arm 8 (#8726), orph clean
 cc-model-dependent-deletes	2026-12-12T15:20:23Z	PASS	230	verify.sh	final sha 015bd939f rc 0 orph clean
 cc-mrsc-global-table-destroy	2026-12-17T14:59:14Z	PASS	386	verify.sh	rc ok, orph clean; #8541 at f358e4d; own bucket
 cc-nat-secondary-count	2026-12-16T02:53:16Z	PASS	445	verify.sh	us-east-1; count and explicit zero reverted in place, 5 deleted, 0 errors, 0 orphans; all own S3 versions purged

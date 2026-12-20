@@ -607,6 +607,16 @@ export interface UpdateContext extends SecretMaskingContext {
   unsettledRecordedValues?: Readonly<Record<string, unknown>> | undefined;
 
   /**
+   * go-to-k/cdkd#8726: on a completed UPDATE's revert, the forward update's
+   * template value of each unsettled name it journaled
+   * (`CompletedOperation.forwardUnsettledValues`). The re-send reads only its
+   * member KEYS, to remove a nested member only the forward template declared,
+   * in place of {@link unsettledRecordedValues} for that name; it is never
+   * written into a record (it may hold the resolved plaintext of a secret).
+   */
+  unsettledForwardValues?: Readonly<Record<string, unknown>> | undefined;
+
+  /**
    * go-to-k/cdkd#7538: the `observedProperties` of the record this
    * TEMPLATE-path update starts from, verbatim: what AWS held after the last
    * deploy that record committed. A failed update does not refresh it, so
