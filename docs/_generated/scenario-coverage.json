@@ -3077,6 +3077,11 @@
       "scenarios": []
     },
     {
+      "name": "opensearch-application-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "opensearch-domain-aiml",
       "annotated": false,
       "scenarios": []
@@ -5333,6 +5338,7 @@
     "noecho-parameter-masking",
     "noecho-restapi-body-mac",
     "opaque-fresh-role",
+    "opensearch-application-tags",
     "opensearch-domain-aiml",
     "orphan-getatt-takeover",
     "partial-create-handback",

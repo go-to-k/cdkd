@@ -16,6 +16,7 @@ import {
 import { carriedLivePaths } from './cc-nested-create-only-patch.js';
 import { withoutParentEmptyingRemovals } from './cc-emptied-parent-removals.js';
 import { withMeasuredOmittedEnablersDeclared } from './cc-read-model-omitted-enablers.js';
+import { refusalText, sendWithoutUpFrontRemovals } from './cc-up-front-removal-fallback.js';
 import {
   isContentRefusalCode,
   nameSpelledIn,
@@ -426,6 +427,7 @@ export function retryDebugLogs(
   onDeclaredSpellingRetry: (paths: readonly string[]) => void;
   onDeclaredSpellingSent: (paths: readonly string[]) => void;
   onOmittedEnablerSent: (paths: readonly string[]) => void;
+  onUpFrontRemovalsDropped: (paths: readonly string[]) => void;
 } {
   return {
     onRetry: (refusals) =>
@@ -436,6 +438,10 @@ export function retryDebugLogs(
     onRemovalRefused: (paths) =>
       log(
         `${logicalId}: the update was refused over the removal of undeclared read-back empty ${paths.map((p) => displayIdent(p)).join(', ')}; re-sending it with those members kept (go-to-k/cdkd#8145)`
+      ),
+    onUpFrontRemovalsDropped: (paths) =>
+      log(
+        `${logicalId}: the update was refused without naming a member; re-sending it once keeping the read-back empty ${paths.map((p) => displayIdent(p)).join(', ')} (go-to-k/cdkd#8708)`
       ),
     // go-to-k/cdkd#8165: the refusal named members AWS filled in.
     onNamedMemberRetry: (paths) =>
@@ -706,6 +712,8 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
   /** A refusal named these up-front removals; the update is re-sent without them. */
   onRemovalRefused?: (paths: readonly string[]) => void;
+  /** An unnamed refusal: re-sent once without every up-front removal (go-to-k/cdkd#8708). */
+  onUpFrontRemovalsDropped?: (paths: readonly string[]) => void;
   /**
    * go-to-k/cdkd#8165: `desired` is the template's properties (a deploy or a
    * rollback replay), so a member it lacks is AWS-filled, and a refusal that
@@ -788,29 +796,18 @@ export async function sendWithEmptyKeyRetry<T>(args: {
       return await args.send(patch);
     } catch (error) {
       const named = removalsNamedIn(error, preRemovals);
-      if (named.length === 0) return retryEmptyMemberRefusal(args, patch, error);
+      if (named.length === 0) {
+        // #8708: a refusal no other retry takes falls back to the pre-#8078 request.
+        const empty = parseEmptyMemberRefusals(error) !== undefined;
+        const later = (e: unknown) =>
+          sendWithoutUpFrontRemovals(e, error, empty, preRemovals, base, args);
+        return retryEmptyMemberRefusal(args, patch, error).catch(later);
+      }
       preRemovals = preRemovals.filter((op) => !named.includes(op));
       patch = [...base, ...preRemovals];
       args.onRemovalRefused?.(named.map((op) => op.path));
     }
   }
-}
-
-/**
- * AWS's own text of an update REFUSAL: Cloud Control's synchronous
- * `ValidationException`, or the handler's message in the update's `FAILED`
- * event with cdkd's `UPDATE failed for <logicalId>: ` prefix cut, so a logical
- * id never matches. `undefined` for anything else (a timeout, an abandoned or
- * interrupted wait, a missing request token): re-sending while the first
- * operation may still run would bury its error (go-to-k/cdkd#8145 review).
- */
-function refusalText(error: unknown): string | undefined {
-  const { name, message, ccOperation } = errorFields(error);
-  if (message === undefined) return undefined;
-  if (name === 'ValidationException') return message;
-  if (name !== 'CloudControlOperationFailedError' || ccOperation !== 'UPDATE') return undefined;
-  const cut = /^UPDATE failed for [^:\s]+: /.exec(message);
-  return cut === null ? undefined : message.slice(cut[0].length);
 }
 
 /**

@@ -230,17 +230,19 @@ describe('a refusal naming an up-front removal re-sends without it (go-to-k/cdkd
     expect(sends).toHaveLength(3);
   });
 
-  it('propagates a refusal naming no removal (a whole-word match only), with one send', async () => {
-    const { result, sends, onRemovalRefused } = await run([() => refused('FooBar')]);
+  it('names no removal on a whole-word miss: one #8708 re-send keeps every empty member', async () => {
+    const { result, sends, onRemovalRefused } = await run([() => refused('FooBar'), () => refused('FooBar')]);
     await expect(result).rejects.toThrow('FooBar');
-    expect(sends).toHaveLength(1);
+    expect(sends).toEqual([[CHANGE, { op: 'remove', path: '/Foo' }, { op: 'remove', path: '/Bar' }, { op: 'remove', path: '/Baz' }], [CHANGE]]);
     expect(onRemovalRefused).not.toHaveBeenCalled();
   });
 
   it('propagates the refusal once every named removal is gone and it still fails', async () => {
-    const { result, sends } = await run([() => refused('Foo'), () => refused('Foo')]);
+    const { result, sends } = await run([() => refused('Foo'), () => refused('Foo'), () => refused('Foo')]);
     await expect(result).rejects.toThrow('Foo');
-    expect(sends).toHaveLength(2);
+    // The third is #8708's re-send keeping every empty member.
+    expect(sends).toHaveLength(3);
+    expect(sends[2]).toEqual([CHANGE]);
   });
 
   it('matches a synchronous ValidationException, and an acronym-led name in API spelling', async () => {
@@ -284,9 +286,10 @@ describe('a refusal naming an up-front removal re-sends without it (go-to-k/cdkd
   });
 
   it('never matches the logical id in the FAILED prefix', async () => {
-    const { result, sends } = await run([() => refused('SomethingElse', 'Foo')]);
+    const { result, sends, onRemovalRefused } = await run([() => refused('SomethingElse', 'Foo'), () => refused('SomethingElse', 'Foo')]);
     await expect(result).rejects.toThrow('SomethingElse');
-    expect(sends).toHaveLength(1);
+    expect(onRemovalRefused).not.toHaveBeenCalled();
+    expect(sends.map((ops) => ops.some((op) => op.path === '/Foo'))).toEqual([true, false]);
   });
 
   it('hands the narrowed patch to the empty-member retry when the re-send is refused over an empty member', async () => {
@@ -320,9 +323,9 @@ describe('a refusal naming an up-front removal re-sends without it (go-to-k/cdkd
   });
 
   it('never drops an op of the caller patch', async () => {
-    const { result, sends } = await run([() => refused('Other')]);
+    const { result, sends } = await run([() => refused('Other'), () => refused('Other')]);
     await expect(result).rejects.toThrow('Other');
-    expect(sends).toHaveLength(1);
+    expect(sends.map((ops) => ops[0])).toEqual([CHANGE, CHANGE]);
   });
 });
 
