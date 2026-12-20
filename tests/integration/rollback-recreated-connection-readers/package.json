@@ -1,0 +1,19 @@
+{
+  "name": "cdkd-integ-rollback-recreated-connection-readers",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd rollback re-creating an OOB-deleted Connection moves its ApiDestination to the re-created ARN (#8768)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

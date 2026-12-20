@@ -580,6 +580,7 @@ rollback-minted-id-survivor	2026-12-15T01:09:46Z	PASS	60	verify.sh	PR 8322, dest
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-observed-baseline-refresh	2026-12-19T18:21:07Z	PASS	141	verify.sh	rc ok, orph clean; #8661 on #8678
 rollback-orphan-reader-keep	2026-12-16T20:26:02Z	PASS	100	verify.sh	rc ok, orph clean
+rollback-recreated-connection-readers	2026-12-20T18:28:29Z	PASS	181	verify.sh	rc ok, orph clean
 rollback-regenerated-secret	2026-12-02T02:44:27Z	PASS	191	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-replacement-retain	2026-12-02T02:44:27Z	PASS	110	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-replay-cc-generated-name	2026-12-02T02:44:27Z	PASS	186	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)

@@ -130,20 +130,42 @@ function holdsValue(value: unknown, values: readonly string[]): boolean {
   return false;
 }
 
+/**
+ * go-to-k/cdkd#8768: ONE pass over the original text, the leftmost match
+ * first and the longest at a position, never pair after pair. A pair whose
+ * `from` sits inside another's (a name inside its ARN,
+ * `connection/<name>/<uuid>`) would otherwise rewrite the longer value
+ * before its own pair matched, joining the new name to the old uuid. A map
+ * gathers the moves of several rollbacks (`addRestoredMoves`: B -> B' then
+ * B' -> A'), so each value goes to where the pairs, in their order, take it
+ * as a WHOLE value ({@link finalTarget}); a token inside a replacement is
+ * never matched again.
+ */
 function substituteString(text: string, moves: ReadonlyMap<string, string>): string {
-  let out = text;
-  for (const [from, to] of moves) {
-    const at = occurrences(out, from);
+  const hits: { at: number; end: number; to: string }[] = [];
+  for (const from of moves.keys()) {
+    const at = occurrences(text, from);
     if (at.length === 0) continue;
-    let next = '';
-    let cursor = 0;
-    for (const index of at) {
-      next += out.slice(cursor, index) + to;
-      cursor = index + from.length;
-    }
-    out = next + out.slice(cursor);
+    const to = finalTarget(from, moves);
+    for (const index of at) hits.push({ at: index, end: index + from.length, to });
   }
-  return out;
+  if (hits.length === 0) return text;
+  hits.sort((a, b) => a.at - b.at || b.end - a.end);
+  let out = '';
+  let cursor = 0;
+  for (const hit of hits) {
+    if (hit.at < cursor) continue;
+    out += text.slice(cursor, hit.at) + hit.to;
+    cursor = hit.end;
+  }
+  return out + text.slice(cursor);
+}
+
+/** `from` taken through every pair, in insertion order, that names its current value. */
+function finalTarget(from: string, moves: ReadonlyMap<string, string>): string {
+  let value = from;
+  for (const [f, t] of moves) if (value === f) value = t;
+  return value;
 }
 
 /**
