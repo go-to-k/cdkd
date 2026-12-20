@@ -1,4 +1,5 @@
 import type { S3TablesProvider } from '../s3-tables-provider.js';
+import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   CreateNamespaceCommand,
   DeleteNamespaceCommand,
@@ -201,7 +202,7 @@ export async function deleteNamespace(
       "Its table bucket's delete may be refused as not empty while the namespace is still listed; run the destroy again once it is gone.",
     logger: this.logger,
     pollIntervalMs: S3_TABLES_CHILD_GONE_POLL_MS,
-    maxWaitMs: S3_TABLES_CHILD_GONE_MAX_WAIT_MS,
+    maxWaitMs: halfTimeoutWaitCapMs(resourceType, S3_TABLES_CHILD_GONE_MAX_WAIT_MS),
   });
   this.logger.debug(`Successfully deleted S3 Tables Namespace ${logicalId}`);
 }

@@ -70,7 +70,7 @@
           - t declared, P settled: send t unless it equals the previous side,
             which is the RECORD's value, or AWS's live value when the record
             omits P (kinesis/update.ts:247-254, readLiveRetentionHours, #7563;
-            ec2-vpc-endpoint-provider.ts:541-549; S3 diffs record vs
+            ec2-vpc-endpoint-provider.ts:538-546; S3 diffs record vs
             template, apply-diffs.ts:616).
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
             value read as Default.

@@ -33,7 +33,7 @@ import { isThrottlingError, isTransientServerError } from '../../deployment/retr
 import { resolveExplicitPhysicalId } from '../import-helpers.js';
 import { generatedNameFor } from '../resource-name.js';
 import { coerceCfnInteger } from '../config-shape.js';
-import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
+import { halfTimeoutWaitCapMs } from '../resource-timeout-registry.js';
 import type {
   CreateContext,
   ResourceProvider,
@@ -408,11 +408,7 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
     const { pollIntervalMs } = this.stateWait;
     // The deploy's abort of a deferred wait stops the poll at its next sleep.
     const sleep = (ms: number): Promise<void> => abortableSleep(this.stateWait.sleep, ms, signal);
-    const userTimeoutMs = resolvedResourceTimeoutMs(RESOURCE_TYPE);
-    const timeoutMs =
-      userTimeoutMs === undefined
-        ? this.stateWait.timeoutMs
-        : Math.min(this.stateWait.timeoutMs, userTimeoutMs / 2);
+    const timeoutMs = halfTimeoutWaitCapMs(RESOURCE_TYPE, this.stateWait.timeoutMs);
     const deadline = Date.now() + timeoutMs;
     const watch = startInterruptWatch(`EventBridge archive ${logicalId} ${operation} wait`);
     try {

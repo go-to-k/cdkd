@@ -18,6 +18,7 @@ import type {
   CreateContext,
 } from '../../../types/resource.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 
@@ -254,7 +255,8 @@ export async function waitForMountTargetAvailable(
   log: MaskedLogSinks
 ): Promise<void> {
   const pollIntervalMs = 5000;
-  const maxWaitMs = 120000;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const maxWaitMs = sdkWaitCapMs('AWS::EFS::MountTarget', 120000);
   const startTime = Date.now();
 
   while (Date.now() - startTime < maxWaitMs) {
@@ -334,7 +336,8 @@ export async function waitForMountTargetDeleted(
   logicalId: string
 ): Promise<void> {
   const pollIntervalMs = 5000;
-  const maxWaitMs = 120000;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const maxWaitMs = sdkWaitCapMs('AWS::EFS::MountTarget', 120000);
   const startTime = Date.now();
 
   while (Date.now() - startTime < maxWaitMs) {

@@ -17,6 +17,7 @@ import {
   type BedrockAgentCoreControlClient,
   type GetAgentRuntimeCommandOutput,
 } from '@aws-sdk/client-bedrock-agentcore-control';
+import { halfTimeoutWaitCapMs, sdkWaitPolls } from '../../resource-timeout-registry.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import {
@@ -81,7 +82,13 @@ export async function waitForRuntimeReady(
   const watch = startInterruptWatch(`BedrockAgentCore Runtime ${logicalId} ${operation} wait`);
   try {
     let status: string | undefined;
-    for (let poll = 1; poll <= RUNTIME_WAIT_MAX_POLLS; poll++) {
+    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+    const maxPolls = sdkWaitPolls(
+      'AWS::BedrockAgentCore::Runtime',
+      RUNTIME_WAIT_MAX_POLLS,
+      RUNTIME_WAIT_POLL_MS
+    );
+    for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
       let runtime: GetAgentRuntimeCommandOutput;
       try {
@@ -131,12 +138,12 @@ export async function waitForRuntimeReady(
           )
         );
       }
-      deps.debug(`Runtime ${agentRuntimeId} is ${status} (poll ${poll}/${RUNTIME_WAIT_MAX_POLLS})`);
+      deps.debug(`Runtime ${agentRuntimeId} is ${status} (poll ${poll}/${maxPolls})`);
       await deps.sleep(RUNTIME_WAIT_POLL_MS);
     }
     throw markNonRetryable(
       failure(
-        `was still ${status} ${(RUNTIME_WAIT_MAX_POLLS * RUNTIME_WAIT_POLL_MS) / 1000}s after the ${operation}; ` +
+        `was still ${status} ${(maxPolls * RUNTIME_WAIT_POLL_MS) / 1000}s after the ${operation}; ` +
           `re-run once it is READY, or pass --no-wait to return without waiting`
       )
     );
@@ -162,7 +169,9 @@ export async function waitForRuntimeSettledBeforeDelete(
 ): Promise<void> {
   const watch = startInterruptWatch(`BedrockAgentCore Runtime ${logicalId} pre-delete wait`);
   try {
-    for (let poll = 1; poll <= RUNTIME_WAIT_MAX_POLLS; poll++) {
+    // A soft wait before the delete, kept at its own cap (go-to-k/cdkd#8731).
+    const maxPolls = RUNTIME_WAIT_MAX_POLLS;
+    for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
       let status: string | undefined;
       try {
@@ -179,7 +188,7 @@ export async function waitForRuntimeSettledBeforeDelete(
       }
       if (status === undefined || !IN_FLIGHT.has(status)) return;
       deps.debug(
-        `Runtime ${agentRuntimeId} is ${status}; waiting before the delete (poll ${poll}/${RUNTIME_WAIT_MAX_POLLS})`
+        `Runtime ${agentRuntimeId} is ${status}; waiting before the delete (poll ${poll}/${maxPolls})`
       );
       await deps.sleep(RUNTIME_WAIT_POLL_MS);
     }
@@ -248,7 +257,7 @@ export async function waitForRuntimeGoneAfterDelete(
     },
     logger: deps.logger,
     pollIntervalMs: RUNTIME_WAIT_POLL_MS,
-    maxWaitMs: RUNTIME_DELETE_MAX_WAIT_MS,
+    maxWaitMs: halfTimeoutWaitCapMs(resourceType, RUNTIME_DELETE_MAX_WAIT_MS),
     sleep: deps.sleep,
   });
 }

@@ -20,6 +20,7 @@ import {
   leftInPlaceWarning,
   toNumber,
 } from './shared.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 export async function update(
   this: FSxFileSystemProvider,
@@ -168,7 +169,8 @@ export async function update(
   try {
     // One deadline for every wait this update runs: the FILE_SYSTEM_UPDATE
     // action, then the alias changes (go-to-k/cdkd#5469).
-    const deadline = Date.now() + this.maxWaitMs;
+    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+    const deadline = Date.now() + sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs);
     const needsUpdateCall =
       variantHasMutableDiff ||
       storageCapacityChanged ||

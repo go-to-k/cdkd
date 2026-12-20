@@ -6,6 +6,7 @@ import {
   GetOperationCommand,
   type Tag,
 } from '@aws-sdk/client-servicediscovery';
+import { sdkWaitPolls } from '../../resource-timeout-registry.js';
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import type { RetryLogger } from '../../../deployment/retry.js';
@@ -324,7 +325,8 @@ export async function pollOperation(
   maskSecrets?: SecretMasker
 ): Promise<string> {
   const client = this.getClient();
-  const maxAttempts = 60;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const maxAttempts = sdkWaitPolls(resourceType, 60, 10_000);
   let delay = 1000; // start at 1s
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {

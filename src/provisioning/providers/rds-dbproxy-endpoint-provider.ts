@@ -13,6 +13,7 @@ import {
   type EndpointNetworkType,
   type Tag,
 } from '@aws-sdk/client-rds';
+import { sdkWaitCapMs } from '../resource-timeout-registry.js';
 import { getLogger } from '../../utils/logger.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -274,7 +275,8 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     let arn: string | undefined;
     let isDefault: boolean | undefined;
     let vpcId: string | undefined;
-    const deadline = Date.now() + POLL_TIMEOUT_MS;
+    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+    const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxyEndpoint', POLL_TIMEOUT_MS);
     let status: string | undefined;
     // go-to-k/cdkd#6517: Ctrl-C ends the wait, and so does what the resource
     // deadline leaves, so the timeout below is what fails the resource.
@@ -498,7 +500,8 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     mask: MaskerFn
   ): Promise<void> {
     const client = this.getClient();
-    const deadline = Date.now() + POLL_TIMEOUT_MS;
+    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+    const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxyEndpoint', POLL_TIMEOUT_MS);
     let status: string | undefined;
     const watch = startInterruptWatch(mask(`DBProxyEndpoint ${physicalId} wait after modify`));
     try {

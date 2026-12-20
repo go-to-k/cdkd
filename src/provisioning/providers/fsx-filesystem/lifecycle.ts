@@ -14,6 +14,7 @@ import {
   FILE_SYSTEM_NOT_LIVE_LIFECYCLES,
   isTransientFsxError,
 } from './shared.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
  * go-to-k/cdkd#4606: whether the file system a failed CREATE journaled (one
@@ -134,7 +135,8 @@ export async function waitForFileSystemAvailable(
   const startTime = Date.now();
   const transientState = { count: 0 };
 
-  while (Date.now() - startTime < this.maxWaitMs) {
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  while (Date.now() - startTime < sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs)) {
     const fs = await this.describeForPoll(fileSystemId, transientState);
     const lifecycle = fs?.Lifecycle;
 
@@ -162,7 +164,7 @@ export async function waitForFileSystemAvailable(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for FSx FileSystem ${fileSystemId} to become AVAILABLE (${Math.round(this.maxWaitMs / 60000)} min)`,
+    `Timed out waiting for FSx FileSystem ${fileSystemId} to become AVAILABLE (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)`,
     resourceType,
     logicalId,
     fileSystemId
@@ -245,7 +247,7 @@ export async function waitForUpdateActionComplete(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for FSx FileSystem ${fileSystemId} update to complete (${Math.round(this.maxWaitMs / 60000)} min)`,
+    `Timed out waiting for FSx FileSystem ${fileSystemId} update to complete (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)`,
     resourceType,
     logicalId,
     fileSystemId
@@ -262,7 +264,8 @@ export async function waitForFileSystemDeleted(
   const startTime = Date.now();
   const transientState = { count: 0 };
 
-  while (Date.now() - startTime < this.maxWaitMs) {
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  while (Date.now() - startTime < sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs)) {
     let fs: FileSystem | undefined;
     let sawResponse = true;
     try {
@@ -320,7 +323,7 @@ export async function waitForFileSystemDeleted(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for FSx FileSystem ${fileSystemId} deletion (${Math.round(this.maxWaitMs / 60000)} min) — verify and delete it manually to stop billing`,
+    `Timed out waiting for FSx FileSystem ${fileSystemId} deletion (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min) — verify and delete it manually to stop billing`,
     resourceType,
     logicalId,
     fileSystemId

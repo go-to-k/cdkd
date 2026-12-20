@@ -63,7 +63,7 @@
               RequesterId is `<role id>:eni-provisioning-session` until none is
               left, before the role is stripped (Lambda deletes them with the
               role's policies).  Its cap (10 min, esm-role-interface-wait.ts:129;
-              half an explicit --resource-timeout if shorter) outlasts the measured MSK
+              half an explicit --resource-timeout instead, #8731) outlasts the measured MSK
               release (~3.5 min), so it is not modelled, as WaitGone's is not;
               past it the role's delete warns and goes on (RoleWaitsEni = FALSE
               behaviour); a Ctrl-C throws, the role kept.

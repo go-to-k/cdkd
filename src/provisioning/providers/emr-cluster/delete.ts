@@ -18,6 +18,7 @@ import {
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { CREATE_READY_STATES, TERMINAL_STATES, emrClusterProtectionSite } from './shared.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
  * Terminate an EMR cluster.
@@ -235,7 +236,8 @@ export async function waitForClusterReady(
   const startTime = Date.now();
   const transientState = { count: 0 };
 
-  while (Date.now() - startTime < this.maxWaitMs) {
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
     const cluster = await this.describeForPoll(clusterId, transientState);
     const state = cluster?.Status?.State;
 
@@ -263,7 +265,7 @@ export async function waitForClusterReady(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for EMR Cluster ${clusterId} to reach WAITING/RUNNING (${Math.round(this.maxWaitMs / 60000)} min)`,
+    `Timed out waiting for EMR Cluster ${clusterId} to reach WAITING/RUNNING (${Math.round(sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs) / 60000)} min)`,
     resourceType,
     logicalId,
     clusterId
@@ -280,7 +282,8 @@ export async function waitForClusterTerminated(
   const startTime = Date.now();
   const transientState = { count: 0 };
 
-  while (Date.now() - startTime < this.maxWaitMs) {
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
     let cluster: Cluster | undefined;
     try {
       cluster = await this.describeForPoll(clusterId, transientState);
@@ -328,7 +331,7 @@ export async function waitForClusterTerminated(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for EMR Cluster ${clusterId} termination (${Math.round(this.maxWaitMs / 60000)} min) — verify and terminate it manually to stop billing`,
+    `Timed out waiting for EMR Cluster ${clusterId} termination (${Math.round(sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs) / 60000)} min) — verify and terminate it manually to stop billing`,
     resourceType,
     logicalId,
     clusterId

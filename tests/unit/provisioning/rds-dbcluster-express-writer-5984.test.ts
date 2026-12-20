@@ -34,6 +34,10 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
 import { EXPRESS_WRITER_RESOURCE_ID_KEY } from '../../../src/provisioning/providers/rds/express-writer.js';
 import { isDeleteStarted } from '../../../src/provisioning/delete-started.js';
 import { applyDefaultNameForFallback } from '../../../src/provisioning/resource-name/fallback.js';
@@ -363,6 +367,21 @@ describe('RDSProvider DBCluster WithExpressConfiguration (go-to-k/cdkd#5984)', (
         DBInstanceIdentifier: WRITER,
         SkipFinalSnapshot: true,
       });
+    });
+
+    it('waits for the cluster delete as long as an explicit larger --resource-timeout (go-to-k/cdkd#8731)', async () => {
+      setResolvedResourceTimeouts({ perTypeMs: { 'AWS::RDS::DBCluster': 2 * 60 * 60 * 1000 } });
+      try {
+        script({ [WRITER]: { status: 'available', resourceId: WRITER_ID } });
+        await provider.delete('Db', ID, CLUSTER, EXPRESS, RECORDED);
+        const wait = vi.mocked(
+          (provider as unknown as { waitForClusterDeleted: (...a: unknown[]) => Promise<void> })
+            .waitForClusterDeleted
+        );
+        expect(wait.mock.calls.at(-1)?.[2]).toBe(2 * 60 * 60 * 1000);
+      } finally {
+        clearResolvedResourceTimeouts();
+      }
     });
 
     it('falls back to the name, as CloudFormation does, when the record holds no writer id', async () => {

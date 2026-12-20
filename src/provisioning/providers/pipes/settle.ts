@@ -11,7 +11,7 @@ import {
 } from '../../../deployment/retryable-errors.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
-import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
+import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   PIPE_POLL_INTERVAL_MS,
   PIPE_SETTLE_MAX_WAIT_MS,
@@ -40,11 +40,7 @@ export async function waitForSettled(
   mask: MaskerFn,
   modifiedAt?: Date
 ): Promise<DescribePipeCommandOutput> {
-  const userTimeoutMs = resolvedResourceTimeoutMs(resourceType);
-  const maxWaitMs =
-    userTimeoutMs === undefined
-      ? PIPE_SETTLE_MAX_WAIT_MS
-      : Math.min(PIPE_SETTLE_MAX_WAIT_MS, userTimeoutMs / 2);
+  const maxWaitMs = halfTimeoutWaitCapMs(resourceType, PIPE_SETTLE_MAX_WAIT_MS);
   const startedAt = this.now();
   const watch = startInterruptWatch(`Pipe ${logicalId} ${phase}`);
   const needsEvidence = phase === 'update' && modifiedAt === undefined;

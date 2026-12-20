@@ -42,6 +42,7 @@ import {
   readNatZoneAddresses,
 } from './nat-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 
 // ─── AWS::EC2::NatGateway ─────────────────────────────────────────
 //
@@ -197,7 +198,13 @@ export async function createNatGateway(
         // so the mean detection lag settles at about maxDelay/2 -- 5s here,
         // matching the 10s cap the #1177 sweep applied to the ELBv2 and ECS
         // waiters. This pair was missed by that sweep and kept a 15s cap.
-        { client: this.ec2Client, maxWaitTime: 15 * 60, minDelay: 5, maxDelay: 10 },
+        // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+        {
+          client: this.ec2Client,
+          maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
+          minDelay: 5,
+          maxDelay: 10,
+        },
         { NatGatewayIds: [natGatewayId] }
       );
       described = (waited.reason as { NatGateways?: NatGateway[] } | undefined)?.NatGateways?.find(
@@ -213,7 +220,8 @@ export async function createNatGateway(
         waitUntilNatGatewayAvailable(
           {
             client: this.ec2Client,
-            maxWaitTime: 15 * 60,
+            // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+            maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
             minDelay: 5,
             maxDelay: 10,
             abortSignal: signal,
@@ -484,7 +492,16 @@ export async function applyNatGatewayZoneAddresses(
 ): Promise<void> {
   // ONE budget for every wait of this update, so their sum stays inside the
   // default 30-minute --resource-timeout and a timeout names the wait.
-  const budget = { polls: NAT_ADDRESS_SETTLE_POLLS };
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const budget = {
+    polls: sdkWaitPolls(
+      'AWS::EC2::NatGateway',
+      NAT_ADDRESS_SETTLE_POLLS,
+      NAT_ADDRESS_SETTLE_DELAY_MS
+    ),
+    total: 0,
+  };
+  budget.total = budget.polls;
   if (plan.awaitingRelease.length > 0) {
     const ids = new Set(plan.awaitingRelease);
     await this.pollNatGateway(
@@ -627,7 +644,7 @@ export async function pollNatGateway(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  budget: { polls: number },
+  budget: { polls: number; total?: number },
   what: string,
   unsent: string,
   decide: (gateway: NatGateway) => 'done' | 'wait' | ProvisioningError
@@ -681,7 +698,7 @@ export async function pollNatGateway(
   }
   throw markNonRetryable(
     new ProvisioningError(
-      `NatGateway ${logicalId} ran out of its ${(NAT_ADDRESS_SETTLE_POLLS * NAT_ADDRESS_SETTLE_DELAY_MS) / 60000}-minute address wait while waiting for ${what}; ${unsent}. Re-run the deploy once \`aws ec2 describe-nat-gateways --nat-gateway-ids ${physicalId}\` shows its addresses settled`,
+      `NatGateway ${logicalId} ran out of its ${((budget.total ?? NAT_ADDRESS_SETTLE_POLLS) * NAT_ADDRESS_SETTLE_DELAY_MS) / 60000}-minute address wait while waiting for ${what}; ${unsent}. Re-run the deploy once \`aws ec2 describe-nat-gateways --nat-gateway-ids ${physicalId}\` shows its addresses settled`,
       resourceType,
       logicalId,
       physicalId
@@ -761,7 +778,13 @@ export async function deleteNatGateway(
       // the same reason as the available-state wait above: a sparse late poll
       // adds up to ~2 min of dead time detecting the terminal state. Same 10s
       // cap as that wait, and as the #1177-swept siblings.
-      { client: this.ec2Client, maxWaitTime: 15 * 60, minDelay: 5, maxDelay: 10 },
+      // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+      {
+        client: this.ec2Client,
+        maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
+        minDelay: 5,
+        maxDelay: 10,
+      },
       { NatGatewayIds: [physicalId] }
     );
   } catch (error) {

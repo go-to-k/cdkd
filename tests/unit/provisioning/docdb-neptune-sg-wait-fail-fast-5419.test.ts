@@ -42,6 +42,10 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { NeptuneProvider } from '../../../src/provisioning/providers/neptune-provider.js';
 
@@ -309,5 +313,45 @@ describe('member-instance wait timeout names the cluster, never the member (issu
     ).rejects.toThrow(
       'a member instance of DocDB DBCluster MyCluster to finish applying its new port'
     );
+  });
+});
+
+// go-to-k/cdkd#8731: the DocDB instance-available wait takes its default cap
+// at call time, so an explicit larger `--resource-timeout` raises it.
+describe('DocDB instance available wait default cap (#8731)', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+
+  const pollsBeforeTimeout = async (): Promise<number> => {
+    dbSend.mockReset();
+    dbSend.mockResolvedValue({ DBInstances: [{ DBInstanceStatus: 'creating' }] });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const provider = new DocDBProvider();
+      (provider as unknown as { sleep: (ms: number) => Promise<void> }).sleep = async (ms) => {
+        vi.setSystemTime(Date.now() + ms);
+      };
+      const waiter = provider as unknown as {
+        waitForInstanceAvailable: (logicalId: string, id: string) => Promise<void>;
+      };
+      await expect(waiter.waitForInstanceAvailable('MyInstance', 'inst-1')).rejects.toThrow(
+        /Timed out waiting for DocDB DBInstance/
+      );
+      return dbSend.mock.calls.length;
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  afterEach(() => {
+    clearResolvedResourceTimeouts();
+  });
+
+  it('stops at 30 minutes with no flag', async () => {
+    expect(await pollsBeforeTimeout()).toBeLessThanOrEqual(200);
+  });
+
+  it('keeps polling to an explicit 2 hour value', async () => {
+    setResolvedResourceTimeouts({ perTypeMs: { 'AWS::DocDB::DBInstance': 2 * HOUR_MS } });
+    expect(await pollsBeforeTimeout()).toBeGreaterThan(600);
   });
 });

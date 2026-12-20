@@ -12,6 +12,7 @@ import {
   ReplaceIamInstanceProfileAssociationCommand,
   DisassociateIamInstanceProfileCommand,
 } from '@aws-sdk/client-ec2';
+import { sdkWaitCapMs, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -230,7 +231,8 @@ export async function waitForFailedLaunchTerminated(
   instanceId: string
 ): Promise<string> {
   const watch = startInterruptWatch(`EC2 Instance ${logicalId} termination wait`);
-  const capAt = Date.now() + INSTANCE_STATE_WAIT_CAP_MS;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const capAt = Date.now() + sdkWaitCapMs('AWS::EC2::Instance', INSTANCE_STATE_WAIT_CAP_MS);
   try {
     for (;;) {
       if (watch.isInterrupted()) return 'interrupted';
@@ -522,7 +524,12 @@ export async function terminateInstance(
         // the delay math): termination is also a ~30-60s operation gating ENI
         // release, so a 15s cap spent a mean 7.5s of the destroy just not
         // looking.
-        { client: this.ec2Client, maxWaitTime: 300, minDelay: 2, maxDelay: 5 },
+        {
+          client: this.ec2Client,
+          maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
+          minDelay: 2,
+          maxDelay: 5,
+        },
         { InstanceIds: [physicalId] }
       );
 

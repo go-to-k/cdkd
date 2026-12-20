@@ -1,4 +1,5 @@
 import type { DocDBProvider } from '../docdb-provider.js';
+import { sdkWaitCapMs, withinEnclosingDeadlineMs } from '../../resource-timeout-registry.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import {
   DeleteDBClusterCommand,
@@ -391,9 +392,14 @@ export async function detachFromGlobalCluster(
   }
 
   const startTime = Date.now();
+  // go-to-k/cdkd#8731: raised by an explicit --resource-timeout, and ended inside
+  // the deadline (the protection flip may be down) even with no flag.
+  const detachWaitMs = withinEnclosingDeadlineMs(
+    sdkWaitCapMs('AWS::DocDB::DBCluster', DETACH_MAX_WAIT_MS)
+  );
   let delay = 5_000;
   const backOff = async (): Promise<void> => {
-    if (Date.now() - startTime >= DETACH_MAX_WAIT_MS) {
+    if (Date.now() - startTime >= detachWaitMs) {
       throw new GlobalClusterDetachError(
         safeMsg`timed out waiting for ${physicalId} to leave global cluster ${globalClusterId}`
       );

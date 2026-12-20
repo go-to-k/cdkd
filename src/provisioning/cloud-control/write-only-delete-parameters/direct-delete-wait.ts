@@ -1,4 +1,5 @@
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
+import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DirectDeleteLogger } from '../write-only-delete-parameters.js';
 import {
@@ -110,7 +111,7 @@ export async function deleteThenWaitGone(opts: {
     describe: opts.status,
     logger: opts.logger,
     pollIntervalMs: POLL_INTERVAL_MS,
-    maxWaitMs: MAX_WAIT_MS,
+    maxWaitMs: halfTimeoutWaitCapMs(opts.resourceType, MAX_WAIT_MS),
     failedStatus: (status) => returnedAvailable(opts.what, status),
     ...(opts.consequence !== undefined && { consequence: opts.consequence }),
   });

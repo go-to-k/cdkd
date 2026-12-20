@@ -59,6 +59,7 @@ import {
   refuseManagedInstancesPropertiesWithoutCapacityProvider,
   refuseImageFunctionUnsupported,
 } from './shared.js';
+import { sdkWaitCapMs, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 
 /**
  * Update a Lambda function
@@ -246,8 +247,9 @@ export async function update(
         // The resource deadline does not stop this update, so the wait ends
         // before it and nothing is resent past it: a change landing after the
         // engine gave up would disagree with state.
+        // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
         const budgetMs = Math.min(
-          this.functionUpdateMaxWaitSeconds * 1000,
+          sdkWaitCapMs('AWS::Lambda::Function', this.functionUpdateMaxWaitSeconds * 1000),
           enclosingDeadlineRemainingMs() - this.latestPublishedDeadlineMarginMs
         );
         if (budgetMs < 1000) throw error;
@@ -820,7 +822,12 @@ export async function waitForFunctionUpdated(
       // default we happen to inherit.
       {
         client: this.lambdaClient,
-        maxWaitTime: this.functionUpdateMaxWaitSeconds,
+        // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+        maxWaitTime: sdkWaiterSeconds(
+          'AWS::Lambda::Function',
+          this.functionUpdateMaxWaitSeconds * 1000,
+          1
+        ),
         minDelay: 1,
         maxDelay: 5,
       },
@@ -951,15 +958,18 @@ export async function waitForLambdaUpdateCompleted(
       return;
     }
 
+    // A soft wait before the delete, kept at its own cap (go-to-k/cdkd#8731):
+    // raised, it would let the deadline fire before the delete it precedes.
+    const eniWaitMs = this.eniWaitTimeoutMs;
     const elapsed = Date.now() - start;
-    if (elapsed >= this.eniWaitTimeoutMs) {
+    if (elapsed >= eniWaitMs) {
       this.logger.warn(
-        `Timeout (${this.eniWaitTimeoutMs}ms) waiting for Lambda ${functionName} update to complete; proceeding with delete`
+        `Timeout (${eniWaitMs}ms) waiting for Lambda ${functionName} update to complete; proceeding with delete`
       );
       return;
     }
 
-    const remaining = this.eniWaitTimeoutMs - elapsed;
+    const remaining = eniWaitMs - elapsed;
     const sleepMs = Math.min(delay, remaining);
     await this.sleep(sleepMs);
     delay = Math.min(delay * 2, this.eniWaitMaxDelayMs);

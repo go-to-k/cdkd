@@ -10,6 +10,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { isTerminalDbWaitStatus } from '../deletion-protection-compensation.js';
 import { CLUSTER_AVAILABLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, SETTLE_MAX_WAIT_MS } from './shared.js';
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
  * Poll until a change AWS accepted reads back, so the observed baseline the
@@ -77,7 +78,8 @@ export async function waitForMemberAfterSecurityGroupChange(
   this: NeptuneProvider,
   dbInstanceIdentifier: string,
   clusterLogicalId: string,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
@@ -137,7 +139,8 @@ export async function waitForSecurityGroupsApplied(
   dbClusterIdentifier: string,
   logicalId: string,
   expected: readonly string[],
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBCluster', 1_800_000)
 ): Promise<void> {
   const want = [...new Set(expected)].sort().join(' ');
   const startTime = Date.now();
@@ -180,7 +183,8 @@ export async function waitForClusterAvailable(
   logicalId: string,
   dbClusterIdentifier: string,
   during = 'being created',
-  maxWaitMs = CLUSTER_AVAILABLE_MAX_WAIT_MS,
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBCluster', CLUSTER_AVAILABLE_MAX_WAIT_MS),
   signal?: AbortSignal
 ): Promise<void> {
   const startTime = Date.now();
@@ -217,7 +221,8 @@ export async function waitForClusterDeleted(
   this: NeptuneProvider,
   logicalId: string,
   dbClusterIdentifier: string,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBCluster', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
@@ -253,7 +258,8 @@ export async function waitForInstanceAvailable(
   this: NeptuneProvider,
   logicalId: string,
   dbInstanceIdentifier: string,
-  maxWaitMs = 1_800_000,
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBInstance', 1_800_000),
   signal?: AbortSignal
 ): Promise<void> {
   const startTime = Date.now();
@@ -286,7 +292,8 @@ export async function waitForInstanceAvailable(
 export async function waitForInstanceDeleted(
   this: NeptuneProvider,
   dbInstanceIdentifier: string,
-  maxWaitMs = 1_800_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;

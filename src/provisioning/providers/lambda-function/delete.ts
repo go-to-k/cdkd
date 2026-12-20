@@ -23,6 +23,7 @@ import {
   noteLambdaFunctionDeleted,
 } from '../../lambda-late-log-delivery.js';
 import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
  * Delete a Lambda function
@@ -209,7 +210,8 @@ export async function waitForFunctionGone(
   const deadline =
     Date.now() +
     Math.min(
-      this.functionUpdateMaxWaitSeconds * 1000,
+      // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+      sdkWaitCapMs('AWS::Lambda::Function', this.functionUpdateMaxWaitSeconds * 1000),
       enclosingDeadlineRemainingMs() - this.latestPublishedDeadlineMarginMs
     );
   for (;;) {
@@ -286,7 +288,11 @@ export async function deleteEniWithRetry(
   deadline: number
 ): Promise<void> {
   const start = Date.now();
-  const giveUpAt = Math.min(start + this.eniDeleteRetryBudgetMs, deadline);
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const giveUpAt = Math.min(
+    start + sdkWaitCapMs('AWS::Lambda::Function', this.eniDeleteRetryBudgetMs),
+    deadline
+  );
   for (;;) {
     try {
       await this.ec2Client.send(new DeleteNetworkInterfaceCommand({ NetworkInterfaceId: eniId }));

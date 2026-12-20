@@ -186,6 +186,8 @@ wait does not give up before the limit you raised:
 | Wait | Limit |
 | --- | --- |
 | Cloud Control create, update and delete status polling | The larger of 15 minutes (or the type's minimum above) and the resolved `--resource-timeout`. |
+| An SDK provider's wait for its resource's create, update or delete (a NAT gateway or load balancer becoming available, an RDS, DocumentDB or Neptune cluster or instance being deleted, an FSx file system, an EMR cluster) | The larger of the wait's own limit and an explicit `--resource-timeout` for the type, ending shortly before the resource's time limit. |
+| A wait for a deleted resource to disappear, and the AppSync schema, VPC endpoint, EventBridge archive, GameLift game server group, SSM document, Connect instance, EventBridge pipe and event source mapping waits | Half of an explicit `--resource-timeout`, lower or higher than the wait's own limit. |
 | ECS service steady state (default and `--full-wait`) | The larger of 600 seconds and the resolved `--resource-timeout`. |
 | CloudFront `Deployed` (`--full-wait`) | The larger of 20 minutes and the resolved `--resource-timeout`. |
 | Multi-AZ RDS DB cluster `available` after a class or storage change (`--full-wait`) | The larger of 90 minutes and a bare `--resource-timeout`; a `TYPE=DURATION` value for `AWS::RDS::DBCluster` replaces it. A storage optimization can take hours: raise it, such as `--resource-timeout AWS::RDS::DBCluster=6h`. |

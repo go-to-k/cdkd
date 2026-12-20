@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
   DescribeInstancesCommand,
@@ -628,7 +629,8 @@ export async function waitForInstanceState(
   opts: { stoppedIsTerminal?: boolean; signal?: AbortSignal } = {}
 ): Promise<string> {
   const watch = startInterruptWatch(`EC2 Instance ${logicalId} ${target} wait`);
-  const capAt = Date.now() + INSTANCE_STATE_WAIT_CAP_MS;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const capAt = Date.now() + sdkWaitCapMs('AWS::EC2::Instance', INSTANCE_STATE_WAIT_CAP_MS);
   let last: string | undefined;
   let stoppedReads = 0;
   try {

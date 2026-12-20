@@ -10,7 +10,7 @@ import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { getAwsClients } from '../utils/aws-clients.js';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
-import { resolvedResourceTimeoutMs } from './resource-timeout-registry.js';
+import { halfTimeoutWaitCapMs } from './resource-timeout-registry.js';
 
 /**
  * go-to-k/cdkd#7936: an IAM role's delete waits until Lambda has removed the
@@ -271,11 +271,7 @@ export async function waitForRoleMappingEnis(opts: {
   const regions = pendingMappingRegions();
   if (regions.length === 0) return;
   const now = opts.now ?? Date.now;
-  const userTimeoutMs = resolvedResourceTimeoutMs(opts.resourceType);
-  const capMs = Math.min(
-    opts.maxWaitMs ?? ROLE_ENI_MAX_WAIT_MS,
-    userTimeoutMs === undefined ? Number.POSITIVE_INFINITY : userTimeoutMs / 2
-  );
+  const capMs = halfTimeoutWaitCapMs(opts.resourceType, opts.maxWaitMs ?? ROLE_ENI_MAX_WAIT_MS);
   const startedAt = now();
   for (const region of regions) {
     let ec2: EC2Client;

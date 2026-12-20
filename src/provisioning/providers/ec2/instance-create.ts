@@ -8,6 +8,7 @@ import {
   waitUntilInstanceRunning,
   type _InstanceType,
 } from '@aws-sdk/client-ec2';
+import { sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { coerceCfnBoolean, replayWarn, requireConfigString } from '../../config-shape.js';
@@ -337,7 +338,12 @@ export async function createInstance(
           // caps concurrency, so the call-volume trade is worth the seconds.
           // Sibling waiters were already tightened to a 10s cap by the #1177
           // sweep; this one and the NAT gateway pair kept the looser 15s.
-          { client: this.ec2Client, maxWaitTime: 300, minDelay: 2, maxDelay: 5 },
+          {
+            client: this.ec2Client,
+            maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
+            minDelay: 2,
+            maxDelay: 5,
+          },
           { InstanceIds: [instanceId] }
         );
       } else {
@@ -349,7 +355,7 @@ export async function createInstance(
           waitUntilInstanceRunning(
             {
               client: this.ec2Client,
-              maxWaitTime: 300,
+              maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
               minDelay: 2,
               maxDelay: 5,
               abortSignal: signal,

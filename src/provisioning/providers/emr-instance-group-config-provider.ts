@@ -66,13 +66,13 @@ import {
   relayedNameCollision,
 } from '../../deployment/retryable-errors.js';
 import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
+import { sdkWaitCapMs } from '../resource-timeout-registry.js';
 
 /**
  * Default polling budget for an instance group reaching RUNNING. Adding a
  * group to an already-WAITING cluster provisions + bootstraps its EC2
  * instances (typically 2-6 minutes); a resize settles faster. Reuse the
- * EMR Cluster provider's 1-hour ceiling so the slowest realistic add still
- * fits inside the per-resource deadline.
+ * EMR Cluster provider's 1-hour ceiling, inside the per-resource deadline.
  */
 const DEFAULT_MAX_WAIT_MS = 60 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 15_000;
@@ -846,8 +846,8 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     const transientState = { count: 0 };
     let initialState: InstanceGroupState | undefined;
     let hasLeftInitialState = false;
-
-    while (Date.now() - startTime < this.maxWaitMs) {
+    const capMs = sdkWaitCapMs('AWS::EMR::InstanceGroupConfig', this.maxWaitMs); // #8731
+    while (Date.now() - startTime < capMs) {
       const group = await this.findGroupForPoll(clusterId, groupId, transientState);
       const state = group?.Status?.State;
 
@@ -894,7 +894,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     }
 
     throw new ProvisioningError(
-      `Timed out waiting for EMR instance group ${groupId} to reach RUNNING with ${expectedCount} instance(s) (${Math.round(this.maxWaitMs / 60000)} min)`,
+      `Timed out waiting for EMR instance group ${groupId} to reach RUNNING with ${expectedCount} instance(s) (${Math.round(capMs / 60000)} min)`,
       resourceType,
       logicalId,
       groupId

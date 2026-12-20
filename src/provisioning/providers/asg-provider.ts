@@ -498,7 +498,7 @@ export class ASGProvider implements ResourceProvider {
     );
   }
 
-  waitForGroupDeleted(groupName: string, maxWaitMs = 900_000): Promise<void> {
+  waitForGroupDeleted(groupName: string, maxWaitMs?: number): Promise<void> {
     return waitForGroupDeleted.call(this, groupName, maxWaitMs);
   }
 

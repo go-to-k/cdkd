@@ -53,6 +53,7 @@ import {
   FLEET_IN_PLACE_MEMBERS,
   planInstancesInPlace,
 } from './shared.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
  * Find the EMR instance group or fleet each planned resize addresses
@@ -200,7 +201,7 @@ export async function applyInstancesResizes(
     if (remaining <= 0) {
       // Never start a resize there is no time left to wait for.
       throw new ProvisioningError(
-        safeMsg`Timed out before applying Instances.${resize.path} to EMR cluster ${clusterId}: the earlier resizes used the whole wait (${String(Math.round(this.maxWaitMs / 60000))} min)`,
+        safeMsg`Timed out before applying Instances.${resize.path} to EMR cluster ${clusterId}: the earlier resizes used the whole wait (${String(Math.round(sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs) / 60000))} min)`,
         'AWS::EMR::Cluster',
         logicalId,
         clusterId
@@ -280,7 +281,8 @@ export async function update(
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   // The ONE wait budget every resize below shares (applyInstancesResizes).
-  const resizeDeadline = Date.now() + this.maxWaitMs;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const resizeDeadline = Date.now() + sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs);
 
   const changed = (key: string): boolean => !jsonEqual(properties[key], previousProperties[key]);
 

@@ -186,12 +186,14 @@ const NEPTUNE_DIR = join(
 /** [delegator, companion module, arguments a caller must pass, the defaults forwarded] */
 const DEFAULTED: ReadonlyArray<readonly [string, Module, number, readonly unknown[]]> = [
   ['warnKeptRemovals', 'cluster-update', 6, [true]],
-  ['waitForMemberAfterSecurityGroupChange', 'waits', 2, [1_800_000]],
-  ['waitForSecurityGroupsApplied', 'waits', 3, [1_800_000]],
-  ['waitForClusterAvailable', 'waits', 2, ['being created', 1_800_000, undefined]],
-  ['waitForClusterDeleted', 'waits', 2, [1_800_000]],
-  ['waitForInstanceAvailable', 'waits', 2, [1_800_000, undefined]],
-  ['waitForInstanceDeleted', 'waits', 1, [1_800_000]],
+  // go-to-k/cdkd#8731: the wait caps are left to the companion function's own
+  // default, which an explicit --resource-timeout raises.
+  ['waitForMemberAfterSecurityGroupChange', 'waits', 2, [undefined]],
+  ['waitForSecurityGroupsApplied', 'waits', 3, [undefined]],
+  ['waitForClusterAvailable', 'waits', 2, ['being created', undefined, undefined]],
+  ['waitForClusterDeleted', 'waits', 2, [undefined]],
+  ['waitForInstanceAvailable', 'waits', 2, [undefined, undefined]],
+  ['waitForInstanceDeleted', 'waits', 1, [undefined]],
 ];
 
 describe('NeptuneProvider delegators hand off to their companion functions', () => {

@@ -67,6 +67,10 @@ import {
   withCreateTokenLedger,
 } from '../../../../src/provisioning/providers/create-token-ledger.js';
 import type { CreateTokenLedgerDoc } from '../../../../src/state/create-token-ledger.js';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../../src/provisioning/resource-timeout-registry.js';
 import { allowUnscopedCreateTokensForTests } from '../../../../src/provisioning/providers/idempotency-token.js';
 
 // These cases drive create() directly, outside a withStackScope scope, so the
@@ -3121,6 +3125,64 @@ describe('FSxFileSystemProvider timeout self-report', () => {
   it('reports the polling ceiling via getMinResourceTimeoutMs (default 1h)', () => {
     expect(new FSxFileSystemProvider().getMinResourceTimeoutMs()).toBe(60 * 60 * 1000);
     expect(newProvider({ maxWaitMs: 123 }).getMinResourceTimeoutMs()).toBe(123);
+  });
+});
+
+// go-to-k/cdkd#8731: the AVAILABLE wait takes an explicit `--resource-timeout`
+// larger than the provider's own cap.
+describe('FSxFileSystemProvider wait cap (#8731)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    clearResolvedResourceTimeouts();
+    vi.restoreAllMocks();
+  });
+
+  const routeSlowCreate = (creatingReads = Number.POSITIVE_INFINITY): void => {
+    routeSend({
+      CreateFileSystemCommand: {
+        FileSystem: { FileSystemId: FS_ID, Lifecycle: 'CREATING', CreationTime: new Date() },
+      },
+      DeleteFileSystemCommand: {},
+    });
+    const base = mockSend.getMockImplementation()!;
+    // Each read costs 10 ms of a stubbed clock, so the cap, not the runner's
+    // speed, decides how many reads fit.
+    let describes = 0;
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    mockSend.mockImplementation((command: object) =>
+      command instanceof DescribeFileSystemsCommand && (now += 10) > 0
+        ? Promise.resolve({
+            FileSystems: [
+              describes++ < creatingReads
+                ? { FileSystemId: FS_ID, Lifecycle: 'CREATING' }
+                : availableFs(),
+            ],
+          })
+        : base(command)
+    );
+  };
+
+  it('times out at the provider cap with no flag', async () => {
+    routeSlowCreate();
+    await expect(
+      newProvider({ maxWaitMs: 25 }).create('MyFs', RESOURCE_TYPE, { ...LUSTRE_PROPS })
+    ).rejects.toThrow(/Timed out waiting/);
+  });
+
+  it('keeps waiting up to an explicit larger per-type value', async () => {
+    try {
+      setResolvedResourceTimeouts({ perTypeMs: { [RESOURCE_TYPE]: 60_000 } });
+      routeSlowCreate(3);
+      const result = await newProvider({ maxWaitMs: 25 }).create('MyFs', RESOURCE_TYPE, {
+        ...LUSTRE_PROPS,
+      });
+      expect(result.physicalId).toBe(FS_ID);
+    } finally {
+      clearResolvedResourceTimeouts();
+    }
   });
 });
 

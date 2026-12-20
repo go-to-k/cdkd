@@ -206,7 +206,7 @@ describe('AppSync GraphQLSchema waits for the schema it submitted (#7127)', () =
     expect((error as Error).message).not.toContain('arn:aws:sts');
   });
 
-  it('gives up at its cap; an explicit --resource-timeout only lowers it, to half of it', async () => {
+  it('gives up at its cap; an explicit --resource-timeout sets it to half of it (#8731)', async () => {
     armStatuses(Array.from({ length: 1_000 }, () => ({ status: 'PROCESSING' })));
     await expect(
       provider.create('Schema', TYPE, { ApiId: 'api-1', Definition: V1 })
@@ -225,21 +225,14 @@ describe('AppSync GraphQLSchema waits for the schema it submitted (#7127)', () =
     ).rejects.toThrow('was not applied within 30s of its create');
     expect(clock).toBe(30_000);
 
-    // A raised timeout never shortens the wait, nor lengthens it past the cap.
-    mockSend.mockReset();
-    clock = 0;
-    setResolvedResourceTimeouts({ perTypeMs: { [TYPE]: 20 * 60_000 } });
-    armStatuses(Array.from({ length: 1_000 }, () => ({ status: 'PROCESSING' })));
-    await expect(
-      provider.create('Schema', TYPE, { ApiId: 'api-1', Definition: V1 })
-    ).rejects.toThrow('was not applied within 600s of its create');
+    // go-to-k/cdkd#8731: a raised timeout lengthens the wait, to half of it.
     mockSend.mockReset();
     clock = 0;
     setResolvedResourceTimeouts({ globalMs: 4 * SCHEMA_WAIT_MAX_MS });
     armStatuses(Array.from({ length: 1_000 }, () => ({ status: 'PROCESSING' })));
     await expect(
       provider.create('Schema', TYPE, { ApiId: 'api-1', Definition: V1 })
-    ).rejects.toThrow(`was not applied within ${SCHEMA_WAIT_MAX_MS / 1000}s of its create`);
+    ).rejects.toThrow(`was not applied within ${(2 * SCHEMA_WAIT_MAX_MS) / 1000}s of its create`);
   });
 
   it.each(['FAILED', 'NOT_APPLICABLE', 'DELETING', 'SUCCESS'])(

@@ -36,6 +36,7 @@ import {
   autoScalingGroupInstanceProtectionSite,
   EC2_INSTANCE_TYPE,
 } from './shared.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
  * Delete an Auto Scaling group.
@@ -518,7 +519,8 @@ export async function listGroupInstanceIds(
 export async function waitForGroupDeleted(
   this: ASGProvider,
   groupName: string,
-  maxWaitMs = 900_000
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::AutoScaling::AutoScalingGroup', 900_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;

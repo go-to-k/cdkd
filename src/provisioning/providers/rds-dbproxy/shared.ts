@@ -1,6 +1,7 @@
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { markWaitAbandoned } from '../../wait-abandoned.js';
 import type { InterruptWatch } from '../../interrupt-watch.js';
@@ -115,7 +116,10 @@ export async function waitForDBProxyDeleteGone(opts: {
     pollIntervalMs: POLL_INTERVAL_MS,
     maxWaitMs: Math.max(
       0,
-      Math.min(POLL_TIMEOUT_MS, enclosingDeadlineRemainingMs() - DEADLINE_MARGIN_MS)
+      Math.min(
+        sdkWaitCapMs(opts.resourceType, POLL_TIMEOUT_MS),
+        enclosingDeadlineRemainingMs() - DEADLINE_MARGIN_MS
+      )
     ),
   });
   if (!gone && !sawDeleting && lastStatus !== undefined) {

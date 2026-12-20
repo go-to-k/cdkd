@@ -1,4 +1,5 @@
 import type { KinesisStreamProvider } from '../kinesis-provider.js';
+import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import { DeleteStreamCommand, ResourceNotFoundException } from '@aws-sdk/client-kinesis';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -73,7 +74,7 @@ export async function deleteImpl(
     describe: () => this.readStreamStatusForDelete(physicalId),
     logger: this.logger,
     pollIntervalMs: KINESIS_DELETE_POLL_INTERVAL_MS,
-    maxWaitMs: KINESIS_DELETE_MAX_WAIT_MS,
+    maxWaitMs: halfTimeoutWaitCapMs(resourceType, KINESIS_DELETE_MAX_WAIT_MS),
   });
   this.logger.debug(`Successfully deleted Kinesis stream ${logicalId}`);
 }

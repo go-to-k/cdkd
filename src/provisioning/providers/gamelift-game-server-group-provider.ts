@@ -43,7 +43,7 @@ import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { normalizeAwsTagsToCfn, resolveExplicitPhysicalId } from '../import-helpers.js';
-import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
+import { halfTimeoutWaitCapMs } from '../resource-timeout-registry.js';
 import { planTagDiff, refuseMalformedDesiredTags, tagPlanWarning } from '../tag-list.js';
 import {
   deleteThenWaitGone,
@@ -494,11 +494,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
 
   /** The wall-clock end of one operation's waits, capped by `--resource-timeout`. */
   private deadline(): number {
-    const userTimeoutMs = resolvedResourceTimeoutMs(RESOURCE_TYPE);
-    const timeoutMs =
-      userTimeoutMs === undefined
-        ? this.groupWait.timeoutMs
-        : Math.min(this.groupWait.timeoutMs, userTimeoutMs / 2);
+    const timeoutMs = halfTimeoutWaitCapMs(RESOURCE_TYPE, this.groupWait.timeoutMs);
     return Date.now() + timeoutMs;
   }
 

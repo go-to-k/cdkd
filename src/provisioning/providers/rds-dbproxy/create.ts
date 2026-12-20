@@ -1,4 +1,5 @@
 import type { RDSDBProxyProvider } from '../rds-dbproxy-provider.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   CreateDBProxyCommand,
   DescribeDBProxiesCommand,
@@ -146,7 +147,8 @@ export async function create(
   let endpoint: string | undefined;
   let dbProxyArn: string | undefined;
   let vpcId: string | undefined;
-  const deadline = Date.now() + POLL_TIMEOUT_MS;
+  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+  const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxy', POLL_TIMEOUT_MS);
   let status: string | undefined;
   const watch = startInterruptWatch(mask(`DBProxy ${dbProxyName} wait for available`));
   try {

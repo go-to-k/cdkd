@@ -34,7 +34,7 @@ import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
-import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
+import { halfTimeoutWaitCapMs } from '../resource-timeout-registry.js';
 import { waitForGoneAfterDelete } from '../delete-gone-wait.js';
 import { policyContentKey } from '../policy-document-content.js';
 import { planTagDiff, refuseMalformedDesiredTags, tagPlanWarning } from '../tag-list.js';
@@ -402,10 +402,7 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     // A deferred wait the deploy aborts (go-to-k/cdkd#6940) stops at its next sleep.
     const sleep = (ms: number): Promise<void> =>
       abortableSleep(this.endpointWait.sleep, ms, signal);
-    const userTimeoutMs = resolvedResourceTimeoutMs(VPC_ENDPOINT_TYPE);
-    const deadline =
-      Date.now() +
-      (userTimeoutMs === undefined ? timeoutMs : Math.min(timeoutMs, userTimeoutMs / 2));
+    const deadline = Date.now() + halfTimeoutWaitCapMs(VPC_ENDPOINT_TYPE, timeoutMs);
     const watch = startInterruptWatch(`VPC endpoint ${logicalId} available wait`);
     let last: VpcEndpoint | undefined;
     try {
@@ -800,7 +797,7 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
       },
       logger: this.logger,
       pollIntervalMs: this.endpointWait.deletePollIntervalMs,
-      maxWaitMs: this.endpointWait.deleteTimeoutMs,
+      maxWaitMs: halfTimeoutWaitCapMs(resourceType, this.endpointWait.deleteTimeoutMs),
       sleep: this.endpointWait.sleep,
     });
   }

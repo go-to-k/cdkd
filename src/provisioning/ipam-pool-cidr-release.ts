@@ -5,7 +5,7 @@ import {
   type EC2Client,
 } from '@aws-sdk/client-ec2';
 import { waitForGoneAfterDelete } from './delete-gone-wait.js';
-import { resolvedResourceTimeoutMs } from './resource-timeout-registry.js';
+import { halfTimeoutWaitCapMs } from './resource-timeout-registry.js';
 import { safeMsg } from '../utils/display-safe.js';
 
 /** Minimal logger surface used here (avoids coupling to the full Logger type). */
@@ -42,10 +42,7 @@ export const ipamPoolCidrReleaseWait = { pollIntervalMs: 10_000, maxWaitMs: 25 *
  * `delete-gone-wait.ts` caps a single wait.
  */
 export function ipamPoolCidrReleaseBudgetMs(resourceType: string): number {
-  const userTimeoutMs = resolvedResourceTimeoutMs(resourceType);
-  return userTimeoutMs === undefined
-    ? ipamPoolCidrReleaseWait.maxWaitMs
-    : Math.min(ipamPoolCidrReleaseWait.maxWaitMs, userTimeoutMs / 2);
+  return halfTimeoutWaitCapMs(resourceType, ipamPoolCidrReleaseWait.maxWaitMs);
 }
 
 /** What {@link waitForLingeringIpamAllocations} answers. */
