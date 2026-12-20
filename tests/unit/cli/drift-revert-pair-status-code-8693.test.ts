@@ -78,9 +78,10 @@ describe('a revert pairs API Gateway responses by StatusCode (go-to-k/cdkd#8693)
     // Another type (a state machine definition's arbitrary JSON) or another
     // path keeps the shared keys only, so the masks there stay unpreservable.
     expect(preserve(send, live, 'AWS::StepFunctions::StateMachine').unpreservablePaths).not.toEqual([]);
-    const elsewhere = { Other: send.Integration.IntegrationResponses };
-    const elsewhereLive = { Other: live.Integration.IntegrationResponses };
-    expect(preserve(elsewhere, elsewhereLive).unpreservablePaths).not.toEqual([]);
+    // A list of the same name one level off the two paths, on a Method.
+    const elsewhere = { Wrapper: { IntegrationResponses: send.Integration.IntegrationResponses } };
+    const elsewhereLive = { Wrapper: { IntegrationResponses: live.Integration.IntegrationResponses } };
+    expect(preserve(elsewhere, elsewhereLive, METHOD).unpreservablePaths).not.toEqual([]);
   });
 
   it('names a scoped key only where it is unique on both sides, after the shared ones', () => {
