@@ -203,7 +203,7 @@
          (for "pdf" too: its type let the forward delete the old copy while
          the readers' old configurations still named it).
      A6  A completed op's record carries the NEW template's dependencies, any
-         other record its old ones (create.ts:409; a failed deploy refreshes
+         other record its old ones (create.ts:410; a failed deploy refreshes
          none, record-shape.ts:97). *)
 EXTENDS Naturals, Sequences, FiniteSets
 

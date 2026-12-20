@@ -40,7 +40,7 @@
    may fail hard and trigger the automatic rollback).
 
    Paths (one per run):
-     fwd      create P, C, F (create.ts:355 engine.withRetry)        CrBudget
+     fwd      create P, C, F (create.ts:356 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:232 sortRollbackCreates), best-effort continue
               (replay-single.ts:260); each delete retried by
@@ -61,8 +61,8 @@
               check sibling holders before delete-first (#8310). Arm (per run):
               deploy  delete-first.ts (pre :137, preR :142, delete :184,
                       create :327), the update-not-supported fallback
-                      (update-in-place/replace-fallback.ts pre :392,
-                      preR :397, delete :451, create :607) and
+                      (update-in-place/replace-fallback.ts pre :394,
+                      preR :399, delete :453, create :609) and
                       `--recreate-via-*` (update-replace/recreate.ts
                       pre :100, preR :105, delete :168, create :343): old
                       delete one call                       DelFirstOldBudget

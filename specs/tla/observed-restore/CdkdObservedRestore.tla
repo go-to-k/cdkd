@@ -57,7 +57,7 @@
    snapshot) and whether P is in `unsettledProperties`.
 
    CODE MAP (main):
-     CREATE   Init.  The create's capture (create.ts:482) is drained on the
+     CREATE   Init.  The create's capture (create.ts:483) is drained on the
               success path (deploy-flow.ts:777, observed-capture.ts:252-320),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState

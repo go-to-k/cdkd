@@ -26,7 +26,7 @@
                read missed; observed-capture.ts:276 settleOwnWriteRead stamps
                the record (MarkMissed); the rollback replay's re-create takes
                the same stamp (replay-observed-refresh.ts:164, :167)
-     Pending   create.ts:446 the record is BUILT with the marker
+     Pending   create.ts:447 the record is BUILT with the marker
                (baselinePendingField, PendingMark); the drain replaces it with
                the baseline.  A deploy that fails or is interrupted after the
                write and before the drain (`--no-rollback`, Ctrl-C, a kill
