@@ -91,11 +91,12 @@ export const TEST_DELIVERY_ROLE_PATTERNS: readonly string[] = [
  *    have permission to invoke role").
  * 2. The service calls the ROLE ITSELF invalid or misconfigured: the word
  *    `role` (or a `...Role` parameter), then, with nothing between but the
- *    role's ARN or a quoted name, "is invalid" / "isn't valid" / "is not
+ *    role's ARN, a quoted name or a participle (`provided`), "is invalid" / "isn't valid" / "is not
  *    configured properly" / "is unable to be assumed". Spot Fleet
  *    "SpotFleetRequestConfig.IamFleetRole is invalid", Elastic Beanstalk
  *    "Operations role ARN '<arn>' isn't valid", DMS "The IAM Role <arn> is
- *    not configured properly", Comprehend "The provided data access role
+ *    not configured properly", RDS "IAM role provided is not valid" (#8732),
+ *    Comprehend "The provided data access role
  *    does not have proper access to the input data", EKS "Misconfigured PodExecutionRole Trust
  *    Policy" (a trust policy that already named the principal).
  * 3. The service could not reach a resource THROUGH the role: MediaPackage
@@ -113,11 +114,13 @@ export const FRESH_ROLE_REFUSAL_SHAPES: readonly RegExp[] = [
   // 1. A negation, then assume / invoke / use / pass, then `role`.
   /\b(?:unable|cannot|can ?not|can't|could ?not|couldn't|failed|no permission|not able|error trying|exception in|permission denied|must be allowed|insufficient \w+|(?:doesn't|does not|don't|do not) have (?:the |sufficient |enough )?(?:privileges|permissions?))\b[^.\n]{0,20}?\b(?:to )?(?:sts:)?(?:assum(?:e|ing)|invoke|use|pass)(?=role|\b)\s?(?:(?:the|an?|this|that)\s+)?(?:[\w-]+\s+){0,4}?role\b/i,
   // 2. The role, then a verdict on it: nothing between them but the role's
-  //    ARN or a quoted name, so a verdict on another noun never matches.
-  /role(?:\s*arn)?\b:?\s*(?:'[^'\n]{1,200}'\s*|arn:[^\s'"]{1,200}\s*)?(?:is invalid|isn't valid|is not valid|is not configured properly|(?:is )?(?:unable to|could not|can ?not|can't) be assumed|should be given (?:sts:)?assume\s?role permissions|(?:does not|doesn't) have the correct trust polic(?:y|ies)|(?:does not|doesn't) have (?:the )?(?:proper |sufficient |required )?(?:access|permissions?) to (?:it\b|(?:the )?(?:input|output|data)))/i,
+  //    ARN or a quoted name (or a participle, #8732), so a verdict on another
+  //    noun never matches.
+  /role(?:\s*arn)?(?:\s+(?:provided|given|specified|supplied|passed))?\b:?\s*(?:'[^'\n]{1,200}'\s*|arn:[^\s'"]{1,200}\s*)?(?:is invalid|isn't valid|is not valid|is not configured properly|(?:is )?(?:unable to|could not|can ?not|can't) be assumed|should be given (?:sts:)?assume\s?role permissions|(?:does not|doesn't) have the correct trust polic(?:y|ies)|(?:does not|doesn't) have (?:the )?(?:proper |sufficient |required )?(?:access|permissions?) to (?:it\b|(?:the )?(?:input|output|data)))/i,
   /\bmisconfigured \w*role trust policy\b/i,
-  // 3. A negation, then reaching something through, or reaching, the role.
-  /\b(?:could not|cannot|can't|unable to)\b[^.\n]{0,80}?\b(?:(?:using|with|through) the|access(?: the)?) (?:given|provided|specified|configured|passed) (?:IAM )?role\b/i,
+  // 3. A negation, then reaching something through, or reaching, the role
+  //    (DataSync spells it "can not", #8732's sweep).
+  /\b(?:could not|can ?not|can't|unable to)\b[^.\n]{0,80}?\b(?:(?:using|with|through) the|access(?: the)?) (?:given|provided|specified|configured|passed) (?:IAM )?role\b/i,
 ];
 
 /**
