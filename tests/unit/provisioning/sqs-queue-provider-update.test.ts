@@ -477,6 +477,36 @@ describe('SQSQueueProvider.update', () => {
     expect(sentAttributes()).toEqual({ [key]: reset });
   });
 
+  // go-to-k/cdkd#8686: a queue created before SQS raised the default holds
+  // 262144; a rollback of a deploy that declared a size puts that back.
+  it.each([
+    ['a rollback replay with a usable snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: 262144 } }, '262144'],
+    ['a snapshot holding a string', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: '262144' } }, '262144'],
+    ['a redacted snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: '***' } }, '1048576'],
+    ['an out-of-range snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: 0 } }, '1048576'],
+    ['no snapshot', { replayingState: true }, '1048576'],
+    ['a template deploy carrying a snapshot', { restoredObservedProperties: { MaximumMessageSize: 262144 } }, '1048576'],
+  ])('MaximumMessageSize removal under %s sends %s', async (_label, context, sent) => {
+    mockSend.mockResolvedValueOnce({}); // SetQueueAttributes
+    mockSend.mockResolvedValueOnce({ Attributes: { QueueArn: 'arn:aws:sqs:us-east-1:0:q' } });
+
+    await provider.update('L', QUEUE_URL, 'AWS::SQS::Queue', {}, { MaximumMessageSize: 2048 }, context);
+
+    expect(sentAttributes()).toEqual({ MaximumMessageSize: sent });
+  });
+
+  it('a rollback replay keeps the documented reset for the other attributes', async () => {
+    mockSend.mockResolvedValueOnce({}); // SetQueueAttributes
+    mockSend.mockResolvedValueOnce({ Attributes: { QueueArn: 'arn:aws:sqs:us-east-1:0:q' } });
+
+    await provider.update('L', QUEUE_URL, 'AWS::SQS::Queue', {}, { VisibilityTimeout: 120 }, {
+      replayingState: true,
+      restoredObservedProperties: { VisibilityTimeout: 45 },
+    });
+
+    expect(sentAttributes()).toEqual({ VisibilityTimeout: '30' });
+  });
+
   it('round-trip: readCurrentState placeholders survive update() without AWS-invalid inputs', async () => {
     // Mechanical guard for Class 2 placeholder regression. See
     // docs/provider-rules.md#readcurrentstate-for-drift-detection.

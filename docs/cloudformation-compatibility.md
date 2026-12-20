@@ -76,8 +76,9 @@ cdkd must honor an explicit value.
 
 When CloudFormation resets a removed setting to an outdated default, the
 SDK provider resets it to the value a new resource gets instead. That way,
-the same template gives the same result whether or not the setting was
-declared earlier.
+a resource whose setting you remove ends up with the same value as one
+created without it. A rollback of a deploy that added the setting
+restores the value from before that deploy.
 
 | Resource and property | cdkd (SDK provider) | CloudFormation and Cloud Control |
 | --- | --- | --- |

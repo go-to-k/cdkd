@@ -159,6 +159,23 @@ const SQS_ATTRIBUTE_REMOVAL_RESET: Record<string, string> = {
 };
 
 /**
+ * The value a removal resets `cdkKey` to. A rollback replay puts back the
+ * `MaximumMessageSize` observed before the failed deploy instead: a queue
+ * created before SQS raised the default to 1048576 holds 262144 natively, and
+ * the reset would raise it (go-to-k/cdkd#8686). The snapshot is persisted
+ * state, so only an integer SQS accepts is taken.
+ */
+function removalResetValue(cdkKey: string, context: UpdateContext | undefined): string {
+  if (cdkKey === 'MaximumMessageSize' && context?.replayingState === true) {
+    const observed = Number(context.restoredObservedProperties?.['MaximumMessageSize']);
+    if (Number.isInteger(observed) && observed >= 1024 && observed <= 1048576) {
+      return String(observed);
+    }
+  }
+  return SQS_ATTRIBUTE_REMOVAL_RESET[cdkKey]!;
+}
+
+/**
  * CDK property name to SQS attribute name mapping
  */
 const CDK_TO_SQS_ATTRIBUTES: Record<string, string> = {
@@ -441,7 +458,7 @@ export class SQSQueueProvider implements ResourceProvider {
           // diff fires a change, but the provider must explicitly reset the
           // attribute to its default — otherwise the stale value lingers on
           // AWS. (See `SQS_ATTRIBUTE_REMOVAL_RESET`.)
-          attributes[sqsKey] = SQS_ATTRIBUTE_REMOVAL_RESET[cdkKey]!;
+          attributes[sqsKey] = removalResetValue(cdkKey, context);
         }
       }
 
