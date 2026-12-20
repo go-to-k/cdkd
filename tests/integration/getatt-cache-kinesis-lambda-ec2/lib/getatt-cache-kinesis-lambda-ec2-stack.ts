@@ -124,6 +124,13 @@ export class GetattCacheKinesisLambdaEc2Stack extends cdk.Stack {
       SnapStartResponse: echo.getAtt('SnapStartResponse'),
       SnapStartApplyOn: echo.getAtt('SnapStartResponse.ApplyOn'),
       InstanceState: instance.getAtt('State'),
+      // go-to-k/cdkd#8715, go-to-k/cdkd#8722: writable properties the
+      // specification does not list as attributes, answered with the
+      // property's value as CloudFormation does: declared (ImageId), undeclared
+      // (Tenancy) and an undeclared member (MetadataOptions.HttpEndpoint).
+      InstanceImageId: instance.getAtt('ImageId'),
+      InstanceTenancy: instance.getAtt('Tenancy'),
+      InstanceHttpEndpoint: instance.getAtt('MetadataOptions.HttpEndpoint'),
     };
     for (const [k, v] of Object.entries(probeProps)) probe.addPropertyOverride(k, v);
 
@@ -138,6 +145,15 @@ export class GetattCacheKinesisLambdaEc2Stack extends cdk.Stack {
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
     new cdk.CfnOutput(this, 'VpcIgwId', { value: vpc.internetGatewayId! });
     new cdk.CfnOutput(this, 'SecurityGroupId', { value: sg.securityGroupId });
+    // go-to-k/cdkd#8722 (Phase 3): the same writable members read straight
+    // into Outputs, deployed over a record whose read-back verify.sh strips,
+    // so cdkd must read them from the instance.
+    if (process.env.CDKD_TEST_LIVE_READ === 'true') {
+      new cdk.CfnOutput(this, 'LiveTenancy', { value: instance.getAtt('Tenancy').toString() });
+      new cdk.CfnOutput(this, 'LiveHttpEndpoint', {
+        value: instance.getAtt('MetadataOptions.HttpEndpoint').toString(),
+      });
+    }
     for (const k of Object.keys(probeProps)) {
       if (k === 'ServiceTimeout') continue;
       new cdk.CfnOutput(this, `Probe${k}`, { value: probe.getAtt(k).toString() });

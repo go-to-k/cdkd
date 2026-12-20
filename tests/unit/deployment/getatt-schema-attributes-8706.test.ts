@@ -242,15 +242,21 @@ describe('Fn::GetAtt names the schema cannot answer (#8706)', () => {
     expect([...recordedSecretValues.values(), ...recordedSecretValues.keys()].join(' ')).toContain('ami-0123456789abcdef0');
   });
 
-  it('go-to-k/cdkd#8715: only a top-level scalar is served (a dotted name or an object is not)', async () => {
-    const dotted = await outcome(
-      resolveGetAtt('AWS::Lambda::Function', 'fn', 'Environment.Variables', 'sdk', {}, { properties: { Environment: { Variables: { A: 'b' } } } })
+  it('go-to-k/cdkd#8722: a dotted member and a whole object are served from the record (measured on MetadataOptions); a prototype key never', async () => {
+    await expect(
+      resolveGetAtt('AWS::EC2::Instance', 'i-1', 'MetadataOptions.HttpTokens', 'sdk', {}, { properties: { MetadataOptions: { HttpTokens: 'required' } } })
+    ).resolves.toBe('required');
+    // An object comes from a read (a declared one may be partial).
+    await expect(
+      resolveGetAtt('AWS::EC2::Instance', 'i-1', 'MetadataOptions', 'sdk', {}, {
+        properties: { MetadataOptions: { HttpTokens: 'required' } },
+        observedProperties: { MetadataOptions: { HttpTokens: 'required', HttpEndpoint: 'enabled' } },
+      })
+    ).resolves.toEqual({ HttpTokens: 'required', HttpEndpoint: 'enabled' });
+    const declaredOnly = await outcome(
+      resolveGetAtt('AWS::EC2::Instance', 'i-1', 'MetadataOptions', 'sdk', {}, { properties: { MetadataOptions: { HttpTokens: 'required' } } })
     );
-    expect('value' in dotted && dotted.value).not.toEqual({ A: 'b' });
-    const object = await outcome(
-      resolveGetAtt('AWS::EC2::Instance', 'i-1', 'Tenancy', 'sdk', {}, { properties: { Tenancy: { a: 'b' } } })
-    );
-    expect('value' in object && object.value).not.toEqual({ a: 'b' });
+    expect('error' in declaredOnly && declaredOnly.error).toBeInstanceOf(IntrinsicResolutionRefusalError);
     const proto = await outcome(resolveGetAtt('AWS::EC2::Instance', 'i-1', 'ImageId.constructor', 'sdk', {}, { properties: { ImageId: 'ami-1' } }));
     expect('value' in proto && typeof proto.value).not.toBe('function');
   });

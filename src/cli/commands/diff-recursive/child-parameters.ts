@@ -352,9 +352,19 @@ export function healerUnderRecordPrintingBag(
     }
     return judged.bagOf(logicalId);
   };
+  const readProperties = healer.readProperties;
   return Object.assign(
     (logicalId: string, resource: ResourceState) =>
       withPrintingSecrets(bagFor(logicalId, resource), () => healer(logicalId, resource)),
-    healer
+    healer,
+    // go-to-k/cdkd#8722: the property read under the same printing bag.
+    readProperties === undefined
+      ? {}
+      : {
+          readProperties: (logicalId: string, resource: ResourceState) =>
+            withPrintingSecrets(bagFor(logicalId, resource), () =>
+              readProperties(logicalId, resource)
+            ),
+        }
   );
 }

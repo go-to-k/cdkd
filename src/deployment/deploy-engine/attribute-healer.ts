@@ -14,7 +14,7 @@ import {
   staleShapeInputs,
   staleShapeReplaceableKeys,
 } from '../intrinsic-resolver/getatt-stale-shape.js';
-import { readRecordAttributes } from '../read-only-attribute-healer.js';
+import { readRecordAttributes, readRecordProperties } from '../read-only-attribute-healer.js';
 import { type StateNamingSecrets, secretNamePrintingBags } from '../secret-name-needles.js';
 import {
   type RecordedSecretValues,
@@ -101,6 +101,11 @@ export class AttributeHealer {
    * {@link heals}, keyed the same way.
    */
   private readonly readyReads = new Map<string, Promise<StaleAttributeHealOutcome>>();
+  /** go-to-k/cdkd#8722: one property read per record per deploy. */
+  private readonly propertyReads = new Map<
+    string,
+    { readonly attributes: unknown; readonly read: Promise<Record<string, unknown> | undefined> }
+  >();
 
   /**
    * What those reads found, merged into the record they read at its next
@@ -238,6 +243,48 @@ export class AttributeHealer {
       })
       .catch((error: unknown): StaleAttributeHealOutcome => ({ kind: 'failed', error }));
     this.readyReads.set(key, read);
+    return read;
+  }
+
+  /**
+   * go-to-k/cdkd#8722: the record's resource as AWS holds it now
+   * ({@link readRecordProperties}), for an `Fn::GetAtt` of a writable
+   * property the record holds no value for; routed and masked as {@link heal}
+   * is. Nothing is recorded from it. Never throws.
+   */
+  readProperties(
+    logicalId: string,
+    resource: ResourceState,
+    stackName: string
+  ): Promise<Record<string, unknown> | undefined> {
+    if (isHealExcludedType(resource.resourceType)) return Promise.resolve(undefined);
+    // Any record, one this deploy wrote included (a producer created in this
+    // run reads back what CloudFormation's read model answers); a read is
+    // reused only while the record is the one it was taken for (same physical
+    // id and `attributes` object), so an update in between reads again.
+    const key = injectiveKey(logicalId, resource.physicalId);
+    const inFlight = this.propertyReads.get(key);
+    if (inFlight !== undefined && inFlight.attributes === resource.attributes) return inFlight.read;
+    const read = (async () => {
+      const { provider } = this.deps.providerRegistry.getProviderFor({
+        resourceType: resource.resourceType,
+        properties: resource.properties,
+        provisionedBy: resource.provisionedBy,
+        previousProperties: resource.properties,
+        ...(this.deps.pinnedToCcApi?.(stackName, logicalId) === true && { forceCcApi: true }),
+      });
+      const properties = await withPrintingSecrets(
+        healPrintingBag(this.deps.baseline, logicalId, resource, this.deps.namingSecrets()),
+        () => readRecordProperties({ provider, logicalId, resource })
+      );
+      if (properties !== undefined) {
+        this.deps.logger.debug(
+          safeMsg`Read the current properties of ${displaySafe(logicalId)} (${displaySafe(resource.resourceType)}) from AWS for a Fn::GetAtt of a writable property its state record holds no value for`
+        );
+      }
+      return properties;
+    })().catch(() => undefined);
+    this.propertyReads.set(key, { attributes: resource.attributes, read });
     return read;
   }
 

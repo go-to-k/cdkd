@@ -77,6 +77,17 @@ export type StaleAttributeHealer = {
    * factory's healer carries it; nothing makes another supplier set it.
    */
   readonly readOnly?: true;
+  /**
+   * go-to-k/cdkd#8722: the record's resource as AWS holds it now, in
+   * CloudFormation property shape (the provider's `readCurrentState`), for an
+   * `Fn::GetAtt` of a writable property the record holds no value for.
+   * `undefined` when the provider has no such read, the read fails, or the
+   * resource is gone. Never throws; one read per record per run.
+   */
+  readonly readProperties?: (
+    logicalId: string,
+    resource: ResourceState
+  ) => Promise<Record<string, unknown> | undefined>;
 };
 
 /**

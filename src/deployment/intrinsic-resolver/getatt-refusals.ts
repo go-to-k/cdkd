@@ -393,7 +393,7 @@ export function guardedPhysicalIdFallback(
         : undefined;
     // Through the same secrecy note as every attribute read (secret-named,
     // credential and NoEcho recordings) before it reaches a reader or a log.
-    if (served !== undefined) {
+    if (served !== undefined && served !== 'absent') {
       return context === undefined
         ? served.value
         : noteAttributeSecrecy(resolver, logicalId, attributeName, served.value, context);

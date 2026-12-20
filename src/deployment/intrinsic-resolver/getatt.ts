@@ -66,6 +66,7 @@ import {
 } from './getatt/secrecy.js';
 import { reresolveRecordedReferences } from './getatt/reresolve.js';
 import { assembleFlatObjectAttribute } from './getatt/flat-object-attributes.js';
+import { liveWritableAttribute } from './getatt/writable-live.js';
 
 export {
   noteAttributeSecrecy,
@@ -634,6 +635,11 @@ export async function resolveGetAtt(
       )
     );
   }
+
+  // go-to-k/cdkd#8722: a writable property the record holds no value for,
+  // read live as CloudFormation answers it (see the helper).
+  const live = await liveWritableAttribute(resolver, resource, logicalId, attributeName, context);
+  if (live !== undefined) return live.value;
 
   const value = await constructWithStaleRecordHeal(
     resolver,

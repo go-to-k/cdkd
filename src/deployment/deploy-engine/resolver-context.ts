@@ -149,8 +149,15 @@ export function buildResolverContext(
     // Issue #1852: on EVERY context this engine builds — the diff pass, both
     // provisioning arms and the outputs pass all read the same stale record,
     // and the heal is memoized, so whichever asks first pays the one read.
-    attributeHealer: (logicalId, resource) =>
-      deps.attributeHealer().heal(logicalId, resource, stackName),
+    attributeHealer: Object.assign(
+      (logicalId: string, resource: ResourceState) =>
+        deps.attributeHealer().heal(logicalId, resource, stackName),
+      {
+        // go-to-k/cdkd#8722: a writable property's live value.
+        readProperties: (logicalId: string, resource: ResourceState) =>
+          deps.attributeHealer().readProperties(logicalId, resource, stackName),
+      }
+    ),
     // go-to-k/cdkd#6940: read live, like the healer — rebuilt per deploy.
     ...(deps.deferredReadiness && {
       deferredReadiness: {
