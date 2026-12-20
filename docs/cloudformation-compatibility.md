@@ -72,6 +72,22 @@ AWS default when the service can apply it without stopping or replacing the
 resource or losing data. That exception applies only to omitted settings.
 cdkd must honor an explicit value.
 
+### A removed setting resets to the current AWS default
+
+When CloudFormation resets a removed setting to an outdated default, the
+SDK provider resets it to the value a new resource gets instead. That way,
+a resource whose setting you remove ends up with the same value as one
+created without it. A rollback of a deploy that added the setting
+restores the value from before that deploy when cdkd recorded it, and
+otherwise resets it the same way.
+
+| Resource and property | cdkd (SDK provider) | CloudFormation and Cloud Control |
+| --- | --- | --- |
+| `AWS::SQS::Queue` `MaximumMessageSize` | 1048576 bytes, as on a new queue | 262144 bytes |
+
+A queue updated through Cloud Control, for example one pinned with
+`--pin-cc-api`, gets the Cloud Control handler's value.
+
 ## Using both tools
 
 Use the same CDK app in separate environments. Each tool tracks its own

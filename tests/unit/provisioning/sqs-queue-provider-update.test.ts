@@ -460,19 +460,53 @@ describe('SQSQueueProvider.update', () => {
     ['RedriveAllowPolicy', { redrivePermission: 'allowAll' }, ''],
     ['KmsMasterKeyId', 'alias/aws/sqs', ''],
     ['VisibilityTimeout', 120, '30'],
-    ['MaximumMessageSize', 2048, '262144'],
+    // The value a queue created without it gets, not CloudFormation's
+    // older 262144 (go-to-k/cdkd#8686).
+    ['MaximumMessageSize', 2048, '1048576'],
     ['MessageRetentionPeriod', 60, '345600'],
     ['DelaySeconds', 5, '0'],
     ['ReceiveMessageWaitTimeSeconds', 5, '0'],
     ['KmsDataKeyReusePeriodSeconds', 600, '300'],
     ['ContentBasedDeduplication', true, 'false'],
-  ])('RESETS %s on removal, as CloudFormation does (issue #5004)', async (key, previous, reset) => {
+  ])('RESETS %s on removal to its documented default (issue #5004)', async (key, previous, reset) => {
     mockSend.mockResolvedValueOnce({}); // SetQueueAttributes
     mockSend.mockResolvedValueOnce({ Attributes: { QueueArn: 'arn:aws:sqs:us-east-1:0:q' } });
 
     await provider.update('L', QUEUE_URL, 'AWS::SQS::Queue', {}, { [key]: previous });
 
     expect(sentAttributes()).toEqual({ [key]: reset });
+  });
+
+  // go-to-k/cdkd#8686: a queue created before SQS raised the default holds
+  // 262144; a rollback of a deploy that declared a size puts that back.
+  it.each([
+    ['a rollback replay with a usable snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: 262144 } }, '262144'],
+    ['a snapshot holding a string', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: '262144' } }, '262144'],
+    ['a redacted snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: '***' } }, '1048576'],
+    ['an out-of-range snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: 0 } }, '1048576'],
+    ['a one-element array snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: [262144] } }, '1048576'],
+    ['a padded string snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: ' 262144 ' } }, '1048576'],
+    ['no snapshot', { replayingState: true }, '1048576'],
+    ['a template deploy carrying a snapshot', { restoredObservedProperties: { MaximumMessageSize: 262144 } }, '1048576'],
+  ])('MaximumMessageSize removal under %s sends %s', async (_label, context, sent) => {
+    mockSend.mockResolvedValueOnce({}); // SetQueueAttributes
+    mockSend.mockResolvedValueOnce({ Attributes: { QueueArn: 'arn:aws:sqs:us-east-1:0:q' } });
+
+    await provider.update('L', QUEUE_URL, 'AWS::SQS::Queue', {}, { MaximumMessageSize: 2048 }, context);
+
+    expect(sentAttributes()).toEqual({ MaximumMessageSize: sent });
+  });
+
+  it('a rollback replay keeps the documented reset for the other attributes', async () => {
+    mockSend.mockResolvedValueOnce({}); // SetQueueAttributes
+    mockSend.mockResolvedValueOnce({ Attributes: { QueueArn: 'arn:aws:sqs:us-east-1:0:q' } });
+
+    await provider.update('L', QUEUE_URL, 'AWS::SQS::Queue', {}, { VisibilityTimeout: 120 }, {
+      replayingState: true,
+      restoredObservedProperties: { VisibilityTimeout: 45 },
+    });
+
+    expect(sentAttributes()).toEqual({ VisibilityTimeout: '30' });
   });
 
   it('round-trip: readCurrentState placeholders survive update() without AWS-invalid inputs', async () => {
