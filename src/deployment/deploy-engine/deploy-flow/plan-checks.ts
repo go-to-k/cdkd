@@ -43,7 +43,7 @@ import {
 import { isPinnedToCcApi } from '../routing.js';
 import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
-import { isNameDerivedPropagatedReplacement } from './propagated-name-replacement.js';
+import { isNameDerivedPropagatedReplacement } from '../../propagated-name-replacement.js';
 import {
   findNestedStackTypeChanges,
   renderNestedStackTypeChangeRefusal,

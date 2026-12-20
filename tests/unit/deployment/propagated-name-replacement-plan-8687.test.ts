@@ -17,7 +17,7 @@ import { findStatefulTemplateReplacementRefusals } from '../../../src/deployment
 import {
   isNameDerivedPropagatedReplacement,
   NAME_DERIVED_READS,
-} from '../../../src/deployment/deploy-engine/deploy-flow/propagated-name-replacement.js';
+} from '../../../src/deployment/propagated-name-replacement.js';
 import { deployRefusalWarnings } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type {
@@ -329,6 +329,8 @@ function run(opts: {
   readerValue: unknown;
   row?: PropertyChange;
   producerRecordType?: string;
+  /** The producer's template name value; the change's new name by default. */
+  producerTemplateName?: unknown;
 }): { certain: boolean; refused: boolean } {
   const row = opts.row ?? readerRow();
   const reader: ResourceChange = {
@@ -352,7 +354,13 @@ function run(opts: {
         Type: READER_TYPE,
         Properties: { ArchiveName: READER_RECORD_NAME, SourceArn: opts.readerValue },
       },
-      P: { Type: opts.producerType, Properties: {} },
+      P: {
+        Type: opts.producerType,
+        Properties: {
+          [NAME_DERIVED_READS[opts.producerType]?.name ?? 'Name']:
+            'producerTemplateName' in opts ? opts.producerTemplateName : 'new-name',
+        },
+      },
     },
   };
   const input = { changes, state, template };
@@ -437,6 +445,21 @@ describe('isNameDerivedPropagatedReplacement - the (type, read) table (go-to-k/c
         change: producerChange(type, derivation.name, {}, { resourceType: 'AWS::SNS::Subscription' }),
         renames: false,
       },
+      {
+        label: 'prefix rename',
+        change: producerChange(type, derivation.name, {}, { prefixRename: 'drops-prefix' }),
+        renames: false,
+      },
+      {
+        label: 'stack prefix added',
+        change: producerChange(type, derivation.name, { newValue: 'S-old-name' }),
+        renames: false,
+      },
+      {
+        label: 'stack prefix dropped',
+        change: producerChange(type, derivation.name, { oldValue: 'S-new-name' }),
+        renames: false,
+      },
     ];
     for (const read of reads) {
       for (const producer of producers) {
@@ -485,6 +508,29 @@ describe('isNameDerivedPropagatedReplacement - reader shapes (go-to-k/cdkd#8687)
     ).toEqual({ certain: false, refused: false });
   });
 
+  it.each([
+    ['an intrinsic', { Ref: 'Role' }],
+    ['another literal', 'other-name'],
+    ['absent', undefined],
+  ])('leaves a producer whose template name is %s (the plan read a resolved value) to the deploy', (_label, name) => {
+    expect(
+      run({ producerType: BUS_TYPE, producer: renamedBus, readerValue: { Ref: 'P' }, producerTemplateName: name })
+    ).toEqual({ certain: false, refused: false });
+  });
+
+  it('leaves a rename that may only add a stack prefix back to the deploy', () => {
+    // Recorded `S-new-name`, declared `new-name`: a run prefixing user names
+    // creates `S-new-name` again, so the read may not move.
+    expect(
+      run({
+        producerType: BUS_TYPE,
+        producer: producerChange(BUS_TYPE, 'Name', { oldValue: 'S-new-name' }),
+        readerValue: { Ref: 'P' },
+        row: readerRow({}, 'prefix/S-new-name'),
+      })
+    ).toEqual({ certain: false, refused: false });
+  });
+
   it('leaves a producer whose record has another type to the deploy', () => {
     expect(
       run({
@@ -512,8 +558,21 @@ describe('isNameDerivedPropagatedReplacement - reader shapes (go-to-k/cdkd#8687)
     ['a dynamic reference', '{{resolve:ssm:/arn}}'],
     ['a value that does not hold the old name', 'prefix/something-else'],
     ['not a string', { Arn: 'prefix/old-name' }],
+    ['the old name inside a longer segment', 'prefix/old-names'],
+    ['the old name ending a longer segment', 'prefix/my-old-name'],
+    ['the old name before a slash', 'prefix/old-name/x'],
   ])('never proves a reader whose recorded value is %s', (_label, value) => {
     expect(certainOf({ Ref: 'P' }, readerRow({}, value))).toEqual({ certain: false, refused: false });
+  });
+
+  it.each([
+    ['the name itself', 'old-name'],
+    ['an ARN ending in it', 'arn:aws:events:us-east-1:123456789012:event-bus/old-name'],
+    ['a colon-separated ARN', 'arn:aws:sns:us-east-1:123456789012:old-name'],
+    ['a log group ARN', 'arn:aws:logs:us-east-1:123456789012:log-group:old-name:*'],
+    ['a queue URL', 'https://sqs.us-east-1.amazonaws.com/123456789012/old-name'],
+  ])('proves a reader whose recorded value holds the old name as %s', (_label, value) => {
+    expect(certainOf({ Ref: 'P' }, readerRow({}, value))).toEqual({ certain: true, refused: true });
   });
 
   it('keeps the whole resource to the deploy when another replacing row cannot settle', () => {

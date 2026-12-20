@@ -1,11 +1,11 @@
-import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
+import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import {
   mentionsMask,
   mentionsMaskedIdSegment,
   valueMentionsDynamicReference,
-} from '../../secret-redaction/recorded-secrecy.js';
-import type { CloudFormationTemplate } from '../../../types/resource.js';
-import type { PropertyChange, ResourceChange, StackState } from '../../../types/state.js';
+} from './secret-redaction/recorded-secrecy.js';
+import type { CloudFormationTemplate } from '../types/resource.js';
+import type { PropertyChange, ResourceChange, StackState } from '../types/state.js';
 
 /**
  * Per type: the create-only property that holds its physical name, whether
@@ -86,7 +86,10 @@ export function isNameDerivedPropagatedReplacement(
   if (
     producer?.changeType !== 'UPDATE' ||
     producer.resourceType !== producerType ||
-    record?.resourceType !== producerType
+    record?.resourceType !== producerType ||
+    // A prefix rename (`--prefix-user-supplied-names`) moves the name the
+    // template does not spell: left to the deploy.
+    producer.prefixRename !== undefined
   ) {
     return false;
   }
@@ -101,16 +104,41 @@ export function isNameDerivedPropagatedReplacement(
     newName === '' ||
     // A case-only rename is left to the deploy: some services fold the case.
     oldName.toLowerCase() === newName.toLowerCase() ||
+    // One name ending the other may be the same physical name once a stack
+    // prefix is added or dropped.
+    oldName.endsWith(newName) ||
+    newName.endsWith(oldName) ||
     unreadable(oldName) ||
-    unreadable(newName)
+    unreadable(newName) ||
+    // The template must spell the new name: a resolved value (a `Ref` to a
+    // resource this deploy also renames) was read from the state before it.
+    input.template.Resources?.[read.logicalId]?.Properties?.[derivation.name] !== newName
   ) {
     return false;
   }
   // The reader's record must hold a value read from the old name, so the
   // moved name is what moves it.
   return (
-    typeof pc.oldValue === 'string' && !unreadable(pc.oldValue) && pc.oldValue.includes(oldName)
+    typeof pc.oldValue === 'string' &&
+    !unreadable(pc.oldValue) &&
+    holdsNameSegment(pc.oldValue, oldName)
   );
+}
+
+/**
+ * Whether `value` holds `name` as a whole segment, the way each read in
+ * {@link NAME_DERIVED_READS} places it: the whole value, or after a `/` or `:`
+ * and before the end or a `:` (a log group ARN's `:*`). A substring inside
+ * another segment (a one-letter name in `arn:aws`) does not count.
+ */
+function holdsNameSegment(value: string, name: string): boolean {
+  for (let i = value.indexOf(name); i !== -1; i = value.indexOf(name, i + 1)) {
+    const end = i + name.length;
+    const before = i === 0 || value[i - 1] === '/' || value[i - 1] === ':';
+    const after = end === value.length || value[end] === ':';
+    if (before && after) return true;
+  }
+  return false;
 }
 
 /** A mask, a masked id segment or a dynamic reference: a value the plan cannot compare. */
