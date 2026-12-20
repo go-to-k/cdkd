@@ -21,7 +21,8 @@ import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
  * #1160 removal resets (SetQueueAttributes ContentBasedDeduplication ->
  * 'false' on the SAME queue — no replacement). DeduplicationScope and
  * FifoThroughputLimit are KEPT at their live values, as CloudFormation does
- * (#5004).
+ * (#5004). `maxMessageSizeBytes` is dropped too and resets to 1048576, the
+ * value a new queue gets (#8686).
  *
  * covers: AWS::SQS::Queue
  * covers: AWS::Lambda::EventSourceMapping
@@ -54,6 +55,9 @@ export class FifoSqsEventSourceStack extends cdk.Stack {
             contentBasedDeduplication: true,
             deduplicationScope: sqs.DeduplicationScope.MESSAGE_GROUP,
             fifoThroughputLimit: sqs.FifoThroughputLimit.PER_MESSAGE_GROUP_ID,
+            // Removed, it resets to 1048576 (a new queue's value), not
+            // CloudFormation's 262144 (go-to-k/cdkd#8686).
+            maxMessageSizeBytes: 100000,
           }),
       visibilityTimeout: cdk.Duration.seconds(60),
       removalPolicy: cdk.RemovalPolicy.DESTROY,

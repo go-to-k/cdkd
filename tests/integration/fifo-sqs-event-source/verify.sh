@@ -361,6 +361,13 @@ if [ "${BASE_LIMIT}" != "perMessageGroupId" ]; then
   echo "FAIL: baseline FifoThroughputLimit expected 'perMessageGroupId', got '${BASE_LIMIT}'" >&2
   exit 1
 fi
+BASE_SIZE="$(aws sqs get-queue-attributes --queue-url "${URL}" \
+  --attribute-names MaximumMessageSize --region "${REGION}" \
+  --query 'Attributes.MaximumMessageSize' --output text)"
+if [ "${BASE_SIZE}" != "100000" ]; then
+  echo "FAIL: baseline MaximumMessageSize expected '100000', got '${BASE_SIZE}'" >&2
+  exit 1
+fi
 BASE_CREATED="$(aws sqs get-queue-attributes --queue-url "${URL}" \
   --attribute-names CreatedTimestamp --region "${REGION}" \
   --query 'Attributes.CreatedTimestamp' --output text)"
@@ -378,16 +385,18 @@ CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
 CBD_AFTER=""
 SCOPE_AFTER=""
 LIMIT_AFTER=""
+SIZE_AFTER=""
 for i in $(seq 1 6); do
-  # One API call per poll, one consistent snapshot for all three reads.
+  # One API call per poll, one consistent snapshot for all four reads.
   ATTRS_JSON="$(aws sqs get-queue-attributes --queue-url "${URL}" \
-    --attribute-names ContentBasedDeduplication DeduplicationScope FifoThroughputLimit \
+    --attribute-names ContentBasedDeduplication DeduplicationScope FifoThroughputLimit MaximumMessageSize \
     --region "${REGION}" --query 'Attributes' --output json)"
   CBD_AFTER="$(printf '%s' "${ATTRS_JSON}" | jq -r '.ContentBasedDeduplication // "None"')"
   SCOPE_AFTER="$(printf '%s' "${ATTRS_JSON}" | jq -r '.DeduplicationScope // "None"')"
   LIMIT_AFTER="$(printf '%s' "${ATTRS_JSON}" | jq -r '.FifoThroughputLimit // "None"')"
-  echo "    poll ${i}: ContentBasedDeduplication=${CBD_AFTER} DeduplicationScope=${SCOPE_AFTER} FifoThroughputLimit=${LIMIT_AFTER}"
-  if [ "${CBD_AFTER}" = "false" ]; then
+  SIZE_AFTER="$(printf '%s' "${ATTRS_JSON}" | jq -r '.MaximumMessageSize // "None"')"
+  echo "    poll ${i}: ContentBasedDeduplication=${CBD_AFTER} DeduplicationScope=${SCOPE_AFTER} FifoThroughputLimit=${LIMIT_AFTER} MaximumMessageSize=${SIZE_AFTER}"
+  if [ "${CBD_AFTER}" = "false" ] && [ "${SIZE_AFTER}" = "1048576" ]; then
     break
   fi
   # No sleep after the final poll — it would only delay the failure report.
@@ -395,6 +404,10 @@ for i in $(seq 1 6); do
 done
 if [ "${CBD_AFTER}" != "false" ]; then
   echo "FAIL: ContentBasedDeduplication expected 'false' after removal redeploy, got '${CBD_AFTER}'" >&2
+  exit 1
+fi
+if [ "${SIZE_AFTER}" != "1048576" ]; then
+  echo "FAIL: MaximumMessageSize expected '1048576' (a new queue's value, issue #8686) after removal redeploy, got '${SIZE_AFTER}'" >&2
   exit 1
 fi
 if [ "${SCOPE_AFTER}" != "messageGroup" ]; then
