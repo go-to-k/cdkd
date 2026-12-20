@@ -671,7 +671,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
             certifiedOverlay,
             outcome.awsProperties,
             unresolvedTokens,
-            secrets
+            secrets,
+            outcome.resourceType
           )
         : certifiedOverlay;
     // Issue #2274: a REDACTION MASK in the baseline must never be written

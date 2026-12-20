@@ -93,3 +93,31 @@ describe('a revert pairs API Gateway responses by StatusCode (go-to-k/cdkd#8693)
     expect(identityKeyFor([{ Name: 'a', StatusCode: '1' }], [{ Name: 'a', StatusCode: '1' }], ['StatusCode'])).toBe('Name');
   });
 });
+
+describe('the token walk pairs a Method\'s responses the same way (go-to-k/cdkd#8693 review)', () => {
+  it('keeps the live value of the same status code at an unresolved token', async () => {
+    const { preserveLiveValuesAtUnresolvedTokens } = await import(
+      '../../../src/cli/commands/drift/revert-merge.js'
+    );
+    const TOKEN = '{{resolve:ssm:/missing/param}}';
+    const sendT = {
+      Integration: {
+        Type: 'MOCK',
+        IntegrationResponses: [response('200', 'a'), response('400', TOKEN), response('500', 'c')],
+      },
+    };
+    const liveT = {
+      Integration: {
+        Type: 'MOCK',
+        IntegrationResponses: [response('500', 'c'), response('400', 'live-400'), response('200', 'a')],
+      },
+    };
+    const responsesOf = (bag: Record<string, unknown>) =>
+      (bag['Integration'] as { IntegrationResponses: Array<Record<string, unknown>> }).IntegrationResponses;
+    const paired = preserveLiveValuesAtUnresolvedTokens(sendT, liveT, new Set([TOKEN]), new Map(), METHOD);
+    expect(responsesOf(paired)[1]).toEqual(response('400', 'live-400'));
+    // Without the type the list is unpaired: the token stays (main's behavior).
+    const unpaired = preserveLiveValuesAtUnresolvedTokens(sendT, liveT, new Set([TOKEN]), new Map());
+    expect(responsesOf(unpaired)[1]).toEqual(response('400', TOKEN));
+  });
+});
