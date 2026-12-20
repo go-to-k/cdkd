@@ -49,6 +49,27 @@ describe('a revert pairs API Gateway responses by StatusCode (go-to-k/cdkd#8693)
     ]);
   });
 
+  it('pairs MethodResponses by StatusCode too', () => {
+    const sendMr = {
+      MethodResponses: [
+        { StatusCode: '200', ResponseModels: { 'application/json': MASK } },
+        { StatusCode: '400', ResponseModels: { 'application/json': MASK } },
+      ],
+    };
+    const liveMr = {
+      MethodResponses: [
+        { StatusCode: '400', ResponseModels: { 'application/json': 'Err' } },
+        { StatusCode: '200', ResponseModels: { 'application/json': 'Ok' } },
+      ],
+    };
+    const out = preserveLiveValuesAtMaskedLeaves(sendMr, liveMr, new Map());
+    expect(out.unpreservablePaths).toEqual([]);
+    expect(out.properties['MethodResponses']).toEqual([
+      { StatusCode: '200', ResponseModels: { 'application/json': 'Ok' } },
+      { StatusCode: '400', ResponseModels: { 'application/json': 'Err' } },
+    ]);
+  });
+
   it('names StatusCode as the identity only where it is unique on both sides', () => {
     expect(identityKeyFor([{ StatusCode: '200' }, { StatusCode: '400' }], [{ StatusCode: '400' }, { StatusCode: '200' }])).toBe('StatusCode');
     expect(identityKeyFor([{ StatusCode: '200' }, { StatusCode: '200' }], [{ StatusCode: '200' }])).toBeUndefined();
