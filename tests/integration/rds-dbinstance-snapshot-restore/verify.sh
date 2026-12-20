@@ -58,6 +58,11 @@
 #      without --force-stateful-recreation each deploy is refused by the
 #      stateful guard naming the key, before any call, and the instance and
 #      its record are unchanged.
+#   5b. ClusterSnapInstance re-created on Cloud Control (--recreate-via-cc-api),
+#      then DBClusterSnapshotIdentifier removed with --pin-cc-api, first beside
+#      a failing queue (the rollback must restore the instance and its
+#      record), then alone: the deploy completes with no patch op on the key, the same instance, as under
+#      CloudFormation (#8040 batch 11; cdkd's read-back guard refused it).
 #   6. Destroy: every instance, the cluster, the subnet group, the VPC, the
 #      state and the source's automated backups are gone; then the two manual
 #      snapshots (not cdkd's) are deleted.
@@ -421,7 +426,7 @@ export CDKD_TEST_CLUSTER_SNAPSHOT_ID="${CLUSTER_SNAPSHOT_ID}"
 export CDKD_TEST_PITR=true
 export CDKD_TEST_CLUSTER_REPLICA=true
 # Only phase 5's refused deploy adds a RestoreTime.
-unset CDKD_TEST_PITR_RESTORE_TIME
+unset CDKD_TEST_PITR_RESTORE_TIME CDKD_TEST_FAIL
 
 # --- Phase 3: both restores ----------------------------------------------------
 echo "==> Phase 3: restore SnapInstance (${SNAPSHOT_ID}), ClusterSnapInstance (${CLUSTER_SNAPSHOT_ID}) and PitrInstance (${SOURCE_ID}, latest restorable time); create ClusterReplicaInstance (a replica of ${CLUSTER_ID})"
@@ -629,6 +634,72 @@ assert_instance "Phase 5" "${PITR_INSTANCE_ID}" DbiResourceId "${PITR_RESOURCE_I
 assert_instance "Phase 5" "${PITR_INSTANCE_ID}" DBInstanceStatus available
 assert_record "Phase 5" PitrInstance properties.RestoreTime ""
 echo "    refused before any call; PitrInstance and its record are unchanged"
+
+# --- Phase 5b: the restore input removed on Cloud Control (#8040 batch 11) ----
+# Cloud Control's model never holds DBClusterSnapshotIdentifier, so cdkd's
+# read-back guard refused this removal; CloudFormation completes it and the
+# instance is unchanged. The measured row now completes it, the patch naming
+# no /DBClusterSnapshotIdentifier.
+echo "==> Phase 5b: move ClusterSnapInstance to Cloud Control (a restore from ${CLUSTER_SNAPSHOT_ID})"
+CDKD_TEST_UPDATE=true CDKD_TEST_CC=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --resource-timeout 'AWS::RDS::DBInstance=60m' \
+  --force-stateful-recreation --recreate-via-cc-api ClusterSnapInstance
+assert_record "Phase 5b" ClusterSnapInstance provisionedBy cc-api
+assert_record "Phase 5b" ClusterSnapInstance properties.DBClusterSnapshotIdentifier "${CLUSTER_SNAPSHOT_ID}"
+assert_instance "Phase 5b" "${CLUSTER_SNAP_INSTANCE_ID}" DBInstanceStatus available
+CC_RESOURCE_ID="$(instance_field "${CLUSTER_SNAP_INSTANCE_ID}" DbiResourceId)"
+echo "==> Phase 5b: remove DBClusterSnapshotIdentifier beside a failing queue: the rollback re-adds it"
+DEPLOY_LOG="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_CC=true CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --pin-cc-api ClusterSnapInstance >"${DEPLOY_LOG}" 2>&1
+DEPLOY_RC=$?
+set -e
+RB_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${DEPLOY_LOG}")"
+rm -f "${DEPLOY_LOG}"
+if [ "${DEPLOY_RC}" -eq 0 ]; then
+  echo "FAIL: Phase 5b: the deploy with the failing queue exited 0" >&2
+  exit 1
+fi
+if ! grep -qF 'Rollback: ClusterSnapInstance restored successfully' <<<"${RB_PLAIN}"; then
+  printf '%s\n' "${RB_PLAIN}" | tail -n 60 >&2
+  echo "FAIL: Phase 5b: the rollback did not restore ClusterSnapInstance (a re-added DBClusterSnapshotIdentifier refused?)" >&2
+  exit 1
+fi
+assert_record "Phase 5b" ClusterSnapInstance properties.DBClusterSnapshotIdentifier "${CLUSTER_SNAPSHOT_ID}"
+assert_instance "Phase 5b" "${CLUSTER_SNAP_INSTANCE_ID}" DbiResourceId "${CC_RESOURCE_ID}"
+assert_instance "Phase 5b" "${CLUSTER_SNAP_INSTANCE_ID}" DBInstanceStatus available
+echo "    rolled back: the record holds the key again, the same instance"
+echo "==> Phase 5b: remove DBClusterSnapshotIdentifier: completes, the instance unchanged"
+DEPLOY_LOG="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_CC=true CDKD_TEST_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --pin-cc-api ClusterSnapInstance --verbose >"${DEPLOY_LOG}" 2>&1
+DEPLOY_RC=$?
+set -e
+if [ "${DEPLOY_RC}" -ne 0 ]; then
+  echo "FAIL: Phase 5b: the DBClusterSnapshotIdentifier removal exited ${DEPLOY_RC} (#8040 batch 11)" >&2
+  tail -n 60 "${DEPLOY_LOG}" >&2
+  rm -f "${DEPLOY_LOG}"
+  exit 1
+fi
+# Here-strings, not pipes: under pipefail an early `grep -q` exit can SIGPIPE.
+PATCH_LINES="$(grep -F 'patch operations for ClusterSnapInstance:' "${DEPLOY_LOG}" || true)"
+if grep -qF '/DBClusterSnapshotIdentifier' <<<"${PATCH_LINES}"; then
+  printf '%s\n' "${PATCH_LINES}" >&2
+  echo "FAIL: Phase 5b: the Cloud Control patch names DBClusterSnapshotIdentifier; it must omit the key" >&2
+  rm -f "${DEPLOY_LOG}"
+  exit 1
+fi
+rm -f "${DEPLOY_LOG}"
+assert_record "Phase 5b" ClusterSnapInstance provisionedBy cc-api
+assert_record "Phase 5b" ClusterSnapInstance properties.DBClusterSnapshotIdentifier ""
+assert_instance "Phase 5b" "${CLUSTER_SNAP_INSTANCE_ID}" DbiResourceId "${CC_RESOURCE_ID}"
+assert_instance "Phase 5b" "${CLUSTER_SNAP_INSTANCE_ID}" DBInstanceStatus available
+echo "    completed on cc-api; the same instance (DbiResourceId), record without the key"
 
 # --- Phase 6: destroy -----------------------------------------------------------
 echo "==> Phase 6: destroy"

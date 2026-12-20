@@ -88,6 +88,7 @@ import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
+import { dropUnsentReadds } from '../cc-kept-removal-revert.js';
 import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-removals.js';
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
@@ -225,6 +226,8 @@ export async function applyUpdateInIdLogScope(
           )
       );
     }
+    // A revert never re-adds a removal the forward update left unsent (#8765).
+    dropUnsentReadds(resourceType, context, properties, previousProperties, cleanProperties);
 
     if (resourceType === NETWORK_INTERFACE_TYPE) {
       normalizeRemovedPrivateAddresses(cleanPreviousProperties, cleanProperties, context);

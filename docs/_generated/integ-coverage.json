@@ -13071,6 +13071,7 @@
         "bench-cdk-sample",
         "bench-sdk",
         "budgets",
+        "cc-datasync-object-storage-subdirectory",
         "cc-failed-update-revert",
         "cc-getatt-readback",
         "cc-kept-removal-omission",
@@ -13160,6 +13161,7 @@
         "perf-cross-backend-check",
         "pipes-fix-forward-orphan",
         "pipes-input-template-removal",
+        "rds-dbinstance-snapshot-restore",
         "rds-express-cluster",
         "recreate-sns-topic-subscriptions",
         "refactor-command",
@@ -13244,6 +13246,9 @@
         ],
         "budgets": [
           "l2"
+        ],
+        "cc-datasync-object-storage-subdirectory": [
+          "literal"
         ],
         "cc-failed-update-revert": [
           "l1"
@@ -13546,6 +13551,9 @@
         ],
         "pipes-input-template-removal": [
           "l2"
+        ],
+        "rds-dbinstance-snapshot-restore": [
+          "literal"
         ],
         "rds-express-cluster": [
           "l1",

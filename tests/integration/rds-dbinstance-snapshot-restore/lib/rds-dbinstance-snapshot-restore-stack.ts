@@ -51,6 +51,13 @@ export class RdsDbInstanceSnapshotRestoreStack extends cdk.Stack {
     const pointInTime = process.env.CDKD_TEST_PITR === 'true';
     const restoreTime = process.env.CDKD_TEST_PITR_RESTORE_TIME;
     const clusterReplica = process.env.CDKD_TEST_CLUSTER_REPLICA === 'true';
+    // Phase 5b (#8040 batch 11): ClusterSnapInstance moves to Cloud Control,
+    // declaring its engine (a template without the restore input needs one),
+    // then drops its restore input.
+    const ccRoute = process.env.CDKD_TEST_CC === 'true';
+    const removal = process.env.CDKD_TEST_REMOVAL === 'true';
+    // ...first beside a queue that fails after it, so the rollback re-adds it.
+    const fail = process.env.CDKD_TEST_FAIL === 'true';
 
     cdk.Tags.of(this).add('cdkd-integ-fixture', 'rds-dbinstance-snapshot-restore');
 
@@ -132,7 +139,8 @@ export class RdsDbInstanceSnapshotRestoreStack extends cdk.Stack {
     if (clusterSnapshotId !== undefined && clusterSnapshotId !== '') {
       const fromCluster = new rds.CfnDBInstance(this, 'ClusterSnapInstance', {
         dbInstanceIdentifier: 'cdkd-integ-rds-inst-from-maz-5640',
-        dbClusterSnapshotIdentifier: clusterSnapshotId,
+        ...(!removal && { dbClusterSnapshotIdentifier: clusterSnapshotId }),
+        ...(ccRoute && { engine: 'postgres' }),
         dbInstanceClass: 'db.t3.micro',
         dbSubnetGroupName: subnetGroup.ref,
         // On the restore call.
@@ -145,6 +153,14 @@ export class RdsDbInstanceSnapshotRestoreStack extends cdk.Stack {
         deletionProtection: false,
       });
       fromCluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      if (fail) {
+        // Out of range (60..1209600): the create fails after the instance's update.
+        const failing = new cdk.CfnResource(this, 'FailingQueue', {
+          type: 'AWS::SQS::Queue',
+          properties: { MessageRetentionPeriod: 10 },
+        });
+        failing.node.addDependency(fromCluster);
+      }
     }
 
     if (pointInTime) {

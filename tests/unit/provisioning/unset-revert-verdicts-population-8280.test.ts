@@ -64,9 +64,9 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8747: +1 cc-api MediaLive Channel JpegXsInputSpecification, a schema refresh added it
 // beside unmeasured siblings (Cloud Control refuses CREATE for the type).
 // #8040 batch 11: -163 cc-api pairs measured to reset on removal.
-const BASELINE_PAIRS = 11844;
+const BASELINE_PAIRS = 11843;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '09cc03a216e18bae69ff90346ff4b92e3c83af72cdfd3d8a3f511ab631366580';
+const BASELINE_DIGEST = '7ee6933487cc8340f7268f8fb048633335d6810cb9a8fc0cfffe53360fad320a';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

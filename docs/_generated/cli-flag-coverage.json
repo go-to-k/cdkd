@@ -813,6 +813,7 @@
         "rds-cluster-az-removal",
         "rds-dbinstance-backfill",
         "rds-dbinstance-charset-timezone",
+        "rds-dbinstance-snapshot-restore",
         "rds-full-stack",
         "recreate-nested-logical-id-collision",
         "recreate-sns-topic-subscriptions",
@@ -1678,6 +1679,7 @@
         "eventbridge-archive",
         "force-delete-options",
         "pipes-input-template-removal",
+        "rds-dbinstance-snapshot-restore",
         "route53"
       ]
     },
@@ -1769,6 +1771,7 @@
         "noecho-parameter-masking",
         "pipes-input-template-removal",
         "rds-dbinstance-backfill",
+        "rds-dbinstance-snapshot-restore",
         "recreate-mixed-direction",
         "recreate-nested-logical-id-collision",
         "recreate-parent-child-permission",
@@ -3479,6 +3482,7 @@
         "rds-aurora",
         "rds-cluster-az-removal",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
         "recreate-via-cc-api",
         "redshift-cluster-getatt",

@@ -259,13 +259,15 @@ describe('Cloud Control top-level removal population (#8037)', () => {
   // The Cloud Control update alone reads an omission (`ccKeptRemovalKeysToOmit`),
   // so on an SDK-backed type it is route-specific by construction. Each was
   // re-deployed with the omission (#8040 batch 10), or measured failing
-  // through Cloud Control where CloudFormation kept the value (batch 11, #8718).
+  // through Cloud Control where CloudFormation kept the value (batch 11, #8718),
+  // or refused by cdkd's read-back guard where CloudFormation changed nothing.
   const SDK_OMISSIONS = new Map<string, readonly string[] | undefined>([
     ['AWS::AppSync::GraphQLApi.MergedApiExecutionRoleArn', undefined],
     ['AWS::Cognito::UserPool.WebAuthnRelyingPartyID', ['EnabledMfas', 'WebAuthnFactorConfiguration', 'WebAuthnUserVerification']],
     ['AWS::EC2::VPCEndpoint.DnsOptions', undefined],
     ['AWS::RDS::DBCluster.MasterUserSecret', undefined],
     ['AWS::RDS::DBCluster.StorageType', ['AllocatedStorage', 'Iops']],
+    ['AWS::RDS::DBInstance.DBClusterSnapshotIdentifier', undefined],
     ['AWS::RDS::DBInstance.MasterUserSecret', undefined],
     ['AWS::S3::Bucket.ObjectLockEnabled', undefined],
   ]);
