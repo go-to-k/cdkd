@@ -3094,11 +3094,6 @@
       ]
     },
     {
-      "name": "opensearch-domain-removal-replace",
-      "annotated": false,
-      "scenarios": []
-    },
-    {
       "name": "orphan-getatt-takeover",
       "annotated": false,
       "scenarios": []
@@ -5345,7 +5340,6 @@
     "opaque-fresh-role",
     "opensearch-application-tags",
     "opensearch-domain-aiml",
-    "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
     "partial-create-handback",
     "perf-cross-backend-check",
