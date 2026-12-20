@@ -92,7 +92,7 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
     expect({ measured: count('measured'), held: count('held'), unmeasured: count('unmeasured') }).toEqual({
       measured: 16,
       held: 14,
-      unmeasured: 34,
+      unmeasured: 32,
     });
   });
 
@@ -145,7 +145,7 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
   );
 
   it('counts the row pairs measured apart exactly', () => {
-    expect([ROW_PAIRS.length, ROW_PAIRS.filter((p) => p[3]).length]).toEqual([115, 1]);
+    expect([ROW_PAIRS.length, ROW_PAIRS.filter((p) => p[3]).length]).toEqual([121, 5]);
   });
 
   it.each(ROW_PAIRS)(

@@ -22,7 +22,8 @@ cluster-mode-disabled Redis `CfnReplicationGroup` (single `cache.t3.micro`
 node), plus two SSM Parameters whose `Value` is `Fn::GetAtt` against the RG's
 `PrimaryEndPoint.Address` / `PrimaryEndPoint.Port`. The group is named, has
 transit encryption on, and takes its `AuthToken` from a generated Secrets
-Manager secret through a dynamic reference (go-to-k/cdkd#8116).
+Manager secret through a dynamic reference (go-to-k/cdkd#8116). A second,
+cluster-mode-enabled group declares `NumNodeGroups` (go-to-k/cdkd#8739).
 
 ## What it asserts
 
@@ -30,14 +31,19 @@ Manager secret through a dynamic reference (go-to-k/cdkd#8116).
 2. **(load-bearing)** the SSM Parameter for `PrimaryEndPoint.Address` holds a
    real `*.cache.amazonaws.com` hostname (NOT the RG id), and the port is
    numeric — proving the CC-API enrichment ran.
-3. A `NumNodeGroups` change is refused before any call as a stateful
+3. Removing the cluster-mode group's `ReplicasPerNodeGroup`
+   (`CDKD_TEST_DROP_CLUSTER_REPLICAS=true`) updates it in place, its shards and
+   members kept, as CloudFormation does (go-to-k/cdkd#8739).
+   Then removing `ClusterMode` alone (`CDKD_TEST_DROP_CLUSTER_MODE=true`)
+   deploys with no shard key in the patch, and the group keeps cluster mode.
+4. A `NumNodeGroups` change is refused before any call as a stateful
    replacement (go-to-k/cdkd#7100).
-4. Removing `AuthToken` (`CDKD_TEST_DROP_AUTH_TOKEN=true`) is planned as a
+5. Removing `AuthToken` (`CDKD_TEST_DROP_AUTH_TOKEN=true`) is planned as a
    replacement, as CloudFormation does (go-to-k/cdkd#8116): refused before any
    call without `--force-stateful-recreation`; with it, the named group's
    create-first collides and is refused, as CloudFormation fails the update.
    Both times the group keeps its token.
-5. Destroy is clean: state + SSM params + secret + ReplicationGroup all gone,
+6. Destroy is clean: state + SSM params + secret + ReplicationGroup all gone,
    0 orphans, and the state prefix's object versions are swept.
 
 Run via `/run-integ elasticache-replicationgroup-getatt`.

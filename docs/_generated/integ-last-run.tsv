@@ -262,7 +262,7 @@ efs-replication	2026-12-17T17:32:44Z	PASS	1603	verify.sh	rc ok, orph clean, e959
 efs-standalone	2026-12-09T03:23:13Z	PASS	837	verify.sh	rc ok, orph clean
 eks-service-omissions	2026-12-15T21:03:50Z	PASS	1111	verify.sh	us-east-1: preserved EKS cluster, active CA, nodegroup, and addon after write-only omissions; destroy 8 deleted, 0 errors, 0 orphans
 elastic-beanstalk-environment-stack-failure	2026-12-12T14:37:18Z	PASS	586	verify.sh	final sha f6e01ae48 rc 0 orph clean
-elasticache-replicationgroup-getatt	2026-12-12T06:54:14Z	PASS	1414	verify.sh	rc ok, orph clean, state versions swept; Step 2e --replace recreation (#8124)
+elasticache-replicationgroup-getatt	2026-12-20T13:52:30Z	PASS	1568	verify.sh	rc ok, orph clean, state versions swept; Step 2a2 ClusterMode removal in place (#8739)
 elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph clean; #7208 full sweep
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elb-classic-policy-detach	2026-12-12T20:33:08Z	PASS	436	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean

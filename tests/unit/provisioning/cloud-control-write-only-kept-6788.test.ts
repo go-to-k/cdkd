@@ -487,7 +487,7 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
     ['AWS::EC2::VPNConnection', ['VpnTunnelOptionsSpecifications']],
     ['AWS::EFS::FileSystem', ['ReplicationConfiguration']],
     ['AWS::Elasticsearch::Domain', ['AdvancedSecurityOptions']],
-    ['AWS::ElastiCache::ReplicationGroup', ['AuthToken']],
+    ['AWS::ElastiCache::ReplicationGroup', ['AuthToken', 'NodeGroupConfiguration', 'NumNodeGroups']],
     ['AWS::ElastiCache::User', ['Passwords']],
     ['AWS::ElasticBeanstalk::Environment', ['OptionSettings']],
     ['AWS::FSx::StorageVirtualMachine', ['SvmAdminPassword']],

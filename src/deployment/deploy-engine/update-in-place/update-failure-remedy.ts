@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
 import { createOnlyLookupFellBack } from '../../../provisioning/create-only-properties.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../provisioning/write-only-snapshot.generated.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { usesOnlineResharding } from '../../../analyzer/diff-calculator/elasticache-online-resharding.js';
 import { isStatefulRecreateTargetForReplace } from '../../../provisioning/stateful-types.js';
@@ -94,6 +95,23 @@ export function inPlaceRefusalIssueUrl(
   return `${NEW_ISSUE_URL}?${params.toString()}`;
 }
 
+/** The prefilled new-issue link for a refusal beside re-sent unchanged keys; as {@link replacementRuleIssueUrl}. */
+function resentRefusalIssueUrl(
+  resourceType: string,
+  changed: readonly string[],
+  resent: readonly string[]
+): string | undefined {
+  if (!/^(AWS|Alexa)::/.test(resourceType)) return undefined;
+  const params = new URLSearchParams({
+    title: `Cloud Control refuses an update re-sending unchanged keys: ${resourceType}`,
+    body:
+      `Cloud Control refused an update whose patch re-sent unchanged keys.\n\n` +
+      `Resource type: ${resourceType}\nChanged: ${changed.join(', ') || '(none)'}\n` +
+      `Re-sent unchanged: ${resent.join(', ')}\nError code: ${CC_NOT_UPDATABLE_CODE}\n`,
+  });
+  return `${NEW_ISSUE_URL}?${params.toString()}`;
+}
+
 let rules: ReplacementRulesRegistry | undefined;
 
 /** Every changed property differs and has a conditional rule that judged the change in place. */
@@ -147,6 +165,10 @@ export function notUpdatableRemedy(input: {
   desiredProperties?: Record<string, unknown> | undefined;
   /** The template's `UpdatePolicy` for this resource. */
   updatePolicy?: unknown;
+  /** The top-level keys the refused patch touched (`markTouchedKeysOnFailure`), when known. */
+  touchedKeys?: ReadonlySet<string> | undefined;
+  /** The keys the provider was told changed (`changedProperties` plus re-attached / forced ones). */
+  providerChanged?: ReadonlySet<string> | undefined;
   /** The template's `UpdateReplacePolicy`: `Retain` keeps the old resource and its data. */
   updateReplacePolicy: string | undefined;
   nestedChild: boolean;
@@ -224,17 +246,51 @@ export function notUpdatableRemedy(input: {
         : `\nReport it so cdkd sends the change in a shape Cloud Control applies: ${url}`)
     );
   }
+  // go-to-k/cdkd#8739: the patch also re-sent keys the template left unchanged
+  // (write-only ones Cloud Control never reads back), and a handler may refuse
+  // one of those rather than the change: an ElastiCache replication group's
+  // unchanged `NumNodeGroups` failed every update so, where CloudFormation
+  // applied the change in place. Saying CloudFormation replaces would be a guess.
+  // Only the type's top-level write-only keys (#809's re-adds), never one the
+  // provider was told changed: other ops a patch gains (an alias, a read-back
+  // key) are not re-sent values.
+  const writeOnly = new Set(
+    (WRITE_ONLY_PATHS_SNAPSHOT.get(input.resourceType) ?? []).map((p) => p[0])
+  );
+  const resent = [...(input.touchedKeys ?? [])]
+    .filter(
+      (k) =>
+        writeOnly.has(k) &&
+        !input.changedProperties.has(k) &&
+        input.providerChanged?.has(k) !== true
+    )
+    .sort();
   // go-to-k/cdkd#8007: when this type's create-only lookup failed, the diff
   // classified the change from the bundled snapshot, so the cause is the
   // failed lookup, not a missing rule; a run whose lookup succeeds previews
   // the replacement.
   const lookupFailed = createOnlyLookupFellBack(input.resourceType);
+  const lookupHint = safeMsg`\ncdkd could not read the ${input.resourceType} schema earlier in this run (cloudformation:DescribeType failed; see the warning above), so it may have classified this change from its bundled schema snapshot, which can lag AWS. Re-run once DescribeType succeeds to preview the replacement.`;
+  if (resent.length > 0) {
+    const url = resentRefusalIssueUrl(input.resourceType, properties, resent);
+    return (
+      safeMsg`\n${input.logicalId} (${input.resourceType}): Cloud Control refused this update in place (${CC_NOT_UPDATABLE_CODE})${changes}. The patch also re-sent ${resent.join(', ')} unchanged, which the handler may have refused instead; CloudFormation may apply this change in place.` +
+      how.replace(
+        ' To replace it in this deploy, as CloudFormation does: ',
+        ' If CloudFormation replaces the resource for this change, replace it in this deploy: '
+      ) +
+      (url === undefined
+        ? ''
+        : `\nReport it so cdkd sends the change in a shape Cloud Control applies: ${url}`) +
+      (lookupFailed ? lookupHint : '')
+    );
+  }
   const issueUrl = replacementRuleIssueUrl(input.resourceType, properties);
   return (
     safeMsg`\n${input.logicalId} (${input.resourceType}): Cloud Control refused this update in place (${CC_NOT_UPDATABLE_CODE})${changes}; CloudFormation replaces the resource for such a change.` +
     how +
     (lookupFailed
-      ? safeMsg`\ncdkd could not read the ${input.resourceType} schema earlier in this run (cloudformation:DescribeType failed; see the warning above), so it may have classified this change from its bundled schema snapshot, which can lag AWS. Re-run once DescribeType succeeds to preview the replacement.` +
+      ? lookupHint +
         (issueUrl === undefined
           ? ''
           : ` If that run still does not preview it, report it so a replacement rule is added: ${issueUrl}`)
