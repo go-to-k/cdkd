@@ -112,7 +112,7 @@ to repair the entry in `state.json` and run the destroy again.
 | A composite `physicalId` does not decode | Repair it to the format the warning names |
 | A property the delete needs is missing | Repair the property |
 | A principal list is not a list of IAM names | Repair the list |
-| A property is stored as `***` or as a secret reference | Delete the resource by hand, then drop the entry (a custom resource is retried instead; see below) |
+| A property is stored as `***` or as a secret reference | Delete the resource by hand, then drop the entry (a custom resource whose other properties hold a `NoEcho` mask is retried instead; see below) |
 | A nested stack's own destroy skipped a resource or was interrupted | Repair the nested stack's record |
 
 More on each row:
@@ -129,8 +129,9 @@ More on each row:
 - **`***` or a secret reference.** cdkd stores a secret as the mask `***` or
   as its `{{resolve:...}}` expression, and neither names anything in AWS.
   Repairing does not help here, because a redeploy records the same thing
-  again. A custom resource whose properties hold the `***` of a `NoEcho` value
-  is retried instead: the destroy keeps what the custom resource depends on,
+  again. A custom resource whose properties other than `ServiceToken` hold the
+  `***` of a `NoEcho` value is retried instead (a masked or `{{resolve:...}}`
+  `ServiceToken` is not: it names no handler to retry): the destroy keeps what the custom resource depends on,
   and `cdkd destroy` run from the app sends the `Delete` once it can
   re-resolve the value (for a record `cdkd import` or `cdkd scrub` wrote,
   after a `cdkd deploy` records which positions hold one). To give up on it,

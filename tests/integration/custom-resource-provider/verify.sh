@@ -294,49 +294,100 @@ disarm_refusal() {
   printf '%s\n' "${token}"
 }
 
+# go-to-k/cdkd#8756: is this stack's state object there? 0 present, 1 absent
+# (S3 answered 404 / NoSuchKey), 2 unknown (any other failure). Only "absent"
+# lets the trap conclude nothing is held.
+state_object_presence() {
+  local err
+  [ -n "${STATE_BUCKET:-}" ] || return 1
+  if err="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
+    return 0
+  fi
+  if grep -qE '\(404\)|NoSuchKey' <<<"${err}"; then
+    return 1
+  fi
+  echo "    cleanup: could not read s3://${STATE_BUCKET}/${STATE_KEY}: ${err}" >&2
+  return 2
+}
+
 # go-to-k/cdkd#8756: the trap's last resort when the record still holds the
 # handler's Lambda, role and policies (the disarm or the destroy failed):
 # delete them DIRECTLY, by the names the record holds, before the record is
-# dropped. Only `DeleteRefusalHandler*` records of this stack. A step AWS
-# refuses for any reason but "already gone" leaves a SURVIVOR: the helper
-# names each on stderr and returns non-zero, and the caller then keeps the
+# dropped. Only `DeleteRefusalHandler*` records of this stack. "Already gone"
+# is decided by the service's own error code (Lambda
+# `ResourceNotFoundException`, IAM `NoSuchEntity`); any other failure, and a
+# record that cannot be read or parsed, leaves a SURVIVOR (or an unknown): the
+# helper names it on stderr and returns non-zero, and the caller then keeps the
 # record (dropping it would leave the survivor untracked) and fails the run.
 delete_held_handler() {
   ( set +eu
-    local state fn role policy name roles r out survivors=""
-    # One AWS step; "already gone" counts as done, anything else is a survivor.
+    local state fn role policy policies name roles r out survivors=""
+    unknown() {
+      echo "FAIL: cleanup cannot tell what the destroy kept for its retry: $1." >&2
+      echo "    The state record is KEPT; check s3://${STATE_BUCKET}/${STATE_KEY} and remove what it holds by hand." >&2
+      exit 1
+    }
+    # One AWS step; the resource's own "already gone" code counts as done,
+    # anything else is a survivor.
     step() { # usage: step "<what>" aws <args...>
       local what="$1"
       shift
       echo "    cleanup: ${what}"
-      if ! out="$("$@" 2>&1)" && ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+      if ! out="$("$@" 2>&1)" && ! grep -qE 'ResourceNotFoundException|NoSuchEntity' <<<"${out}"; then
         survivors="${survivors}${survivors:+, }${what}"
       fi
     }
-    state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)" || exit 0
-    fn="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::Lambda::Function") | .value.physicalId][0] // empty' <<<"${state}")"
-    role="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::IAM::Role") | .value.physicalId][0] // empty' <<<"${state}")"
+    # Lists a held role's policies; an unlisted role is "already gone" only on
+    # NoSuchEntity, else it is a survivor of unknown content.
+    list_role() { # usage: list_role <what> aws <args...>
+      local what="$1"
+      shift
+      if ! out="$("$@" 2>&1)"; then
+        grep -qE 'NoSuchEntity' <<<"${out}" ||
+          survivors="${survivors}${survivors:+, }${what} (could not list)"
+        out=""
+      fi
+      printf '%s' "${out}"
+    }
+    state_object_presence
+    case $? in
+      1) exit 0 ;;
+      2) unknown "its state record could not be read" ;;
+    esac
+    state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>&1)" ||
+      unknown "its state record could not be read (${state})"
+    jq -e '.resources | type == "object"' <<<"${state}" >/dev/null 2>&1 ||
+      unknown "its state record could not be parsed"
+    fn="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::Lambda::Function") | .value.physicalId][0] // empty' <<<"${state}")" ||
+      unknown "the handler function could not be read from the record"
+    role="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::IAM::Role") | .value.physicalId][0] // empty' <<<"${state}")" ||
+      unknown "the handler role could not be read from the record"
     [ -n "${fn}" ] && step "delete the held handler function ${fn}" \
       aws lambda delete-function --region "${REGION}" --function-name "${fn}"
     if [ -n "${role}" ]; then
-      for policy in $(aws iam list-role-policies --role-name "${role}" --query 'PolicyNames[]' --output text 2>/dev/null); do
+      policies="$(list_role "inline policies of ${role}" aws iam list-role-policies --role-name "${role}" --query 'PolicyNames[]' --output text)"
+      for policy in ${policies}; do
         step "delete inline policy ${policy} of the held role ${role}" \
           aws iam delete-role-policy --role-name "${role}" --policy-name "${policy}"
       done
-      for policy in $(aws iam list-attached-role-policies --role-name "${role}" --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null); do
+      policies="$(list_role "managed policies of ${role}" aws iam list-attached-role-policies --role-name "${role}" --query 'AttachedPolicies[].PolicyArn' --output text)"
+      for policy in ${policies}; do
         step "detach ${policy} from the held role ${role}" \
           aws iam detach-role-policy --role-name "${role}" --policy-arn "${policy}"
       done
       step "delete the held role ${role}" aws iam delete-role --role-name "${role}"
     fi
     # A standalone policy on a role this record does not name (none today).
-    while IFS=$'\t' read -r name roles; do
+    name="$(jq -r '.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::IAM::Policy") | [.value.properties.PolicyName, ((.value.properties.Roles // []) | join(" "))] | @tsv' <<<"${state}")" ||
+      unknown "the handler policies could not be read from the record"
+    while IFS=$'\t' read -r policy roles; do
+      [ -n "${policy}" ] || continue
       for r in ${roles}; do
         [ "${r}" = "${role}" ] && continue
-        step "delete policy ${name} from role ${r}" \
-          aws iam delete-role-policy --role-name "${r}" --policy-name "${name}"
+        step "delete policy ${policy} from role ${r}" \
+          aws iam delete-role-policy --role-name "${r}" --policy-name "${policy}"
       done
-    done < <(jq -r '.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::IAM::Policy") | [.value.properties.PolicyName, ((.value.properties.Roles // []) | join(" "))] | @tsv' <<<"${state}")
+    done <<<"${name}"
     if [ -n "${survivors}" ]; then
       echo "FAIL: cleanup could not remove what the destroy kept for its retry: ${survivors}." >&2
       echo "    The state record is KEPT so they stay tracked; remove them by hand, then" >&2
@@ -363,7 +414,16 @@ cleanup() {
   # Disarm it first: the destroy then retries the handler, which finds the
   # parameter gone and answers SUCCESS.
   disarm_refusal >/dev/null 2>&1
-  if [ -x "${LOCAL_DIST}" ] || [ -f "${LOCAL_DIST}" ]; then
+  if [ ! -f "${LOCAL_DIST}" ]; then
+    # go-to-k/cdkd#8756: without the CLI nothing can tell whether the record
+    # holds a kept handler, so it is never dropped blind (state absent aside).
+    state_object_presence
+    if [ $? != 1 ]; then
+      echo "FAIL: ${LOCAL_DIST} is not built, so cleanup cannot destroy ${STACK}; its state record" >&2
+      echo "    s3://${STATE_BUCKET:-}/${STATE_KEY} is KEPT. Build cdkd and re-run, or destroy it by hand." >&2
+      held_survivors=1
+    fi
+  else
     node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" \

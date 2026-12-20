@@ -180,12 +180,12 @@ describe('CustomResourceProvider.delete: re-resolved NoEcho coordinates (go-to-k
         }
       );
       expect(result).toEqual({
-      outcome: 'skipped',
-      reason: CR_MASKED_PROPERTIES_SKIP_REASON,
-      // go-to-k/cdkd#8756: on a stack destroy, retried after a deploy records
-      // the coordinates.
-      retryNeedsDependencies: true,
-    });
+        outcome: 'skipped',
+        reason: CR_MASKED_PROPERTIES_SKIP_REASON,
+        // go-to-k/cdkd#8756: on a stack destroy, retried after a deploy records
+        // the coordinates.
+        retryNeedsDependencies: true,
+      });
       expect(mockLambdaSend).not.toHaveBeenCalled();
       expect(logged.join('\n')).toContain('which no NoEcho coordinate of the record names');
       // The import / scrub remedy: a deploy records the positions first.
