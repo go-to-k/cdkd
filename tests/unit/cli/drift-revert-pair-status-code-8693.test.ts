@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vite-plus/test';
 import { preserveLiveValuesAtMaskedLeaves } from '../../../src/cli/commands/drift/revert-live-values.js';
 import { identityKeyFor } from '../../../src/deployment/secret-redaction/identity-keys.js';
 
+const METHOD = 'AWS::ApiGateway::Method';
+const preserve = (send: Record<string, unknown>, live: Record<string, unknown>, type: string | undefined = METHOD) =>
+  preserveLiveValuesAtMaskedLeaves(send, live, new Map(), send, undefined, type);
+
 // go-to-k/cdkd#8693: an API Gateway method's responses are keyed by
 // `StatusCode`. With masked values (a NoEcho parameter) in two or more of them,
 // `drift --revert` could not pair the baseline's entries with the live ones and
@@ -38,7 +42,7 @@ describe('a revert pairs API Gateway responses by StatusCode (go-to-k/cdkd#8693)
   };
 
   it('keeps each masked template at the live value of the same status code', () => {
-    const out = preserveLiveValuesAtMaskedLeaves(send, live, new Map());
+    const out = preserve(send, live);
     expect(out.unpreservablePaths).toEqual([]);
     const responses = (out.properties['Integration'] as { IntegrationResponses: unknown[] }).IntegrationResponses;
     expect(responses).toEqual([
@@ -62,7 +66,7 @@ describe('a revert pairs API Gateway responses by StatusCode (go-to-k/cdkd#8693)
         { StatusCode: '200', ResponseModels: { 'application/json': 'Ok' } },
       ],
     };
-    const out = preserveLiveValuesAtMaskedLeaves(sendMr, liveMr, new Map());
+    const out = preserve(sendMr, liveMr);
     expect(out.unpreservablePaths).toEqual([]);
     expect(out.properties['MethodResponses']).toEqual([
       { StatusCode: '200', ResponseModels: { 'application/json': 'Ok' } },
@@ -70,10 +74,21 @@ describe('a revert pairs API Gateway responses by StatusCode (go-to-k/cdkd#8693)
     ]);
   });
 
-  it('names StatusCode as the identity only where it is unique on both sides', () => {
-    expect(identityKeyFor([{ StatusCode: '200' }, { StatusCode: '400' }], [{ StatusCode: '400' }, { StatusCode: '200' }])).toBe('StatusCode');
-    expect(identityKeyFor([{ StatusCode: '200' }, { StatusCode: '200' }], [{ StatusCode: '200' }])).toBeUndefined();
-    // Name and Key keep precedence.
-    expect(identityKeyFor([{ Name: 'a', StatusCode: '1' }], [{ Name: 'a', StatusCode: '1' }])).toBe('Name');
+  it('pairs by StatusCode only on a Method\'s two response lists, never in other JSON', () => {
+    // Another type (a state machine definition's arbitrary JSON) or another
+    // path keeps the shared keys only, so the masks there stay unpreservable.
+    expect(preserve(send, live, 'AWS::StepFunctions::StateMachine').unpreservablePaths).not.toEqual([]);
+    const elsewhere = { Other: send.Integration.IntegrationResponses };
+    const elsewhereLive = { Other: live.Integration.IntegrationResponses };
+    expect(preserve(elsewhere, elsewhereLive).unpreservablePaths).not.toEqual([]);
+  });
+
+  it('names a scoped key only where it is unique on both sides, after the shared ones', () => {
+    const a = [{ StatusCode: '200' }, { StatusCode: '400' }];
+    const b = [{ StatusCode: '400' }, { StatusCode: '200' }];
+    expect(identityKeyFor(a, b)).toBeUndefined();
+    expect(identityKeyFor(a, b, ['StatusCode'])).toBe('StatusCode');
+    expect(identityKeyFor([{ StatusCode: '200' }, { StatusCode: '200' }], [{ StatusCode: '200' }], ['StatusCode'])).toBeUndefined();
+    expect(identityKeyFor([{ Name: 'a', StatusCode: '1' }], [{ Name: 'a', StatusCode: '1' }], ['StatusCode'])).toBe('Name');
   });
 });

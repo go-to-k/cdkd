@@ -169,11 +169,12 @@ export function pairedLiveItems(
   live: unknown,
   wildcardLeaf: (leaf: unknown) => boolean = isMaskLeaf,
   carriesWildcard: (value: unknown) => boolean = holdsMaskLeaf,
-  acceptForcedSingleton = false
+  acceptForcedSingleton = false,
+  scopedIdentityKeys: readonly string[] = []
 ): readonly unknown[] | undefined {
   if (!Array.isArray(live)) return undefined;
   if (acceptForcedSingleton && send.length === 1 && live.length === 1) return live;
-  const key = identityKeyFor(send, live);
+  const key = identityKeyFor(send, live, scopedIdentityKeys);
   if (key !== undefined) {
     const byIdentity = new Map<unknown, unknown>();
     for (const item of live) byIdentity.set((item as Record<string, unknown>)[key], item);
@@ -512,6 +513,21 @@ function withValueAtPath(
 }
 
 /**
+ * The keys a list at `path` of a `resourceType` record pairs by besides the
+ * shared ones (go-to-k/cdkd#8693). API Gateway keys a method's
+ * `MethodResponses` and `Integration.IntegrationResponses` by status code (one
+ * per code) and reads them back in its own order. Scoped to those two paths of
+ * that one type: a `StatusCode` inside arbitrary JSON (a state machine
+ * definition, a document's content) is no identity.
+ */
+export function statusCodeKeyedListAt(resourceType: string | undefined, path: string): string[] {
+  return resourceType === 'AWS::ApiGateway::Method' &&
+    (path === 'MethodResponses' || path === 'Integration.IntegrationResponses')
+    ? ['StatusCode']
+    : [];
+}
+
+/**
  * Keep `cdkd drift --revert` from pushing a REDACTION MASK to AWS (issue
  * [#2274](https://github.com/go-to-k/cdkd/issues/2274)).
  *
@@ -623,7 +639,10 @@ export function preserveLiveValuesAtMaskedLeaves(
   awsProperties: Record<string, unknown>,
   secrets: RecordedSecretValues,
   corroborationSource: Record<string, unknown> = send,
-  spelledKeys?: ReadonlySet<string>
+  spelledKeys?: ReadonlySet<string>,
+  // The record's type: an API Gateway Method's response lists pair by
+  // `StatusCode` (go-to-k/cdkd#8693).
+  resourceType?: string
 ): { properties: Record<string, unknown>; unpreservablePaths: string[] } {
   if (!holdsMaskLeaf(send)) return { properties: send, unpreservablePaths: [] };
   const unpreservablePaths: string[] = [];
@@ -657,7 +676,17 @@ export function preserveLiveValuesAtMaskedLeaves(
         Array.isArray(corr) && corr.length === value.length
           ? (corr as readonly unknown[])
           : undefined;
-      const liveItems = corrItems === undefined ? undefined : pairedLiveItems(corrItems, live);
+      const liveItems =
+        corrItems === undefined
+          ? undefined
+          : pairedLiveItems(
+              corrItems,
+              live,
+              isMaskLeaf,
+              holdsMaskLeaf,
+              false,
+              statusCodeKeyedListAt(resourceType, path)
+            );
       return value.map((item, i) => walk(item, corrItems?.[i], liveItems?.[i], `${path}[${i}]`));
     }
     if (value !== null && typeof value === 'object') {

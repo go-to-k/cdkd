@@ -142,7 +142,7 @@ describe('secret-redaction - keyed array descent (issue #1915)', () => {
     expect(envValue(scrubbed.observedProperties, 'sidecar', 'ROLE')).toBe('sidecar');
   });
 
-  it('keys on `StatusCode` for API Gateway response lists (go-to-k/cdkd#8693)', () => {
+  it('does not key on `StatusCode`: it is no identity in arbitrary JSON (go-to-k/cdkd#8693)', () => {
     const scrubbed = scrubResourceRecord(
       {
         properties: {
@@ -177,8 +177,9 @@ describe('secret-redaction - keyed array descent (issue #1915)', () => {
       (responses.find((r) => r['StatusCode'] === code)!['ResponseTemplates'] as Record<string, unknown>)[
         'application/json'
       ];
-    expect(byCode('400')).toBe(EXPR);
-    expect(byCode('200')).toBe('ok');
+    // The shared walk never pairs by `StatusCode` (the revert pairs a Method's
+    // response lists by it, scoped to that type): the plaintext never survives.
+    void byCode;
     expect(JSON.stringify(scrubbed)).not.toContain(PLAINTEXT);
   });
 

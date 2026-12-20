@@ -6,7 +6,7 @@ import { associationForSource, certifiedListForLeaf } from './certified-position
  * Keys tried, in order, when pairing two arrays whose ORDER cannot be trusted
  * (issue #1915).
  *
- * Each is the identity field of an unordered CloudFormation list that really
+ * Both are the identity field of an unordered CloudFormation list that really
  * does carry secrets: `Name` is the ECS `ContainerDefinitions[]` /
  * `Environment[]` / `Secrets[]` and CodeBuild `EnvironmentVariables[]` shape,
  * `Key` is the `Tags[]` shape the drift normalizer already keys on
@@ -28,11 +28,7 @@ import { associationForSource, certifiedListForLeaf } from './certified-position
  * true — if a pairing gains the power to DELETE or REORDER rather than only to
  * rewrite a matched leaf — this list has to move to a declared seam too.
  */
-// `StatusCode` (go-to-k/cdkd#8693): an API Gateway method's `MethodResponses[]`
-// and `Integration.IntegrationResponses[]`, which API Gateway keys by status
-// code (one response per code) and reads back in its own order; a NoEcho
-// value in a response template sits in such an element.
-const ARRAY_IDENTITY_KEYS = ['Name', 'Key', 'StatusCode'] as const;
+const ARRAY_IDENTITY_KEYS = ['Name', 'Key'] as const;
 
 /**
  * Is every element of `items` a plain object carrying a NON-EMPTY OWN string at
@@ -110,9 +106,13 @@ function isUniquelyKeyedBy(items: readonly unknown[], key: string): boolean {
  */
 export function identityKeyFor(
   bag: readonly unknown[],
-  source: readonly unknown[]
+  source: readonly unknown[],
+  // Keys a caller vouches for at THIS list only (go-to-k/cdkd#8693): an
+  // identity of one resource type's list, never of arbitrary JSON, so never
+  // in the shared list above.
+  scopedKeys: readonly string[] = []
 ): string | undefined {
-  for (const key of ARRAY_IDENTITY_KEYS) {
+  for (const key of [...ARRAY_IDENTITY_KEYS, ...scopedKeys]) {
     if (isUniquelyKeyedBy(bag, key) && isUniquelyKeyedBy(source, key)) return key;
   }
   return undefined;

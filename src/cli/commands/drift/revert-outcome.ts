@@ -696,7 +696,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       outcome.awsProperties,
       secrets,
       certifiedOverlay,
-      spelledKeysOf(stateResource.properties ?? {})
+      spelledKeysOf(stateResource.properties ?? {}),
+      outcome.resourceType
     );
     if (maskPreserved.unpreservablePaths.length > 0) {
       // REFUSE the resource rather than send the mask. `totalUnresolvable`
