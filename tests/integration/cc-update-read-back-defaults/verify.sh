@@ -240,6 +240,25 @@ for subject in Delivery Asg Volume GlobalTable Distribution; do
   drift 0 --revert --yes
   check_values updated
   drift 0
+  if [ "${subject}" = Asg ]; then
+    # #8696: Cloud Control reads the singular back under the plural key. A
+    # changed singular used to stay beside the old one, a plural added beside
+    # it dropped it, and a removal was refused. `<singular>:<plural>`.
+    for notify in LAUNCH TERMINATE TERMINATE:LAUNCH_ERROR ''; do
+      echo "==> Asg: singular NotificationConfiguration '${notify}'"
+      CDKD_TEST_UPDATE=true CDKD_TEST_NOTIFY="${notify}" node "${LOCAL_DIST}" deploy "${STACK}" \
+        --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ${pin[@]+"${pin[@]}"}
+      check_values updated
+      case "${notify}" in
+        *:*) want="autoscaling:EC2_INSTANCE_LAUNCH_ERROR autoscaling:EC2_INSTANCE_${notify%%:*}" ;;
+        *) want=${notify:+autoscaling:EC2_INSTANCE_${notify}} ;;
+      esac
+      got=$(aws autoscaling describe-notification-configurations --auto-scaling-group-names "${id}" --region "${REGION}" \
+        --query "join(' ', sort(NotificationConfigurations[].NotificationType || \`[]\`))" --output text)
+      [ "${got}" = "${want}" ] || fail "Asg notifications '${got}', expected '${want}'"
+      drift 0
+    done
+  fi
   if [ "${subject}" = Volume ]; then
     echo "==> Volume: restore the omitted standby declaration with the original tag"
     node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes

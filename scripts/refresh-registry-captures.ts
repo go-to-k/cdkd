@@ -31,6 +31,7 @@ import {
   READ_ONLY_SNAPSHOT_PATH,
   SNAPSHOT_PATH as CREATE_ONLY_SNAPSHOT_PATH,
   TOP_LEVEL_DEFAULTS_SNAPSHOT_PATH,
+  TOP_LEVEL_DEPRECATED_SNAPSHOT_PATH,
   PRIMARY_IDENTIFIERS_SNAPSHOT_PATH,
   TOP_LEVEL_PROPERTIES_SNAPSHOT_PATH,
   TOP_LEVEL_REQUIRED_SNAPSHOT_PATH,
@@ -109,6 +110,8 @@ export const REFRESH_CAPTURES: readonly RefreshCapture[] = [
   registry(PROPERTY_SHAPES_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT, [MEASURE_PROPERTY_SHAPE]),
   // go-to-k/cdkd#8171: read by gen-top-level-required.ts only; no measure re-runs on it.
   registry(TOP_LEVEL_DEFAULTS_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT),
+  // go-to-k/cdkd#8696: read by cc-read-model-aliases-population.test.ts only.
+  registry(TOP_LEVEL_DEPRECATED_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT),
   // go-to-k/cdkd#8359: read by gen-property-coverage.ts only; no measure re-runs on it.
   registry(PRIMARY_IDENTIFIERS_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT),
   registry(SECRET_SNAPSHOT_PATH, 'gen:cfn-registry-secret-paths', 'scripts/refresh-registry-secret-paths.ts'),

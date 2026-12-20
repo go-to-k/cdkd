@@ -37,6 +37,7 @@ import {
   CC_READBACK_OMITTED_ACCEPTED,
   decideCcReadbackOmittedRemoval,
 } from '../../../src/provisioning/cc-readback-omitted-removals.js';
+import { readModelAliasTarget } from '../../../src/provisioning/cc-read-model-aliases.js';
 import { readCcRoutedTypes } from '../../../scripts/cc-update-population.ts';
 import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.generated.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
@@ -67,8 +68,10 @@ for (const type of ccRouted) {
 function owner(
   type: string,
   property: string
-): 'write-only' | 'ledger' | 'required' | 'accepted' | 'provenance' {
+): 'write-only' | 'alias' | 'ledger' | 'required' | 'accepted' | 'provenance' {
   if (snapshotWriteOnlyTopLevelKeys(type).has(property)) return 'write-only';
+  // go-to-k/cdkd#8696: sent through the key its value reads back under.
+  if (readModelAliasTarget(type, property) !== undefined) return 'alias';
   if (CC_TOP_LEVEL_REMOVALS.get(type)?.[property] !== undefined) return 'ledger';
   if (topLevelRequiredDecides(type, property)) return 'required';
   if (CC_READBACK_OMITTED_ACCEPTED.get(type)?.[property] !== undefined) return 'accepted';
@@ -221,7 +224,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
   });
 
   it('leaves every row another mechanism owns to it: never a read-back-omitted refusal', () => {
-    const counts = { 'write-only': 0, ledger: 0, required: 0, accepted: 0 };
+    const counts = { 'write-only': 0, alias: 0, ledger: 0, required: 0, accepted: 0 };
     const taken: string[] = [];
     for (const { type, property } of population) {
       const by = owner(type, property);
@@ -242,6 +245,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(counts.ledger).toBeGreaterThanOrEqual(500);
     expect(counts.required).toBeGreaterThanOrEqual(1);
     expect(counts.accepted).toBe(3); // two request-only arguments, the #8180-applied SC Tags
+    expect(counts.alias).toBe(1); // the ASG's singular NotificationConfiguration (#8696)
   });
 
   it('never claims a schema write-only key, asked directly (the finder pre-filters them)', () => {

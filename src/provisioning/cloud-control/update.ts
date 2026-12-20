@@ -40,6 +40,7 @@ import {
   withCcReadBackEmptyKeyRemovals,
 } from '../cc-read-back-empty-keys.js';
 import { withCcReadBackExclusiveKeyRemovals } from '../cc-read-back-exclusive-keys.js';
+import { withCcReadModelAliasOps } from '../cc-read-model-aliases.js';
 import { retryDebugLogs, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
 import {
   isApiGatewayV2Import,
@@ -414,19 +415,18 @@ export async function applyUpdateInIdLogScope(
 
     // ModifyRule refuses the read model's duplicate host and path conditions (#6663).
     patch = withListenerRuleConditionOps(resourceType, patch, cleanProperties);
-
+    // #8696: an op on an alias re-states the key its value reads back under.
+    patch = withCcReadModelAliasOps(resourceType, patch, cleanPreviousProperties, cleanProperties);
     // ELBv2 merges by key. Replaying every default can exceed the request limit (#8332).
     if (context?.desiredFromAwsReadback === true) {
       patch = await withChangedElbv2Attributes(resourceType, patch, live);
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
 
-    // go-to-k/cdkd#6569: some read models spell "not set" as an empty
-    // collection the update API refuses (an Image Builder infrastructure
-    // configuration's `ResourceTags: {}`); see the helper. Every type reads the
-    // live model before the send anyway (go-to-k/cdkd#8078). It is
-    // read rather than taken from `cleanPreviousProperties`, which is the
-    // template's view on a deploy and so never holds the read-back value.
+    // go-to-k/cdkd#6569: some read models spell "not set" as an empty collection the update
+    // API refuses (an Image Builder infrastructure configuration's `ResourceTags: {}`); see
+    // the helper. Every type reads the live model before the send anyway (go-to-k/cdkd#8078).
+    // It is read, not taken from `cleanPreviousProperties`: the template's view on a deploy.
     // go-to-k/cdkd#6581: this and the gap carry below share ONE GetResource;
     // nothing is written to AWS between the two reads.
     // go-to-k/cdkd#8073: throttles retried; a correction that needs it refuses on a failed read.

@@ -34,6 +34,8 @@
  * - a recorded value equal to the property's schema `default`
  *   (`TOP_LEVEL_DEFAULTS`): a read model may leave a default out, and the
  *   removal then changes nothing under CloudFormation either;
+ * - a measured alias whose removal is sent through the key its value reads
+ *   back under (`cc-read-model-aliases.ts`, go-to-k/cdkd#8696);
  * - a schema write-only property (#8081's ledger decides it), a removal the
  *   top-level required pre-flight decides (go-to-k/cdkd#8100), and any
  *   (type, property) go-to-k/cdkd#8040's `CC_TOP_LEVEL_REMOVALS` measured
@@ -55,6 +57,7 @@ import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-r
 import { TOP_LEVEL_DEFAULTS, TOP_LEVEL_PROPERTIES } from './top-level-required.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { measuredShapeHolds } from './cc-measured-removal-shape.js';
+import { readModelAliasTarget } from './cc-read-model-aliases.js';
 
 /** A measured removal of a property the read model omits. */
 export interface CcReadbackOmittedMeasurement {
@@ -215,6 +218,9 @@ export function decideCcReadbackOmittedRemoval(
     (path) => path[0] === property
   );
   if (writeOnly) return neither;
+  // go-to-k/cdkd#8696: the removal reaches the handler through the key the
+  // value reads back under (`withCcReadModelAliasOps`).
+  if (readModelAliasTarget(resourceType, property) !== undefined) return neither;
   const row = CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property];
   const valueOf = desiredValue ?? ((key: string) => record.properties?.[key]);
   if (row !== undefined && measuredShapeHolds(row, valueOf)) return neither;
