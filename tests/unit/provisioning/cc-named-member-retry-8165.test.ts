@@ -197,8 +197,32 @@ const MEASURED: readonly Measured[] = [
     error: failed(
       'privateDnsSpecifiedDomains cannot be specified if privateDnsPreference is VERIFIED_DOMAINS_ONLY/ALL_DOMAINS'
     ),
-    // Both named; their parent DnsOptions is not, so it stays (as `{}`).
-    removes: ['/DnsOptions/PrivateDnsPreference', '/DnsOptions/PrivateDnsSpecifiedDomains'],
+    // Both named; their parent DnsOptions is undeclared too, so it goes whole
+    // (go-to-k/cdkd#8729; #8055 measured the update succeeding without it).
+    removes: ['/DnsOptions'],
+  },
+  {
+    name: 'Verified Access trust provider SseSpecification (#8729)',
+    type: 'AWS::EC2::VerifiedAccessTrustProvider',
+    live: {
+      TrustProviderType: 'user',
+      UserTrustProviderType: 'oidc',
+      PolicyReferenceName: 'idp',
+      OidcOptions: { Issuer: 'https://example.com/oidc', ClientId: 'cid', Scope: 'openid' },
+      SseSpecification: {
+        CustomerManagedKeyEnabled: true,
+        KmsKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/k',
+      },
+    },
+    desired: { TrustProviderType: 'user', UserTrustProviderType: 'oidc', PolicyReferenceName: 'idp' },
+    patch: [{ op: 'remove', path: '/OidcOptions' }],
+    error: failed(
+      'The VerifiedAccessTrustProvider is already encrypted with the provided KMS key arn:aws:kms:us-east-1:123456789012:key/k. Use parameter KmsKeyArn if you want to change the KMS key. (Service: Ec2, Status Code: 400, Request ID: b3a1eef3-bf1c-48a4-9bda-b3d59660ebcd) (SDK Attempt Count: 1)'
+    ),
+    // Named: KmsKeyArn. Removing it alone is refused ("Invalid value for
+    // parameter KmsKeyArn"); without the whole undeclared SseSpecification the
+    // update completes and AWS keeps the key (measured, us-east-1).
+    removes: ['/SseSpecification'],
   },
   {
     name: 'Connect User VoiceEnhancementConfigs (#6820)',
@@ -414,9 +438,22 @@ describe('namedMemberRetryPatch declines (go-to-k/cdkd#8165)', () => {
     for (const name of ['ReqValue', 'CreatedName', 'ReadOnlyId', 'entryKey']) {
       expect(namedMemberRetryPatch([], {}, model, `${name} is wrong`, guard), name).toBeUndefined();
     }
+    // Its undeclared parent goes whole (go-to-k/cdkd#8729).
     expect(namedMemberRetryPatch([], {}, model, 'innerValue is wrong', guard)).toEqual([
-      { op: 'remove', path: '/FreeConfig/InnerValue' },
+      { op: 'remove', path: '/FreeConfig' },
     ]);
+    expect(
+      namedMemberRetryPatch([], { FreeConfig: {} }, model, 'innerValue is wrong', guard)
+    ).toEqual([{ op: 'remove', path: '/FreeConfig/InnerValue' }]);
+    // Never lifted to a top-level member whose measured removal resets it (#8729 review):
+    // the VerifiedAccessInstance `Tags` row is `reset` in CC_TOP_LEVEL_REMOVALS.
+    const tagged = { Tags: { InnerValue: 'i', Other: 'o' } };
+    expect(namedMemberRetryPatch([], {}, tagged, 'innerValue is wrong', all)).toEqual([
+      { op: 'remove', path: '/Tags' },
+    ]);
+    expect(
+      namedMemberRetryPatch([], {}, tagged, 'innerValue is wrong', all, 'AWS::EC2::VerifiedAccessInstance')
+    ).toEqual([{ op: 'remove', path: '/Tags/InnerValue' }]);
   });
 
   it("words of the SDK trailers never name a member (Service, Request ID)", () => {

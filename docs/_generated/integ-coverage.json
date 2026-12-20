@@ -9666,6 +9666,7 @@
     {
       "resourceType": "AWS::KMS::Key",
       "integs": [
+        "cc-read-masked-members",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-2",
         "cloudtrail-trail",
@@ -9700,6 +9701,10 @@
         "stepfunctions-removal-keep"
       ],
       "signals": {
+        "cc-read-masked-members": [
+          "l2",
+          "literal"
+        ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
           "literal"

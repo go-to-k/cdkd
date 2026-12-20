@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as kms from 'aws-cdk-lib/aws-kms';
 import type { Construct } from 'constructs';
 
 /**
@@ -12,7 +13,12 @@ import type { Construct } from 'constructs';
  * a dummy literal: no identity provider is ever contacted, as nothing
  * attaches the provider to a Verified Access instance.
  *
- * covers: AWS::EC2::VerifiedAccessTrustProvider
+ * `CDKD_TEST_SSE_STEP` adds a second provider encrypted with a customer
+ * managed key (go-to-k/cdkd#8729): `declared` declares `SseSpecification`,
+ * `sse-dropped` removes it (AWS keeps the key), `oidc-dropped` then removes
+ * `OidcOptions` too, which CloudFormation completes (AWS keeps both).
+ *
+ * covers: AWS::EC2::VerifiedAccessTrustProvider, AWS::KMS::Key
  */
 export class CcReadMaskedMembersStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -33,6 +39,35 @@ export class CcReadMaskedMembersStack extends cdk.Stack {
         scope: 'openid',
       },
       tags: [{ key: 'Phase', value: phase }],
+    });
+
+    const sseStep = process.env.CDKD_TEST_SSE_STEP;
+    if (sseStep === undefined) return;
+    const key = new kms.Key(this, 'SseKey', {
+      alias: 'alias/cdkd-integ-read-masked-sse',
+      pendingWindow: cdk.Duration.days(7),
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    new ec2.CfnVerifiedAccessTrustProvider(this, 'SseTrustProvider', {
+      trustProviderType: 'user',
+      userTrustProviderType: 'oidc',
+      policyReferenceName: 'cdkdreadmaskedsse',
+      ...(sseStep === 'oidc-dropped'
+        ? {}
+        : {
+            oidcOptions: {
+              issuer: 'https://accounts.google.com',
+              authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+              tokenEndpoint: 'https://oauth2.googleapis.com/token',
+              userInfoEndpoint: 'https://openidconnect.googleapis.com/v1/userinfo',
+              clientId: 'cdkd-integ-read-masked-sse',
+              clientSecret: 'cdkd-integ-dummy-client-secret',
+              scope: 'openid',
+            },
+          }),
+      ...(sseStep === 'declared'
+        ? { sseSpecification: { customerManagedKeyEnabled: true, kmsKeyArn: key.keyArn } }
+        : {}),
     });
   }
 }

@@ -16,7 +16,8 @@ import {
 import { carriedLivePaths } from './cc-nested-create-only-patch.js';
 import { withoutParentEmptyingRemovals } from './cc-emptied-parent-removals.js';
 import { withMeasuredOmittedEnablersDeclared } from './cc-read-model-omitted-enablers.js';
-import { refusalText, sendWithoutUpFrontRemovals } from './cc-up-front-removal-fallback.js';
+import { refusalText } from './cc-up-front-removal-fallback.js';
+import { keptUndeclaredLog, unnamedRefusalFallbacks } from './cc-kept-undeclared-retry.js';
 import {
   isContentRefusalCode,
   nameSpelledIn,
@@ -428,8 +429,10 @@ export function retryDebugLogs(
   onDeclaredSpellingSent: (paths: readonly string[]) => void;
   onOmittedEnablerSent: (paths: readonly string[]) => void;
   onUpFrontRemovalsDropped: (paths: readonly string[]) => void;
+  onKeptUndeclaredRemoved: (paths: readonly string[]) => void;
 } {
   return {
+    ...keptUndeclaredLog(logicalId, warn),
     onRetry: (refusals) =>
       log(
         `${logicalId}: the update was refused over read-back empty ${describeRefusals(refusals)}; re-sending it with those members removed (go-to-k/cdkd#7799, #8033)`
@@ -446,7 +449,7 @@ export function retryDebugLogs(
     // go-to-k/cdkd#8165: the refusal named members AWS filled in.
     onNamedMemberRetry: (paths) =>
       warn(
-        `${logicalId}: the update was refused naming ${paths.map((p) => displayIdent(p)).join(', ')}, which the template does not declare (AWS filled them in, or they were set outside cdkd); re-sending it once with those members removed, as CloudFormation's template-only request omits them (go-to-k/cdkd#8165)`
+        `${logicalId}: the update was refused naming ${paths.map((p) => displayIdent(p)).join(', ')} or a member under them, which the template does not declare (AWS filled them in, or they were set outside cdkd); re-sending it once with those members removed, as CloudFormation's template-only request omits them (go-to-k/cdkd#8165)`
       ),
     // go-to-k/cdkd#8168: a measured respelled key goes out as declared.
     onDeclaredSpellingSent: (paths) =>
@@ -714,6 +717,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   onRemovalRefused?: (paths: readonly string[]) => void;
   /** An unnamed refusal: re-sent once without every up-front removal (go-to-k/cdkd#8708). */
   onUpFrontRemovalsDropped?: (paths: readonly string[]) => void;
+  onKeptUndeclaredRemoved?: (paths: readonly string[]) => void; // go-to-k/cdkd#8729
   /**
    * go-to-k/cdkd#8165: `desired` is the template's properties (a deploy or a
    * rollback replay), so a member it lacks is AWS-filled, and a refusal that
@@ -797,11 +801,9 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     } catch (error) {
       const named = removalsNamedIn(error, preRemovals);
       if (named.length === 0) {
-        // #8708: a refusal no other retry takes falls back to the pre-#8078 request.
-        const empty = parseEmptyMemberRefusals(error) !== undefined;
-        const later = (e: unknown) =>
-          sendWithoutUpFrontRemovals(e, error, empty, preRemovals, base, args);
-        return retryEmptyMemberRefusal(args, patch, error).catch(later);
+        const empty = parseEmptyMemberRefusals(error) !== undefined; // #8729, #8708: unnamed refusals
+        const fallbacks = unnamedRefusalFallbacks(error, empty, patch, preRemovals, base, args);
+        return retryEmptyMemberRefusal(args, patch, error).catch(fallbacks);
       }
       preRemovals = preRemovals.filter((op) => !named.includes(op));
       patch = [...base, ...preRemovals];
@@ -959,12 +961,10 @@ async function retryNamedMemberRefusal<T>(
   // the template never declared) and the declared spelling of every document
   // string the read model respells (keys the template declares). The two sets
   // are disjoint by provenance, and a string has no members to remove below it.
-  const removals =
-    removable === undefined
-      ? []
-      : (namedMemberRetryPatch(patch, args.desired, liveModel, message, removable)?.slice(
-          patch.length
-        ) ?? []);
+  const { desired, resourceType } = args;
+  const retried =
+    removable && namedMemberRetryPatch(patch, desired, liveModel, message, removable, resourceType);
+  const removals = retried?.slice(patch.length) ?? [];
   if (removals.length === 0 && replaces.length === 0) throw error;
   const removed = removals.map((op) => op.path);
   const respelled = replaces.map((op) => op.path);

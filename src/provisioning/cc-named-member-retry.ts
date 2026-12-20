@@ -1,4 +1,5 @@
 import type { JsonPatchOp } from './json-patch-generator.js';
+import { CC_TOP_LEVEL_REMOVALS, type CcRemovalMeasurement } from './cc-top-level-removals.js';
 import {
   appliedModel,
   isPlainObject,
@@ -139,6 +140,28 @@ function isNonEmpty(value: unknown): boolean {
   return true;
 }
 
+/** A plain `kept-cfn-parity` removal: no `omitRemoval`, no `onlyWhileValue` shape (go-to-k/cdkd#8729). */
+export function plainKeptRemoval(row: CcRemovalMeasurement): boolean {
+  return (
+    row.verdict === 'kept-cfn-parity' &&
+    row.omitRemoval === undefined &&
+    row.onlyWhileValue === undefined
+  );
+}
+
+/** Whether `key`'s top-level removal is unmeasured or a plain kept one for `resourceType`, beside `desired`. */
+function topLevelLiftable(
+  resourceType: string | undefined,
+  key: string,
+  desired: Record<string, unknown>
+): boolean {
+  const row =
+    resourceType === undefined ? undefined : CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[key];
+  if (row === undefined) return true;
+  const declared = (k: string): boolean => desired[k] !== undefined && desired[k] !== null;
+  return plainKeptRemoval(row) && !(row.onlyWhileUndeclared?.some(declared) ?? false);
+}
+
 /**
  * The patch to re-send ONCE for a refused update, or `undefined` when the
  * refusal must propagate. It is `patch` plus a `remove` for every member of
@@ -162,6 +185,16 @@ function isNonEmpty(value: unknown): boolean {
  * A member that qualifies is removed whole (nothing below it is examined); a
  * member that does not is descended into, through arrays, so a filled member
  * deeper down (`EcsProperties.TaskProperties[0].PlatformVersion`) is found.
+ * The removal is of the OUTERMOST ancestor that meets (b)-(d) itself, the
+ * qualifying member when none does (go-to-k/cdkd#8729): CloudFormation's
+ * request carries none of a subtree the template never declared, and a part of
+ * one is a shape neither engine sends (a Verified Access trust provider's
+ * undeclared `SseSpecification` without its `KmsKeyArn` is refused as
+ * "Invalid value for parameter KmsKeyArn"; without the whole member the update
+ * completes and AWS keeps the key, measured). A top-level ancestor whose
+ * `CC_TOP_LEVEL_REMOVALS` row (for `resourceType`) is anything but a plain
+ * `kept-cfn-parity` removal is never lifted to: removing it would clear values
+ * CloudFormation leaves alone.
  * Nothing qualifying, or a request that cannot be rebuilt, returns
  * `undefined`. The caller passes only a template bag (a deploy, a rollback replay): a
  * `drift --revert` bag is the AWS read-back (every member "declared") and a
@@ -173,7 +206,8 @@ export function namedMemberRetryPatch(
   desired: Record<string, unknown>,
   liveModel: Record<string, unknown> | undefined,
   message: string,
-  removable: (tokens: readonly string[]) => boolean
+  removable: (tokens: readonly string[]) => boolean,
+  resourceType?: string
 ): JsonPatchOp[] | undefined {
   if (liveModel === undefined) return undefined;
   const sent = appliedModel(liveModel, patch);
@@ -181,9 +215,15 @@ export function namedMemberRetryPatch(
   const words = refusalWords(message);
   const opPaths = patch.map((op) => parsePointer(op.path)!);
   const removals: JsonPatchOp[] = [];
-  const walk = (node: unknown, tokens: readonly string[]): void => {
+  // `undeclaredRoot`: the outermost ancestor meeting (b)-(d), removed in place
+  // of the named member below it (#8729).
+  const walk = (
+    node: unknown,
+    tokens: readonly string[],
+    undeclaredRoot: readonly string[] | undefined
+  ): void => {
     if (Array.isArray(node)) {
-      node.forEach((element, index) => walk(element, [...tokens, String(index)]));
+      node.forEach((element, index) => walk(element, [...tokens, String(index)], undeclaredRoot));
       return;
     }
     if (!isPlainObject(node)) return;
@@ -191,19 +231,23 @@ export function namedMemberRetryPatch(
       const at = [...tokens, key];
       // (c) an op wrote this member or an ancestor: the whole value is declared.
       if (opPaths.some((op) => isPrefix(op, at))) continue;
-      if (
-        namedInRefusal(at, words) &&
+      const wholeUndeclared =
         isNonEmpty(child) &&
         !opPaths.some((op) => isPrefix(at, op)) &&
         !declaredAnywhere(desired, at) &&
-        removable(at)
-      ) {
-        removals.push({ op: 'remove', path: toPointer(at) });
+        removable(at);
+      // A top-level root whose removal is measured to reset or be refused is
+      // never lifted to: only the named member goes (review of #8729).
+      const liftable = tokens.length > 0 || topLevelLiftable(resourceType, key, desired);
+      const root = undeclaredRoot ?? (wholeUndeclared && liftable ? at : undefined);
+      if (namedInRefusal(at, words) && wholeUndeclared) {
+        const path = toPointer(root!);
+        if (!removals.some((op) => op.path === path)) removals.push({ op: 'remove', path });
         continue;
       }
-      walk(child, at);
+      walk(child, at, root);
     }
   };
-  walk(sent, []);
+  walk(sent, [], undefined);
   return removals.length === 0 ? undefined : [...patch, ...removals];
 }
