@@ -178,7 +178,9 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   non-null, disarm in its OWN call:
   `gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{pullRequestId:"<id>"}){clientMutationId}}'`, `<id>` from `--json id`
   (`--disable-auto` trips `integ-destroy-gate` on a stale marker, #5475). Re-arm once that suite passes and, when it lists a scope,
-  `mise exec -- markgate status integ-destroy` reads `match`; the turn holds to `MERGED`.
+  `mise exec -- markgate status integ-destroy` reads `match`; the turn holds to `MERGED`,
+  waiting with Merge's loop, not a state poll: an armed PR with a FAILED check sits
+  open forever (#8774).
 
 ### Merge
 

@@ -80,7 +80,10 @@ git -C "<LANE_TREE>" rebase origin/main   # the launch-mode probe's recorded pat
 --frozen-lockfile` (#6813), a rebuild, `vp run gen:all-matrices` and
 `vp run integ-ledger-normalize`; commit what they changed until
 `git status --porcelain` is empty (#6810); re-run §6's checks (`/check`): a
-pre-rebase green attests to a tree that no longer exists. Then
+pre-rebase green attests to a tree that no longer exists. Run every `:check`
+task `ci.yml` runs, which rx's suite never does (#8774):
+`grep -oE 'vp run [a-z0-9:-]+:check' .github/workflows/ci.yml | sort -u | xargs -I{} bash -c '{} >/dev/null 2>&1 || echo "FAIL {}"'`
+prints nothing. Then
 `git push --force-with-lease origin <branch>`, and confirm the PR head as
 `ship.md` §9 says. If the harness denies it,
 `git checkout -B <branch> origin/<branch>`, `git merge origin/main`, the same

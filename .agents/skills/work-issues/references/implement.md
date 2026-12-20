@@ -243,10 +243,9 @@ A subagent's Bash bypasses the PreToolUse hooks.
   `--allow-local` (#7006). **Stop a hung test by its process GROUP**, then check
   `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
   tree.
-  Each runs `vp test run <its own suite>`, its files spelled out or inside
-  `bash -c`: zsh passes an unquoted `$files` as ONE argument. Quote gotchas.md's
-  EMPTY-list bullet into the prompt, and have the lane quote it into each
-  reviewer's prompt (#7683 run). `--changed` misses fences that READ files
+  Each runs `vp test run <its own suite>` in gotchas.md's guarded form: quote
+  that EMPTY-or-UNSPLIT bullet VERBATIM into the prompt, and have the lane
+  quote it into each reviewer's prompt (#7683 run). `--changed` misses fences that READ files
   (#7538): run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations}.test.ts`
   locally before the first rx (#8568); the rest are rx's and CI's. Before
   EVERY push the lane runs `vp run gen:all-matrices` plus
