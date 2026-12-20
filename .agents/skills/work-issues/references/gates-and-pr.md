@@ -61,7 +61,7 @@ CANCELLING in-flight ones (`ship.md` §9).
 
 **Full-suite failures that pass in isolation are HOST LOAD**: check `uptime`
 and `ps -axo command= | grep -cE '(^|/)node .*vitest'`, re-run the file alone;
-a load artifact is all `Test timed out`, no `AssertionError`. Then CI decides.
+a load artifact is all `Test timed out`, no `AssertionError`. Then CI decides; KILLED = no verdict.
 
 ## 7. If main advanced while you worked
 
@@ -100,5 +100,5 @@ git show origin/main:<file> | grep -cF "<a distinctive phrase from THEIR change>
 Never `git pull`: with `pull.rebase` unset it aborts on divergence.
 
 Markers: keep `-F`; `grep -c` exits 1 on zero matches, so never chain the
-two; ONE-LINE markers, YOURS from your commit and THEIRS from their merge
+two; ONE-LINE markers, YOURS from your commit (never a draft) and THEIRS from their merge
 commit. The lane merging LAST reads its own marker from the tip: no proof.
