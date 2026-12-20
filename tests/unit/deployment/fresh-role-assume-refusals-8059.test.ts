@@ -111,7 +111,13 @@ describe('fresh-role refusal shapes (#8059)', () => {
     ...VERDICTS.map((verdict) => `${role} ${ARN} ${verdict}.`),
     ...VERDICTS.map((verdict) => `${role} ${verdict}.`),
     // #8732: RDS "IAM role provided is not valid".
-    ...PARTICIPLES.flatMap((p) => VERDICTS.map((verdict) => `${role} ${p} ${verdict}.`)),
+    ...PARTICIPLES.flatMap((p) =>
+      VERDICTS.flatMap((verdict) => [
+        `${role} ${p} ${verdict}.`,
+        `${role} ${p} '${ARN}' ${verdict}.`,
+        `${role} ${p} ${ARN} ${verdict}.`,
+      ])
+    ),
   ]);
   const throughCases = THROUGH.map((t) => `The secret ${t}. (Service: X)`);
   const misconfiguredCases = MISCONFIGURED.map((r) => `Misconfigured ${r} Trust Policy; add the principal`);
