@@ -103,13 +103,14 @@ describe('the token walk pairs a Method\'s responses the same way (go-to-k/cdkd#
     const sendT = {
       Integration: {
         Type: 'MOCK',
-        IntegrationResponses: [response('200', 'a'), response('400', TOKEN), response('500', 'c')],
+        // Masks beside the token: the combination the mask walk alone let through.
+        IntegrationResponses: [response('200', MASK), response('400', TOKEN), response('500', MASK)],
       },
     };
     const liveT = {
       Integration: {
         Type: 'MOCK',
-        IntegrationResponses: [response('500', 'c'), response('400', 'live-400'), response('200', 'a')],
+        IntegrationResponses: [response('400', 'live-400'), response('500', 'c'), response('200', 'a')],
       },
     };
     const responsesOf = (bag: Record<string, unknown>) =>
