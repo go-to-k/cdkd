@@ -83,8 +83,8 @@ declared earlier.
 | --- | --- | --- |
 | `AWS::SQS::Queue` `MaximumMessageSize` | 1048576 bytes, as on a new queue | 262144 bytes |
 
-A queue pinned to Cloud Control with `--pin-cc-api` gets the Cloud Control
-handler's value.
+A queue updated through Cloud Control, for example one pinned with
+`--pin-cc-api`, gets the Cloud Control handler's value.
 
 ## Using both tools
 
