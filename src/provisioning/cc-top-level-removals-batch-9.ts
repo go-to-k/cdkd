@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-9 (dated in scripts/cfn-verdicts.ts)
  */
+import { refused11 } from './cc-top-level-removals-batch-11.js';
 import {
   APPSYNC_RESOLVER_10,
   KEPT_10,
@@ -310,7 +311,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   ],
   ['AWS::MediaTailor::LiveSource', { Tags: RESET_9 }],
   ['AWS::MediaTailor::VodSource', { Tags: RESET_9 }],
-  ['AWS::MemoryDB::SubnetGroup', { Tags: RESET_9 }],
+  [
+    'AWS::MemoryDB::SubnetGroup',
+    {
+      Tags: RESET_9,
+      Description: refused11(
+        'MemoryDB rejects a subnet group update with nothing to modify ("No modifications were requested")',
+        'keep Description in the template',
+        { onlyWhileSetUnchanged: 'SubnetIds' }
+      ),
+    },
+  ],
   ['AWS::NetworkManager::ContextStore', { Description: KEPT_9, Tags: RESET_9 }],
   [
     'AWS::RUM::AppMonitor',

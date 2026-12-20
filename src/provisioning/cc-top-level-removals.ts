@@ -13,8 +13,7 @@
  * kept value is invisible: `cdkd drift` and `cdkd diff` compare against the
  * record, which no longer names the property. #8037 was one such row: an
  * `AWS::VpcLattice::ServiceNetworkVpcAssociation`'s `SecurityGroupIds`
- * removed from the template stayed attached in AWS after a deploy that
- * exited 0.
+ * removed from the template stayed attached after a deploy that exited 0.
  *
  * Each measured row carries one verdict:
  *
@@ -50,9 +49,8 @@
  *
  * Every other (type, property) of the Cloud Control population is
  * UNMEASURED. `tests/unit/provisioning/cc-top-level-removals-population.test.ts`
- * derives that population from the committed registry snapshots and requires
- * each UNMEASURED row to be named in
- * `scripts/cc-top-level-removal-unmeasured-baseline.txt`, so a measurement
+ * derives that population from the committed registry snapshots and names
+ * each UNMEASURED row in `scripts/cc-top-level-removal-unmeasured-baseline.txt`, so a measurement
  * drops its name and a type cannot join the population unnamed.
  *
  * cfn-verdict: cc-top-level-removal-refusals (dated in scripts/cfn-verdicts.ts, #8006)
@@ -80,6 +78,8 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_6 } from './cc-top-level-removals-batch-6.j
 import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from './cc-top-level-removals-batch-7.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_8 } from './cc-top-level-removals-batch-8.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_10 } from './cc-top-level-removals-batch-10.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_11 } from './cc-top-level-removals-batch-11.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_11B } from './cc-top-level-removals-batch-11b.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 import type { MeasuredValueShape } from './cc-measured-removal-shape.js';
 
@@ -722,7 +722,9 @@ export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   CC_TOP_LEVEL_REMOVALS_BATCH_7,
   CC_TOP_LEVEL_REMOVALS_BATCH_8,
   CC_TOP_LEVEL_REMOVALS_BATCH_9,
-  CC_TOP_LEVEL_REMOVALS_BATCH_10
+  CC_TOP_LEVEL_REMOVALS_BATCH_10,
+  CC_TOP_LEVEL_REMOVALS_BATCH_11,
+  CC_TOP_LEVEL_REMOVALS_BATCH_11B
 );
 
 /**

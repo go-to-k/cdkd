@@ -603,6 +603,19 @@ export function namesRetainedTarget(
   return references.size > 0 && targetReferenceKeys(target).some((key) => references.has(key));
 }
 
+// Id lists kept on removal: a DocumentDB cluster's security groups
+// (go-to-k/cdkd#8543), and #8040 batch 11's. The holder is deleted first.
+const SG: readonly [string, RegExp] = ['AWS::EC2::SecurityGroup', /^sg-[a-f0-9]+$/];
+const CERT: readonly [string, RegExp] = ['AWS::Transfer::Certificate', /^cert-[a-f0-9]+$/];
+const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, RegExp]>>([
+  ['AWS::DocDB::DBCluster', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::ElastiCache::CacheCluster', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::MemoryDB::Cluster', new Map([['SecurityGroupIds', SG]])],
+  ['AWS::RDS::DBProxy', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::RDS::DBProxyEndpoint', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::Transfer::Profile', new Map([['CertificateIds', CERT]])],
+]);
+
 /** Only measured id properties identifying a stack resource. Keep ARNs
  * intact: extracting an id could select another account's or region's key. */
 function addRetainedId(
@@ -611,13 +624,10 @@ function addRetainedId(
   key: string,
   value: unknown
 ): void {
-  // go-to-k/cdkd#8543: a DocumentDB cluster keeps its security groups when the
-  // template removes VpcSecurityGroupIds, so it is deleted before them.
-  if (resource.resourceType === 'AWS::DocDB::DBCluster' && key === 'VpcSecurityGroupIds') {
+  const list = RETAINED_ID_LISTS.get(resource.resourceType)?.get(key);
+  if (list) {
     for (const id of Array.isArray(value) ? value : [value]) {
-      if (typeof id === 'string' && /^sg-[a-f0-9]+$/.test(id)) {
-        result.add(typedId('AWS::EC2::SecurityGroup', id));
-      }
+      if (typeof id === 'string' && list[1].test(id)) result.add(typedId(list[0], id));
     }
     return;
   }
@@ -663,8 +673,14 @@ function addRetainedId(
         result.add(typedId('AWS::ApiGatewayV2::VpcLink', value));
       }
       break;
+    case 'AWS::EC2::Instance.HostId':
+      if (/^h-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::Host', value));
+      break;
     case 'AWS::KinesisVideo::Stream.KmsKeyId':
     case 'AWS::Logs::LogAnomalyDetector.KmsKeyId':
+    case 'AWS::RDS::DBCluster.PerformanceInsightsKmsKeyId':
+    case 'AWS::RDS::DBInstance.PerformanceInsightsKMSKeyId':
+    case 'AWS::RedshiftServerless::Namespace.KmsKeyId':
     case 'AWS::SecretsManager::Secret.KmsKeyId':
       if (
         /^(?:arn:[^:]+:kms:[^:]+:[^:]+:key\/)?(?:mrk-[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(

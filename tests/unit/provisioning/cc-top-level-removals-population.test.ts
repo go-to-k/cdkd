@@ -41,6 +41,8 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from '../../../src/provisioning/cc-top-
 import { CC_TOP_LEVEL_REMOVALS_BATCH_8 } from '../../../src/provisioning/cc-top-level-removals-batch-8.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_9 } from '../../../src/provisioning/cc-top-level-removals-batch-9.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_10 } from '../../../src/provisioning/cc-top-level-removals-batch-10.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_11 } from '../../../src/provisioning/cc-top-level-removals-batch-11.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_11B } from '../../../src/provisioning/cc-top-level-removals-batch-11b.js';
 import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
@@ -256,11 +258,15 @@ describe('Cloud Control top-level removal population (#8037)', () => {
 
   // The Cloud Control update alone reads an omission (`ccKeptRemovalKeysToOmit`),
   // so on an SDK-backed type it is route-specific by construction. Each was
-  // re-deployed with the omission (#8040 batch 10).
+  // re-deployed with the omission (#8040 batch 10), or measured failing
+  // through Cloud Control where CloudFormation kept the value (batch 11, #8718).
   const SDK_OMISSIONS = new Map<string, readonly string[] | undefined>([
     ['AWS::AppSync::GraphQLApi.MergedApiExecutionRoleArn', undefined],
     ['AWS::Cognito::UserPool.WebAuthnRelyingPartyID', ['EnabledMfas', 'WebAuthnFactorConfiguration', 'WebAuthnUserVerification']],
     ['AWS::EC2::VPCEndpoint.DnsOptions', undefined],
+    ['AWS::RDS::DBCluster.MasterUserSecret', undefined],
+    ['AWS::RDS::DBCluster.StorageType', ['AllocatedStorage', 'Iops']],
+    ['AWS::RDS::DBInstance.MasterUserSecret', undefined],
     ['AWS::S3::Bucket.ObjectLockEnabled', undefined],
   ]);
 
@@ -480,6 +486,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     { number: 8, entries: CC_TOP_LEVEL_REMOVALS_BATCH_8, minTypes: 67, minRefused: 10 },
     { number: 9, entries: CC_TOP_LEVEL_REMOVALS_BATCH_9, minTypes: 44, minRefused: 3 },
     { number: 10, entries: CC_TOP_LEVEL_REMOVALS_BATCH_10, minTypes: 43, minRefused: 15 },
+    { number: '11', entries: CC_TOP_LEVEL_REMOVALS_BATCH_11, minTypes: 52, minRefused: 16 },
+    { number: '11b', entries: CC_TOP_LEVEL_REMOVALS_BATCH_11B, minTypes: 45, minRefused: 36 },
   ];
   const laterBatches = batches.flatMap(({ entries }) => entries);
 

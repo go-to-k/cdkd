@@ -9687,6 +9687,7 @@
     {
       "resourceType": "AWS::KMS::Key",
       "integs": [
+        "cc-rds-omissions",
         "cc-read-masked-members",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-2",
@@ -9722,6 +9723,9 @@
         "stepfunctions-removal-keep"
       ],
       "signals": {
+        "cc-rds-omissions": [
+          "l2"
+        ],
         "cc-read-masked-members": [
           "l2",
           "literal"
@@ -11589,6 +11593,7 @@
     {
       "resourceType": "AWS::RDS::DBInstance",
       "integs": [
+        "cc-rds-omissions",
         "final-snapshot-delete-parameters",
         "getatt-rds-docdb-attributes",
         "global-cluster-and-force-options",
@@ -11609,6 +11614,9 @@
         "replace-snapshot-failed-rollback"
       ],
       "signals": {
+        "cc-rds-omissions": [
+          "literal"
+        ],
         "final-snapshot-delete-parameters": [
           "l1",
           "literal"
@@ -15052,11 +15060,13 @@
     "AWS::DMS::Endpoint",
     "AWS::DMS::EventSubscription",
     "AWS::DSQL::Cluster",
+    "AWS::DataSync::LocationObjectStorage",
     "AWS::DataSync::LocationS3",
     "AWS::DataSync::Task",
     "AWS::DocDB::DBClusterParameterGroup",
     "AWS::DocDB::EventSubscription",
     "AWS::DocDB::GlobalCluster",
+    "AWS::EC2::CapacityReservation",
     "AWS::EC2::DHCPOptions",
     "AWS::EC2::EIPAssociation",
     "AWS::EC2::EgressOnlyInternetGateway",

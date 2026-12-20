@@ -155,6 +155,18 @@ describe('delete a retained reference before its target (#8260)', () => {
       ['AWS::EC2::TransitGateway.AssociationDefaultRouteTableId', ['AWS::EC2::TransitGatewayRouteTable', 'tgw-rtb-abcd1234', 'tgw-rtb-abcd1234']],
       ['AWS::EC2::TransitGateway.PropagationDefaultRouteTableId', ['AWS::EC2::TransitGatewayRouteTable', 'tgw-rtb-abcd1234', 'tgw-rtb-abcd1234']],
       ['AWS::SecretsManager::Secret.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
+      // #8040 batch 11.
+      ['AWS::EC2::Instance.HostId', ['AWS::EC2::Host', 'h-0abcd1234', 'h-0abcd1234']],
+      ['AWS::ElastiCache::CacheCluster.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::MemoryDB::Cluster.SecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::RDS::DBCluster.PerformanceInsightsKmsKeyId', ['AWS::KMS::Key', kms, kms]],
+      ['AWS::RDS::DBInstance.PerformanceInsightsKMSKeyId', ['AWS::KMS::Key', kms, kms]],
+      ['AWS::RDS::DBProxy.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::RDS::DBProxyEndpoint.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::RedshiftServerless::Namespace.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
+      ['AWS::Transfer::Profile.CertificateIds', ['AWS::Transfer::Certificate', 'cert-0abcd1234', 'cert-0abcd1234']],
+      // Names a cluster, parameter group, snapshot or security group by SourceType.
+      ['AWS::Redshift::EventSubscription.SourceIds', undefined],
     ]);
     for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
       for (const [key, row] of Object.entries(rows)) {

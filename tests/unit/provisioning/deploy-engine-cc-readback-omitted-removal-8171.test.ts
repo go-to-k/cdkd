@@ -540,6 +540,7 @@ describe('a generated sample of the population through both entry points (#8171)
       ).map((p) => p[0]!)
     );
   const { FALLBACK_NAME_RULES } = await import('../../../src/provisioning/resource-name/fallback-rules.js');
+  const { removalMeasuredToReplace } = await import('../../../src/analyzer/replacement-rules/removal-arm.js');
   const VALUE = 'cdkd-8171-sample';
   // Every 150th row the module would refuse once proven: spread over the population.
   const rows: Array<{ type: string; property: string }> = [];
@@ -560,7 +561,9 @@ describe('a generated sample of the population through both entry points (#8171)
       ...fixed('cfn-registry-read-only-paths.json', type),
     ]);
     for (const property of TOP_LEVEL_PROPERTIES.get(type) ?? []) {
-      if (skip.has(property)) continue;
+      // A removal measured to replace also stops at STATEFUL_REPLACE_BLOCKED (seen
+      // once #8040 batch 11 moved the sample onto SageMaker ModelPackage ModelCard).
+      if (skip.has(property) || removalMeasuredToReplace(type, [property], VALUE)) continue;
       const proven = { provisionedBy: 'cc-api' as const, properties: { [property]: VALUE }, observedProperties: {}, ccReadModelOmittedKeys: [property] };
       if (!decideCcReadbackOmittedRemoval(type, property, proven).refused) continue;
       if (n++ % 150 === 0) rows.push({ type, property });

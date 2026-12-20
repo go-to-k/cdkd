@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Switch Aurora credentials to RDS management through Cloud Control (#8310).
+# Then (#8040 batch 11) remove MasterUserSecret from a cluster and an instance,
+# and StorageType from the cluster: each completes, the Cloud Control patch omits
+# the key, and AWS keeps the value, as CloudFormation does.
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -50,7 +53,7 @@ LOCK_KEY="${STATE_PREFIX}lock.json"
 
 echo "==> Testing ${STACK} with state prefix ${STATE_PREFIX}"
 test -f "${LOCAL_DIST}"
-unset CDKD_TEST_REMOVAL
+unset CDKD_TEST_REMOVAL CDKD_TEST_OMIT
 
 assert_empty() {
   assert_gone "state still present" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
@@ -157,10 +160,68 @@ test "$(jq -r .resource <<<"${INITIAL}")" = "$(jq -r .resource <<<"${FINAL}")"
 MANAGED="$(jq -er '.secret | select(.SecretStatus == "active") | .SecretArn | select(startswith("arn:"))' <<<"${FINAL}")"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 
+# --- #8040 batch 11: omitted removals ---------------------------------------
+record() { # usage: record <logicalId> <jq filter>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "$1" ".resources[\$id] | $2"
+}
+omit_cluster() {
+  aws rds describe-db-clusters --region "${REGION}" --db-cluster-identifier "$1" --output json |
+    jq -ce '.DBClusters[0] | {status:.Status,storage:.StorageType,key:.MasterUserSecret.KmsKeyId,secret:.MasterUserSecret.SecretStatus}'
+}
+omit_instance() {
+  aws rds describe-db-instances --region "${REGION}" --db-instance-identifier "$1" --output json |
+    jq -ce '.DBInstances[0] | {status:.DBInstanceStatus,key:.MasterUserSecret.KmsKeyId,secret:.MasterUserSecret.SecretStatus}'
+}
+echo "==> Phase 3: add OmitCluster and OmitInstance with a managed secret under a stack key"
+CDKD_TEST_REMOVAL=true CDKD_TEST_OMIT=set deploy
+for id in OmitCluster OmitInstance; do
+  if [ "$(record "${id}" .provisionedBy)" != cc-api ]; then
+    CDKD_TEST_REMOVAL=true CDKD_TEST_OMIT=set deploy --force-stateful-recreation --recreate-via-cc-api "${id}"
+  fi
+  test "$(record "${id}" .provisionedBy)" = cc-api || { echo "FAIL: premise: ${id} is not on cc-api" >&2; exit 1; }
+done
+KEY_ARN="$(record SecretKey .attributes.Arn)"
+case "${KEY_ARN}" in arn:*) ;; *) KEY_ARN="$(aws kms describe-key --region "${REGION}" --key-id "$(record SecretKey .physicalId)" --query KeyMetadata.Arn --output text)" ;; esac
+OMIT_CLUSTER="$(record OmitCluster .physicalId)"
+OMIT_INSTANCE="$(record OmitInstance .physicalId)"
+C3="$(omit_cluster "${OMIT_CLUSTER}")"
+I3="$(omit_instance "${OMIT_INSTANCE}")"
+jq -e --arg key "${KEY_ARN}" '.storage == "aurora-iopt1" and .key == $key and .secret == "active"' <<<"${C3}" ||
+  { echo "FAIL: phase 3 premise: OmitCluster is ${C3}" >&2; exit 1; }
+jq -e --arg key "${KEY_ARN}" '.key == $key and .secret == "active"' <<<"${I3}" ||
+  { echo "FAIL: phase 3 premise: OmitInstance is ${I3}" >&2; exit 1; }
+
+echo "==> Phase 4: remove MasterUserSecret (both) and StorageType (cluster): completes, AWS keeps them"
+OMIT_LOG="$(mktemp)"
+if ! CDKD_TEST_REMOVAL=true CDKD_TEST_OMIT=removed deploy --pin-cc-api OmitCluster --pin-cc-api OmitInstance --verbose >"${OMIT_LOG}" 2>&1; then
+  cat "${OMIT_LOG}" >&2
+  echo "FAIL: phase 4: the removals did not complete (#8718, #8040 batch 11)" >&2
+  exit 1
+fi
+if grep -E 'patch operations for Omit(Cluster|Instance):' "${OMIT_LOG}" | grep -qE '/(MasterUserSecret|StorageType)'; then
+  grep -E 'patch operations for Omit(Cluster|Instance):' "${OMIT_LOG}" >&2
+  echo "FAIL: phase 4: a Cloud Control patch names MasterUserSecret or StorageType; it must omit them" >&2
+  exit 1
+fi
+for id in OmitCluster OmitInstance; do
+  test "$(record "${id}" .provisionedBy)" = cc-api || { echo "FAIL: phase 4: ${id} left cc-api" >&2; exit 1; }
+done
+test "$(record OmitCluster .physicalId)" = "${OMIT_CLUSTER}" && test "$(record OmitInstance .physicalId)" = "${OMIT_INSTANCE}" ||
+  { echo "FAIL: phase 4 replaced a resource" >&2; exit 1; }
+jq -e --arg key "${KEY_ARN}" '.storage == "aurora-iopt1" and .key == $key and .secret == "active"' <<<"$(omit_cluster "${OMIT_CLUSTER}")" ||
+  { echo "FAIL: phase 4: OmitCluster lost its storage type or secret key (AWS keeps both under CloudFormation)" >&2; exit 1; }
+jq -e --arg key "${KEY_ARN}" '.key == $key and .secret == "active"' <<<"$(omit_instance "${OMIT_INSTANCE}")" ||
+  { echo "FAIL: phase 4: OmitInstance lost its secret key (AWS keeps it under CloudFormation)" >&2; exit 1; }
+echo "    OK: AWS keeps aurora-iopt1 and both secrets under the stack key"
+
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 STACK_PHASE=destroyed
 assert_empty
 assert_gone "cluster still present" aws rds describe-db-clusters --region "${REGION}" --db-cluster-identifier "${CLUSTER}"
+assert_gone "omit cluster still present" aws rds describe-db-clusters --region "${REGION}" --db-cluster-identifier "${OMIT_CLUSTER}"
+assert_no_snapshots "${OMIT_CLUSTER}"
+assert_gone "omit instance still present" aws rds describe-db-instances --region "${REGION}" --db-instance-identifier "${OMIT_INSTANCE}"
+aws rds describe-db-snapshots --region "${REGION}" --db-instance-identifier "${OMIT_INSTANCE}" --output json | jq -e '.DBSnapshots == []'
 assert_no_snapshots "${CLUSTER}"
 assert_secret_deleted "${MANAGED}"
 assert_secret_deleted "$(jq -r .seed <<<"${AFTER}")"
@@ -173,4 +234,4 @@ assert_gone "VPC still present" aws ec2 describe-vpcs --region "${REGION}" --vpc
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}"
-echo "[verify] PASS — switched the same Aurora cluster to managed credentials"
+echo "[verify] PASS — switched the same Aurora cluster to managed credentials; omitted removals kept their values"
