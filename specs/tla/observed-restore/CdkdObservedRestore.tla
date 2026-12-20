@@ -63,7 +63,7 @@
               success path (deploy-flow.ts:777, observed-capture.ts:257-325),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
-              is the record at deploy start (provision-node.ts:91, :466).
+              is the record at deploy start (provision-node.ts:91, :488).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
               (deploy-flow.ts:398, observed-capture.ts:403) and drained on
