@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
 import { createOnlyLookupFellBack } from '../../../provisioning/create-only-properties.js';
+import { refusedPatchTouchedKeys } from '../../../provisioning/cloud-control/failed-update-marks.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../provisioning/write-only-snapshot.generated.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { usesOnlineResharding } from '../../../analyzer/diff-calculator/elasticache-online-resharding.js';
@@ -110,6 +111,18 @@ function resentRefusalIssueUrl(
       `Re-sent unchanged: ${resent.join(', ')}\nError code: ${CC_NOT_UPDATABLE_CODE}\n`,
   });
   return `${NEW_ISSUE_URL}?${params.toString()}`;
+}
+
+/**
+ * The keys a refused update's patch touched: those a `NotUpdatable` refusal
+ * carries (go-to-k/cdkd#8750: it marks nothing unsettled), else `marked`, the
+ * run's unsettled marks for the resource.
+ */
+export function refusedKeysOr(
+  error: unknown,
+  marked: ReadonlySet<string> | undefined
+): ReadonlySet<string> | undefined {
+  return refusedPatchTouchedKeys(error) ?? marked;
 }
 
 let rules: ReplacementRulesRegistry | undefined;

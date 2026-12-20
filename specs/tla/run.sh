@@ -85,7 +85,7 @@ CI_CONFIGS="$CI_CONFIGS band-recreate/B"
 BUG_CONFIGS="$BUG_CONFIGS band-recreate/B-prefix:NoRegrownDetector"
 # failed-update-revert/CdkdFailedUpdateRevert.tla (#8642).
 CI_CONFIGS="$CI_CONFIGS failed-update-revert/FR failed-update-revert/FR-revert-failed"
-BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful failed-update-revert/FR-stop-prefix:RunsAfterFailedUpdate"
+BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful failed-update-revert/FR-stop-prefix:RunsAfterFailedUpdate failed-update-revert/FR-refusal-prefix:NextDeployConverges failed-update-revert/FR-legacy-prefix:NextDeployConverges"
 CI_CONFIGS="$CI_CONFIGS retained-reference/R retained-reference/Connect retained-reference/ApiGateway"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/ApiGateway-prefix:NoDeleteInUse"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/Connect-prefix:NoDeleteInUse"

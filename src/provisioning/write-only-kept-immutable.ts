@@ -25,6 +25,13 @@
  *  - `AWS::SSM::Document`: a re-sent `Attachments` failed "Create-Only Property
  *    cannot be updated." on an Automation document holding an attachment;
  *    omitted, the attachment and the document version stayed.
+ *  - `AWS::ElastiCache::ReplicationGroup` (cluster mode): a re-sent unchanged
+ *    `NumNodeGroups` or `NodeGroupConfiguration` failed "Immutable"
+ *    (go-to-k/cdkd#8739), and Cloud Control refuses a change of either before
+ *    applying anything (#7100). Their kept-when-omitted rows live in
+ *    `write-only-properties.ts`; listed here, an old record's mark on them is
+ *    dropped too (go-to-k/cdkd#8750). The row covers every group: a
+ *    cluster-mode-disabled one's re-send was not measured.
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { TravelsWith } from './write-only-travel.js';
@@ -43,6 +50,7 @@ const RDS_CREATE_INPUTS = [
 const NEVER_APPLIED_ON_UPDATE: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['AWS::RDS::DBInstance', new Set<string>(RDS_CREATE_INPUTS)],
   ['AWS::SSM::Document', new Set(['Attachments'])],
+  ['AWS::ElastiCache::ReplicationGroup', new Set(['NumNodeGroups', 'NodeGroupConfiguration'])],
 ]);
 
 /** Whether no update of `resourceType` applies `key` (see {@link NEVER_APPLIED_ON_UPDATE}). */
@@ -56,17 +64,26 @@ export function isNeverAppliedOnUpdate(resourceType: string, key: string): boole
  * template leaves unchanged: no update can have applied part of one, so the
  * mark only re-sends the value the handler refuses. A record written before
  * go-to-k/cdkd#8749 carries such a mark from the refused update itself.
+ *
+ * "Unchanged" compares against `recorded` (`UpdateContext.unsettledRecordedValues`,
+ * the record's value) where it holds the key: the deploy hands the provider
+ * each unsettled name's previous value from the LIVE read
+ * (`settleUnsettledPrevious`), which never holds a write-only key, so the
+ * previous side alone would call every such key changed (go-to-k/cdkd#8750).
  */
 export function unsettledWithoutNeverApplied(
   resourceType: string,
   unsettled: ReadonlySet<string> | undefined,
   desired: Record<string, unknown>,
-  previous: Record<string, unknown>
+  previous: Record<string, unknown>,
+  recorded?: Readonly<Record<string, unknown>>
 ): ReadonlySet<string> | undefined {
   const never = NEVER_APPLIED_ON_UPDATE.get(resourceType);
   if (unsettled === undefined || never === undefined) return unsettled;
+  const before = (key: string): unknown =>
+    recorded !== undefined && Object.hasOwn(recorded, key) ? recorded[key] : previous[key];
   const kept = [...unsettled].filter(
-    (key) => !never.has(key) || !isDeepStrictEqual(desired[key], previous[key])
+    (key) => !never.has(key) || !isDeepStrictEqual(desired[key], before(key))
   );
   return kept.length === unsettled.size ? unsettled : new Set(kept);
 }

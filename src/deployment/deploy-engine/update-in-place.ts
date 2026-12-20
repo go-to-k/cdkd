@@ -78,6 +78,7 @@ import { markReplacedFromInPlaceRow } from './update-in-place/replaced-readers-m
 import {
   isNotUpdatableError,
   notUpdatableRemedy,
+  refusedKeysOr,
   withUpdateFailureRemedy,
 } from './update-in-place/update-failure-remedy.js';
 import { writeOnlySecretsForUpdate } from './update-in-place/write-only-secret-skip.js';
@@ -149,8 +150,7 @@ export async function updateInPlace(
   // we re-evaluate via `getProviderFor` — which will auto-route
   // through Cloud Control as long as the user hasn't overridden
   // via `--allow-unsupported-properties`. Once a resource flips
-  // to CC mid-life, it stays there (the state record's
-  // `provisionedBy: 'cc-api'` written below sticks).
+  // to CC mid-life, it stays there (the record's `provisionedBy: 'cc-api'` written below sticks).
   engine.logger.debug(safeMsg`Updating ${logicalId} (${resourceType})`);
   const updateDecision = engine.providerRegistry.getProviderFor({
     resourceType,
@@ -670,7 +670,7 @@ export async function updateInPlace(
             resourceType,
             stackName,
             changedProperties,
-            touchedKeys: engine.unsettledMarks.get(logicalId),
+            touchedKeys: refusedKeysOr(updateError, engine.unsettledMarks.get(logicalId)),
             providerChanged: changedForProvider,
             record: currentResource,
             desiredProperties: resolvedProps,

@@ -104,13 +104,22 @@ export function updateWithConflictResend(
     resourceType,
     unsettled,
     properties,
-    previousProperties
+    previousProperties,
+    context?.unsettledRecordedValues
   );
   const ctx =
     kept === unsettled
       ? context
       : { ...context, unsettledProperties: kept?.size ? kept : undefined };
-  const args = [logicalId, physicalId, resourceType, properties, previousProperties, ctx] as const;
+  // go-to-k/cdkd#8750: a dropped mark's previous side came from the live read,
+  // which lacks a write-only key, so the #809 strip would re-add it as changed.
+  // It is unchanged against the record: the previous side says so.
+  const dropped = [...(unsettled ?? [])].filter((key) => kept?.has(key) !== true);
+  const previous =
+    dropped.length === 0
+      ? previousProperties
+      : { ...previousProperties, ...Object.fromEntries(dropped.map((k) => [k, properties[k]])) };
+  const args = [logicalId, physicalId, resourceType, properties, previous, ctx] as const;
   // Through `updateOnce`: gen-update-wrap-coverage follows `this.x()` into update.ts.
   if (context?.markUnsettled === undefined) return this.updateOnce(...args);
   const info = (message: string) => this.logger.info(message);
