@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 464
+# Ceiling: 463
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -114,7 +114,7 @@ AWS::EMR::InstanceFleetConfig InstanceTypeConfigs
 AWS::EVS::Environment Hosts InitialVlans
 AWS::ElastiCache::CacheCluster CacheSecurityGroupNames PreferredAvailabilityZone
 AWS::ElastiCache::GlobalReplicationGroup AutomaticFailoverEnabled CacheNodeType CacheParameterGroupName EngineVersion GlobalNodeGroupCount GlobalReplicationGroupIdSuffix RegionalConfigurations
-AWS::ElastiCache::ReplicationGroup CacheParameterGroupName CacheSecurityGroupNames EngineVersion NodeGroupConfiguration NotificationTopicArn NumNodeGroups PreferredMaintenanceWindow PrimaryClusterId SecurityGroupIds
+AWS::ElastiCache::ReplicationGroup CacheParameterGroupName CacheSecurityGroupNames NodeGroupConfiguration NotificationTopicArn NumNodeGroups PreferredMaintenanceWindow PrimaryClusterId SecurityGroupIds
 AWS::ElasticBeanstalk::Environment OptionSettings TemplateName
 AWS::ElasticLoadBalancingProxy::Proxy ConfigurationArchive ConfigurationFile
 AWS::ElementalInference::Dictionary Entries

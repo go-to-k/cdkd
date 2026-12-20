@@ -87,7 +87,8 @@ export class ElastiCacheRgStack extends cdk.Stack {
     const clusterRg = new elasticache.CfnReplicationGroup(this, 'ClusterRedis', {
       replicationGroupDescription: 'cdkd ecrg-getatt cluster-mode group (#8739)',
       engine: 'redis',
-      engineVersion: '7.0',
+      // CDKD_TEST_DROP_CLUSTER_ENGINE_VERSION=true removes EngineVersion (#8743): CloudFormation keeps 7.0.
+      ...(process.env.CDKD_TEST_DROP_CLUSTER_ENGINE_VERSION !== 'true' && { engineVersion: '7.0' }),
       cacheNodeType: 'cache.t3.micro',
       // CDKD_TEST_DROP_CLUSTER_MODE=true removes ClusterMode alone (#8739); CloudFormation keeps it enabled.
       ...(process.env.CDKD_TEST_DROP_CLUSTER_MODE !== 'true' && { clusterMode: 'enabled' }),

@@ -80,6 +80,13 @@ export type CcWriteOnlyRemovalMeasurement =
        * removal is refused like any unmeasured row.
        */
       readonly onlyWhileDeclared?: readonly string[];
+      /**
+       * Beside `onlyWhileDeclared` only: also not refused, with no such
+       * sibling declared, when each of these siblings is held by the record
+       * and removed by the same update: the measured shape where
+       * CloudFormation completes and AWS keeps both values (go-to-k/cdkd#8743).
+       */
+      readonly orWhileRemovedWith?: readonly string[];
       /** An omission measured only when none of these inputs remains in the desired bag. */
       readonly onlyWhileUndeclared?: readonly string[];
     }
@@ -400,6 +407,9 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   [
     'AWS::ElastiCache::ReplicationGroup',
     {
+      // Removed from a valkey 8.0 group (#8743, us-east-1): CloudFormation
+      // completes and AWS keeps 8.0.1; Cloud Control is sent nothing for it.
+      EngineVersion: { verdict: 'no-op-cfn-parity', measuredOn: '2026-12-20', evidence: '#8743' },
       AuthToken: {
         verdict: 'refuse',
         measuredOn: '2026-12-12',
@@ -432,7 +442,16 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   [
     'AWS::RedshiftServerless::Namespace',
     // Both arms end with a managed admin password secret (`get-namespace`).
-    { AdminUserPassword: { ...MEASURED, onlyWhileDeclared: ['ManageAdminPassword'] } },
+    // Removed together with AdminUsername (#8743, us-east-1): CloudFormation
+    // completes and AWS keeps `adminx`; Cloud Control's `remove /AdminUsername`
+    // (the password never in its model) succeeded and kept it too.
+    {
+      AdminUserPassword: {
+        ...MEASURED,
+        onlyWhileDeclared: ['ManageAdminPassword'],
+        orWhileRemovedWith: ['AdminUsername'],
+      },
+    },
   ],
   [
     'AWS::AppSync::FunctionConfiguration',
@@ -753,7 +772,8 @@ export function decideCcWriteOnlyRemoval(
   if (
     row?.verdict === 'no-op-cfn-parity' &&
     (row.onlyWhileDeclared === undefined ||
-      row.onlyWhileDeclared.some((key) => declared(key, 'swap'))) &&
+      row.onlyWhileDeclared.some((key) => declared(key, 'swap')) ||
+      row.orWhileRemovedWith?.every(removedTogether) === true) &&
     !row.onlyWhileUndeclared?.some((key) => declared(key, 'present'))
   ) {
     return { refused: false, why: 'no-op-cfn-parity' };

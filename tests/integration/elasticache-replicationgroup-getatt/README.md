@@ -36,6 +36,8 @@ cluster-mode-enabled group declares `NumNodeGroups` (go-to-k/cdkd#8739).
    members kept, as CloudFormation does (go-to-k/cdkd#8739).
    Then removing `ClusterMode` alone (`CDKD_TEST_DROP_CLUSTER_MODE=true`)
    deploys with no shard key in the patch, and the group keeps cluster mode.
+   Then removing its `EngineVersion` (`CDKD_TEST_DROP_CLUSTER_ENGINE_VERSION=true`)
+   deploys and the group keeps 7.0, as CloudFormation does (go-to-k/cdkd#8743).
 4. A `NumNodeGroups` change is refused before any call as a stateful
    replacement (go-to-k/cdkd#7100).
 5. Removing `AuthToken` (`CDKD_TEST_DROP_AUTH_TOKEN=true`) is planned as a
