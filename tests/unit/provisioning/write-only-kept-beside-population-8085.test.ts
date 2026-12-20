@@ -25,6 +25,7 @@ import {
   UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT,
   WRITE_ONLY_PATHS_SNAPSHOT,
 } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import { isNeverAppliedOnUpdate } from '../../../src/provisioning/write-only-kept-immutable.js';
 
 /** A value holding something at `path` (`*` = an array element). */
 function valueAt(path: readonly string[]): unknown {
@@ -90,9 +91,9 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
     const count = (kind: Pair['kind']): number => PAIRS.filter((p) => p.kind === kind).length;
     // Literals: a snapshot refresh or a row change that moves one shows here.
     expect({ measured: count('measured'), held: count('held'), unmeasured: count('unmeasured') }).toEqual({
-      measured: 16,
-      held: 14,
-      unmeasured: 32,
+      measured: 22,
+      held: 24,
+      unmeasured: 36,
     });
   });
 
@@ -109,8 +110,10 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
         ...getWriteOnlyKeysKeptWhenOmittedOnRevert(type, properties, {}, new Set(), writeOnly),
       ];
       if (kind === 'unmeasured') {
-        expect(deploy).toEqual([]);
-        expect(revert).toEqual([]);
+        // Omits nothing but the keys no update applies (#8749).
+        const never = [...TABLE.get(type)!.row].filter((k) => isNeverAppliedOnUpdate(type, k));
+        expect(deploy.sort()).toEqual(never.sort());
+        expect(revert.sort()).toEqual(never.sort());
       } else {
         expect(baseline.length).toBeGreaterThan(0);
         // The row keeps exactly what it kept without the pair's key, but for a
@@ -145,7 +148,7 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
   );
 
   it('counts the row pairs measured apart exactly', () => {
-    expect([ROW_PAIRS.length, ROW_PAIRS.filter((p) => p[3]).length]).toEqual([121, 5]);
+    expect([ROW_PAIRS.length, ROW_PAIRS.filter((p) => p[3]).length]).toEqual([193, 53]);
   });
 
   it.each(ROW_PAIRS)(

@@ -42,6 +42,7 @@ import {
   reimportApiGatewayV2,
   readApiGatewayV2DefinitionObject,
 } from './cloud-control/update.js';
+import { updateWithConflictResend } from './cloud-control/update-conflict-resend.js';
 import { gatedUpdateInIdLogScope } from './cloud-control/ec2-instance-arming.js';
 import {
   deleteImpl,
@@ -357,6 +358,26 @@ export class CloudControlProvider implements ResourceProvider {
   }
 
   update(
+    logicalId: string,
+    physicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    previousProperties: Record<string, unknown>,
+    context?: UpdateContext
+  ): Promise<ResourceUpdateResult> {
+    return updateWithConflictResend.call(
+      this,
+      logicalId,
+      physicalId,
+      resourceType,
+      properties,
+      previousProperties,
+      context
+    );
+  }
+
+  /** One Cloud Control update; `update()` adds the conflict re-send (#8748, `update-conflict-resend.ts`). */
+  updateOnce(
     logicalId: string,
     physicalId: string,
     resourceType: string,

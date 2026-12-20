@@ -49,6 +49,12 @@ import {
   siblingsOf,
   type TravelsWith,
 } from './write-only-travel.js';
+import {
+  isNeverAppliedOnUpdate,
+  IMMUTABLE_ON_RESEND_APART,
+  IMMUTABLE_ON_RESEND_MEASURED_BESIDE,
+  IMMUTABLE_ON_RESEND_ROWS,
+} from './write-only-kept-immutable.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   describeTypeWithThrottleRetry,
@@ -600,6 +606,7 @@ const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
   ['AWS::Synthetics::Canary', new Map([['Code', ['RuntimeVersion']]])],
   // #8485: keys write-only only through a nested member (see the module).
   ...NESTED_MEMBER_ROWS,
+  ...IMMUTABLE_ON_RESEND_ROWS, // #8749: see the module.
 ]);
 
 /**
@@ -644,6 +651,7 @@ const WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED: ReadonlyMap<string, ReadonlySet<s
   // ModifyUser succeeded (us-east-1, go-to-k/cdkd#8085).
   ['AWS::ElastiCache::User', new Set(['AccessString'])],
   ...NESTED_MEMBER_MEASURED_BESIDE,
+  ...IMMUTABLE_ON_RESEND_MEASURED_BESIDE,
   // Both re-sent beside an omitted `AdminUserPassword`: succeeded (us-east-1,
   // go-to-k/cdkd#8085).
   [
@@ -667,6 +675,7 @@ const ROW_KEYS_MEASURED_APART: ReadonlyMap<string, ReadonlySet<string>> = new Ma
   // keys re-added (#8739); a sibling row key's change (unmeasured) never re-adds them.
   ['AWS::ElastiCache::ReplicationGroup', new Set(['NumNodeGroups', 'NodeGroupConfiguration'])],
   ...NESTED_MEMBER_MEASURED_APART,
+  ...IMMUTABLE_ON_RESEND_APART,
 ]);
 
 /**
@@ -856,9 +865,10 @@ function keptByTravelRules(
   writeOnly: ReadonlySet<string>
 ): Set<string> {
   // go-to-k/cdkd#8085: a declared write-only key re-sent beside the omitted
-  // ones in a combination no one measured: omit nothing.
+  // ones in a combination no one measured: omit nothing but a key no update
+  // applies (#8749), whose re-send the handler always refuses.
   if (unmeasuredWriteOnlyKeysBesideOmitted(resourceType, properties, writeOnly).length > 0) {
-    return new Set();
+    return new Set([...row.keys()].filter((key) => isNeverAppliedOnUpdate(resourceType, key)));
   }
   // go-to-k/cdkd#8085: a row key left out while ANOTHER row key changes (and
   // is re-added) is a combination of its own: kept only where measured apart.

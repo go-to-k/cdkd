@@ -74,6 +74,9 @@ BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-8375-prefix:NoBlindRetry"
 CI_CONFIGS="$CI_CONFIGS nat-clear/N"
 BUG_CONFIGS="$BUG_CONFIGS nat-clear/N-prefix:ConfirmVisible"
 CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
+# cc-update-settle/CdkdCcUpdateSettle.tla (#8748).
+CI_CONFIGS="$CI_CONFIGS cc-update-settle/U"
+BUG_CONFIGS="$BUG_CONFIGS cc-update-settle/U-prefix:NoFailedAppliedUpdate"
 BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
 BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
@@ -152,6 +155,7 @@ module_for() {
     table-tags) echo CdkdTableTags.tla ;;
     nat-clear) echo CdkdNatClear.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
+    cc-update-settle) echo CdkdCcUpdateSettle.tla ;;
     parent-slot) echo CdkdParentSlot.tla ;;
     sibling-recapture) echo CdkdSiblingRecapture.tla ;;
     replacement-holder) echo CdkdReplacementHolder.tla ;;

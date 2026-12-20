@@ -794,6 +794,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-rds-instance-updates",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-rds-omissions",
       "annotated": false,
       "scenarios": []
@@ -5102,6 +5107,7 @@
     "cc-notification-rule-removals",
     "cc-patch-absent-key",
     "cc-patch-read-back-paths",
+    "cc-rds-instance-updates",
     "cc-rds-omissions",
     "cc-read-back-empty-lists",
     "cc-read-back-resends",

@@ -79,6 +79,7 @@ cc-patch-absent-key	2026-12-07T00:24:49Z	PASS	65	verify.sh	rc ok, orph clean, #7
 cc-patch-read-back-paths	2026-12-19T18:57:04Z	PASS	276	verify.sh	rc ok, 8 deleted 0 errors, orph clean (#8659 PR #8680, Phase 2b revert arms)
 cc-protection-flip	2026-12-17T16:23:39Z	PASS	684	verify.sh	PR #8560 a3d0262b8 us-east-1 rc ok, orph clean
 cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
+cc-rds-instance-updates	2026-12-20T16:24:00Z	PASS	1873	verify.sh	c0f0e3f91: replica tag + SQL volume removal in place, no credential reset (Sql, Src); destroy 0 errors, 0 orphans
 cc-rds-omissions	2026-12-20T15:24:50Z	PASS	1167	verify.sh	rc ok, orph clean (batch11 #8741 re-run)
 cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
 cc-read-back-resends	2026-12-19T13:50:53Z	PASS	291	verify.sh	rc ok, orph clean, destroy 9 deleted 0 errors (#8658)

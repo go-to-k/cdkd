@@ -361,6 +361,8 @@ gates:
       - "src/provisioning/cloud-control/managed-stack-settle.ts"
       - "src/provisioning/cloud-control/failed-create-recovery.ts"
       - "src/provisioning/cloud-control/wait.ts"
+      - "src/provisioning/cloud-control-provider.ts"
+      - "src/provisioning/cloud-control/update-conflict-resend.ts"
       - "src/provisioning/cloud-control/write-only-delete-parameters/direct-delete-wait.ts"
       - "src/provisioning/esm-role-interface-wait.ts"
       - "src/provisioning/foreign-create-holder.ts"

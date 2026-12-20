@@ -510,7 +510,10 @@ unchanged re-send made the handler call `UpdateFunctionCode` (issue #6709).
 Lambda takes on `UpdateFunctionCode`. Issue #6788 measured more: passwords
 and tokens the handler re-sets (a Redshift cluster's `MasterUserPassword`),
 a Synthetics canary's `Code`, and re-sends the handler refuses (a CloudFront
-KeyValueStore's `ImportSource`).
+KeyValueStore's `ImportSource`). Issue #8749 added the keys a handler reads as
+an immutable change when the read model lacks them: an RDS DB instance's
+replica source and restore inputs, and an SSM document's `Attachments`
+(`write-only-kept-immutable.ts`).
 A third exception is an unchanged property that is write-only only through
 a nested member (`AWS::S3::Bucket.LifecycleConfiguration`, through a rule's
 `ExpiredObjectDeleteMarker`) whose value sets none of those members: it
