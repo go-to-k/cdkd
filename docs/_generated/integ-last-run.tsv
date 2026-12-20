@@ -496,7 +496,7 @@ noecho-restapi-body-mac	2026-12-11T01:01:50Z	PASS	124	verify.sh	rc ok, orph clea
 opaque-fresh-role	2026-12-12T04:43:24Z	PASS	95	verify.sh	rc ok, orph clean, fresh-role retry #8106
 opensearch-application-tags	2026-12-20T06:37:59Z	PASS	360	verify.sh	rc ok, orph clean
 opensearch-domain-aiml	2026-12-20T07:01:31Z	PASS	1999	verify.sh	rc ok, orph clean
-opensearch-domain-getatt	2026-12-20T07:24:27Z	PASS	2114	verify.sh	us-east-1, Step 2c arm OK (#8716), rc ok, orph clean
+opensearch-domain-getatt	2026-12-20T17:34:53Z	PASS	4399	verify.sh	rc ok incl. Step 2d (#8724) at deef2f295, orph clean
 opensearch-domain-removal-replace	2026-12-20T07:44:12Z	PASS	3717	verify.sh	us-east-1, rc ok, orph clean (#8709)
 orphan-getatt-takeover	2026-12-15T05:30:30Z	PASS	146	verify.sh	us-east-1, no orphans, dedicated bucket removed
 orphan-resource	2026-11-29T12:45:19Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep

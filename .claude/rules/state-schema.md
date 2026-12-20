@@ -54,6 +54,7 @@ interface ResourceState {
   ccUnsetKeysAtCapture?: string[]; // no bump: CC snapshot/SDK-declared keys a read lacked (#8224, #8234)
   undeclaredWrittenKeys?: string[]; // no bump: drift skips these (#8255)
   ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509)
+  awsReadRecordedKeys?: string[]; // no bump: keys whose `properties` value came from AWS's read (import #8212, rollback live keep); no nested removal on their re-send (#8724)
   lateReadPathsUnsetAtCapture?: string[]; // no bump: late-read paths a read left unset (#8456)
   observedCaptureMissed?: true; // no bump: no post-write baseline; drift partial (#8569, #8575)
   attributes?: Record<string, unknown>; // Fn::GetAtt values

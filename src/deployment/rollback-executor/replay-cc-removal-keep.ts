@@ -56,6 +56,7 @@
  * only warns. An `'unproven'` omission is never kept, only warned about, as
  * the deploy warns.
  */
+import { withAwsReadRecordedKeys } from '../../state/unsettled-properties.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { ResourceProvider } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
@@ -601,7 +602,11 @@ export async function keepLiveCcRemovals(
   }
   options.held?.push(...held);
   if (held.length === 0) return restored;
-  return withProperties(restored, new Map(held.map((p) => [p, live[p]])));
+  // #8724: a value read from AWS, not declared by a template.
+  return withAwsReadRecordedKeys(
+    withProperties(restored, new Map(held.map((p) => [p, live[p]]))),
+    held
+  );
 }
 
 /**

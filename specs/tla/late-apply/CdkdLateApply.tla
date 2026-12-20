@@ -41,14 +41,17 @@
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
          patch gets an add of it, of its declared leaves when the read holds
-         members beside them (resender, unapplied-update.ts:217,
+         members beside them (resender, unapplied-update.ts:248,
          update.ts:257).  The previous side itself is left as it is.
-       - the read-back right after the call (update.ts:787) may lag
+       - the read-back right after the call (update.ts:783) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
          keeps the previous side's value (withPreviousAtPaths,
-         unapplied-update.ts:140).  MarkUnsettled = TRUE (main): the result
-         names P (`leftUnsettled`, update.ts:886), and the record marks it
+         unapplied-update.ts:143), for an unsettled P the record's own
+         value rather than the read (recordedPreviousOf,
+         unapplied-update.ts:179, #8724; a value the record copied from
+         an AWS read keeps the read: assumption A8).  MarkUnsettled = TRUE (main): the result
+         names P (`leftUnsettled`, update.ts:882), and the record marks it
          (update-in-place.ts:702, :905; replay-retry.ts:572).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:457;
@@ -57,7 +60,7 @@
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
        the forward record is saved, the journal keeps the pre-deploy record).
-     Revert  (replay-revert.ts:801, desired = the restored record, previous
+     Revert  (replay-revert.ts:807, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
        (classify.ts:585); ClassifyGate = TRUE (main) keeps a record naming
@@ -94,7 +97,8 @@
    Assumptions:
      A1  One property: a member path stands for its top-level key (the
          record names top-level keys; a re-send carries the whole key, or
-         its declared leaves, go-to-k/cdkd#8716).
+         its declared leaves and the removal of the members the record
+         declared and the template dropped, go-to-k/cdkd#8716, #8724).
      A2  AWS applies accepted writes in order and eventually; a later write
          supersedes a pending one.  No out-of-band change.
      A3  The revert never fails; a failed rollback is out of scope.
@@ -104,7 +108,7 @@
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
-         unapplied member (update.ts:876) instead of keeping it.
+         unapplied member (update.ts:872) instead of keeping it.
      A6  DetectRemoval stays FALSE in LA.cfg (main): #7099's detector leaves
          a removal out, as CloudFormation keeps some removed values by design.
          #8493 (revert) and #8509 (deploy) confirm the re-add instead.
@@ -115,6 +119,9 @@
      A7  The restored record holds a snapshot showing P whenever it declares
          P, so the confirmation of a re-add reads a missing P as not held
          (late-apply-settle.ts, showsSent; #8493).
+     A8  The record's value of P is a template's, never one copied from an
+         AWS read (`awsReadRecordedKeys`: an import or a kept live removal,
+         #8724); such a value is replaced by the read as before.
 
    FORWARD REMOVAL ON THE CLOUD CONTROL ROUTE (#8493).  A forward removal
    whose read-back lags is recorded applied (A6); the rollback's re-add was a
@@ -163,7 +170,7 @@
    DrainMark = TRUE (main): on the success path the drain names P unsettled
    when the update changed P (both sides declared, no removal), the previous
    snapshot held the previous record's value, and the read still shows that
-   snapshot and not d (observed-capture.ts:339; observed-capture-unapplied.ts:120,
+   snapshot and not d (observed-capture.ts:344; observed-capture-unapplied.ts:120,
    :167).  A P the provider reports in transition is left unnamed
    (`hide`, observed-capture-unapplied.ts:200).  A dropped write is modelled
    on the success path only: a failure saves no snapshot, so drift compares
@@ -208,7 +215,7 @@ vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh>>
 Update(d, r, u, lagged, drop, vis, pend) ==
   LET settled == IF u THEN vis ELSE r.val                \* the convergence read
       \* The re-sender adds only a name the desired side declares: a removal
-      \* is sent only as the generator's `remove` (unapplied-update.ts:217).
+      \* is sent only as the generator's `remove` (unapplied-update.ts:248).
       sends == (Resend /\ u /\ d # Removed) \/ settled # d
       writes == sends /\ vis # d                          \* the handler's no-op
       \* #8610: a dropped write reports success and changes nothing.
@@ -216,10 +223,11 @@ Update(d, r, u, lagged, drop, vis, pend) ==
       pend1 == IF writes /\ ~drop /\ lagged THEN d
                ELSE IF writes /\ ~drop THEN None ELSE pend
       read == vis1                                       \* the read-back
-      \* Main's detector leaves a removal out (unapplied-update.ts:24);
+      \* Main's detector leaves a removal out (unapplied-update.ts:25);
       \* DetectRemoval = TRUE is assumption A6.
       flagged == Detect /\ (DetectRemoval \/ d # Removed) /\ sends /\ read = settled /\ read # d
-      val1 == IF flagged THEN settled ELSE d
+      \* #8724: an unsettled P keeps the record's own value (recordedPreviousOf).
+      val1 == IF flagged THEN r.val ELSE d
       \* #8453: before the fix a removed name was proven by the call.
       uns1 == (MarkUnsettled /\ flagged) \/ (u /\ read # d /\ (ProveRemoval \/ d # Removed))
   IN <<vis1, pend1, RecO(val1, uns1, read)>>

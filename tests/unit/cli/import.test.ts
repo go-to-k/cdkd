@@ -3310,7 +3310,11 @@ describe('cdkd import', () => {
           Metadata: { 'aws:cdk:path': 'S/Queue' },
         },
       });
-    const savedQueue = (): { properties: Record<string, unknown>; observedProperties?: unknown } =>
+    const savedQueue = (): {
+      properties: Record<string, unknown>;
+      observedProperties?: unknown;
+      awsReadRecordedKeys?: string[];
+    } =>
       (mockSaveState.mock.calls[0]![2] as { resources: Record<string, never> }).resources['Queue'];
     function setup(): void {
       mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', queueTemplate())] });
@@ -3329,6 +3333,8 @@ describe('cdkd import', () => {
       await runImport(['import', '--app', 'x', '--yes', ...flags]);
       expect(savedQueue().properties).toEqual({ VisibilityTimeout: 30 });
       expect(savedQueue().observedProperties).toEqual({ VisibilityTimeout: 30 });
+      // go-to-k/cdkd#8724: the key's value is AWS's read, not the template's.
+      expect(savedQueue().awsReadRecordedKeys).toEqual(['VisibilityTimeout']);
       expect(infoSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
         'Queue (VisibilityTimeout)'
       );

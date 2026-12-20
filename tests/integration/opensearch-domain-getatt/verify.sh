@@ -20,6 +20,12 @@
 # Step 2c (issue #8716) fails an update of `EncryptionAtRestOptions` and deploys
 # the restored template: the unsettled block AWS filled in must re-send only its
 # declared leaves.
+#
+# Step 2d (issue #8724) leaves `AdvancedOptions` unsettled with `--no-rollback`
+# and deploys a template that dropped one option: the next deploy's patch
+# removes it (OpenSearch keeps an omitted advanced option either way).
+#
+# Runs ~100 min with Steps 2c and 2d (each domain update ~20-35 min).
 
 set -euo pipefail
 
@@ -258,6 +264,87 @@ case "${STATE_JSON}" in
     ;;
 esac
 echo "    OK: the restored template deployed, the KMS key stayed and nothing is unsettled"
+
+echo "==> Step 2d: a failed update leaves AdvancedOptions unsettled; its next deploy removes the dropped option (issue #8724)"
+# The re-send of an unsettled block sends only its declared leaves (#8716);
+# the member the template dropped must still be removed, from the record's
+# own value, while the defaults AWS filled in beside it stay.
+advanced_options() {
+  aws opensearch describe-domain-config --domain-name "${DOMAIN_NAME}" --region "${REGION}" \
+    --query 'DomainConfig.AdvancedOptions.Options' --output json
+}
+CDKD_TEST_UPDATE=policy,advanced-two node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+wait_domain_settled
+case "$(advanced_options)" in
+  *indices.fielddata.cache.size*) ;;
+  *) echo "FAIL: the declared option did not land: $(advanced_options)" >&2; exit 1 ;;
+esac
+set +e
+CDKD_TEST_UPDATE=policy,advanced-one,encryption-off node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback > "${DEPLOY_LOG}" 2>&1
+FAILED_RC=$?
+set -e
+if [ "${FAILED_RC}" -eq 0 ]; then
+  echo "FAIL: disabling encryption at rest deployed; the arm needs AWS to refuse it" >&2
+  exit 1
+fi
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+if [ -z "${STATE_JSON}" ]; then
+  echo "FAIL: could not read the state record s3://${STATE_BUCKET}/${STATE_KEY}" >&2
+  exit 1
+fi
+if ! printf '%s' "${STATE_JSON}" | jq -e '[.resources[] | select(.resourceType == "AWS::OpenSearchService::Domain") | .unsettledProperties // [] | index("AdvancedOptions")] | any' >/dev/null; then
+  echo "FAIL: the refused update left AdvancedOptions settled; the arm's premise is gone" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+case "$(advanced_options)" in
+  *indices.fielddata.cache.size*) ;;
+  *) echo "FAIL: the refused update removed the option already; the arm's premise is gone" >&2; exit 1 ;;
+esac
+wait_domain_settled
+set +e
+CDKD_TEST_UPDATE=policy,advanced-one node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose > "${DEPLOY_LOG}" 2>&1
+NEXT_RC=$?
+set -e
+if [ "${NEXT_RC}" -ne 0 ]; then
+  echo "FAIL: the deploy after the refused update exited ${NEXT_RC}" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+# What cdkd sent, from the patch's debug line (operations and paths only):
+# the member the record declared and the template dropped is removed, the one
+# the template keeps goes as its own leaf, and the block is never re-sent
+# whole. Whether AWS then drops the option is OpenSearch's: an omitted advanced
+# option keeps its value on `UpdateDomainConfig` (measured for #6676, see
+# src/provisioning/cc-read-back-default-paths.ts), as under CloudFormation,
+# so the arm asserts the patch, not the domain.
+PATCH_LINES="$(grep 'patch operations for Domain' "${DEPLOY_LOG}" || true)"
+case "${PATCH_LINES}" in
+  *'"op":"remove","path":"/AdvancedOptions/indices.fielddata.cache.size"'*) ;;
+  *)
+    echo "FAIL: the deploy did not remove the dropped option (issue #8724): ${PATCH_LINES}" >&2
+    exit 1
+    ;;
+esac
+case "${PATCH_LINES}" in
+  *'"path":"/AdvancedOptions"}'*|*'"path":"/AdvancedOptions",'*)
+    echo "FAIL: the deploy re-sent AdvancedOptions whole (issue #8716): ${PATCH_LINES}" >&2
+    exit 1
+    ;;
+esac
+wait_domain_settled
+case "$(advanced_options)" in
+  *indices.query.bool.max_clause_count*) ;;
+  *) echo "FAIL: the declared option is gone: $(advanced_options)" >&2; exit 1 ;;
+esac
+if [ "$(kms_key)" != "${KMS_BEFORE}" ]; then
+  echo "FAIL: the domain's KMS key changed: ${KMS_BEFORE} -> $(kms_key)" >&2
+  exit 1
+fi
+echo "    OK: the deploy removed the dropped option in its patch and the KMS key stayed"
 
 echo "==> Step 3: destroy (SLOW, ~15-20 min)"
 set +e

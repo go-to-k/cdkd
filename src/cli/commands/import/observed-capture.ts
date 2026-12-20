@@ -1,3 +1,4 @@
+import { withAwsReadRecordedKeys } from '../../../state/unsettled-properties.js';
 import { getLogger } from '../../../utils/logger.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import {
@@ -546,7 +547,11 @@ export async function captureObservedForImportedResources(
   // above saw a sibling's reconciled bag.
   for (const [logicalId, { outcome }] of pendingOutcomes) {
     const record = stackState.resources[logicalId];
-    if (record !== undefined && outcome.recorded.length > 0) record.properties = outcome.properties;
+    if (record !== undefined && outcome.recorded.length > 0) {
+      record.properties = outcome.properties;
+      // go-to-k/cdkd#8724: those keys' values are AWS's read, not a template's.
+      stackState.resources[logicalId] = withAwsReadRecordedKeys(record, outcome.recorded);
+    }
   }
   if (deployedOutcomes.size > 0) {
     reportDeployedDifferences(logger, displayStackName(stackState.stackName), deployedOutcomes);

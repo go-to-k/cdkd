@@ -14,7 +14,9 @@ plus two SSM Parameters whose `Value` is `Fn::GetAtt` against the domain's
 `DomainEndpoint` / `Arn`. `verify.sh` asserts the stored values are the real
 endpoint / ARN, deploys + destroys, and checks 0 orphans.
 
-NOTE: OpenSearch domain create + delete are SLOW (~15-20 min each).
+NOTE: OpenSearch domain create + delete are SLOW (~15-20 min each), and Steps
+2c and 2d each update the domain (~20-35 min per update): a full run takes
+~100-120 min. Give `/run-integ` a watchdog of at least 9000 s.
 
 ## Run
 

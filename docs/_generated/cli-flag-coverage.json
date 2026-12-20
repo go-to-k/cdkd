@@ -938,6 +938,7 @@
         "nested-approval-order",
         "nested-stack-rollback",
         "noecho-parameter-masking",
+        "opensearch-domain-getatt",
         "pipes-fix-forward-orphan",
         "rds-fix-forward-orphan",
         "remove-protection-journaled-orphan",

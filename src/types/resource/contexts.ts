@@ -596,6 +596,17 @@ export interface UpdateContext extends SecretMaskingContext {
   unsettledProperties?: ReadonlySet<string> | undefined;
 
   /**
+   * go-to-k/cdkd#8724: the record's own value of each {@link unsettledProperties}
+   * name, before the convergence step replaced the previous side with what
+   * AWS holds (`settleUnsettledPrevious`): the members the template declared,
+   * so a Cloud Control re-send removes a nested member the template dropped
+   * and leaves the ones AWS filled in. Omits a name whose recorded value was
+   * copied from an AWS read (`ResourceState.awsReadRecordedKeys`). Built by
+   * `recordedUnsettledValues`; set only with {@link unsettledProperties}.
+   */
+  unsettledRecordedValues?: Readonly<Record<string, unknown>> | undefined;
+
+  /**
    * go-to-k/cdkd#7538: the `observedProperties` of the record this
    * TEMPLATE-path update starts from, verbatim: what AWS held after the last
    * deploy that record committed. A failed update does not refresh it, so

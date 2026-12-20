@@ -67,6 +67,7 @@ import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
   unsettledContextOf,
   unsettledItemsOf,
+  recordedUnsettledValues,
   unsettledPropertiesOf,
   withUnsettledItems,
   withUnsettledProperties,
@@ -800,8 +801,8 @@ export async function replayFailedOperationsUnbound(
                   recordedAttributes: current.attributes,
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
-                  // go-to-k/cdkd#5380: converged against AWS, cleared below only on success.
-                  ...converge,
+                  ...converge, // go-to-k/cdkd#5380: converged against AWS, cleared on success only
+                  unsettledRecordedValues: recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined), // prettier-ignore
                   typedPayloadLeaves: prev.typedPayloadLeaves, // go-to-k/cdkd#6309
                   recordedCustomResourceStackId: current.customResourceStackId, // #7400
                   restoredObservedProperties: prev.observedProperties, // go-to-k/cdkd#6519
