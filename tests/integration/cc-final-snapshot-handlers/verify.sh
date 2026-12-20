@@ -274,6 +274,9 @@ cleanup() {
   # Best effort by fixed name, for a run that lost its state.
   aws elasticache delete-cache-cluster --cache-cluster-id "${CACHE_ID}" --region "${REGION}" >/dev/null 2>&1
   aws elasticache delete-cache-cluster --cache-cluster-id "${SNAPCACHE_ID}" --region "${REGION}" >/dev/null 2>&1
+  for arn in $(aws sns list-topics --region "${REGION}" --query "Topics[?ends_with(TopicArn, ':cdkd-ccfs-cache-topic')].TopicArn" --output text 2>/dev/null); do
+    aws sns delete-topic --topic-arn "${arn}" --region "${REGION}" >/dev/null 2>&1
+  done
   aws neptune delete-db-cluster --db-cluster-identifier "${NEPTUNE_ID}" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
   AURORA_ARN=$(aws rds describe-db-clusters --db-cluster-identifier "${AURORA_ID}" --region "${REGION}" --query 'DBClusters[0].DBClusterArn' --output text 2>/dev/null)
   case "${AURORA_ARN}" in
@@ -373,7 +376,7 @@ cleanup
 # --- Phase 1: deploy --------------------------------------------------
 RUN_START=$(date -u +%Y-%m-%dT%H:%M:%S)
 echo "==> Phase 1: deploy (run start ${RUN_START}Z)"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_CACHE_NOTIFY node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -429,7 +432,7 @@ esac
 
 # --- Phase 2: move the cache and the Neptune cluster onto Cloud Control -
 echo "==> Phase 2: recreate the cache and the Neptune cluster via Cloud Control (--recreate-via-cc-api); drop DetachMember's GlobalClusterIdentifier (#8719)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_CACHE_NOTIFY CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --recreate-via-cc-api Cache \
@@ -473,13 +476,38 @@ case " $(global_member_arns "${DETACH_GLOBAL_ID}") " in
   *" ${DETACH_ARN} "*) echo "FAIL: #8719: ${DETACH_ID} is still a member of ${DETACH_GLOBAL_ID} after phase 2" >&2; exit 1 ;;
 esac
 echo "    OK: #8719: ${DETACH_ID} detached from ${DETACH_GLOBAL_ID} by the Cloud Control update"
+# go-to-k/cdkd#8740: the Cloud Control create of Cache may leave its
+# notification off (AWS drops it at create, under CloudFormation too); the next
+# Cloud Control update must turn it on, as CloudFormation's does.
+cache_topic() {
+  aws elasticache describe-cache-clusters --cache-cluster-id "${CACHE_ID}" --region "${REGION}" \
+    --query 'CacheClusters[0].NotificationConfiguration.[TopicArn,TopicStatus]' --output text
+}
+CACHE_TOPIC_ARN=$(record CacheTopic '.physicalId')
+case "${CACHE_TOPIC_ARN}" in
+  arn:aws:sns:*) ;;
+  *) echo "FAIL: #8740 premise: CacheTopic's record holds no topic ARN ('${CACHE_TOPIC_ARN}')" >&2; exit 1 ;;
+esac
+echo "    #8740: after the Cloud Control create, ${CACHE_ID} notification: $(cache_topic); read-model omission proof: $(record Cache '.ccReadModelOmittedKeys // [] | index("NotificationTopicArn") != null')"
+echo "==> Phase 2b (#8740): a tag-only Cloud Control update of Cache turns its declared notification on"
+CDKD_TEST_UPDATE=true CDKD_TEST_CACHE_NOTIFY=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+[ "$(record Cache '.provisionedBy')" = "cc-api" ] || { echo "FAIL: #8740 premise: Cache left the Cloud Control route" >&2; exit 1; }
+read -r NOTIFY_ARN NOTIFY_STATUS <<<"$(cache_topic)"
+if [ "${NOTIFY_ARN}" != "${CACHE_TOPIC_ARN}" ] || [ "${NOTIFY_STATUS}" != "active" ]; then
+  echo "FAIL: #8740: after the update ${CACHE_ID} notification is '${NOTIFY_ARN}' '${NOTIFY_STATUS}', expected ${CACHE_TOPIC_ARN} active (pre-fix: never sent, stays null)" >&2
+  exit 1
+fi
+echo "    OK: #8740: ${CACHE_ID} notifies ${CACHE_TOPIC_ARN} (active)"
 seed_detach_member_stale_global || { echo "FAIL: could not seed DetachMember's stale GlobalClusterIdentifier" >&2; exit 1; }
 [ "$(record DetachMember '.properties.GlobalClusterIdentifier')" = "${DETACH_GLOBAL_ID}" ] || { echo "FAIL: #8719 premise: the stale GlobalClusterIdentifier did not stick" >&2; exit 1; }
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 DESTROY_LOG=$(mktemp)
-if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
+if ! CDKD_TEST_UPDATE=true CDKD_TEST_CACHE_NOTIFY=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --remove-protection \
@@ -500,6 +528,7 @@ assert_gone "global cluster ${GLOBAL_ID} still exists after destroy" aws rds des
 assert_gone "Aurora cluster ${DETACH_ID} still exists after destroy (#8719)" aws rds describe-db-clusters --db-cluster-identifier "${DETACH_ID}" --region "${REGION}"
 assert_gone "global cluster ${DETACH_GLOBAL_ID} still exists after destroy (#8719)" aws rds describe-global-clusters --global-cluster-identifier "${DETACH_GLOBAL_ID}" --region "${REGION}"
 assert_gone "Neptune cluster ${NEPTUNE_ID} still exists after destroy" aws neptune describe-db-clusters --db-cluster-identifier "${NEPTUNE_ID}" --region "${REGION}"
+assert_gone "SNS topic ${CACHE_TOPIC_ARN} still exists after destroy (#8740)" aws sns get-topic-attributes --topic-arn "${CACHE_TOPIC_ARN}" --region "${REGION}"
 assert_gone "cache cluster ${CACHE_ID} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${CACHE_ID}" --region "${REGION}"
 assert_gone "cache cluster ${SNAPCACHE_ID} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${SNAPCACHE_ID}" --region "${REGION}"
 assert_gone "DocumentDB cluster ${SNAPDOCDB_ID} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${SNAPDOCDB_ID}" --region "${REGION}"

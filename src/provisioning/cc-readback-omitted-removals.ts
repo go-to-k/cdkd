@@ -112,6 +112,16 @@ export const CC_READBACK_OMITTED_ACCEPTED: ReadonlyMap<
   Readonly<Record<string, string>>
 > = new Map<string, Readonly<Record<string, string>>>([
   [
+    'AWS::ElastiCache::CacheCluster',
+    {
+      // The read model returns the topic whenever AWS holds one (measured), so
+      // one it omits is one the create dropped (#8740): the removal leaves none.
+      // Either way it matches CloudFormation, which keeps a topic on removal (#5004).
+      NotificationTopicArn:
+        'omitted only while AWS holds no topic (a create drops it, #8740), and CloudFormation keeps a topic on removal anyway (#5004)',
+    },
+  ],
+  [
     'AWS::ServiceCatalog::CloudFormationProvisionedProduct',
     {
       // Removed under CloudFormation and Cloud Control alike, the provisioned

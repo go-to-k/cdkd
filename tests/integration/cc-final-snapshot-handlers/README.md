@@ -26,6 +26,10 @@ fails if any of the three has a snapshot created after the run began, or if
 deletes any such snapshot. Before the fix, the Aurora and Neptune handlers each
 left one; the cache handler left none.
 
+`Cache` also declares a `NotificationTopicArn` (go-to-k/cdkd#8740): AWS may
+drop it at create, so phase 2b runs a tag-only Cloud Control update and asserts
+the notification is on afterwards, as CloudFormation's next update turns it on.
+
 The Aurora master password is a generated Secrets Manager secret resolved
 through a dynamic reference, so the run sweeps the state bucket's object
 versions.

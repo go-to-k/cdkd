@@ -6,6 +6,7 @@ import * as neptune from 'aws-cdk-lib/aws-neptune';
 import * as elasticache from 'aws-cdk-lib/aws-elasticache';
 import * as docdb from 'aws-cdk-lib/aws-docdb';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as sns from 'aws-cdk-lib/aws-sns';
 
 /**
  * Snapshot-capable resources whose Cloud Control delete handler may take a
@@ -163,6 +164,14 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
     });
     cacheSubnets.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
+    // go-to-k/cdkd#8740: a create can leave the cache's notification off (AWS
+    // drops it); CloudFormation's next update turns it on, and so must the
+    // Cloud Control one (CDKD_TEST_CACHE_NOTIFY=true, a tag change after the
+    // move onto Cloud Control). The engine version, parameter group, windows
+    // and tags mirror the measured create that dropped it; SnapshotRetentionLimit
+    // is left out on purpose, as an automatic snapshot would trip this fixture's
+    // no-snapshot check (#4029).
+    const cacheTopic = new sns.CfnTopic(this, 'CacheTopic', { topicName: 'cdkd-ccfs-cache-topic' });
     const cache = new elasticache.CfnCacheCluster(this, 'Cache', {
       clusterName: 'cdkd-ccfs-cache',
       engine: 'redis',
@@ -170,11 +179,24 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
       numCacheNodes: 1,
       cacheSubnetGroupName: cacheSubnets.ref,
       vpcSecurityGroupIds: [securityGroup.securityGroupId],
+      notificationTopicArn: cacheTopic.ref,
+      engineVersion: '7.0',
+      cacheParameterGroupName: 'default.redis7',
+      preferredMaintenanceWindow: 'sun:05:00-sun:06:00',
+      snapshotWindow: '03:00-04:00',
+      autoMinorVersionUpgrade: false,
       // `--recreate-via-cc-api` acts only on a resource whose properties
       // change, so the phase that moves the cache onto Cloud Control adds a
       // tag (CDKD_TEST_UPDATE=true).
       ...(process.env.CDKD_TEST_UPDATE === 'true'
-        ? { tags: [{ key: 'cdkd-phase', value: 'cloud-control' }] }
+        ? {
+            tags: [
+              {
+                key: 'cdkd-phase',
+                value: process.env.CDKD_TEST_CACHE_NOTIFY === 'true' ? 'notify' : 'cloud-control',
+              },
+            ],
+          }
         : {}),
     });
     cache.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
