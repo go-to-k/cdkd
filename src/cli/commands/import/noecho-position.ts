@@ -78,7 +78,8 @@ export function positionImportedNoEcho(
       let leaves: NoEchoCoordinate[];
       if (failed.has(id)) {
         // A later producer may have declared another secret attribute since
-        // this consumer fell back. Only the failed walk is safe to cache.
+        // this consumer fell back. Cache only the fact that the walk failed,
+        // never the old coordinates.
         leaves = topLevelNoEchoProperties(input.template, sources);
       } else {
         try {

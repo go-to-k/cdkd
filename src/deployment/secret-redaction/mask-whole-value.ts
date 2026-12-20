@@ -10,7 +10,8 @@ function maskScalar(value: unknown): unknown {
 /**
  * Keep the shape of a NoEcho value, including nulls and whole dynamic
  * references. Deploy, scrub, drift and import share this mask. Import also
- * uses it after the position walk exhausts the call stack.
+ * uses it after the position walk exhausts the call stack, so this fallback
+ * must not recurse.
  */
 export function maskWholeValue(value: unknown): unknown {
   if (!Array.isArray(value) && !isPlainObject(value)) return maskScalar(value);
