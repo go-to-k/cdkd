@@ -12490,6 +12490,7 @@
         "cc-handler-default-name",
         "cc-read-back-empty-lists",
         "cc-to-sdk-reroute",
+        "cc-update-read-back-defaults",
         "cloudtrail-trail",
         "cloudwatch",
         "codecommit",
@@ -12589,6 +12590,10 @@
         ],
         "cc-to-sdk-reroute": [
           "l2",
+          "literal"
+        ],
+        "cc-update-read-back-defaults": [
+          "l1",
           "literal"
         ],
         "cloudtrail-trail": [

@@ -102,7 +102,7 @@ cc-to-sdk-reroute-hosted-zone	2026-12-15T16:08:40Z	PASS	165	verify.sh	rc ok, orp
 cc-to-sdk-reroute-mount-target	2026-11-29T10:58:36Z	PASS	303	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-rest-api	2026-11-29T10:57:38Z	PASS	237	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-vpc-endpoint	2026-11-29T14:29:35Z	PASS	298	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-update-read-back-defaults	2026-12-20T05:45:16Z	PASS	1919	verify.sh	rc ok, orph clean; #8712 Volume standby arm
+cc-update-read-back-defaults	2026-12-20T06:46:17Z	PASS	1888	verify.sh	rc ok, orph clean; #8696 ASG singular NotificationConfiguration arms
 cc-write-only-create-only	2026-12-15T13:42:43Z	PASS	175	verify.sh	862a2ecf9 rc ok, orph clean
 cc-write-only-kept-beside	2026-12-15T22:58:44Z	PASS	359	verify.sh	us-east-1, isolated stack and user/secret names, broad cleanup loops removed, 0 orphans and 0 state versions
 cc-write-only-reapplied-inputs	2026-12-15T18:33:08Z	PASS	181	verify.sh	rc ok, orph clean, us-east-1, CA 1 to 2

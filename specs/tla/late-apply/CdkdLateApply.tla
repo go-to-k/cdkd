@@ -41,7 +41,7 @@
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
          patch gets an add of it (resender, unapplied-update.ts:209,
-         update.ts:256).  The previous side itself is left as it is.
+         update.ts:257).  The previous side itself is left as it is.
        - the read-back right after the call (update.ts:787) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
@@ -224,7 +224,7 @@ Update(d, r, u, lagged, drop, vis, pend) ==
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
 \* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:236;
-\* update.ts:138): reads until P has shown d for a window longer than any
+\* update.ts:139): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps
 \* P unsettled; a deploy warns and records P unsettled (a value AWS never

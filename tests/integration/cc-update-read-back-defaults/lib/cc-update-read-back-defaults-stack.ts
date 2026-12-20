@@ -5,12 +5,14 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 
 /**
  * Independent stacks so a rejected patch cannot prevent probing the others.
  * covers: AWS::Logs::Delivery
  * covers: AWS::AutoScaling::AutoScalingGroup
+ * covers: AWS::SNS::Topic
  * covers: AWS::EC2::Volume
  * covers: AWS::DynamoDB::GlobalTable
  * covers: AWS::CloudFront::Distribution
@@ -48,11 +50,23 @@ export class CcUpdateReadBackDefaultsStack extends cdk.Stack {
           instanceType: 't3.nano', metadataOptions: { httpTokens: 'required' }, securityGroupIds: [group.ref],
         },
       });
+      // #8696: the legacy singular reads back from Cloud Control as an entry
+      // of NotificationConfigurations; verify.sh adds, changes and removes it.
+      const topic = new sns.CfnTopic(this, 'Topic');
+      // Its own topic: AutoScaling keeps one set of notification types per topic.
+      const pluralTopic = new sns.CfnTopic(this, 'PluralTopic');
+      const [notify, plural] = (process.env.CDKD_TEST_NOTIFY ?? '').split(':');
       new autoscaling.CfnAutoScalingGroup(this, subject, {
         minSize: '0', desiredCapacity: '0', maxSize: update ? '2' : '1',
         skipZonalShiftValidation: update ? undefined : false,
         launchTemplate: { launchTemplateId: launch.ref, version: '1' },
         vpcZoneIdentifier: [subnet.ref],
+        notificationConfiguration: notify
+          ? { topicArn: topic.ref, notificationTypes: [`autoscaling:EC2_INSTANCE_${notify}`] }
+          : undefined,
+        notificationConfigurations: plural
+          ? [{ topicArn: pluralTopic.ref, notificationTypes: [`autoscaling:EC2_INSTANCE_${plural}`] }]
+          : undefined,
       });
     }
     if (subject === 'GlobalTable') {

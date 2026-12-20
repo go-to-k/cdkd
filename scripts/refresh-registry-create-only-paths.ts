@@ -51,6 +51,11 @@
  * ({@link extractTopLevelDefaults}), the source of TOP_LEVEL_DEFAULTS: a
  * recorded value equal to it is one a read model may leave out.
  *
+ * And `tests/fixtures/cfn-registry-top-level-deprecated.json`
+ * (go-to-k/cdkd#8696): per type, the top-level properties its schema lists in
+ * `deprecatedProperties` ({@link extractTopLevelDeprecated}), the population
+ * `cc-read-model-aliases-population.test.ts` classifies.
+ *
  * And `tests/fixtures/cfn-registry-primary-identifiers.json`
  * (go-to-k/cdkd#8359): per type, its schema `primaryIdentifier` pointers as
  * published, in schema order ({@link extractPrimaryIdentifierPointers}), the
@@ -109,6 +114,10 @@ export const CLOSED_OBJECTS_SNAPSHOT_PATH = resolve(
 export const TOP_LEVEL_DEFAULTS_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-top-level-defaults.json'
+);
+export const TOP_LEVEL_DEPRECATED_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-top-level-deprecated.json'
 );
 export const PRIMARY_IDENTIFIERS_SNAPSHOT_PATH = resolve(
   repoRoot,
@@ -257,6 +266,36 @@ export function buildTopLevelDefaultsSnapshot(
     `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with each top-level property's schema`,
     '`default` (extractTopLevelDefaults). The source of TOP_LEVEL_DEFAULTS',
     '(scripts/gen-top-level-required.ts, go-to-k/cdkd#8171). Refresh:',
+    '`vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
+}
+
+/**
+ * A schema's top-level `deprecatedProperties` (`/properties/<Name>` pointers
+ * with no deeper segment), as names, sorted (go-to-k/cdkd#8696).
+ */
+export function extractTopLevelDeprecated(schemaJson: string): string[] {
+  const schema = JSON.parse(schemaJson) as { deprecatedProperties?: unknown };
+  if (!Array.isArray(schema.deprecatedProperties)) return [];
+  const out = new Set<string>();
+  for (const pointer of schema.deprecatedProperties) {
+    if (typeof pointer !== 'string') continue;
+    const match = /^\/properties\/([^/]+)$/.exec(pointer);
+    if (match) out.add(match[1]!);
+  }
+  return [...out].sort();
+}
+
+/** The top-level `deprecatedProperties` twin of {@link buildSnapshot} (go-to-k/cdkd#8696). */
+export function buildTopLevelDeprecatedSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCapture<string[]> {
+  return buildCapture(entries, fallbacks, extractTopLevelDeprecated, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with the top-level properties its schema`,
+    'lists in `deprecatedProperties` (extractTopLevelDeprecated), the population',
+    'cc-read-model-aliases-population.test.ts classifies (go-to-k/cdkd#8696). Refresh:',
     '`vp run gen:cfn-registry-create-only-paths` (network).',
   ]);
 }
@@ -488,6 +527,7 @@ async function main(): Promise<void> {
     [CLOSED_OBJECTS_SNAPSHOT_PATH, buildClosedObjectsSnapshot(entries, fallbacks)],
     [PROPERTY_SHAPES_SNAPSHOT_PATH, buildPropertyShapesSnapshot(entries, fallbacks)],
     [TOP_LEVEL_DEFAULTS_SNAPSHOT_PATH, buildTopLevelDefaultsSnapshot(entries, fallbacks)],
+    [TOP_LEVEL_DEPRECATED_SNAPSHOT_PATH, buildTopLevelDeprecatedSnapshot(entries, fallbacks)],
     [PRIMARY_IDENTIFIERS_SNAPSHOT_PATH, buildPrimaryIdentifiersSnapshot(entries, fallbacks)],
   ];
   for (const [path, capture] of captures) {
@@ -497,7 +537,7 @@ async function main(): Promise<void> {
   }
   process.stderr.write(
     `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
-      `(create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default and primary-identifier captures)\n`
+      `(create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default, top-level deprecated and primary-identifier captures)\n`
   );
 }
 
