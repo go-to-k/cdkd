@@ -16,6 +16,7 @@ import {
   type MaskedLogSinks,
 } from '../../masked-retry-logger.js';
 import { AmbiguousCreateLatch, RecentIdSet } from '../ambiguous-create.js';
+import { withCfnMethodChildShape } from './method-cfn-shape.js';
 
 /**
  * Retry-safety state for the API Gateway creates that mint their id and
@@ -533,7 +534,7 @@ export type MethodChildCall =
 /**
  * Whether `props` carries `Integration` / `MethodResponses` in CloudFormation's
  * shape (each absent, or an integration with a `Type` / an empty one, and an
- * array of method responses), not `readCurrentState`'s read-back shape.
+ * array of method responses), not a malformed one.
  */
 export function isCfnMethodChildShape(props: Record<string, unknown>): boolean {
   const integration = integrationBlock(props['Integration']);
@@ -587,14 +588,17 @@ export function integrationBlock(value: unknown): Record<string, unknown> | unde
  */
 export function methodChildCalls(
   ids: MethodAddress,
-  desired: Record<string, unknown>,
-  previous: Record<string, unknown>
+  desiredIn: Record<string, unknown>,
+  previousIn: Record<string, unknown>
 ): MethodChildCall[] {
-  // `cdkd drift --revert` hands either side as `readCurrentState` emits it:
-  // the SDK's camelCase `methodIntegration` and a status-code-keyed map of
-  // method responses. Read as CloudFormation's shape, that plans an
-  // integration with no type and a put of every existing method response.
-  // Such an update leaves both alone, as before go-to-k/cdkd#5140.
+  // `cdkd drift --revert` hands a side as `readCurrentState` emits it, or as
+  // a baseline an older cdkd captured in the SDK's shape (camelCase
+  // `methodIntegration`, a status-code-keyed map of method responses); both
+  // are read in CloudFormation's (go-to-k/cdkd#8690). A side in neither shape
+  // is left alone: read as CloudFormation's it would plan an integration with
+  // no type.
+  const desired = withCfnMethodChildShape(desiredIn);
+  const previous = withCfnMethodChildShape(previousIn);
   if (!isCfnMethodChildShape(desired) || !isCfnMethodChildShape(previous)) return [];
   const newInt = integrationBlock(desired['Integration']);
   const oldInt = integrationBlock(previous['Integration']);

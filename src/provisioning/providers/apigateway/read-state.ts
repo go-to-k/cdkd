@@ -21,6 +21,11 @@ import {
 } from './shared.js';
 import { REST_API_WRITE_ONLY_PATHS } from './rest-api.js';
 import { fromSdkJwtConfiguration } from './jwt-configuration.js';
+import {
+  cfnMethodIntegration,
+  cfnMethodResponses,
+  driftCfnMethodChildShape,
+} from './method-cfn-shape.js';
 
 /**
  * Authorizer `ProviderARNs` and Method `AuthorizationScopes` are unordered:
@@ -55,9 +60,13 @@ export function canonicalizeDriftProperties(
     }
   }
   if (resourceType !== 'AWS::ApiGateway::Method') return properties;
-  const scopes = properties['AuthorizationScopes'];
-  if (!Array.isArray(scopes) || new Set(scopes).size === scopes.length) return properties;
-  return { ...properties, AuthorizationScopes: [...new Set(scopes)] };
+  // A baseline an older cdkd captured holds `Integration` / `MethodResponses`
+  // in the SDK's shape; both sides are compared in CloudFormation's, with
+  // responses in status-code order (go-to-k/cdkd#8690).
+  const shaped = driftCfnMethodChildShape(properties);
+  const scopes = shaped['AuthorizationScopes'];
+  if (!Array.isArray(scopes) || new Set(scopes).size === scopes.length) return shaped;
+  return { ...shaped, AuthorizationScopes: [...new Set(scopes)] };
 }
 
 /** RestApi's write-only inputs are never read back (go-to-k/cdkd#6139). */
@@ -420,8 +429,10 @@ export async function readCurrentStateMethod(
     result['RequestValidatorId'] = resp.requestValidatorId ?? '';
     result['RequestParameters'] = resp.requestParameters ?? {};
     result['RequestModels'] = resp.requestModels ?? {};
-    result['Integration'] = resp.methodIntegration ?? {};
-    result['MethodResponses'] = resp.methodResponses ?? {};
+    // CloudFormation's shape, as the template and `updateMethod` read it
+    // (go-to-k/cdkd#8690); `{}` is a method without an integration.
+    result['Integration'] = cfnMethodIntegration(resp.methodIntegration ?? {});
+    result['MethodResponses'] = cfnMethodResponses(resp.methodResponses ?? {});
     return result;
   } catch (err) {
     if (err instanceof NotFoundException) return RESOURCE_NOT_FOUND;
