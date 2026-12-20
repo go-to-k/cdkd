@@ -84,6 +84,7 @@ import { INDEX_SETTLE_POLL_INTERVAL_MS } from '../dynamodb-index-busy-delete.js'
 import { ElapsedBudget, monotonicNowMs } from '../../utils/elapsed-budget.js';
 import type { Logger } from '../../types/config.js';
 import { injectiveKey } from '../../state/record-keys.js';
+import { resolvedResourceTimeoutMs, sdkWaitPolls } from '../resource-timeout-registry.js';
 import { pasteableAwsCommand } from '../replacement-protection-advice.js';
 import {
   compensateProtectionFlip,
@@ -192,9 +193,21 @@ export const DYNAMODB_DELETE_MIN_RESOURCE_TIMEOUT_MS =
  */
 export const dynamoDbDeleteBudgetOverride: { totalMs?: number; clock?: () => number } = {};
 
-export function resolveDynamoDbDeleteBudgetMs(): number {
+export function resolveDynamoDbDeleteBudgetMs(resourceType?: string): number {
   const override = dynamoDbDeleteBudgetOverride.totalMs;
-  return override !== undefined && override > 0 ? override : DYNAMODB_DELETE_BUDGET_MS;
+  if (override !== undefined && override > 0) return override;
+  // go-to-k/cdkd#8742: an explicit --resource-timeout above the default
+  // deadline raises the allowance with it, keeping the same margin.
+  const explicit = resourceType === undefined ? undefined : resolvedResourceTimeoutMs(resourceType);
+  return Math.max(DYNAMODB_DELETE_BUDGET_MS, (explicit ?? 0) - DYNAMODB_DELETE_DEADLINE_MARGIN_MS);
+}
+
+/**
+ * How long a retained allowance or protection-flip record is reused: the
+ * deadline the allowance is sized against (go-to-k/cdkd#8742: raised with it).
+ */
+export function deleteBudgetReuseWindowMs(resourceType: string): number {
+  return resolveDynamoDbDeleteBudgetMs(resourceType) + DYNAMODB_DELETE_DEADLINE_MARGIN_MS;
 }
 
 export function resolveDynamoDbDeleteBudgetClock(): () => number {
@@ -340,8 +353,8 @@ class DeleteWaitImpl implements DeleteWait {
   private readonly entryClamped: boolean;
   private readonly budget: ElapsedBudget | undefined;
 
-  constructor(cap: number, budget: ElapsedBudget | undefined) {
-    const polls = pollsWithinDeleteBudget(cap, budget);
+  constructor(cap: number, budget: ElapsedBudget | undefined, resourceType?: string) {
+    const polls = pollsWithinDeleteBudget(raisedCap(cap, budget, resourceType), budget);
     this.cap = polls.cap;
     this.grantedPolls = polls.attempts;
     this.entryClamped = polls.clampedByBudget;
@@ -396,8 +409,34 @@ class DeleteWaitImpl implements DeleteWait {
 }
 
 /** Begin a delete-path wait that draws on the shared allowance. */
-export function beginDeleteWait(cap: number, budget: ElapsedBudget | undefined): DeleteWait {
-  return new DeleteWaitImpl(cap, budget);
+export function beginDeleteWait(
+  cap: number,
+  budget: ElapsedBudget | undefined,
+  /** The type whose explicit --resource-timeout a wait with no allowance takes. */
+  resourceType?: string
+): DeleteWait {
+  return new DeleteWaitImpl(cap, budget, resourceType);
+}
+
+/**
+ * go-to-k/cdkd#8742: a wait's poll cap under an explicit --resource-timeout.
+ * Inside a delete, an allowance raised by the flag lets one wait spend it
+ * (the allowance still clamps every wait); with no allowance (a create or an
+ * update), the type's explicit value raises it as other SDK waits do.
+ */
+function raisedCap(
+  cap: number,
+  budget: ElapsedBudget | undefined,
+  resourceType: string | undefined
+): number {
+  if (budget !== undefined) {
+    return budget.totalMs > DYNAMODB_DELETE_BUDGET_MS
+      ? Math.max(cap, Math.floor(budget.totalMs / DYNAMODB_DELETE_POLL_COST_MS))
+      : cap;
+  }
+  return resourceType === undefined
+    ? cap
+    : sdkWaitPolls(resourceType, cap, DYNAMODB_DELETE_POLL_COST_MS);
 }
 
 /**

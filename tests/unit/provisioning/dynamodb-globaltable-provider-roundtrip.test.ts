@@ -1,4 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import {
   CreateTableCommand,
@@ -2222,6 +2226,24 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
         const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
         expect(warned).toContain(`DynamoDB GlobalTable ${TABLE_NAME} replica in eu-west-1`);
         expect(warned).toContain('stopped waiting');
+      });
+
+      it('waits past its own cap under an explicit larger --resource-timeout (#8742)', async () => {
+        replicaDeleteGoneWait.maxWaitMs = 0;
+        setResolvedResourceTimeouts({ perTypeMs: { [RESOURCE_TYPE]: 2 * 3_600_000 } });
+        try {
+          primeUpToLocalGone();
+          mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'DELETING' } });
+          mockSend.mockRejectedValueOnce(newRnf());
+          await provider.delete('X', TABLE_NAME, RESOURCE_TYPE, undefined, {
+            expectedRegion: 'us-east-1',
+          });
+          expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).not.toContain(
+            'stopped waiting'
+          );
+        } finally {
+          clearResolvedResourceTimeouts();
+        }
       });
     });
 

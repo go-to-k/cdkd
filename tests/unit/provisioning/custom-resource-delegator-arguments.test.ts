@@ -1,4 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
 
 /**
  * The split of `custom-resource-provider.ts` into `custom-resource/` (#5835)
@@ -138,8 +142,10 @@ interface Delegators {
     responseKey: string,
     logicalId: string,
     operation: string,
-    mask: ((t: string) => string) | undefined
+    mask: ((t: string) => string) | undefined,
+    resourceType?: string
   ): Promise<unknown>;
+  asyncResponseTimeoutMs: number;
   prepareInvocation(
     logicalId: string,
     w: typeof watch,
@@ -308,7 +314,11 @@ describe('the dispatch hands its logical id, operation and target on', () => {
       .spyOn(p, 'getCustomResourceResponse')
       .mockResolvedValue({ Status: 'SUCCESS' } as never);
     await p.sendRequest(TOKEN, { a: 1 }, 'key', 'MyRes', 'Update', () => undefined, undefined);
-    expect(read).toHaveBeenCalledWith({}, 'key', 'MyRes', 'Update', undefined);
+    expect(read).toHaveBeenCalledWith({}, 'key', 'MyRes', 'Update', undefined, undefined);
+    // go-to-k/cdkd#8742: the request's ResourceType, for the async wait's cap.
+    read.mockClear();
+    await p.sendRequest(TOKEN, { ResourceType: 'Custom::X' }, 'key', 'MyRes', 'Update', () => undefined, undefined);
+    expect(read).toHaveBeenCalledWith({}, 'key', 'MyRes', 'Update', undefined, 'Custom::X');
   });
 
   it('waitForBackingLambdaReady: the failure names the logical id', async () => {
@@ -354,6 +364,22 @@ describe('the response path hands its logical id and operation on', () => {
       .mockResolvedValue({ Status: 'SUCCESS' } as never);
     await p.getCustomResourceResponse({}, 'key', 'MyRes', 'Delete', undefined);
     expect(poll.mock.calls[0]?.slice(0, 3)).toEqual(['key', 'MyRes', 'Delete']);
+  });
+
+  it('getCustomResourceResponse: an explicit larger --resource-timeout raises the async wait (#8742)', async () => {
+    const poll = vi
+      .spyOn(p, 'pollS3Response')
+      .mockResolvedValue({ Status: 'SUCCESS' } as never);
+    await p.getCustomResourceResponse({}, 'key', 'MyRes', 'Create', undefined, 'Custom::X');
+    expect(poll.mock.calls[0]?.[3]).toBe(p.asyncResponseTimeoutMs);
+    setResolvedResourceTimeouts({ perTypeMs: { 'Custom::X': 3 * 3_600_000 } });
+    try {
+      poll.mockClear();
+      await p.getCustomResourceResponse({}, 'key', 'MyRes', 'Create', undefined, 'Custom::X');
+      expect(poll.mock.calls[0]?.[3]).toBe(3 * 3_600_000);
+    } finally {
+      clearResolvedResourceTimeouts();
+    }
   });
 
   it('prepareInvocation: signs the response URL for the given logical id', async () => {

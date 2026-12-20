@@ -702,7 +702,7 @@ export async function rollBackCreatedTable(
 ): Promise<void> {
   const logger = maskedLogger(this.logger, maskSecrets, tableName);
   const allowanceMs = Math.min(
-    resolveDynamoDbDeleteBudgetMs(),
+    resolveDynamoDbDeleteBudgetMs('AWS::DynamoDB::Table'),
     enclosingDeadlineRemainingMs() - DYNAMODB_DELETE_DEADLINE_MARGIN_MS
   );
   const budget =
@@ -721,7 +721,11 @@ export async function rollBackCreatedTable(
     },
     reArm: () => {
       // The same long-cap-while-vector-busy re-arm as `delete()`.
-      const wait = beginDeleteWait(VECTOR_INDEX_BUSY_REARM_MAX_ATTEMPTS, budget);
+      const wait = beginDeleteWait(
+        VECTOR_INDEX_BUSY_REARM_MAX_ATTEMPTS,
+        budget,
+        'AWS::DynamoDB::Table'
+      );
       return waitForIndexesSettled({
         tableName,
         logicalId,

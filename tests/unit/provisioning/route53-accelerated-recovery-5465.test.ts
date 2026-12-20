@@ -11,6 +11,10 @@
  * only once the zone's status settles at the requested value.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
 
 const mockSend = vi.fn();
 
@@ -215,6 +219,38 @@ describe('Route53 HostedZoneFeatures.EnableAcceleratedRecovery (#5465)', () => {
       ).rejects.toThrow(
         /Timed out after 20ms .* after the enable of Accelerated Recovery \(hosted zone Zone\); re-run the deploy once the transition settles/
       );
+    });
+  });
+
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout lifts the
+  // settle wait past its (environment) cap. Each read costs 10 ms of a stubbed
+  // clock, so the cap, not the runner's speed, decides the outcome.
+  describe('the settle wait and --resource-timeout (#8742)', () => {
+    afterEach(() => {
+      clearResolvedResourceTimeouts();
+      vi.restoreAllMocks();
+    });
+
+    async function createSettlingAfter(reads: number): Promise<unknown> {
+      vi.stubEnv('CDKD_R53_ACCEL_RECOVERY_POLL_TIMEOUT_MS', '50');
+      fakeAws([...Array.from({ length: reads }, () => 'ENABLING_HOSTED_ZONE_LOCKED'), 'ENABLED']);
+      let now = Date.now();
+      vi.spyOn(Date, 'now').mockImplementation(() => (now += 10));
+      return provider
+        .create('Zone', 'AWS::Route53::HostedZone', {
+          Name: 'example.com',
+          HostedZoneFeatures: { EnableAcceleratedRecovery: true },
+        })
+        .then(() => 'enabled', (e: unknown) => e);
+    }
+
+    it('times out at its own cap with no flag', async () => {
+      expect(await createSettlingAfter(20)).toBeInstanceOf(Error);
+    });
+
+    it('waits on under an explicit larger per-type value', async () => {
+      setResolvedResourceTimeouts({ perTypeMs: { 'AWS::Route53::HostedZone': 60_000 } });
+      expect(await createSettlingAfter(20)).toBe('enabled');
     });
   });
 

@@ -273,7 +273,11 @@ export async function waitForReplicaProtectionSettled(
     | 'DisassociationProtectionEnabled' = 'DeletionProtectionEnabled',
   replicaClient: DynamoDBClient = this.getRegionalClient(region)
 ): Promise<void> {
-  const wait = beginDeleteWait(REPLICA_PROTECTION_SETTLE_POLLS, budget);
+  const wait = beginDeleteWait(
+    REPLICA_PROTECTION_SETTLE_POLLS,
+    budget,
+    'AWS::DynamoDB::GlobalTable'
+  );
   const what =
     member === 'DeletionProtectionEnabled' ? 'deletion-protection' : 'disassociation-protection';
   const watch = startInterruptWatch(

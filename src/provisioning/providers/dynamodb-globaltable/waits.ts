@@ -1,4 +1,5 @@
 import { DescribeTableCommand, ResourceNotFoundException } from '@aws-sdk/client-dynamodb';
+import { sdkWaitPolls } from '../../resource-timeout-registry.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { withRetry } from '../../../deployment/retry.js';
@@ -14,6 +15,7 @@ import {
   AUTO_SCALING_TEARDOWN_MAX_RETRIES,
   autoScalingRetriesWithinDeleteBudget,
   beginDeleteWait,
+  DYNAMODB_DELETE_POLL_COST_MS,
 } from '../dynamodb-delete-budget.js';
 import { ElapsedBudget } from '../../../utils/elapsed-budget.js';
 import type { SecretMasker } from '../../../types/resource.js';
@@ -31,7 +33,7 @@ export async function waitForTableActive(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
   logicalId: string,
-  maxAttempts = 120,
+  ownMaxAttempts = 120,
   // The create caller's masker (issue #2177): every line and throw below
   // names the resolved table name. Defaults to IDENTITY.
   maskSecrets: SecretMasker = (text) => text
@@ -40,6 +42,12 @@ export async function waitForTableActive(
   tableId: string | undefined;
   streamArn: string | undefined;
 }> {
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
+  const maxAttempts = sdkWaitPolls(
+    'AWS::DynamoDB::GlobalTable',
+    ownMaxAttempts,
+    DYNAMODB_DELETE_POLL_COST_MS
+  );
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: tableName })
@@ -131,7 +139,7 @@ export async function waitForTableActiveAfterUpdate(
   // the first revision of this change and this one did not, which is the
   // half-applied shape a paired clamp exists to prevent. Every CREATE /
   // UPDATE caller passes no budget and keeps the full cap.
-  const wait = beginDeleteWait(maxAttempts, budget);
+  const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::GlobalTable');
   let tableReachedActive = false;
   while (wait.nextPoll()) {
     const response = await this.dynamoDBClient.send(
@@ -233,7 +241,11 @@ export async function waitForIndexesActive(
   // subtly wrong. This method keeps the DEFAULTS, which are this provider's:
   // the 900-poll cap and the auto-scaling proceed note both belong to the
   // caller that has no backstop, and neither is right for the delete path.
-  const gateWait = beginDeleteWait(opts?.maxAttempts ?? 900, opts?.budget);
+  const gateWait = beginDeleteWait(
+    opts?.maxAttempts ?? 900,
+    opts?.budget,
+    'AWS::DynamoDB::GlobalTable'
+  );
   await waitForIndexesSettled({
     tableName,
     logicalId,
@@ -275,11 +287,17 @@ export async function waitForReplicaActive(
   tableName: string,
   region: string,
   logicalId: string,
-  maxAttempts = 600,
+  ownMaxAttempts = 600,
   // The create / update caller's masker (issue #2177): the throw below names
   // the resolved table name. Defaults to IDENTITY.
   maskSecrets: SecretMasker = (text) => text
 ): Promise<void> {
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
+  const maxAttempts = sdkWaitPolls(
+    'AWS::DynamoDB::GlobalTable',
+    ownMaxAttempts,
+    DYNAMODB_DELETE_POLL_COST_MS
+  );
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: tableName })
@@ -326,7 +344,7 @@ export async function waitForReplicaGone(
   // a single per-resource deadline, so it takes the smaller of its own cap
   // and what the shared budget can still afford. The partial-create cleanup
   // caller passes no budget and keeps the full cap.
-  const wait = beginDeleteWait(maxAttempts, budget);
+  const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::GlobalTable');
   // Interruptible (issue #1952): 600 polls is ~12 minutes, and the whole
   // point of interrupting only ONE wait on this path is that it buys little
   // — every bounded wait the delete path can sit in has to consult the same
@@ -457,7 +475,7 @@ export async function waitForTableGone(
   // only runs on a late loop SUCCESS — which is exactly why it was the term
   // that pushed the single-region shape to ~40.4 min. It draws from the same
   // shared budget as everything before it.
-  const wait = beginDeleteWait(maxAttempts, budget);
+  const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::GlobalTable');
   // Interruptible (issue #1952), and unlike `waitForReplicaGone` this one
   // RETURNS: by the time it runs AWS has ACCEPTED the `DeleteTable` and the
   // deletion is no longer in cdkd's hands, so a Ctrl-C here means "stop

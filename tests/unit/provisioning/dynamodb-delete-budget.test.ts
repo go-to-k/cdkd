@@ -100,7 +100,12 @@ import {
   pollsWithinDeleteBudget,
   resolveDynamoDbDeleteBudgetClock,
   resolveDynamoDbDeleteBudgetMs,
+  deleteBudgetReuseWindowMs,
 } from '../../../src/provisioning/providers/dynamodb-delete-budget.js';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
 import {
   DELETE_INDEX_BUSY_REARM_MAX_ATTEMPTS,
   GLOBAL_TABLE_DELETE_INDEX_BUSY_MAX_RETRIES,
@@ -1774,5 +1779,39 @@ describe('the allowance is enforced per POLL, not only at wait entry (issue #195
     const afterDeadline = registry.acquire('k', 26 * 60_000, clockFn, 30 * 60_000);
     expect(afterDeadline).not.toBe(first);
     expect(afterDeadline.remainingMs()).toBe(26 * 60_000);
+  });
+});
+
+// go-to-k/cdkd#8742: an explicit --resource-timeout above the default raises
+// the delete allowance (same margin), lets one wait spend it, and raises a wait
+// that runs with no allowance (a create or an update).
+describe('the delete allowance and --resource-timeout (#8742)', () => {
+  const TYPE = 'AWS::DynamoDB::Table';
+  const HOUR_MS = 3_600_000;
+  afterEach(() => clearResolvedResourceTimeouts());
+
+  it('keeps the 26-minute allowance with no flag or a smaller one', () => {
+    expect(resolveDynamoDbDeleteBudgetMs(TYPE)).toBe(DYNAMODB_DELETE_BUDGET_MS);
+    setResolvedResourceTimeouts({ perTypeMs: { [TYPE]: 10 * 60_000 } });
+    expect(resolveDynamoDbDeleteBudgetMs(TYPE)).toBe(DYNAMODB_DELETE_BUDGET_MS);
+  });
+
+  it('raises it to the explicit value less the deadline margin, and its reuse window with it', () => {
+    setResolvedResourceTimeouts({ perTypeMs: { [TYPE]: 2 * HOUR_MS } });
+    expect(resolveDynamoDbDeleteBudgetMs(TYPE)).toBe(2 * HOUR_MS - DYNAMODB_DELETE_DEADLINE_MARGIN_MS);
+    expect(deleteBudgetReuseWindowMs(TYPE)).toBe(2 * HOUR_MS);
+  });
+
+  it('lets one wait spend a raised allowance; a default one keeps the wait at its cap', () => {
+    const raised = new ElapsedBudget(2 * HOUR_MS - DYNAMODB_DELETE_DEADLINE_MARGIN_MS, () => 0);
+    expect(beginDeleteWait(600, raised).grantedPolls).toBeGreaterThan(600);
+    const plain = new ElapsedBudget(DYNAMODB_DELETE_BUDGET_MS, () => 0);
+    expect(beginDeleteWait(600, plain).grantedPolls).toBe(600);
+  });
+
+  it('raises a wait with no allowance by the type, and leaves it with no flag', () => {
+    expect(beginDeleteWait(600, undefined, TYPE).grantedPolls).toBe(600);
+    setResolvedResourceTimeouts({ perTypeMs: { [TYPE]: 2 * HOUR_MS } });
+    expect(beginDeleteWait(600, undefined, TYPE).grantedPolls).toBeGreaterThan(600);
   });
 });

@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
+import {
   DescribeTableCommand,
   DeleteTableCommand,
   ResourceNotFoundException,
@@ -86,6 +90,20 @@ describe('DynamoDBTableProvider.waitForNameReleased (go-to-k/cdkd#5131)', () => 
       new DynamoDBTableProvider().waitForNameReleased('Orders', NAME, TYPE, { isInterrupted: () => false })
     ).resolves.toBeUndefined();
     expect(describes()).toBe(5);
+  });
+
+  it('polls past its own bound under an explicit larger --resource-timeout (#8742)', async () => {
+    setResolvedResourceTimeouts({ perTypeMs: { [TYPE]: 2 * 3_600_000 } });
+    try {
+      for (let i = 0; i < 10; i++) mockSend.mockResolvedValueOnce(deleting());
+      mockSend.mockRejectedValueOnce(gone());
+      await new DynamoDBTableProvider().waitForNameReleased('Orders', NAME, TYPE, {
+        isInterrupted: () => false,
+      });
+      expect(describes()).toBe(11);
+    } finally {
+      clearResolvedResourceTimeouts();
+    }
   });
 
   it("stops on the user's interrupt", async () => {

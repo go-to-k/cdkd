@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
+import {
   DescribeTableCommand,
   DeleteTableCommand,
   ResourceNotFoundException,
@@ -115,6 +119,36 @@ describe('DynamoDBTableProvider.delete waits for the table to be gone (go-to-k/c
     const stopped = warnings().filter((w) => w.includes('stopped waiting for it to disappear'));
     expect(stopped).toHaveLength(1);
     expect(stopped[0]).toContain('last status: DELETING');
+  });
+
+  it('waits past its own cap under an explicit larger --resource-timeout (#8742)', async () => {
+    tableDeleteGoneWait.pollIntervalMs = 5;
+    tableDeleteGoneWait.maxWaitMs = 40;
+    setResolvedResourceTimeouts({ perTypeMs: { [TYPE]: 2 * 3_600_000 } });
+    try {
+      const table = fakeTable(30);
+      await expect(new DynamoDBTableProvider().delete('Orders', NAME, TYPE)).resolves.toBeUndefined();
+      expect(table.postDeleteDescribes()).toBeGreaterThanOrEqual(30);
+      expect(warnings().filter((w) => w.includes('stopped waiting'))).toHaveLength(0);
+    } finally {
+      clearResolvedResourceTimeouts();
+    }
+  });
+
+  it('reaches delete() with the allowance an explicit larger --resource-timeout raised (#8742)', async () => {
+    // Every allowance clock read is 30 minutes later: the default 26-minute
+    // allowance is spent after a few reads, a 2 h one is not.
+    tableDeleteGoneWait.pollIntervalMs = 1;
+    let t = 0;
+    dynamoDbDeleteBudgetOverride.clock = () => (t += 30 * 60_000);
+    setResolvedResourceTimeouts({ perTypeMs: { [TYPE]: 2 * 3_600_000 } });
+    try {
+      fakeTable(3);
+      await expect(new DynamoDBTableProvider().delete('Orders', NAME, TYPE)).resolves.toBeUndefined();
+      expect(warnings().filter((w) => w.includes('stopped waiting'))).toHaveLength(0);
+    } finally {
+      clearResolvedResourceTimeouts();
+    }
   });
 
   it('is clamped by the shared delete budget (issue #1955)', async () => {

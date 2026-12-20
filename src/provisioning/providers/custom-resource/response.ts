@@ -1,4 +1,5 @@
 import type { CustomResourceProvider } from '../custom-resource-provider.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import type { InvocationResponse } from '@aws-sdk/client-lambda';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
@@ -47,8 +48,15 @@ export async function getCustomResourceResponse(
   responseKey: string,
   logicalId: string,
   operation: string,
-  mask: MaskerFn | undefined
+  mask: MaskerFn | undefined,
+  /** The request's `ResourceType`, whose explicit --resource-timeout the async wait takes. */
+  resourceType?: string
 ): Promise<CfnCustomResourceResponse> {
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises the async wait.
+  const asyncResponseTimeoutMs =
+    resourceType === undefined
+      ? this.asyncResponseTimeoutMs
+      : sdkWaitCapMs(resourceType, this.asyncResponseTimeoutMs);
   // Check for Lambda execution errors
   if (lambdaResponse.FunctionError) {
     const errorPayload = lambdaResponse.Payload
@@ -221,13 +229,13 @@ export async function getCustomResourceResponse(
   } else if (isAsyncPattern) {
     this.logger.debug(
       `Custom resource ${logicalId} uses async Provider framework. ` +
-        `Waiting up to ${Math.round(this.asyncResponseTimeoutMs / 60_000)} minutes.`
+        `Waiting up to ${Math.round(asyncResponseTimeoutMs / 60_000)} minutes.`
     );
   } else {
     this.logger.debug(`Waiting for S3 response from Lambda for ${logicalId} (${operation})`);
   }
 
-  const timeoutMs = isAsyncPattern ? this.asyncResponseTimeoutMs : this.SYNC_RESPONSE_TIMEOUT_MS;
+  const timeoutMs = isAsyncPattern ? asyncResponseTimeoutMs : this.SYNC_RESPONSE_TIMEOUT_MS;
   return await this.pollS3Response(
     responseKey,
     logicalId,

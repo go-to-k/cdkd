@@ -1,4 +1,5 @@
 import type { ElastiCacheProvider } from '../elasticache-provider.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   CreateCacheClusterCommand,
   DeleteCacheClusterCommand,
@@ -292,7 +293,8 @@ export async function describeCacheCluster(this: ElastiCacheProvider, cacheClust
 export async function waitForClusterAvailable(
   this: ElastiCacheProvider,
   cacheClusterId: string,
-  maxWaitMs = 600_000,
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::ElastiCache::CacheCluster', 600_000),
   expectedNodeType?: string,
   removedNodeIds: readonly string[] = [],
   signal?: AbortSignal
@@ -381,7 +383,8 @@ export async function waitForClusterDeleted(
   this: ElastiCacheProvider,
   logicalId: string,
   cacheClusterId: string,
-  maxWaitMs = 600_000
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
+  maxWaitMs = sdkWaitCapMs('AWS::ElastiCache::CacheCluster', 600_000)
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;

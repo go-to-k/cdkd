@@ -1,4 +1,5 @@
 import type { Route53Provider } from '../route53-provider.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
   DeleteHostedZoneCommand,
@@ -128,9 +129,10 @@ export async function ensureAcceleratedRecoveryDisabledForDelete(
     process.env['CDKD_R53_ACCEL_RECOVERY_POLL_INTERVAL_MS'] ?? '15000',
     10
   );
-  const timeoutMs = Number.parseInt(
-    process.env['CDKD_R53_ACCEL_RECOVERY_POLL_TIMEOUT_MS'] ?? '600000',
-    10
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
+  const timeoutMs = sdkWaitCapMs(
+    'AWS::Route53::HostedZone',
+    Number.parseInt(process.env['CDKD_R53_ACCEL_RECOVERY_POLL_TIMEOUT_MS'] ?? '600000', 10)
   );
 
   const readStatus = async (): Promise<string | undefined> => {
@@ -324,7 +326,11 @@ export async function waitForAcceleratedRecoveryMutable(
     process.env['CDKD_R53_ACCEL_RECOVERY_POLL_TIMEOUT_MS'] ?? '600000',
     10
   );
-  const timeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 600000;
+  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
+  const timeoutMs = sdkWaitCapMs(
+    'AWS::Route53::HostedZone',
+    Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 600000
+  );
   const deadline = Date.now() + timeoutMs;
   // A settle wait fails only on its OWN direction's failure: the other
   // direction's `*_FAILED` is the pre-call status still being read (a

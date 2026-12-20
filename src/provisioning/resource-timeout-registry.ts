@@ -126,6 +126,8 @@ export function sdkWaiterSeconds(
 
 /** {@link sdkWaitCapMs} for a wait bounded by a number of polls `pollMs` apart. */
 export function sdkWaitPolls(resourceType: string, ownPolls: number, pollMs: number): number {
+  // With no flag the count is the caller's own, unchanged (go-to-k/cdkd#8742).
+  if (resolvedResourceTimeoutMs(resourceType) === undefined) return ownPolls;
   // At least one read, even with the deadline nearly used up.
   return Math.max(1, Math.ceil(sdkWaitCapMs(resourceType, ownPolls * pollMs) / pollMs));
 }

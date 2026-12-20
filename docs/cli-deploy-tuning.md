@@ -129,9 +129,10 @@ the two.
 The minimums exist for these reasons:
 
 - cdkd polls an asynchronous custom-resource handler (the `isCompleteHandler`
-  pattern) for up to an hour.
+  pattern) for up to an hour, or longer under a larger `--resource-timeout`
+  for the custom resource's type.
 - A DynamoDB table delete stacks several polling waits that share one
-  allowance. A table update can wait out DynamoDB's TimeToLive rate limit:
+  allowance, which grows with a larger `--resource-timeout`. A table update can wait out DynamoDB's TimeToLive rate limit:
   AWS refuses a second TTL change for up to an hour after the previous one,
   and cdkd, like CloudFormation, retries the change every minute until AWS
   accepts it. A rollback or `cdkd drift --revert`, which run without a
@@ -186,8 +187,8 @@ wait does not give up before the limit you raised:
 | Wait | Limit |
 | --- | --- |
 | Cloud Control create, update and delete status polling | The larger of 15 minutes (or the type's minimum above) and the resolved `--resource-timeout`. |
-| An SDK provider's wait for its resource's create, update or delete (a NAT gateway or load balancer becoming available, an RDS, DocumentDB or Neptune cluster or instance being deleted, an FSx file system, an EMR cluster) | The larger of the wait's own limit and an explicit `--resource-timeout` for the type, ending shortly before the resource's time limit. |
-| A wait for a deleted resource to disappear, and the AppSync schema, VPC endpoint, EventBridge archive, GameLift game server group, SSM document, Connect instance, EventBridge pipe and event source mapping waits | Half of an explicit `--resource-timeout`, lower or higher than the wait's own limit. |
+| An SDK provider's wait for its resource's create, update or delete (a NAT gateway or load balancer becoming available, an RDS, DocumentDB or Neptune cluster or instance being deleted, an FSx file system, an EMR cluster, a DynamoDB table or global table, an ElastiCache cache cluster, a Route 53 zone's Accelerated Recovery) | The larger of the wait's own limit and an explicit `--resource-timeout` for the type, ending shortly before the resource's time limit. |
+| A wait for a deleted resource to disappear, and the AppSync schema, VPC endpoint, EventBridge archive, GameLift game server group, SSM document, Connect instance, EventBridge pipe and event source mapping waits, and the DynamoDB table and replica waits for a delete to finish (within the delete's allowance) | Half of an explicit `--resource-timeout`, lower or higher than the wait's own limit. |
 | ECS service steady state (default and `--full-wait`) | The larger of 600 seconds and the resolved `--resource-timeout`. |
 | CloudFront `Deployed` (`--full-wait`) | The larger of 20 minutes and the resolved `--resource-timeout`. |
 | Multi-AZ RDS DB cluster `available` after a class or storage change (`--full-wait`) | The larger of 90 minutes and a bare `--resource-timeout`; a `TYPE=DURATION` value for `AWS::RDS::DBCluster` replaces it. A storage optimization can take hours: raise it, such as `--resource-timeout AWS::RDS::DBCluster=6h`. |

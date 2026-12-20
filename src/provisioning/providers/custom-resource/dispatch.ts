@@ -82,7 +82,8 @@ export async function sendRequest(
       responseKey,
       logicalId,
       operation,
-      mask
+      mask,
+      typeof request['ResourceType'] === 'string' ? request['ResourceType'] : undefined
     ),
     ...(invokeResponse.LogResult === undefined ? {} : { logResult: invokeResponse.LogResult }),
   };

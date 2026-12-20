@@ -630,7 +630,8 @@ export class CustomResourceProvider implements ResourceProvider {
     responseKey: string,
     logicalId: string,
     operation: string,
-    mask: MaskerFn | undefined
+    mask: MaskerFn | undefined,
+    resourceType?: string
   ): Promise<CfnCustomResourceResponse> {
     return getCustomResourceResponse.call(
       this,
@@ -638,7 +639,8 @@ export class CustomResourceProvider implements ResourceProvider {
       responseKey,
       logicalId,
       operation,
-      mask
+      mask,
+      resourceType
     );
   }
 
