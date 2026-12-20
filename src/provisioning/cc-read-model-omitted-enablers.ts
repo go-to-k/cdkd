@@ -26,6 +26,16 @@ import { parsePointer, toPointer } from './cc-patch-model.js';
  *   carries no manual retention, and re-stating it made the handler add a
  *   `ModifySnapshotCopyRetentionPeriod` CloudFormation's update never sends.
  *
+ * - `AWS::ElastiCache::CacheCluster` (go-to-k/cdkd#8740): `CreateCacheCluster`
+ *   carrying `NotificationTopicArn` left the notification off under both
+ *   engines (CloudTrail shows the argument sent; `NotificationConfiguration`
+ *   stayed null, a redis cluster with a parameter group, maintenance and
+ *   snapshot windows, retention and tags), and the read model then omits the
+ *   key. CloudFormation's next update calls `ModifyCacheCluster` with the
+ *   declared topic and AWS turns it on; Cloud Control's never sent it. The
+ *   same Cloud Control update with `add /NotificationTopicArn` applied it
+ *   (`active`, us-east-1, 2026-12-20).
+ *
  * A type joins by measurement, never by reading its schema: re-adding every
  * declared key the read model omits would change what every update sends
  * (go-to-k/cdkd#8181).
@@ -43,6 +53,7 @@ export const CC_READ_MODEL_OMITTED_ENABLERS: Readonly<Record<string, OmittedEnab
     // `SnapshotCopyGrantName` (a KMS-encrypted cluster's grant) is unmeasured, so it is not listed.
     with: ['SnapshotCopyRetentionPeriod'],
   },
+  'AWS::ElastiCache::CacheCluster': { key: 'NotificationTopicArn', with: [] },
 };
 
 function written(patch: readonly JsonPatchOp[], key: string): boolean {

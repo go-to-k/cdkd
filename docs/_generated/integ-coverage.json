@@ -12554,6 +12554,7 @@
         "cache-streaming",
         "cc-cleared-sibling-resend",
         "cc-failed-update-revert",
+        "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-read-back-empty-lists",
         "cc-to-sdk-reroute",
@@ -12646,6 +12647,9 @@
           "literal"
         ],
         "cc-failed-update-revert": [
+          "l1"
+        ],
+        "cc-final-snapshot-handlers": [
           "l1"
         ],
         "cc-handler-default-name": [

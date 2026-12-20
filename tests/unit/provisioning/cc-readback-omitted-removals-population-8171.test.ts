@@ -244,7 +244,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(counts['write-only']).toBeGreaterThanOrEqual(100);
     expect(counts.ledger).toBeGreaterThanOrEqual(500);
     expect(counts.required).toBeGreaterThanOrEqual(1);
-    expect(counts.accepted).toBe(3); // two request-only arguments, the #8180-applied SC Tags
+    expect(counts.accepted).toBe(4); // two request-only arguments, the #8180-applied SC Tags, the #8740 CacheCluster topic
     expect(counts.alias).toBe(1); // the ASG's singular NotificationConfiguration (#8696)
   });
 
