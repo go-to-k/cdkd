@@ -61,7 +61,7 @@ cc-cognito-removals	2026-12-19T20:22:46Z	PASS	988	verify.sh	rc ok, orph clean (#
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone
 cc-elbv2-attributes	2026-12-16T03:18:24Z	PASS	696	verify.sh	dc8dcfbd7 plus final snapshot, us-east-1, SDK/CC/template all 48 attributes and 3 identities unchanged per arm, template unmanaged HTTP2=false kept, 7 deleted, 0 errors, 0 orphans
 cc-failed-update-revert	2026-12-19T17:50:13Z	PASS	286	verify.sh	rc ok, orph clean, phase 4b ok (e317f2311)
-cc-final-snapshot-handlers	2026-12-17T13:40:06Z	PASS	1165	verify.sh	rc ok, orph clean, #8543 DocDB arms
+cc-final-snapshot-handlers	2026-12-20T08:55:02Z	PASS	2229	verify.sh	#8719 DetachMember arm; rc ok, orph clean (run 1 hit watchdog budget 1165s*2, re-run with larger budget)
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean

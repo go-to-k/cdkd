@@ -432,7 +432,15 @@ export async function detachFromGlobalCluster(
     );
     if (members !== undefined) {
       const own = members.find((member) => member.DBClusterArn === clusterArn);
-      if (own === undefined) return false;
+      // go-to-k/cdkd#8719: a detach an interrupted run sent leaves the cluster
+      // `modifying`, refused by the delete or modify meanwhile: it settles first.
+      if (own === undefined) {
+        for (let status = cluster.Status; status === 'modifying';) {
+          await backOff();
+          status = (await this.describeDBCluster(physicalId))?.Status;
+        }
+        return false;
+      }
       // AWS refuses to detach the primary while secondaries remain: no wait
       // changes that, so name them instead of spending the busy budget.
       const others = members

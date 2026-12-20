@@ -13,8 +13,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 ## Summary
 
 - Types: **347**
-- clean: **259**
-- refuses: **35**
+- clean: **258**
+- refuses: **36**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **10**
@@ -650,7 +650,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::ODB::AutonomousDatabaseBackup | excluded | RetentionPeriodInDays (UpdateAutonomousDatabaseBackup) |  | #8286 |  | Creating the source database requires an Oracle Database@AWS subscription. |
 | AWS::OpenSearchService::Domain | refuses | AccessPolicies (UpdateDomainConfig) | `cc-read-back-default-paths` | #6676 | 2026-11-20 | read-back AdvancedOptions.override_main_response_version "false" and AIMLOptions defaults |
 | AWS::RAM::Permission | clean | Status (UpdatePermission) |  | #8318 | 2026-12-15 |  |
-| AWS::RDS::DBCluster | clean | BackupRetentionPeriod (ModifyDBCluster) |  | #8310 | 2026-12-15 |  |
+| AWS::RDS::DBCluster | refuses | BackupRetentionPeriod (ModifyDBCluster); GlobalClusterIdentifier removal (RemoveFromGlobalCluster, then ModifyDBCluster) | `cc-read-back-default-paths` | #8719 | 2026-12-20 | A standalone cluster accepted BackupRetentionPeriod (#8310). A global-cluster member reads back EnableGlobalWriteForwarding, which the handler re-sends on every update; removing GlobalClusterIdentifier detached the cluster, then RDS refused the flag (measured twice). |
 | AWS::RDS::DBClusterParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::RDS::DBInstance | clean | BackupRetentionPeriod (ModifyDBInstance) |  | #8310 | 2026-12-15 |  |
 | AWS::RDS::DBParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBParameterGroup) |  | #6676 | 2026-11-20 |  |

@@ -103,6 +103,40 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
     });
     member.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
+    // go-to-k/cdkd#8719: a second member, of its own global cluster, created
+    // on the SDK route and seeded to cc-api after phase 1 like AuroraMember.
+    // Phase 2 (CDKD_TEST_UPDATE=true) DROPS its GlobalClusterIdentifier: the
+    // Cloud Control update detaches it, and must not re-send the
+    // EnableGlobalWriteForwarding its read model holds (never declared here),
+    // which RDS refuses once the cluster is detached. verify.sh then seeds the
+    // record's GlobalClusterIdentifier back (what that failed update left), and
+    // the destroy must not try to detach a cluster the global cluster no
+    // longer lists.
+    const detachGlobal = new rds.CfnGlobalCluster(this, 'DetachGlobal', {
+      globalClusterIdentifier: 'cdkd-ccfs-detach-global',
+      engine: 'aurora-postgresql',
+      engineVersion: '16.13',
+      deletionProtection: false,
+    });
+    detachGlobal.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    const detachMember = new rds.CfnDBCluster(this, 'DetachMember', {
+      dbClusterIdentifier: 'cdkd-ccfs-detach',
+      engine: 'aurora-postgresql',
+      engineVersion: '16.13',
+      ...(process.env.CDKD_TEST_UPDATE === 'true'
+        ? {}
+        : { globalClusterIdentifier: detachGlobal.ref }),
+      masterUsername: 'postgres',
+      masterUserPassword: masterSecret.secretValueFromJson('password').unsafeUnwrap(),
+      dbSubnetGroupName: auroraSubnets.ref,
+      vpcSecurityGroupIds: [securityGroup.securityGroupId],
+      serverlessV2ScalingConfiguration: { minCapacity: 0.5, maxCapacity: 1 },
+      deletionProtection: false,
+    });
+    detachMember.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    // Once phase 2 drops the Ref, the global cluster is still deleted after it.
+    detachMember.node.addDependency(detachGlobal);
+
     // --- Neptune ---------------------------------------------------------
     const neptuneSubnets = new neptune.CfnDBSubnetGroup(this, 'NeptuneSubnets', {
       dbSubnetGroupDescription: 'cdkd cc-final-snapshot-handlers Neptune',

@@ -19,6 +19,14 @@
 #     --recreate-via-cc-api. Its handler took no snapshot; this arm guards
 #     that it stays so.
 #
+# go-to-k/cdkd#8719: DetachMember, a second global-cluster member seeded to
+# cc-api the same way. Phase 2 drops its GlobalClusterIdentifier: the Cloud
+# Control update must detach it and complete (it re-sent the read model's
+# EnableGlobalWriteForwarding, which RDS refuses on a detached cluster). Its
+# record then gets the GlobalClusterIdentifier back, the record that failed
+# update left, and the destroy must not detach a cluster AWS no longer lists
+# (RDS refused that RemoveFromGlobalCluster, failing every destroy).
+#
 # The run fails if any of the three has a manual snapshot created after the run
 # began, and cleanup deletes any such snapshot.
 #
@@ -93,6 +101,9 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 # Physical names are fixed in lib/, so cleanup can address them without state.
 GLOBAL_ID="cdkd-ccfs-global"
 AURORA_ID="cdkd-ccfs-aurora"
+# go-to-k/cdkd#8719: the DetachMember cluster and its own global cluster.
+DETACH_GLOBAL_ID="cdkd-ccfs-detach-global"
+DETACH_ID="cdkd-ccfs-detach"
 NEPTUNE_ID="cdkd-ccfs-neptune"
 CACHE_ID="cdkd-ccfs-cache"
 SNAPCACHE_ID="cdkd-ccfs-snapcache"
@@ -227,8 +238,25 @@ record() { # usage: record <logical id> <jq field>
 seed_aurora_member_cc_api() {
   local state seeded
   state=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -) || return 1
-  seeded=$(echo "${state}" | jq '.resources.AuroraMember.provisionedBy = "cc-api"') || return 1
+  # go-to-k/cdkd#8719: DetachMember is seeded the same way.
+  seeded=$(echo "${state}" | jq '.resources.AuroraMember.provisionedBy = "cc-api" | .resources.DetachMember.provisionedBy = "cc-api"') || return 1
   printf '%s\n' "${seeded}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null || return 1
+}
+
+# go-to-k/cdkd#8719: give DetachMember's record back the GlobalClusterIdentifier
+# phase 2 detached it from, the record a Cloud Control update that failed after
+# its detach left. The destroy must not detach a cluster AWS no longer lists.
+seed_detach_member_stale_global() {
+  local state seeded
+  state=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -) || return 1
+  seeded=$(echo "${state}" | jq --arg g "${DETACH_GLOBAL_ID}" '.resources.DetachMember.properties.GlobalClusterIdentifier = $g') || return 1
+  printf '%s\n' "${seeded}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null || return 1
+}
+
+# usage: global_member_arns <global cluster id> -> its members' ARNs
+global_member_arns() {
+  aws rds describe-global-clusters --global-cluster-identifier "$1" --region "${REGION}" \
+    --query 'GlobalClusters[0].GlobalClusterMembers[].DBClusterArn' --output text
 }
 
 cleanup() {
@@ -257,12 +285,22 @@ cleanup() {
       ;;
   esac
   aws rds delete-global-cluster --global-cluster-identifier "${GLOBAL_ID}" --region "${REGION}" >/dev/null 2>&1
+  DETACH_ARN=$(aws rds describe-db-clusters --db-cluster-identifier "${DETACH_ID}" --region "${REGION}" --query 'DBClusters[0].DBClusterArn' --output text 2>/dev/null)
+  case "${DETACH_ARN}" in
+    arn:*)
+      aws rds remove-from-global-cluster --global-cluster-identifier "${DETACH_GLOBAL_ID}" --db-cluster-identifier "${DETACH_ARN}" --region "${REGION}" >/dev/null 2>&1
+      aws rds wait db-cluster-available --db-cluster-identifier "${DETACH_ID}" --region "${REGION}" >/dev/null 2>&1
+      aws rds delete-db-cluster --db-cluster-identifier "${DETACH_ID}" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
+      aws rds wait db-cluster-deleted --db-cluster-identifier "${DETACH_ID}" --region "${REGION}" >/dev/null 2>&1
+      ;;
+  esac
+  aws rds delete-global-cluster --global-cluster-identifier "${DETACH_GLOBAL_ID}" --region "${REGION}" >/dev/null 2>&1
   delete_docdb_cluster "${SNAPDOCDB_ID}"
   delete_docdb_cluster "${PROTDOCDB_ID}"
   aws docdb delete-db-subnet-group --db-subnet-group-name "${DOCDB_SUBNETS}" --region "${REGION}" >/dev/null 2>&1
   # This run's snapshots of the three (the leak under test, or a teardown's).
   if [ -n "${RUN_START}" ]; then
-    for pair in "rds ${AURORA_ID}" "neptune ${NEPTUNE_ID}" "docdb ${PROTDOCDB_ID}" "docdb ${SNAPDOCDB_ID}"; do
+    for pair in "rds ${AURORA_ID}" "rds ${DETACH_ID}" "neptune ${NEPTUNE_ID}" "docdb ${PROTDOCDB_ID}" "docdb ${SNAPDOCDB_ID}"; do
       set -- ${pair}
       if ! SNAPS=$(this_run_rds_cluster_snapshots "$1" "$2"); then
         echo "    WARN: cleanup could not list the manual snapshots of $2; check for a leftover by hand" >&2
@@ -373,9 +411,24 @@ POLICY=$(record ProtDocDB '.deletionPolicy')
 RPOLICY=$(record SnapCache '.updateReplacePolicy')
 [ "${RPOLICY}" = "absent" ] || [ "${RPOLICY}" = "Delete" ] || { echo "FAIL: premise: SnapCache records UpdateReplacePolicy '${RPOLICY}'; the move onto Cloud Control would snapshot it" >&2; exit 1; }
 echo "    OK: AuroraMember is provisionedBy=cc-api; ${AURORA_ID} is a member of ${GLOBAL_ID}; all three record DeletionPolicy: Delete; SnapCache records Snapshot"
+# go-to-k/cdkd#8719 premises: DetachMember is Cloud Control-routed, a member of
+# its global cluster, and RDS reports the write-forwarding flag the Cloud
+# Control read model re-sends (the template never declares it).
+BY=$(record DetachMember '.provisionedBy')
+[ "${BY}" = "cc-api" ] || { echo "FAIL: #8719 premise: DetachMember is routed via '${BY}', expected cc-api" >&2; exit 1; }
+DETACH_ARN=$(aws rds describe-db-clusters --db-cluster-identifier "${DETACH_ID}" --region "${REGION}" --query 'DBClusters[0].DBClusterArn' --output text)
+case " $(global_member_arns "${DETACH_GLOBAL_ID}") " in
+  *" ${DETACH_ARN} "*) ;;
+  *) echo "FAIL: #8719 premise: ${DETACH_ID} is not a member of ${DETACH_GLOBAL_ID}" >&2; exit 1 ;;
+esac
+FORWARDING=$(aws rds describe-db-clusters --db-cluster-identifier "${DETACH_ID}" --region "${REGION}" --query 'DBClusters[0].GlobalWriteForwardingRequested' --output text)
+case "${FORWARDING}" in
+  True|False) echo "    OK: #8719 premise: ${DETACH_ID} reports GlobalWriteForwardingRequested=${FORWARDING}" ;;
+  *) echo "FAIL: #8719 premise: ${DETACH_ID} reports no GlobalWriteForwardingRequested ('${FORWARDING}'), so the Cloud Control read model holds no flag to re-send and phase 2 tests nothing" >&2; exit 1 ;;
+esac
 
 # --- Phase 2: move the cache and the Neptune cluster onto Cloud Control -
-echo "==> Phase 2: recreate the cache and the Neptune cluster via Cloud Control (--recreate-via-cc-api)"
+echo "==> Phase 2: recreate the cache and the Neptune cluster via Cloud Control (--recreate-via-cc-api); drop DetachMember's GlobalClusterIdentifier (#8719)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -410,6 +463,18 @@ done
 SNAPS=$(docdb_snapshots_named "${SNAPDOCDB_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPDOCDB_SNAP_PREFIX}*" >&2; exit 1; }
 [ -z "${SNAPS}" ] || { echo "FAIL: premise: a snapshot of SnapDocDB exists before the destroy: ${SNAPS}" >&2; exit 1; }
 echo "    OK: Cache, SnapCache, NeptuneCluster, SnapDocDB and ProtDocDB are provisionedBy=cc-api; SnapCache's identifier is ${SNAPCACHE_ID}; both DocumentDB clusters are protected"
+# go-to-k/cdkd#8719: the Cloud Control update detached DetachMember in place
+# and completed (before the fix, a re-sent EnableGlobalWriteForwarding failed
+# the deploy above after the detach).
+[ "$(record DetachMember '.provisionedBy')" = "cc-api" ] || { echo "FAIL: #8719: DetachMember left the Cloud Control route, so phase 2 did not test its update" >&2; exit 1; }
+[ "$(record DetachMember '.physicalId')" = "${DETACH_ID}" ] || { echo "FAIL: #8719: DetachMember's identifier changed (replaced, not detached in place)" >&2; exit 1; }
+[ "$(record DetachMember '.properties.GlobalClusterIdentifier')" = "absent" ] || { echo "FAIL: #8719: DetachMember's record still names a global cluster after phase 2" >&2; exit 1; }
+case " $(global_member_arns "${DETACH_GLOBAL_ID}") " in
+  *" ${DETACH_ARN} "*) echo "FAIL: #8719: ${DETACH_ID} is still a member of ${DETACH_GLOBAL_ID} after phase 2" >&2; exit 1 ;;
+esac
+echo "    OK: #8719: ${DETACH_ID} detached from ${DETACH_GLOBAL_ID} by the Cloud Control update"
+seed_detach_member_stale_global || { echo "FAIL: could not seed DetachMember's stale GlobalClusterIdentifier" >&2; exit 1; }
+[ "$(record DetachMember '.properties.GlobalClusterIdentifier')" = "${DETACH_GLOBAL_ID}" ] || { echo "FAIL: #8719 premise: the stale GlobalClusterIdentifier did not stick" >&2; exit 1; }
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
@@ -432,6 +497,8 @@ rm -f "${DESTROY_LOG}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "Aurora cluster ${AURORA_ID} still exists after destroy" aws rds describe-db-clusters --db-cluster-identifier "${AURORA_ID}" --region "${REGION}"
 assert_gone "global cluster ${GLOBAL_ID} still exists after destroy" aws rds describe-global-clusters --global-cluster-identifier "${GLOBAL_ID}" --region "${REGION}"
+assert_gone "Aurora cluster ${DETACH_ID} still exists after destroy (#8719)" aws rds describe-db-clusters --db-cluster-identifier "${DETACH_ID}" --region "${REGION}"
+assert_gone "global cluster ${DETACH_GLOBAL_ID} still exists after destroy (#8719)" aws rds describe-global-clusters --global-cluster-identifier "${DETACH_GLOBAL_ID}" --region "${REGION}"
 assert_gone "Neptune cluster ${NEPTUNE_ID} still exists after destroy" aws neptune describe-db-clusters --db-cluster-identifier "${NEPTUNE_ID}" --region "${REGION}"
 assert_gone "cache cluster ${CACHE_ID} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${CACHE_ID}" --region "${REGION}"
 assert_gone "cache cluster ${SNAPCACHE_ID} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${SNAPCACHE_ID}" --region "${REGION}"
@@ -471,7 +538,7 @@ echo "    OK: final snapshot ${SNAPS} of ${SNAPCACHE_ID} exists"
 # Issue #4029: no final snapshot of any of the three. Every leak is reported
 # before failing, so one run measures all three handlers.
 LEAKS=""
-for pair in "rds ${AURORA_ID}" "neptune ${NEPTUNE_ID}" "docdb ${PROTDOCDB_ID}"; do
+for pair in "rds ${AURORA_ID}" "rds ${DETACH_ID}" "neptune ${NEPTUNE_ID}" "docdb ${PROTDOCDB_ID}"; do
   set -- ${pair}
   if ! SNAPS=$(this_run_rds_cluster_snapshots "$1" "$2"); then
     echo "FAIL: could not list the manual snapshots of $2" >&2

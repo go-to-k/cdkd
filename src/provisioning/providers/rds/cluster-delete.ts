@@ -562,6 +562,19 @@ export async function detachFromGlobalCluster(
       continue;
     }
     const own = members.find((member) => member.DBClusterArn === clusterArn);
+    // go-to-k/cdkd#8719: a cluster the global cluster does not hold (detached
+    // outside cdkd, or by an update that failed after its detach) needs no
+    // detach. RDS refuses one as InvalidParameterValue, and the record's
+    // GlobalClusterIdentifier alone would fail every destroy. As DocDB does.
+    // A detach an interrupted run sent leaves the cluster `modifying`, which
+    // RDS refuses to delete or modify meanwhile: that settles first.
+    if (own === undefined) {
+      for (let status = cluster.Status; status === 'modifying';) {
+        await backOff();
+        status = (await this.describeDBCluster(physicalId))?.Status;
+      }
+      return false;
+    }
     // The identifier, not the ARN: the ARN carries the account id.
     const others = members
       .filter((member) => member.DBClusterArn !== clusterArn)
@@ -570,7 +583,7 @@ export async function detachFromGlobalCluster(
           /^arn:[^:]*:rds:[^:]*:[^:]*:cluster:(.+)$/.exec(member.DBClusterArn ?? '')?.[1] ??
           '(unnamed)'
       );
-    if (own?.IsWriter === true && others.length > 0) {
+    if (own.IsWriter === true && others.length > 0) {
       throw new GlobalClusterDetachError(
         mask(
           safeMsg`${physicalId} is the primary of global cluster ${globalClusterId}, which still has other members (${others.join(', ')}); detach or delete them first, then re-run`

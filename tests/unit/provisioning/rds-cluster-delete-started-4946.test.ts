@@ -46,10 +46,12 @@ function awsError(name: string, message = name): Error {
 
 /**
  * Answer a cluster delete: the cluster is `available` without deletion
- * protection, a detach lands and the member list is empty on the first poll,
+ * protection and a member until a detach lands, the member list is empty on
+ * the first poll after it,
  * and `DeleteDBCluster` is refused with AccessDenied.
  */
 function script(): void {
+  let detached = false;
   rdsSend.mockImplementation((cmd: { constructor: { name: string } }) => {
     const name = cmd.constructor.name;
     if (name === 'DescribeDBClustersCommand') {
@@ -57,9 +59,14 @@ function script(): void {
         DBClusters: [{ DBClusterArn: ARN, Status: 'available', DeletionProtection: false }],
       });
     }
-    if (name === 'RemoveFromGlobalClusterCommand') return Promise.resolve({});
+    if (name === 'RemoveFromGlobalClusterCommand') {
+      detached = true;
+      return Promise.resolve({});
+    }
     if (name === 'DescribeGlobalClustersCommand') {
-      return Promise.resolve({ GlobalClusters: [{ GlobalClusterMembers: [] }] });
+      // A member until the detach (go-to-k/cdkd#8719: a non-member is not detached).
+      const members = detached ? [] : [{ DBClusterArn: ARN, IsWriter: true }];
+      return Promise.resolve({ GlobalClusters: [{ GlobalClusterMembers: members }] });
     }
     if (name === 'DeleteDBClusterCommand') {
       return Promise.reject(
@@ -126,8 +133,9 @@ describe('RDSProvider DBCluster delete marks a refusal after a global-cluster de
   it('leaves a detach answered DBClusterNotFoundFault unmarked: nothing was detached (kept)', async () => {
     const base = rdsSend.getMockImplementation()!;
     rdsSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+      // The base still runs, so the member list empties once the detach is answered.
       cmd.constructor.name === 'RemoveFromGlobalClusterCommand'
-        ? Promise.reject(awsError('DBClusterNotFoundFault', 'not a member'))
+        ? base(cmd).then(() => Promise.reject(awsError('DBClusterNotFoundFault', 'not a member')))
         : base(cmd)
     );
     const err = await deleteError({ GlobalClusterIdentifier: GLOBAL });

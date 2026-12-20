@@ -164,6 +164,17 @@ export interface CcReadBackDefault {
  *   reports the default levels, on `ESSENTIALS` too (all measured). The SDK
  *   provider drops default levels by the same rule (`cognito-acr-levels.ts`).
  *
+ * - `AWS::RDS::DBCluster`: a member of a global cluster reads back
+ *   `EnableGlobalWriteForwarding` (`GlobalWriteForwardingRequested`) although
+ *   the template never declared it, and the handler's `ModifyDBCluster` sends
+ *   the desired model's value on every update, unlike CloudFormation's, whose
+ *   desired model is the template. Removing `GlobalClusterIdentifier`
+ *   detached the cluster, then the re-sent flag was refused ("Can't specify
+ *   EnableGlobalWriteForwarding for a DB cluster that isn't a secondary
+ *   cluster in an Aurora global database", measured twice, go-to-k/cdkd#8719),
+ *   where CloudFormation's update completes. An undeclared one is removed, so
+ *   the handler sends none, as under CloudFormation.
+ *
  * A path joins by measurement, never by reading its schema, with the exact
  * value seen refused: a different value is something the user or AWS chose,
  * and it is sent as before. `CC_READ_BACK_EMPTY_KEYS`
@@ -265,6 +276,7 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
       },
     },
   ],
+  'AWS::RDS::DBCluster': [{ path: ['EnableGlobalWriteForwarding'], anyValueWhenUndeclared: true }],
   // #8219: an AMI distribution without tags reads as AmiTags: {}.
   // UpdateDistributionConfiguration rejects that map even on a change
   // to an unrelated property. Restoring the list also resends three

@@ -1451,6 +1451,17 @@ describe('the remaining class-only wraps (#2319)', () => {
           ],
         };
       }
+      if (name === 'DescribeGlobalClustersCommand') {
+        return {
+          GlobalClusters: [
+            {
+              GlobalClusterMembers: [
+                { DBClusterArn: `arn:aws:rds:us-east-1:${ACCOUNT}:cluster:db-1`, IsWriter: true },
+              ],
+            },
+          ],
+        };
+      }
       if (name === 'RemoveFromGlobalClusterCommand') {
         throw awsError('Denieds3cr3tException', 'denied');
       }
