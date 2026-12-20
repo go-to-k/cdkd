@@ -43,6 +43,7 @@ import {
 import { isPinnedToCcApi } from '../routing.js';
 import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
+import { isNameDerivedPropagatedReplacement } from '../../propagated-name-replacement.js';
 import {
   findNestedStackTypeChanges,
   renderNestedStackTypeChangeRefusal,
@@ -387,7 +388,8 @@ export async function refuseUnsafePlan(
  * go-to-k/cdkd#7963: the stateful guard (`refuseStatefulPropertyReplacement`)
  * over every replacement the plan already knows is certain: a `Type` change, a
  * replacing property change that is no ceiling (`isCertainReplacement`), or a
- * prefix rename, as `provision-update.ts` decides `propertyDrivenReplacement`.
+ * prefix rename, as `provision-update.ts` decides `propertyDrivenReplacement`,
+ * or a reference reading a renamed resource's name (go-to-k/cdkd#8687).
  * Exempt as at the resource: `UpdateReplacePolicy: Retain`, and the `exempt`
  * ids (flag targets checked elsewhere). A record with accepted create-only
  * drops is left to the resource, where #2790 refuses it first. A replacement that reads a stored
@@ -424,15 +426,26 @@ export function findStatefulTemplateReplacementRefusals(input: {
     if (acceptedCreateOnlyDropsOf(record).size > 0) continue;
     const typeChanged = record.resourceType !== change.resourceType;
     const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
+    // go-to-k/cdkd#8687: a reference to a resource renamed by a literal
+    // create-only change, through a read that embeds the name, moves for
+    // certain, though its new value is still the reading intrinsic.
+    const nameDerived = new Set(
+      replacing.filter((pc) => isNameDerivedPropagatedReplacement(pc, logicalId, input))
+    );
     const certain =
-      typeChanged || change.prefixRename !== undefined || replacing.some(isCertainReplacement);
+      typeChanged ||
+      change.prefixRename !== undefined ||
+      replacing.some(isCertainReplacement) ||
+      nameDerived.size > 0;
     if (!certain) continue;
     // A replacing value the plan cannot read is settled at the resource:
     // a masked or `NoEcho` value by a readback or its fingerprints and MACs
     // (go-to-k/cdkd#7050), a stored reference by the legacy-spelling repair
     // (go-to-k/cdkd#7037), an intrinsic once it resolves. The guard there
     // still refuses whatever stays a replacement.
-    if (!typeChanged && replacing.some(planCannotSettle)) continue;
+    if (!typeChanged && replacing.some((pc) => !nameDerived.has(pc) && planCannotSettle(pc))) {
+      continue;
+    }
     try {
       refuseStatefulPropertyReplacement(
         {

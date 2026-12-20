@@ -20,6 +20,9 @@
 #   4b. go-to-k/cdkd#8667: a second bus (CcBus) is moved onto Cloud Control
 #      while nothing holds it, then given an archive, which keeps a rule
 #      EventBridge manages on it.
+#   4c. go-to-k/cdkd#8687: rename the bus. Both named archives read its ARN
+#      in their create-only SourceArn, so `cdkd diff` warns and `cdkd deploy`
+#      refuses at its plan, before the bus or anything else is replaced.
 #   5. Destroy + assert archives + bus are gone and the cdkd state is removed.
 #      CcBus's Cloud Control delete must wait out its archive's managed
 #      rule, which AWS removes after the archive (#6479 on the SDK route);
@@ -70,7 +73,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 BUS_NAME="cdkd-integ-archive-bus"
 ARCHIVE_NAME="cdkd-integ-archive"
 REMOVAL_ARCHIVE_NAME="cdkd-integ-archive-removal"
-unset CDKD_ARCHIVE_CC CDKD_CC_BUS_8667
+unset CDKD_ARCHIVE_CC CDKD_CC_BUS_8667 CDKD_ARCHIVE_BUS_8687
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -88,6 +91,7 @@ cleanup() {
   aws events delete-event-bus --name "${BUS_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws events delete-archive --archive-name cdkd-integ-archive-cc-bus --region "${REGION}" >/dev/null 2>&1 || true
   aws events delete-event-bus --name cdkd-integ-archive-cc-bus --region "${REGION}" >/dev/null 2>&1 || true
+  aws events delete-event-bus --name cdkd-integ-archive-bus-renamed --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -255,6 +259,34 @@ MANAGED=$(aws events list-rules --event-bus-name "${CC_BUS_NAME}" --region "${RE
 echo "    CcBus recorded cc-api, ${MANAGED} managed rule(s) on it"
 export CDKD_CC_BUS_8667=archive
 
+echo "==> Phase 4c: rename the bus both named archives read (#8687)"
+REFUSAL='(AWS::Events::Archive) requires replacement (immutable property changed: SourceArn)'
+STATE_BEFORE_4C=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -S '.resources')
+DIFF_OUT=$(CDKD_ARCHIVE_BUS_8687=renamed CDKD_ARCHIVE_CC=one node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || true
+if ! grep -qF 'cdkd deploy refuses this stateful replacement at its plan' <<<"${DIFF_OUT}" ||
+  ! grep -qF "${REFUSAL}" <<<"${DIFF_OUT}"; then
+  echo "${DIFF_OUT}"
+  echo "FAIL: cdkd diff did not warn that the deploy refuses the archives' replacement (#8687)" >&2
+  exit 1
+fi
+if DEPLOY_OUT=$(CDKD_ARCHIVE_BUS_8687=renamed archive_deploy one --pin-cc-api RemovalArchive --pin-cc-api CcBus 2>&1); then
+  echo "${DEPLOY_OUT}"
+  echo "FAIL: the bus rename deployed although named archives read its ARN (#8687)" >&2
+  exit 1
+fi
+grep -qF "${REFUSAL}" <<<"${DEPLOY_OUT}" || { echo "${DEPLOY_OUT}"; echo "FAIL: deploy failed without the plan's stateful refusal (#8687)" >&2; exit 1; }
+# The progress line colors its parts: strip ANSI before matching.
+if sed $'s/\x1b\\[[0-9;]*m//g' <<<"${DEPLOY_OUT}" | grep -qF '(AWS::Events::EventBus) replaced'; then
+  echo "${DEPLOY_OUT}"
+  echo "FAIL: the bus was replaced before the refusal; the plan must refuse first (#8687)" >&2
+  exit 1
+fi
+STATE_AFTER_4C=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -S '.resources')
+[ "${STATE_AFTER_4C}" = "${STATE_BEFORE_4C}" ] || { echo "FAIL: the refused deploy changed the state's resources (#8687)" >&2; exit 1; }
+assert_gone "renamed bus was created by a refused deploy (#8687)" aws events describe-event-bus --name cdkd-integ-archive-bus-renamed --region "${REGION}"
+echo "    diff warned, deploy refused at its plan, nothing replaced"
+
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -267,4 +299,4 @@ echo "    archive + bus deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — EventBridge Archive deploy/update/rollback/destroy, all 5 phases passed (#8667: Cloud Control bus waited out its managed rules)"
+echo "[verify] PASS — EventBridge Archive deploy/update/rollback/destroy, all 5 phases passed (#8667: Cloud Control bus waited out its managed rules; #8687: bus rename refused at the plan)"

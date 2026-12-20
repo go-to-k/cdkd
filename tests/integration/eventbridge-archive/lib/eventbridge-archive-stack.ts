@@ -19,6 +19,9 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  * skips that empty request (#7538). Phase 4 uses Cloud Control to check
  * CloudFormation's last-setting refusal and rollback (#8040).
  *
+ * Phase 4c (CDKD_ARCHIVE_BUS_8687=renamed): the bus is renamed; the
+ * archives' replacement is refused before any resource changes (#8687).
+ *
  * Destroy exercises the archive-before-bus deletion ordering (the archive
  * references the bus via SourceArn).
  *
@@ -35,8 +38,14 @@ export class EventbridgeArchiveStack extends cdk.Stack {
     const update = process.env.CDKD_TEST_UPDATE === 'true';
     const removal = process.env.CDKD_TEST_REMOVAL === 'true';
 
+    // go-to-k/cdkd#8687 (verify.sh Phase 4c): renaming the bus replaces it,
+    // which moves the ARN both named archives read in their create-only
+    // SourceArn; cdkd must refuse at the plan, before the bus is touched.
     const bus = new events.EventBus(this, 'Bus', {
-      eventBusName: 'cdkd-integ-archive-bus',
+      eventBusName:
+        process.env.CDKD_ARCHIVE_BUS_8687 === 'renamed'
+          ? 'cdkd-integ-archive-bus-renamed'
+          : 'cdkd-integ-archive-bus',
     });
 
     new events.Archive(this, 'Archive', {
