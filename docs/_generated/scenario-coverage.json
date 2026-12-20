@@ -3077,6 +3077,11 @@
       "scenarios": []
     },
     {
+      "name": "opensearch-domain-aiml",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "opensearch-domain-getatt",
       "annotated": true,
       "scenarios": [
@@ -5328,6 +5333,7 @@
     "noecho-parameter-masking",
     "noecho-restapi-body-mac",
     "opaque-fresh-role",
+    "opensearch-domain-aiml",
     "orphan-getatt-takeover",
     "partial-create-handback",
     "perf-cross-backend-check",
