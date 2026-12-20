@@ -1151,7 +1151,9 @@ describe('CustomResourceProvider', () => {
         // backticked, which would run the command when pasted.
         "re-run 'cdkd import', or drop the record with cdkd state orphan '<stack>' --stack-region " +
           "'<region>', which drops every record the stack still has in that region, not just this " +
-          "one (add '--resource MyCustomResource' to drop only this one), to recover."
+          "one (add '--resource MyCustomResource' to drop only this one), and never without " +
+          "--resource while this destroy keeps a resource it printed as 'not deleted': that drops " +
+          'the kept record too and leaves it in AWS untracked, to recover.'
       );
     });
   });

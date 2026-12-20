@@ -1,6 +1,6 @@
 // A LEAF: `destroy.ts` and `state.ts` throw this, and their tests mock
 // `destroy-runner.js` whole, so it cannot live there.
-import { cdkdRemedy, pasteableCommand } from '../../utils/pasteable-command.js';
+import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
 
 /**
  * The run-level message a `cdkd destroy` / `cdkd state destroy` ending in
@@ -40,5 +40,40 @@ export function skippedDestroyMessage(
     `resources by hand and drop each record with ${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }, { flag: '--resource', hole: 'logicalId' }]).command} ` +
     `(without --resource it also drops the records a destroy kept for a retry, leaving those resources in AWS untracked).` +
     (totalOrphanSkips > 0 ? ` Separately, ${orphanSentence}` : '')
+  );
+}
+
+/**
+ * The run-level message a `cdkd destroy` / `cdkd state destroy` ending in
+ * resource errors throws (exit 2). While the run kept resources BLOCKED (a
+ * resource whose delete failed, or a re-run retries, depends on them;
+ * go-to-k/cdkd#5670, go-to-k/cdkd#8756), the whole-stack `cdkd state orphan`
+ * would drop their records too and leave them in AWS untracked, so only the
+ * single-record `--resource` form is named then.
+ */
+export function failedDestroyMessage(
+  totalErrors: number,
+  totalBlocked: number,
+  rerunCommand: 'cdkd destroy' | 'cdkd state destroy'
+): string {
+  const head =
+    `Destroy completed with ${totalErrors} resource error(s). State preserved — ` +
+    `inspect ${pasteableCommand('cdkd state show', [{ hole: 'stack' }]).command} and re-run ` +
+    `${proseQuoted(cdkdRemedy(rerunCommand))} to retry. `;
+  const target = [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }] as const;
+  if (totalBlocked > 0) {
+    return (
+      head +
+      `${totalBlocked} resource(s) were kept because a resource that depends on them was not ` +
+      `deleted: do not drop a stack's whole state record while it keeps them, which would leave ` +
+      `them in AWS untracked. If the same resource keeps failing, ` +
+      `${pasteableCommand('cdkd state orphan', [...target, { flag: '--resource', hole: 'logicalId' }]).command} ` +
+      `drops only its record without deleting AWS resources; then re-run to delete what was kept.`
+    );
+  }
+  return (
+    head +
+    `If the same resource keeps failing, ${pasteableCommand('cdkd state orphan', [...target]).command} ` +
+    `removes the stack's state in that region (every resource's record) without deleting AWS resources.`
   );
 }

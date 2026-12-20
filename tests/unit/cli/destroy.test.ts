@@ -652,6 +652,37 @@ describe('cdkd destroy: terminationProtection guard', () => {
     );
   });
 
+  it('withholds the whole-stack state orphan while the run kept blocked resources (go-to-k/cdkd#8756)', async () => {
+    mockSynthesize.mockResolvedValue({
+      manifest: {},
+      assemblyDir: '/tmp/cdk.out',
+      stacks: [makeStackInfo('Failer', 'us-east-1')],
+    });
+    mockListStacks.mockResolvedValue([{ stackName: 'Failer', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValue({ state: makeStackState('Failer'), etag: '"x"' });
+    mockRunDestroyForStack.mockResolvedValue({
+      stackName: 'Failer',
+      cancelled: false,
+      skippedEmpty: false,
+      deletedCount: 1,
+      retainedCount: 0,
+      skippedCount: 0,
+      blockedCount: 2,
+      errorCount: 1,
+      interrupted: false,
+    });
+
+    await expect(runDestroy(['Failer', '--yes'])).rejects.toThrow();
+    expect(exitSpy).toHaveBeenCalledWith(2);
+    const message = String(errorSpy.mock.calls[0]?.[0] ?? '');
+    expect(message).toContain('Destroy completed with 1 resource error(s)');
+    expect(message).toContain('2 resource(s) were kept because a resource that depends on them');
+    expect(message).toContain(
+      "cdkd state orphan '<stack>' --stack-region '<region>' --resource '<logicalId>' drops only its record"
+    );
+    expect(message).not.toContain("removes the stack's state in that region");
+  });
+
   it('exits 2 when the runner SKIPPED a resource, even with zero errors (issue #1752)', async () => {
     // A skip means cdkd left a resource whose delete it did not confirm and preserved
     // state — the stack is NOT destroyed. Exiting 0 there is exactly the

@@ -769,6 +769,31 @@ describe('cdkd state destroy', () => {
     );
   });
 
+  it('withholds the whole-stack state orphan while the run kept blocked resources (go-to-k/cdkd#8756)', async () => {
+    // Dropping the whole record would drop the blocked resources' records too
+    // and leave them in AWS untracked.
+    mockListStacks.mockResolvedValue([{ stackName: 'Bad', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValue({ state: makeStackState('Bad', 'us-east-1'), etag: '"x"' });
+    mockRunDestroyForStack.mockResolvedValueOnce({
+      stackName: 'Bad',
+      cancelled: false,
+      skippedEmpty: false,
+      deletedCount: 0,
+      errorCount: 1,
+      blockedCount: 3,
+    });
+
+    await expect(runStateDestroy(['destroy', 'Bad', '--yes'])).rejects.toThrow();
+    expect(exitSpy).toHaveBeenCalledWith(2);
+    const message = String(errorSpy.mock.calls[0]?.[0] ?? '');
+    expect(message).toContain('1 resource error(s)');
+    expect(message).toContain('3 resource(s) were kept because a resource that depends on them');
+    expect(message).toContain(
+      "cdkd state orphan '<stack>' --stack-region '<region>' --resource '<logicalId>' drops only its record"
+    );
+    expect(message).not.toContain("removes the stack's state in that region");
+  });
+
   it('exits 2 when the runner SKIPPED a resource, even with zero errors (issue #1752)', async () => {
     // Twin of the destroy.ts branch: nothing FAILED, but cdkd left resources
     // whose delete it did not confirm and preserved their state records.
