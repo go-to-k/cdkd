@@ -203,7 +203,8 @@ export function writeJsonReport(reports: StackDriftReport[]): void {
           drifted.push({
             logicalId: d.logicalId,
             type: d.resourceType,
-            changes: d.changes.map((change) => ({
+            // `keys` is an internal addressing aid (go-to-k/cdkd#8692), not output.
+            changes: d.changes.map(({ keys: _keys, ...change }) => ({
               ...change,
               path: displayDriftPath(d, change.path),
               stateValue: displayDriftValue(d, change.stateValue),

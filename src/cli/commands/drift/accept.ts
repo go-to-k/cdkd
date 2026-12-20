@@ -41,6 +41,20 @@ import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-path
 import { displayDriftPath } from './report.js';
 
 /**
+ * A path as keys: a dotted path split on `.`, or the keys a drift change
+ * carries when one of them holds a dot (go-to-k/cdkd#8692), which a dotted
+ * path cannot spell.
+ */
+function segmentsOf(path: string | readonly string[]): readonly string[] {
+  return typeof path === 'string' ? path.split('.') : path;
+}
+
+/** Where a drift change sits in a bag: its keys when it carries them, else its path. */
+export function changeAddress(change: PropertyDrift): string | readonly string[] {
+  return change.keys ?? change.path;
+}
+
+/**
  * Read the value at a dotted path, or `undefined` when any segment is missing.
  * The read counterpart of {@link setAtPath}, and it parses the same subset:
  * the drift comparator only synthesizes paths through plain objects.
@@ -60,10 +74,10 @@ import { displayDriftPath } from './report.js';
  * normalisers keep the key as an own key on both sides) a top-level
  * `__proto__` drift also reaches both through the command.
  */
-export function getAtPath(source: unknown, path: string): unknown {
+export function getAtPath(source: unknown, path: string | readonly string[]): unknown {
   if (path.length === 0) return source;
   let cursor: unknown = source;
-  for (const segment of path.split('.')) {
+  for (const segment of segmentsOf(path)) {
     if (cursor === null || typeof cursor !== 'object' || Array.isArray(cursor)) return undefined;
     if (!hasOwnKey(cursor, segment)) return undefined;
     cursor = (cursor as Record<string, unknown>)[segment];
@@ -83,11 +97,15 @@ export function getAtPath(source: unknown, path: string): unknown {
  * counts it recorded. Defining it makes it the own data property the record
  * round-trips through `JSON.stringify`.
  */
-export function setAtPath(target: Record<string, unknown>, path: string, value: unknown): void {
+export function setAtPath(
+  target: Record<string, unknown>,
+  path: string | readonly string[],
+  value: unknown
+): void {
   if (path.length === 0) {
     return;
   }
-  const segments = path.split('.');
+  const segments = segmentsOf(path);
   let cursor: Record<string, unknown> = target;
   for (let i = 0; i < segments.length - 1; i++) {
     const key = segments[i]!;
@@ -397,7 +415,11 @@ export async function runAccept(
           // go-to-k/cdkd#8444: a path whose read side the comparison projected
           // records the raw read (the bag is redacted as a whole below).
           const raw = acceptRawReadValue(outcome.resourceType, change.path, outcome.awsProperties);
-          setAtPath(newBaseline, change.path, raw === undefined ? change.awsValue : raw.value);
+          setAtPath(
+            newBaseline,
+            changeAddress(change),
+            raw === undefined ? change.awsValue : raw.value
+          );
           accepted.push(change);
         }
         // Issue #1914: `--accept` is a WRITE-TO-STATE surface fed by a live AWS
@@ -483,13 +505,13 @@ export async function runAccept(
         // `postgres`) when the readback list no longer pairs with it; the
         // accepted value keeps it, as the report shows it.
         for (const change of accepted) {
-          const kept = getAtPath(redactedBaseline, change.path);
+          const kept = getAtPath(redactedBaseline, changeAddress(change));
           const restored = restoreRecordedLiterals(
-            getAtPath(newBaseline, change.path),
+            getAtPath(newBaseline, changeAddress(change)),
             kept,
             recordedLiteralsAt(existing.properties ?? {}, change.path)
           );
-          if (restored !== kept) setAtPath(redactedBaseline, change.path, restored);
+          if (restored !== kept) setAtPath(redactedBaseline, changeAddress(change), restored);
         }
         let recordedChanges = 0;
         for (const change of accepted) {
@@ -503,7 +525,9 @@ export async function runAccept(
           const written =
             acceptRawReadValue(outcome.resourceType, change.path, outcome.awsProperties) ??
             ({ value: change.awsValue } as const);
-          if (deepEqualUnordered(getAtPath(redactedBaseline, change.path), written.value)) {
+          if (
+            deepEqualUnordered(getAtPath(redactedBaseline, changeAddress(change)), written.value)
+          ) {
             recordedChanges++;
             continue;
           }

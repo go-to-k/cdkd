@@ -69,6 +69,12 @@ import {
  */
 export interface PropertyDrift {
   path: string;
+  /**
+   * The keys `path` names, level by level, set only when one of them holds a
+   * dot (go-to-k/cdkd#8692): `path` joins keys with `.`, so such a key (API
+   * Gateway's `method.request.header.X`) cannot be read back out of it.
+   */
+  keys?: readonly string[];
   stateValue: unknown;
   awsValue: unknown;
 }
@@ -206,6 +212,7 @@ export function calculateResourceDrift(
     if (isIgnoredPath(key, ignore)) continue;
     diffAt(
       key,
+      [key],
       stateProperties[key],
       awsProperties[key],
       drifts,
@@ -307,6 +314,7 @@ function isIgnoredPath(path: string, ignorePaths: readonly string[]): boolean {
  */
 function diffAt(
   path: string,
+  pathKeys: readonly string[],
   stateValue: unknown,
   awsValue: unknown,
   out: PropertyDrift[],
@@ -402,6 +410,7 @@ function diffAt(
       }
       diffAt(
         childPath,
+        [...pathKeys, key],
         stateForm[key],
         awsForm[key],
         out,
@@ -415,7 +424,11 @@ function diffAt(
     return;
   }
 
-  out.push({ path, stateValue, awsValue });
+  out.push(
+    pathKeys.some((key) => key.includes('.'))
+      ? { path, keys: pathKeys, stateValue, awsValue }
+      : { path, stateValue, awsValue }
+  );
 }
 
 /**

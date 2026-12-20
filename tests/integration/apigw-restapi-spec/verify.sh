@@ -221,6 +221,42 @@ expect_eq "phase 2b: method response parameter removed" "$(aws apigateway get-me
   --query 'length(keys(responseParameters || `{}`))' --output text)" "0"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 
+echo "==> Phase 2c: drift --accept records a request parameter under its dotted key (go-to-k/cdkd#8692)"
+# The /items GET's declared header parameter is flipped and a query-string one
+# added OUT OF BAND. Both keys hold dots; --accept split the drift path on
+# every dot and nested the value, so the next drift reported it again.
+ITEMS_RES="$(aws apigateway get-resources --rest-api-id "${PLAIN_ID}" --region "${REGION}" \
+  --query "items[?path=='/items'].id | [0]" --output text)"
+case "${ITEMS_RES}" in ''|None) echo "FAIL: phase 2c premise: ${PLAIN_ID} has no /items resource" >&2; exit 1 ;; esac
+expect_eq "phase 2c premise: declared header parameter" "$(aws apigateway get-method --rest-api-id "${PLAIN_ID}" \
+  --resource-id "${ITEMS_RES}" --http-method GET --region "${REGION}" \
+  --query 'requestParameters."method.request.header.X-Id8692"' --output text)" "False"
+aws apigateway update-method --rest-api-id "${PLAIN_ID}" --resource-id "${ITEMS_RES}" --http-method GET --region "${REGION}" \
+  --patch-operations op=replace,path=/requestParameters/method.request.header.X-Id8692,value=true \
+  op=add,path=/requestParameters/method.request.querystring.q8692,value=false >/dev/null
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_RC=$?
+set -e
+printf '%s\n' "${DRIFT_OUT}" | sed 's/^/    | /'
+expect_eq "phase 2c: cdkd drift exit code" "${DRIFT_RC}" "1"
+for p in RequestParameters.method.request.header.X-Id8692 RequestParameters.method.request.querystring.q8692; do
+  grep -qF "${p}" <<<"${DRIFT_OUT}" || { echo "FAIL: phase 2c: the drift report does not name ${p}" >&2; exit 1; }
+done
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept -y
+ITEMS_GET_LID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -r --arg id "${PLAIN_ID}|${ITEMS_RES}|GET" \
+  '[.resources | to_entries[] | select(.value.resourceType == "AWS::ApiGateway::Method" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else empty end')"
+[ -n "${ITEMS_GET_LID}" ] || { echo "FAIL: phase 2c: no single AWS::ApiGateway::Method record holds the /items GET" >&2; exit 1; }
+# THE ARM: the accepted baseline holds both values under the flat keys, nothing nested.
+STATE_NOW="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+expect_eq "phase 2c: accepted request parameters" "$(jq -cS --arg l "${ITEMS_GET_LID}" \
+  '.resources[$l].observedProperties.RequestParameters' <<<"${STATE_NOW}")" \
+  '{"method.request.header.X-Id8692":true,"method.request.querystring.q8692":false}'
+# --accept writes the observed baseline only; the template's properties stay.
+expect_eq "phase 2c: properties keep the template's parameters" "$(jq -cS --arg l "${ITEMS_GET_LID}" \
+  '.resources[$l].properties.RequestParameters' <<<"${STATE_NOW}")" '{"method.request.header.X-Id8692":false}'
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+
 echo "==> Phase 3: drift --revert refuses to replace a Resource (go-to-k/cdkd#6638)"
 # UpdateResource renames /items OUT OF BAND under the same resource id. The SDK
 # update() reaches a changed PathPart only by creating a new resource and

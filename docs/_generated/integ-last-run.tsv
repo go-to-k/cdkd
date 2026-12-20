@@ -18,7 +18,7 @@ apigatewayv2-update-removal	2026-12-12T05:20:51Z	PASS	235	verify.sh	#8092 PR #81
 apigw-cloudwatch-role-redeploy	2026-12-15T08:36:31Z	PASS	352	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 apigw-gateway-response	2026-11-29T11:32:19Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-parallel-deployments	2026-12-06T06:42:44Z	PASS	70	verify.sh	final sha 6ea640986, rc ok, orph clean
-apigw-restapi-spec	2026-12-20T03:18:08Z	PASS	526	verify.sh	rc ok, orph clean; phase 2b Method integration revert (#8690)
+apigw-restapi-spec	2026-12-20T04:11:53Z	PASS	536	verify.sh	rc ok, orph clean; phase 2c dotted request parameter --accept (#8692)
 apigw-stage-api-replacement	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 apigw-stage-props	2026-12-19T13:39:14Z	PASS	531	verify.sh	rc ok, orph clean, #8652 phase 1d
 apigw-stage-throttling	2026-11-29T11:30:07Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -193,6 +193,7 @@ drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, or
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-revert	2026-12-20T04:33:01Z	PASS	902	verify.sh	rc ok, orph clean; revert StatusCode pairing scoped to Method (#8693)
+drift-revert	2026-12-20T04:11:53Z	PASS	907	verify.sh	rc ok, orph clean; comparator PropertyDrift.keys (#8692)
 drift-revert-arrays	2026-12-17T19:23:23Z	PASS	285	verify.sh	rc ok, orph clean
 drift-revert-autoscaling	2026-12-01T13:13:22Z	PASS	341	verify.sh	rc ok, orph clean; 4 phases, #7510 at cd8265bc1 (base not rebased onto origin/main)
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
