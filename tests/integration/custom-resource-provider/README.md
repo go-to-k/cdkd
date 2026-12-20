@@ -21,18 +21,18 @@ Run it with `verify.sh` (the assertions live there); a bare
   `Status: 'FAILED'` and leaves its SSM parameter alive. `cdkd destroy` must
   KEEP the state record, print the row as `skipped`, and exit 2 — the parameter
   is then read back BY ITS REAL AWS NAME to show the refusal was truthful.
-- **...and the NEXT destroy keeps that record too** (issue #2115). The same
-  run deletes the backing Lambda (the runner walks every reverse-DAG level
-  regardless of skips), so run 2 hits the issue-#804 pre-check and finds the
-  handler gone. Before #2115 it treated the resource as already deleted and
-  exited 0 **with the parameter still live**; phase 4 now asserts exit 2, the
-  record kept and the parameter live, then clears the record with
-  `cdkd state orphan` — the escape the warning names.
+- **...and the destroy keeps the handler for a retry** (issue #8756). Destroy
+  #1 keeps the handler's Lambda, its role and every policy on it (each printed
+  `not deleted (DeleteRefusalResource depends on it and a re-run retries its
+  delete)`) and deletes everything else, as CloudFormation's `DELETE_FAILED`
+  does. Phase 4 then disarms the kept handler out of band (`REFUSE_DELETE=0`)
+  and re-runs the destroy: the Delete reaches the same handler, which deletes
+  the parameter, and the destroy exits 0 with nothing left.
 - **CDK's own `autoDeleteObjects` still works against the new StackId** — issue
   #1866's own verification bar. The bucket holds an object AWS would refuse to
   delete, so "the bucket is gone" is a statement about that handler.
-- **A CLEAN cdkd destroy happens too** (phase 7). Destroys #1 and #2 are
-  non-clean by design, so without this the run could not honestly flip
+- **A CLEAN cdkd destroy happens too** (phase 7). Destroy #1 is non-clean by
+  design and destroy #2 tears down only what #1 kept, so without this the run could not honestly flip
   `integ-destroy`. Phase 6 rebuilds unarmed and phase 7 tears the stack down
   with 0 errors, 0 skips and 0 orphans; the trap's direct deletes are the
   safety net, never the teardown.

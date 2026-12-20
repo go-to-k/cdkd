@@ -13,6 +13,7 @@ import {
   deleteIndeterminateGuards,
   deleteLeftInPlace,
   deleteSkipReason,
+  deleteSkipRetryNeedsDependencies,
   UNSPECIFIED_SKIP_REASON,
 } from '../../../deployment/delete-outcome.js';
 import { collectNestedChildUnaddressed } from '../../../provisioning/nested-stack-context.js';
@@ -74,7 +75,7 @@ export interface DeleteResourceFrame {
   renderer: ReturnType<typeof getLiveRenderer>;
   blockedBy: Map<string, string>;
   blockedIds: string[];
-  blockDependenciesOf: (logicalId: string) => void;
+  blockDependenciesOf: (logicalId: string, reason: string) => void;
   retainedForReadoption: RetainedResource[];
   startRetainedEarlierRead: () => void;
   skippedStateTargets: Set<string>;
@@ -140,12 +141,12 @@ export async function deleteStackResource(
   }
 
   // go-to-k/cdkd#5670: the delete of a resource that depends on this
-  // one failed, so this one is not touched -- not even retained, which
+  // one failed, or (go-to-k/cdkd#8756) was skipped for a re-run whose retry
+  // needs this one, so this one is not touched -- not even retained, which
   // would drop its record while a re-run may still need it. The
   // record stays for the re-run, as a skip's does.
-  const blocker = blockedBy.get(logicalId);
-  if (blocker !== undefined) {
-    const blockReason = `${blocker} depends on it and its delete failed`;
+  const blockReason = blockedBy.get(logicalId);
+  if (blockReason !== undefined) {
     logger.info(
       safeMsg`  ${formatResourceLine('skipped', logicalId, resource.resourceType, `not deleted (${blockReason})`)}`
     );
@@ -656,6 +657,16 @@ export async function deleteStackResource(
       );
       result.skippedCount++;
       skippedStateTargets.add(stateTargetFor(logicalId, resource.resourceType));
+      // go-to-k/cdkd#8756: a re-run retries this delete (a custom resource's
+      // handler is sent the Delete again) and needs what it depends on, so
+      // they are kept, as CloudFormation's DELETE_FAILED keeps them.
+      if (deleteSkipRetryNeedsDependencies(deleteResult)) {
+        result.retrySkippedCount++;
+        blockDependenciesOf(
+          logicalId,
+          `${logicalId} depends on it and a re-run retries its delete`
+        );
+      }
       recordDestroyEvent(ctx.eventRecorder, {
         eventType: 'RESOURCE_SKIPPED',
         stackName,
@@ -810,7 +821,7 @@ export async function deleteStackResource(
       logger.error(`  ✗ Failed to delete ${displaySafe(logicalId)}:`, wrapped.message);
       result.errorCount++;
       failedStateTargets.add(stateTargetFor(logicalId, resource.resourceType));
-      blockDependenciesOf(logicalId);
+      blockDependenciesOf(logicalId, `${logicalId} depends on it and its delete failed`);
       recordDestroyEvent(ctx.eventRecorder, {
         eventType: 'RESOURCE_FAILED',
         stackName,
@@ -833,7 +844,7 @@ export async function deleteStackResource(
       if (protectionHint) logger.error(safeMsg`    ${protectionHint}`);
       result.errorCount++;
       failedStateTargets.add(stateTargetFor(logicalId, resource.resourceType));
-      blockDependenciesOf(logicalId);
+      blockDependenciesOf(logicalId, `${logicalId} depends on it and its delete failed`);
       recordDestroyEvent(ctx.eventRecorder, {
         eventType: 'RESOURCE_FAILED',
         stackName,

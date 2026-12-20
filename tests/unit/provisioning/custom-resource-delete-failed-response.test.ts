@@ -118,6 +118,8 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
     expect(result).toEqual({
       outcome: 'skipped',
       reason: CR_DELETE_HANDLER_FAILED_SKIP_REASON,
+      // go-to-k/cdkd#8756: a re-run sends the Delete to this handler again.
+      retryNeedsDependencies: true,
     });
     expect(deleteSkipReason(result)).toBe(CR_DELETE_HANDLER_FAILED_SKIP_REASON);
   });
@@ -312,11 +314,10 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
     expect(CR_BACKING_LAMBDA_GONE_SKIP_REASON.length).toBeLessThanOrEqual(64);
   });
 
-  it('promises no retry it cannot keep on the destroy path', async () => {
-    // The warn used to say "cdkd is KEEPING the state record so a re-run can
-    // retry it". On `cdkd destroy` that is false for the reason the case above
-    // measures — the re-run skips at the pre-check and never reaches the
-    // handler — and destroy has no `--allow-unaddressed` to soften it.
+  it('names the retry the destroy keeps the handler for, and the single-record give-up (#8756)', async () => {
+    // The warn says what a re-run does: since go-to-k/cdkd#8756 the destroy
+    // keeps the handler, so the re-run reaches it; destroy has no
+    // `--allow-unaddressed` to soften the exit.
     wireHandlerResponse({ Status: 'FAILED', Reason: 'the upstream API refused the teardown' });
     const provider = makeProvider();
 
@@ -330,15 +331,17 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
     );
 
     expect(warnings()).not.toContain('a re-run can retry it');
-    expect(warnings()).toContain('POINTER, not a retry');
-    // ...and no longer claims the next destroy drops the record (issue #2115).
+    // go-to-k/cdkd#8756: the destroy now KEEPS the handler, so the record IS a
+    // retry, and giving up drops only this record.
+    expect(warnings()).not.toContain('POINTER, not a retry');
     expect(warnings()).not.toContain('DROPS this record');
-    expect(warnings()).toContain('skips this resource again and keeps the record');
-    expect(warnings()).toContain("cdkd state orphan '<stack>' --stack-region '<region>'");
-    // ...and it says what that command actually does, which is not a
-    // single-record drop.
-    expect(warnings()).toContain('drops every record the stack still has in that region');
-    expect(warnings()).toContain("add '--resource CrResource' to drop only this one");
+    expect(warnings()).toContain('This record is a retry');
+    expect(warnings()).toContain("re-run 'cdkd destroy', which sends it to the handler again");
+    expect(warnings()).toContain(
+      "drop only this record with cdkd state orphan '<stack>' --stack-region '<region>' --resource CrResource"
+    );
+    // The whole-stack form would drop the kept handler's records too.
+    expect(warnings()).not.toContain('drops every record the stack still has in that region');
   });
 
   it('leaves the create / update FAILED arms throwing, unchanged', async () => {

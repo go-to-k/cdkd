@@ -130,6 +130,9 @@ BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-fwd-prefix:MountedImpliesExists wiri
 # arming-identity/CdkdArmingIdentity.tla (#8463, #8477 on Cloud Control; A-window: the assumption off).
 CI_CONFIGS="$CI_CONFIGS arming-identity/A arming-identity/A-cc"
 BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-identity/A-reread-prefix:ArmsOnlyDetected arming-identity/A-mappings-prefix:ArmsOnlyDetected arming-identity/A-window:ArmsOnlyDetected arming-identity/A-cc-prefix:ArmsOnlyDetected arming-identity/A-cc-flipped-prefix:ArmsOnlyDetected"
+# destroy-holdback/CdkdDestroyHoldback.tla (#8756, recurrence of #5670).
+CI_CONFIGS="$CI_CONFIGS destroy-holdback/H"
+BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
 
 module_for() {
   case "$1" in
@@ -167,6 +170,7 @@ module_for() {
     run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;
     wiring-lifetime) echo CdkdWiringLifetime.tla ;;
     arming-identity) echo CdkdArmingIdentity.tla ;;
+    destroy-holdback) echo CdkdDestroyHoldback.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac

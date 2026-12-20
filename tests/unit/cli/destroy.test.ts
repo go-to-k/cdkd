@@ -695,13 +695,16 @@ describe('cdkd destroy: terminationProtection guard', () => {
     expect(message).not.toContain('Repair the physicalId');
     expect(message).toContain(
       "whether repairing the record in state.json helps: where it does, repair it and re-run " +
-        "'cdkd destroy'; otherwise (for example a custom-resource Delete handler that reported " +
-        'FAILED), delete the resources by hand'
+        "'cdkd destroy'; a custom-resource Delete handler that reported FAILED, or whose request " +
+        'did not complete, kept its provider for a retry: fix what made it fail and re-run. ' +
+        'Otherwise delete the resources by hand'
     );
     // Region-scoped: a bare `cdkd state orphan <stack>` drops that name's
     // record in EVERY region (go-to-k/cdkd#3996).
     expect(message).toContain(
-      "drop the records with cdkd state orphan '<stack>' --stack-region '<region>'."
+      // go-to-k/cdkd#8756: one record at a time, never the whole-stack form,
+      // which would also drop the records a destroy kept for a retry.
+      "drop each record with cdkd state orphan '<stack>' --stack-region '<region>' --resource '<logicalId>' (without --resource"
     );
 
     // The run-level record must agree with the exit code — a skip-only run is

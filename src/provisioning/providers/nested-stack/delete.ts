@@ -329,6 +329,11 @@ export async function deleteImpl(
       outcome: 'skipped',
       // As the partial reason above (go-to-k/cdkd#4265).
       reason: `nested stack ${plainOrDescribed(childStackName, 'stack name')} ${causes.join(' and ')}`,
+      // go-to-k/cdkd#8756: the child kept a record a re-run retries (a custom
+      // resource's handler), and that re-run destroys the child again, which may
+      // need what this row passed in: the PARENT keeps this row's dependencies,
+      // as CloudFormation's nested DELETE_FAILED does.
+      ...(childResult.retrySkippedCount > 0 && { retryNeedsDependencies: true as const }),
     };
   }
 }

@@ -35,8 +35,10 @@ export function skippedDestroyMessage(
         ? cdkdRemedy('cdkd destroy')
         : cdkdRemedy('cdkd state destroy')
     }'; ` +
-    `otherwise (for example a custom-resource Delete handler that reported FAILED), delete ` +
-    `the resources by hand and drop the records with ${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }]).command}.` +
+    `a custom-resource Delete handler that reported FAILED, or whose request did not complete, ` +
+    `kept its provider for a retry: fix what made it fail and re-run. Otherwise delete the ` +
+    `resources by hand and drop each record with ${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }, { flag: '--resource', hole: 'logicalId' }]).command} ` +
+    `(without --resource it also drops the records a destroy kept for a retry, leaving those resources in AWS untracked).` +
     (totalOrphanSkips > 0 ? ` Separately, ${orphanSentence}` : '')
   );
 }

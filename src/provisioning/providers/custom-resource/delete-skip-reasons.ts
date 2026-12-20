@@ -1,4 +1,4 @@
-import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { DeleteContext } from '../../region-check.js';
 import { stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
@@ -189,9 +189,8 @@ export const CR_DELETE_INVOKE_FAILED_SKIP_REASON =
  * `--allow-unaddressed` (issue #1960, the flag that settled the analogous
  * exit-code question). `cdkd destroy` has no such flag — a skip raises
  * `PartialFailureError` unconditionally (`src/cli/commands/destroy.ts`) — so
- * there the remedy is the one that command's own summary names: confirm the
- * resource is gone, then drop the record with
- * `cdkd state orphan <stack> --stack-region <region>`.
+ * there the remedy is a re-run once the cause is fixed: the destroy keeps the
+ * handler (go-to-k/cdkd#8756, {@link crDestroyHandlerSkipRetry}).
  * Messages must not offer the flag on the destroy path, which is the path this
  * arm is mostly reached from.
  *
@@ -213,11 +212,11 @@ export const CR_DELETE_HANDLER_FAILED_SKIP_REASON =
  * That arm used to return `undefined`, which `deleteSkipReason` reads as
  * DELETED, on the reasoning that a handler which can never run again leaves
  * nothing to track. It inverted the burden of proof: cdkd cannot invoke the
- * handler, so it cannot know that what the handler manages is gone. Its most
- * common caller made that concrete — a record a PRIOR destroy kept because the
- * handler refused (#2054) or the invoke failed (#2033), after which that same
- * run deleted the backing Lambda; the next destroy dropped the record and exited
- * 0 over a resource the handler had explicitly refused to remove.
+ * handler, so it cannot know that what the handler manages is gone. A destroy
+ * keeps the backing Lambda of a record the handler refused (#2054) or whose
+ * invoke failed (#2033) (go-to-k/cdkd#8756), so this arm is reached when the
+ * function went another way (a shared provider stack destroyed first, a
+ * delete out of band).
  *
  * **Scoped to a STACK DESTROY** (`DeleteContext.stackDestroy`), following
  * CloudFormation where the phases differ. There a custom resource whose delete
@@ -252,34 +251,32 @@ export const CR_BACKING_LAMBDA_GONE_SKIP_REASON =
  * carries for the composite-id family.
  */
 /**
- * The bound BOTH delete-path skips in this file have to state (found in review
- * of issue [#2054](https://github.com/go-to-k/cdkd/issues/2054)).
+ * What the handler-FAILED and invoke-failed skips say on a STACK DESTROY
+ * (`DeleteContext.stackDestroy`; every other delete names
+ * {@link CR_DEPLOY_HANDLER_SKIP_HEAD}, go-to-k/cdkd#4596).
  *
- * A skip KEEPS the state record, and the natural thing to promise is that a
- * re-run retries the handler. **On `cdkd destroy` that promise is false**, and
- * it is false in the direction that matters. `destroy-runner.ts` walks every
- * reverse-DAG level regardless of skips, so the SAME run that skipped the
- * custom resource goes on to delete its backing Lambda. The next
- * `cdkd destroy` therefore reaches the issue-#804 pre-check, finds the
- * function gone, and — since go-to-k/cdkd#2115 — skips the resource again
- * ({@link CR_BACKING_LAMBDA_GONE_SKIP_REASON}): the record is kept and the run
- * exits non-zero, but the handler is never reached. So the record is described
- * here as what it actually is — a POINTER to something that has to be torn
- * down by hand — rather than as a retry that will not happen.
- *
- * Printed only on a STACK DESTROY (`DeleteContext.stackDestroy`): its
- * `cdkd state orphan` remedy is safe only once the stack's other records are
- * gone. Every other delete names {@link CR_DEPLOY_HANDLER_SKIP_REMEDY}
- * instead (go-to-k/cdkd#4596).
+ * The kept record is a RETRY (go-to-k/cdkd#8756): both arms report
+ * `retryNeedsDependencies`, so the destroy keeps the backing Lambda function
+ * and everything else the custom resource depends on, as CloudFormation's
+ * DELETE_FAILED does, and the next `cdkd destroy` sends the `Delete` to the
+ * same handler again. Giving up drops ONLY this record (`--resource`): the
+ * whole-stack `cdkd state orphan` form would also drop the records the destroy
+ * kept for the retry and leave those resources in AWS untracked. The destroy
+ * re-run afterwards deletes them.
  */
-export function crSkipNotARetryCaveat(
-  context: DeleteContext | undefined,
-  logicalId: string
-): string {
+export function crDestroyHandlerSkipRetry(logicalId: string): string {
+  const dropOne = pasteableCommand('cdkd state orphan', [
+    { hole: 'stack' },
+    { flag: '--stack-region', hole: 'region' },
+    { flag: '--resource', value: logicalId, hole: 'logicalId', opts: { plainIdent: true } },
+  ]).command;
   return (
-    `NOTE this record is a POINTER, not a retry: the same destroy run deletes the backing Lambda, ` +
-    `so the next 'cdkd destroy' cannot reach the handler either: it skips this resource again and keeps the record (issue 2115). ` +
-    `Tear the resource down by hand, then drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+    `This record is a retry: the destroy KEPT the backing Lambda and every resource this custom resource ` +
+    `depends on, as CloudFormation does. Fix what made the Delete fail and re-run ` +
+    `${proseQuoted(cdkdRemedy('cdkd destroy'))}, which sends it to the handler again. To give up instead, ` +
+    `tear down by hand what the handler manages, drop only this record with ${dropOne} (never without ` +
+    `--resource here: that also drops the records the destroy kept, leaving those resources in AWS ` +
+    `untracked), then re-run the destroy to delete what it kept.`
   );
 }
 
@@ -370,7 +367,7 @@ export function crDestroyUnaddressableRemedy(
  */
 export function handlerSkipRemedy(context: DeleteContext | undefined, logicalId: string): string {
   return context?.stackDestroy === true
-    ? ` — cdkd is KEEPING the state record and the run exits non-zero. ${crSkipNotARetryCaveat(context, logicalId)}`
+    ? ` — cdkd is KEEPING the state record and the run exits non-zero. ${crDestroyHandlerSkipRetry(logicalId)}`
     : `. ${CR_DEPLOY_HANDLER_SKIP_HEAD}${crDeploySkipTail(logicalId)}`;
 }
 

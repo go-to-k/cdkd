@@ -580,6 +580,18 @@ export function printDestroySummary({
         'warning above, which says what to do with it). This stack no longer records them.'
     );
   }
+  // go-to-k/cdkd#8756: a whole-stack `cdkd state orphan` of THIS stack would
+  // also drop the records it kept blocked for a retry, leaving those resources
+  // in AWS untracked, so it is not offered while any is blocked; a child
+  // stack's target keeps its line (its blocked records are its own run's).
+  const droppable = (targets: readonly string[]): string[] =>
+    result.blockedCount > 0 ? targets.filter((t) => t !== stackName) : [...targets];
+  const blockedDropNote =
+    result.blockedCount > 0
+      ? ` Do not drop this stack's whole record while it keeps ${result.blockedCount} blocked ` +
+        `resource(s): give up on one resource by dropping only its record with the --resource ` +
+        `form of 'cdkd state orphan', then re-run to delete what it kept.`
+      : '';
   if (!preserveState) {
     // go-to-k/cdkd#4658: with resources the failed deploy created left in
     // AWS the state is gone but the run exits 2, so not the green line:
@@ -601,11 +613,11 @@ export function printDestroySummary({
     // carrying the cause.
     const targets = [...skippedStateTargets];
     const showHint = hintFor('cdkd state show', targets, 'Inspect it with');
-    const orphanHint = hintFor('cdkd state orphan', targets, 'Drop the record with');
+    const orphanHint = hintFor('cdkd state orphan', droppable(targets), 'Drop the record with');
     logger.warn(
       `\n${yellow('⚠')} ${bold(`Stack ${plainOrDescribed(stackName, 'stack name')} partially destroyed`)} (${green(result.deletedCount)} deleted${retainedSuffix}${skippedSuffix}${guardSuffix}, ${result.errorCount} errors). ` +
         `cdkd did not confirm the skipped resource(s) were deleted, so they may still exist ` +
-        `in AWS. ${SKIPPED_REMEDY}` +
+        `in AWS. ${SKIPPED_REMEDY}${blockedDropNote}` +
         hintHolesClause(targets) +
         // Labelled lines, one command each, with NO trailing punctuation: a
         // command inside a sentence is copied WITH the period after it, and
@@ -630,7 +642,7 @@ export function printDestroySummary({
     const orphanHint =
       journaledOrphanFailures > 0
         ? ''
-        : hintFor('cdkd state orphan', failedTargets, 'Drop the record with');
+        : hintFor('cdkd state orphan', droppable(failedTargets), 'Drop the record with');
     // Issue #1777: a run can carry BOTH kinds at once, and this arm owns that
     // case (the skip-only arm above is unreachable once errorCount > 0). The
     // counters already print `, N skipped`, so saying nothing about them here
@@ -653,7 +665,9 @@ export function printDestroySummary({
     // the only record of a journaled resource whose delete failed — so its
     // own target is never offered while one did (a nested child's is).
     const droppableSkipped =
-      journaledOrphanFailures > 0 ? skippedTargets.filter((t) => t !== stackName) : skippedTargets;
+      journaledOrphanFailures > 0
+        ? skippedTargets.filter((t) => t !== stackName)
+        : droppable(skippedTargets);
     const skippedCommands =
       hintFor('cdkd state show', skippedTargets, 'Inspect it with') +
       hintFor('cdkd state orphan', droppableSkipped, 'Drop the record with');
@@ -673,10 +687,14 @@ export function printDestroySummary({
           : `If the same resource keeps failing, dropping the state record is the last resort: ` +
             `it removes the record without deleting AWS resources.`) +
         skippedClause +
+        blockedDropNote +
         // Only the targets that print a line: with a journaled failure the
         // drop is withheld, and a clause about holes in lines that are not
         // printed points at nothing (go-to-k/cdkd#4648 review).
-        hintHolesClause([...(orphanHint === '' ? [] : failedTargets), ...skippedTargets]) +
+        hintHolesClause([
+          ...(orphanHint === '' ? [] : droppable(failedTargets)),
+          ...skippedTargets,
+        ]) +
         dedupedCommands(orphanHint + skippedCommands)
     );
   }

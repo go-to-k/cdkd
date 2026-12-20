@@ -40,22 +40,25 @@
 #      write nothing. The teardown removes only the seeded user rule.
 #
 # PHASES. Deploy -> arm the refusal -> destroy #1 (exits 2, record kept,
-# parameter alive) -> destroy #2 (issue #2115: the backing Lambda is gone, so
-# the issue-#804 pre-check SKIPS again — exits 2, record still kept, parameter
-# still alive) -> `cdkd state orphan` clears the record -> out-of-band removal
-# -> deploy fresh -> destroy #3, CLEAN.
+# parameter alive, and — go-to-k/cdkd#8756, as CloudFormation's DELETE_FAILED
+# does — the handler's Lambda, role and policies KEPT for a retry while every
+# unrelated resource is deleted) -> disarm the handler out of band ("fix what
+# made it fail") -> destroy #2 (the retry reaches the SAME handler, which
+# deletes the parameter: exit 0, nothing left) -> deploy fresh -> destroy #3,
+# CLEAN.
 #
 # WHY DESTROY #3 EXISTS. `/run-integ` flips `integ-destroy` only for a run whose
-# destroy finished with 0 errors and left no orphans, and destroys #1 and #2
-# BOTH violate that by design. Without a clean cdkd destroy at the end this
-# fixture would either flip that marker dishonestly or never flip it at all, so
-# the last phase rebuilds the stack unarmed and tears it down for real — which
-# is also the only phase that exercises the autoDeleteObjects teardown. The
-# trap's direct deletes stay a safety net, never the teardown.
+# destroy finished with 0 errors and left no orphans. Destroy #1 violates that by
+# design, and destroy #2 tears down only what #1 kept, so the last phase rebuilds
+# the whole stack unarmed and tears it down for real (and reads #7208's delete
+# order from that run's events). The trap's direct deletes stay a safety net,
+# never the teardown.
 #
 # LEAK SAFETY. Arm B deliberately ends a destroy with a LIVE AWS resource, so
-# the teardown is not optional: `cleanup` deletes the SSM parameter DIRECTLY
-# (cdkd never will — the handler refused) and drops the preserved state record,
+# the teardown is not optional: `cleanup` deletes the SSM parameter DIRECTLY,
+# disarms the kept handler so `cdkd state destroy` can finish the stack (a
+# refusing handler would keep its Lambda, role and policies, #8756), then drops
+# any record still preserved,
 # and it is armed on EXIT / INT / TERM in the exiting form with the `(exit N)`
 # rc seed, so a Ctrl-C or a harness timeout tears down too. The happy path runs
 # the same teardown explicitly and then ASSERTS both are gone, so a silent
@@ -264,6 +267,23 @@ lc_teardown() {
 # handler Lambdas, all named `<stack>-...`.
 . ../cr-log-groups.sh
 
+# go-to-k/cdkd#8756: "fix what made the handler fail", done out of band on the
+# function a destroy KEPT: REFUSE_DELETE=0, PARAM_NAME unchanged (the update
+# replaces the whole environment). Addressed by the ARN the custom resource's
+# record sends its Delete to, so it is the very function a retry reaches.
+# Prints that ARN.
+disarm_refusal() {
+  local state token
+  state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)" || return 1
+  token="$(printf '%s' "${state}" | jq -r --arg id "${CR_LOGICAL_ID}" \
+    '.resources[$id].properties.ServiceToken // empty')" || return 1
+  [ -n "${token}" ] || return 1
+  aws lambda update-function-configuration --region "${REGION}" --function-name "${token}" \
+    --environment "Variables={PARAM_NAME=${PARAM},REFUSE_DELETE=0}" >/dev/null || return 1
+  aws lambda wait function-updated --region "${REGION}" --function-name "${token}" || return 1
+  printf '%s\n' "${token}"
+}
+
 cleanup() {
   echo "==> Cleanup: dropping the refused parameter, then any leftover state"
   set +eu
@@ -276,6 +296,11 @@ cleanup() {
     aws s3 rm "s3://${AUTODELETE_BUCKET}" --recursive --region "${REGION}" >/dev/null 2>&1
     aws s3api delete-bucket --bucket "${AUTODELETE_BUCKET}" --region "${REGION}" >/dev/null 2>&1
   fi
+  # go-to-k/cdkd#8756: a destroy keeps a refusing handler's Lambda, role and
+  # policies for its retry, so the orphan below would leave them untracked.
+  # Disarm it first: the destroy then retries the handler, which finds the
+  # parameter gone and answers SUCCESS.
+  disarm_refusal >/dev/null 2>&1
   if [ -x "${LOCAL_DIST}" ] || [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" \
@@ -622,16 +647,57 @@ if [ "${KEPT}" != "${CR_LOGICAL_ID}" ]; then
 fi
 echo "    OK: the refused custom resource is still in state as ${CR_LOGICAL_ID}"
 
-# ...and the skip did NOT abort the rest of the destroy. Without this the case
-# above is also satisfied by a destroy that stopped at the first skip, which
-# would leave a stack's worth of resources behind and still look correct.
-LEFTOVER=$(printf '%s' "${STATE_AFTER}" \
-  | jq -r --arg t "${CR_TYPE}" '[.resources | to_entries[] | select(.value.resourceType != $t) | .value.resourceType] | join(",")')
-if [ -n "${LEFTOVER}" ]; then
-  echo "FAIL: destroy stopped early — these non-refusing resources are still in state: ${LEFTOVER}" >&2
+# go-to-k/cdkd#8756: a re-run sends the Delete to the SAME handler, so the
+# destroy KEPT what the custom resource depends on — the handler's Lambda, its
+# role and every policy on it (all `DeleteRefusalHandler*`) — as CloudFormation's
+# DELETE_FAILED does, and deleted everything else. Before the fix those were
+# deleted in this run and the retry could never reach the handler.
+HELD=$(printf '%s' "${STATE_AFTER}" \
+  | jq -r --arg cr "${CR_LOGICAL_ID}" '[.resources | keys[] | select(. != $cr)] | sort | join(",")')
+OUTSIDE=$(printf '%s' "${STATE_AFTER}" \
+  | jq -r --arg cr "${CR_LOGICAL_ID}" '[.resources | keys[] | select(. != $cr and (startswith("DeleteRefusalHandler") | not))] | join(",")')
+if [ -n "${OUTSIDE}" ]; then
+  echo "FAIL: destroy kept resources the refusing custom resource does not depend on: ${OUTSIDE}" >&2
   exit 1
 fi
-echo "    OK: every other resource was still destroyed"
+HELD_TYPES=$(printf '%s' "${STATE_AFTER}" \
+  | jq -r --arg cr "${CR_LOGICAL_ID}" '[.resources | to_entries[] | select(.key != $cr) | .value.resourceType] | unique | join(",")')
+if [ "${HELD_TYPES}" != "AWS::IAM::Policy,AWS::IAM::Role,AWS::Lambda::Function" ]; then
+  echo "FAIL: destroy kept '${HELD_TYPES}' (${HELD}) beside ${CR_LOGICAL_ID}, expected the handler's" >&2
+  echo "    Lambda, role and policies (go-to-k/cdkd#8756: the retry needs them)" >&2
+  exit 1
+fi
+HELD_COUNT=$(printf '%s' "${HELD}" | tr ',' '\n' | grep -c .)
+# Two producers: the per-resource line (delete-resource.ts) and the summary
+# sentence (under-lock.ts). The summary first, so moved wording fails HERE.
+DESTROY_TXT=$(printf '%s' "${DESTROY_OUT}" | sed $'s/\033\[[0-9;]*m//g')
+if ! grep -q "${HELD_COUNT} resource(s) not deleted because a resource that depends on them was not deleted" <<<"${DESTROY_TXT}"; then
+  echo "FAIL: the summary did not count ${HELD_COUNT} blocked resource(s) (go-to-k/cdkd#8756)" >&2
+  exit 1
+fi
+BLOCKED_LINES=$(grep -c "not deleted (${CR_LOGICAL_ID} depends on it and a re-run retries its delete)" <<<"${DESTROY_TXT}" || true)
+if [ "${BLOCKED_LINES}" != "${HELD_COUNT}" ]; then
+  echo "FAIL: ${BLOCKED_LINES} blocked line(s) named ${CR_LOGICAL_ID}, expected ${HELD_COUNT} (${HELD})" >&2
+  exit 1
+fi
+if ! grep -q 'This record is a retry' <<<"${DESTROY_TXT}"; then
+  echo "FAIL: the skip warning did not say the kept record is a retry (go-to-k/cdkd#8756)" >&2
+  exit 1
+fi
+# The handler really is live in AWS, still armed: the record and the function agree.
+SERVICE_TOKEN=$(printf '%s' "${STATE_AFTER}" \
+  | jq -r --arg id "${CR_LOGICAL_ID}" '.resources[$id].properties.ServiceToken // empty')
+if [ -z "${SERVICE_TOKEN}" ]; then
+  echo "FAIL: the kept ${CR_LOGICAL_ID} record carries no ServiceToken" >&2
+  exit 1
+fi
+HELD_REFUSE=$(aws lambda get-function-configuration --region "${REGION}" \
+  --function-name "${SERVICE_TOKEN}" --query 'Environment.Variables.REFUSE_DELETE' --output text)
+if [ "${HELD_REFUSE}" != "1" ]; then
+  echo "FAIL: the kept handler ${SERVICE_TOKEN} reads REFUSE_DELETE='${HELD_REFUSE}', expected the armed '1'" >&2
+  exit 1
+fi
+echo "    OK: the handler's Lambda, role and policies were kept (${HELD}); everything else was destroyed"
 
 # --- Assertion: the managed resource really is ALIVE ------------------------
 # Read BY ITS REAL AWS NAME. This is what makes the skip an honest report
@@ -645,15 +711,18 @@ if [ "${SURVIVOR}" != "${EXPECTED_STACK_ID}" ]; then
 fi
 echo "    OK: ${PARAM} survived the destroy, exactly as the handler reported"
 
-# --- Phase 4: the NEXT destroy keeps the record too (issue #2115) ----------
-# Destroy #1 deleted the backing Lambda in the same run (the runner walks every
-# reverse-DAG level regardless of skips — phase 3 asserted exactly that), so
-# this run hits the issue-#804 pre-check and finds the handler gone. Before
-# #2115 that pre-check reported the resource DELETED: the record was dropped and
-# this destroy exited 0 while the parameter was still live. Now it is a skip,
-# like every other delete cdkd cannot confirm — exit 2, record kept — which is
-# how CloudFormation leaves such a stack (DELETE_FAILED).
-echo "==> Phase 4: destroy again — the handler is gone, so the record is KEPT (issue #2115)"
+# --- Phase 4: fix the cause and re-run — the retry reaches the handler ----
+# go-to-k/cdkd#8756. The remedy the skip warning names: fix what made the
+# Delete fail and re-run `cdkd destroy`. Destroy #1 kept the handler, so the
+# re-run sends the Delete to that SAME function, which now deletes its
+# parameter — as `cdk destroy` does after a DELETE_FAILED. Before the fix this
+# run found the function gone (issue #2115's skip): exit 2, parameter left live.
+echo "==> Phase 4: disarm the kept handler out of band, then destroy again"
+DISARMED=$(disarm_refusal) || { echo "FAIL: could not disarm the kept handler" >&2; exit 1; }
+if [ "${DISARMED}" != "${SERVICE_TOKEN}" ]; then
+  echo "FAIL: disarmed '${DISARMED}', expected the kept handler '${SERVICE_TOKEN}'" >&2
+  exit 1
+fi
 set +e
 DESTROY2_OUT=$(node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -664,84 +733,31 @@ set -e
 printf '%s\n' "${DESTROY2_OUT}"
 DESTROY2_TXT=$(printf '%s' "${DESTROY2_OUT}" | sed $'s/\033\[[0-9;]*m//g')
 
-if [ "${DESTROY2_RC}" -ne 2 ]; then
-  echo "FAIL: the second destroy exited ${DESTROY2_RC}, expected 2 (issue #2115)." >&2
-  echo "    => exit 0 here is the pre-#2115 behaviour: the record of a resource the" >&2
-  echo "       handler refused to delete was dropped because its backing Lambda was gone." >&2
+if [ "${DESTROY2_RC}" -ne 0 ]; then
+  echo "FAIL: the retry destroy exited ${DESTROY2_RC}, expected 0 (go-to-k/cdkd#8756)" >&2
+  if grep -q 'skipped (backing Lambda function is gone' <<<"${DESTROY2_TXT}"; then
+    echo "    => destroy #1 deleted the handler, so the retry could not reach it." >&2
+  fi
   exit 1
 fi
-echo "    OK: the second destroy exited 2"
+if ! grep -q "${CR_LOGICAL_ID} (${CR_TYPE}) deleted" <<<"${DESTROY2_TXT}"; then
+  echo "FAIL: the retry destroy printed no '${CR_LOGICAL_ID} (${CR_TYPE}) deleted' row" >&2
+  exit 1
+fi
+if grep -q 'Destroy skipped ' <<<"${DESTROY2_TXT}"; then
+  echo "FAIL: the retry destroy still skipped something" >&2
+  exit 1
+fi
+echo "    OK: the retry destroy exited 0 and deleted ${CR_LOGICAL_ID}"
 
-# The row comes from the provider's skip reason; the positive marker first, so
-# a reworded reason fails HERE rather than passing the negative below blind.
-if ! grep -q 'skipped (backing Lambda function is gone' <<<"${DESTROY2_TXT}"; then
-  echo "FAIL: destroy output carried no '... skipped (backing Lambda function is gone' row" >&2
-  exit 1
-fi
-if ! grep -q "Backing Lambda for custom resource ${CR_LOGICAL_ID} no longer exists" <<<"${DESTROY2_TXT}"; then
-  echo "FAIL: the provider's backing-Lambda-gone warning did not name ${CR_LOGICAL_ID}" >&2
-  exit 1
-fi
-if ! grep -q 'KEEPING the state record' <<<"${DESTROY2_TXT}"; then
-  echo "FAIL: the backing-Lambda-gone warning did not say the record is kept (issue #2115)" >&2
-  exit 1
-fi
-if ! grep -q 'Destroy skipped 1 entr' <<<"${DESTROY2_TXT}"; then
-  echo "FAIL: expected EXACTLY ONE skipped entry (the refusing custom resource)" >&2
-  exit 1
-fi
-if grep -q 'DROPPING its state record' <<<"${DESTROY2_TXT}"; then
-  echo "FAIL: the pre-#2115 'DROPPING its state record' warning is still printed" >&2
-  exit 1
-fi
-echo "    OK: the row and the summary report the skip"
-
-STATE_AFTER2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
-if [ -z "${STATE_AFTER2}" ]; then
-  echo "FAIL: state file was deleted by the second destroy (issue #2115)" >&2
-  exit 1
-fi
-KEPT2=$(printf '%s' "${STATE_AFTER2}" \
-  | jq -r '[.resources | keys[]] | join(",")')
-if [ "${KEPT2}" != "${CR_LOGICAL_ID}" ]; then
-  echo "FAIL: after the second destroy state holds '${KEPT2}', expected exactly '${CR_LOGICAL_ID}'" >&2
-  exit 1
-fi
-echo "    OK: ${CR_LOGICAL_ID} is still the stack's only record"
-
-# The resource the handler refused is STILL THERE — and cdkd still names it.
-SURVIVOR2=$(aws ssm get-parameter --region "${REGION}" --name "${PARAM}" \
-  --query 'Parameter.Value' --output text)
-if [ "${SURVIVOR2}" != "${EXPECTED_STACK_ID}" ]; then
-  echo "FAIL: ${PARAM} reads '${SURVIVOR2}' after the second destroy" >&2
-  exit 1
-fi
-echo "    OK: ${PARAM} is still live, and still tracked"
-
-# The escape the warning names: `cdkd state orphan` drops the kept record.
-echo "==> Phase 4: clear the kept record with 'cdkd state orphan'"
-set +e
-ORPHAN_OUT=$(node "${LOCAL_DIST}" state orphan "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" \
-  --stack-region "${REGION}" \
-  --force 2>&1)
-ORPHAN_RC=$?
-set -e
-printf '%s\n' "${ORPHAN_OUT}"
-if [ "${ORPHAN_RC}" -ne 0 ]; then
-  echo "FAIL: 'cdkd state orphan' exited ${ORPHAN_RC}, expected 0" >&2
-  exit 1
-fi
-assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after 'cdkd state orphan'" \
-  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-echo "    OK: 'cdkd state orphan' cleared the record and the state file"
-
-# --- Phase 5: remove the orphan out of band --------------------------------
-echo "==> Phase 5: delete the refused resource by hand (cdkd never will)"
-aws ssm delete-parameter --region "${REGION}" --name "${PARAM}" >/dev/null
-assert_gone "SSM parameter ${PARAM} still exists after the manual delete" \
+# The handler ran: what it manages is gone. Then what destroy #1 kept is gone too.
+assert_gone "SSM parameter ${PARAM} still exists after the retry destroy (the handler never ran)" \
   aws ssm get-parameter --region "${REGION}" --name "${PARAM}"
-echo "    OK: the managed parameter is gone"
+assert_gone "kept handler ${SERVICE_TOKEN} still exists after the retry destroy" \
+  aws lambda get-function --region "${REGION}" --function-name "${SERVICE_TOKEN}"
+assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after the retry destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+echo "    OK: the handler deleted its parameter, and the kept Lambda, role and policies are gone"
 
 # --- Phase 6: rebuild UNARMED ----------------------------------------------
 # `cdkd destroy` returns when it has ISSUED every delete, not when AWS has
@@ -979,5 +995,5 @@ echo "    OK: state file is gone"
 
 echo ""
 echo "=== PASS: custom-resource provider integ (async Provider + #2054 refused delete + its"
-echo "          next-run bound + #1866 StackId incl. CDK autoDeleteObjects + #2353 lifecycle"
+echo "          retry on a kept handler (#8756) + #1866 StackId incl. CDK autoDeleteObjects + #2353 lifecycle"
 echo "          rule + clean destroy) ==="

@@ -1043,6 +1043,32 @@ describe('NestedStackProvider', () => {
       expect(destroyCalls.length).toBe(1);
     });
 
+    // go-to-k/cdkd#8756: a child that kept a record a re-run retries (a custom
+    // resource whose handler refused) makes the parent's row a retried skip
+    // too, so the parent keeps what the row depends on; any other child skip
+    // does not.
+    it.each([
+      ['carries retryNeedsDependencies when the child kept a retried record', 1, true],
+      ['carries no flag when every child skip is unaddressable', 0, false],
+    ] as const)('%s (#8756)', async (_label, retrySkippedCount, flagged) => {
+      childCounts.value = { deletedCount: 1, skippedCount: 1, retrySkippedCount };
+      const provider = new NestedStackProvider();
+      const ctx = makeContext();
+
+      const result = await withNestedStackContext(ctx, () =>
+        provider.delete(
+          'Child',
+          'arn:cdkd-local:us-east-1:123:nested-stack/Parent/Child',
+          'AWS::CloudFormation::Stack'
+        )
+      );
+
+      expect(result).toMatchObject({ outcome: 'skipped' });
+      expect((result as { retryNeedsDependencies?: true }).retryNeedsDependencies).toBe(
+        flagged ? true : undefined
+      );
+    });
+
     it('propagates a child INTERRUPT up as { outcome: "skipped" } (issue #1752 / #1777)', async () => {
       // Same data-loss shape as a skip, reached through a different field: a
       // SIGINT during the child's destroy leaves the child's state.json listing

@@ -41,7 +41,7 @@ describe("destroy: skippedDestroyMessage", () => {
     const text = skippedDestroyMessage(1, 0, "cdkd destroy");
     expect(text).toContain(`re-run 'cdkd destroy ${FLAG}'`);
     expect(text).toContain(
-      `cdkd state orphan '<stack>' --stack-region '<region>' ${FLAG}.`,
+      `cdkd state orphan '<stack>' --stack-region '<region>' --resource '<logicalId>' ${FLAG} (`,
     );
   });
 
@@ -49,7 +49,7 @@ describe("destroy: skippedDestroyMessage", () => {
     const text = skippedDestroyMessage(1, 0, "cdkd state destroy");
     expect(text).toContain("re-run 'cdkd state destroy'");
     expect(text).toContain(
-      "cdkd state orphan '<stack>' --stack-region '<region>'.",
+      "cdkd state orphan '<stack>' --stack-region '<region>' --resource '<logicalId>' (",
     );
   });
 });

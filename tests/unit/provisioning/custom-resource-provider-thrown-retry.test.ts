@@ -932,7 +932,13 @@ describe('CustomResourceProvider retry on a THROWN transient error (issue #2033)
       ServiceToken: SERVICE_TOKEN,
     });
 
-    expect(result).toEqual({ outcome: 'skipped', reason: CR_DELETE_INVOKE_FAILED_SKIP_REASON });
+    // go-to-k/cdkd#8756: a re-run reaches the handler again, so a destroy keeps
+    // what this resource depends on.
+    expect(result).toEqual({
+      outcome: 'skipped',
+      reason: CR_DELETE_INVOKE_FAILED_SKIP_REASON,
+      retryNeedsDependencies: true,
+    });
     expect(counts.invokes()).toBe(1);
   });
 

@@ -64,6 +64,16 @@ export function deleteSkipReason(result: void | ResourceDeleteResult): string | 
 }
 
 /**
+ * Whether a `'skipped'` delete outcome says its retry needs what the resource
+ * depends on (go-to-k/cdkd#8756), so a stack destroy must keep those. `false`
+ * for a delete and for a skip without the flag; `=== true` because an untyped
+ * producer's truthy non-boolean is not the flag.
+ */
+export function deleteSkipRetryNeedsDependencies(result: void | ResourceDeleteResult): boolean {
+  return result?.outcome === 'skipped' && result.retryNeedsDependencies === true;
+}
+
+/**
  * The `leftInPlace` line of a delete that addressed its resource but left part
  * of it (go-to-k/cdkd#4612), or `undefined`.
  */

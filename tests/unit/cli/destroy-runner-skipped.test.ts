@@ -355,7 +355,9 @@ describe('runDestroyForStack skipped-delete accounting (issue #1752)', () => {
         "its warning says whether repairing the record in state.json helps. Where it does, repair it and re-run."
       );
       expect(warn).toContain(
-        'Otherwise (for example a custom-resource Delete handler that reported FAILED), delete the resources by hand, then drop the records.'
+        'A custom-resource Delete handler that reported FAILED, or whose request did not complete, ' +
+          'kept its provider for a retry: fix what made it fail and re-run. ' +
+          'Otherwise delete the resources by hand, then drop the records.'
       );
       // The cause the remedy points at is on the per-resource line.
       expect(resourceLine('Cleaner')).toContain(`skipped (${CR_DELETE_HANDLER_FAILED_SKIP_REASON})`);

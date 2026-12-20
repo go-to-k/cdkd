@@ -537,10 +537,13 @@ The custom-resource handler causes attempted the delete. The per-resource
   S3 confirms has no tags ([cdkd destroy: skipped resources](cli-destroy-skipped.md)).
   cdkd addressed the resource and sent (or attempted to send) the `Delete`, so
   the record is correct and there is nothing to repair in `state.json`. The
-  same destroy usually deletes the handler's Lambda too, so the next destroy
-  does not retry it: it finds the handler gone and skips the resource again
-  (the next cause). Tear down what the handler manages by hand, then drop the
-  record with `cdkd state orphan '<stack>' --stack-region <region>`.
+  destroy keeps the handler's Lambda function and everything else the custom
+  resource depends on, in AWS and in state, each printed as `not deleted`, as
+  CloudFormation's `DELETE_FAILED` does. Fix the cause and re-run: the next
+  destroy sends the `Delete` to the same handler. To give up, tear down what
+  the handler manages by hand, drop only this record with
+  `cdkd state orphan '<stack>' --stack-region <region> --resource <logicalId>`,
+  and re-run the destroy to delete what it kept.
 
 - **A custom resource whose backing Lambda no longer exists**:
   `skipped (backing Lambda function is gone — Delete handler not invoked)`.
@@ -549,8 +552,8 @@ The custom-resource handler causes attempted the delete. The per-resource
   manages is gone. The record is kept and the destroy exits `2`, matching
   CloudFormation, where a custom resource whose delete cannot be confirmed
   leaves the stack `DELETE_FAILED` until you retry with `RetainResources`.
-  This is the usual second run after the cause above, and also the shape where
-  a shared provider stack was destroyed before the stacks that use it. Either
+  It is the shape where a shared provider stack was destroyed before the
+  stacks that use it, or the function was deleted outside cdkd. Either
   redeploy a function at that exact ARN and re-run, or confirm by hand that
   what the handler manages is gone (or tear it down) and drop the record with
   `cdkd state orphan '<stack>' --stack-region <region>`. A

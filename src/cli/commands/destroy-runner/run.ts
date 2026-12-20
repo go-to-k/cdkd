@@ -151,6 +151,7 @@ async function destroyStackInRegion(
     journaledOrphanSkips: 0,
     stateDeleted: false,
     blockedCount: 0,
+    retrySkippedCount: 0,
     errorCount: 0,
     interrupted: false,
   };

@@ -243,11 +243,10 @@ export const customResourceRetryDelays = {
  * Backoff between account lookups on the DELETE path only, when
  * `getAccountInfo` refuses (issue [#1730](https://github.com/go-to-k/cdkd/issues/1730)).
  *
- * A refused Delete is never sent, so the resource is reported `skipped` — and
- * the same destroy run deletes the backing Lambda, after which no later
- * destroy can reach the handler (see {@link CR_SKIP_NOT_A_RETRY_CAVEAT}). A
- * transient STS blip would therefore leave whatever the handler manages to be
- * torn down by hand. `getAccountInfo` never caches a failure, so asking again can
+ * A refused Delete is never sent, so the resource is reported `skipped` and
+ * the destroy exits non-zero. A destroy keeps its backing Lambda for a re-run
+ * (go-to-k/cdkd#8756), but a transient STS blip would still fail a run that
+ * asking again could finish. `getAccountInfo` never caches a failure, so asking again can
  * recover; create / update need no such loop, because their refusal fails
  * before anything exists and the next deploy simply retries.
  */

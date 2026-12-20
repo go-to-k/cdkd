@@ -110,8 +110,11 @@ and cdkd cannot tell whether the things the custom resource manages still
 exist. There are two usual ways to get here:
 
 - A shared provider stack was destroyed before the stacks that use it.
-- An earlier destroy skipped this resource and then deleted the function in
-  the same run.
+- The function was deleted outside cdkd.
+
+A destroy that skips a custom resource because its handler reported FAILED,
+or because the request to it did not complete, keeps the function for the
+next run, so a retry does not end here.
 
 What to do depends on whether the function can be restored:
 

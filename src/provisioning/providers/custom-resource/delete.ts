@@ -294,7 +294,13 @@ export async function deleteImpl(
             `delete, so anything this custom resource manages is LEFT IN PLACE${handlerSkipRemedy(context, logicalId)}`
         )
       );
-      return { outcome: 'skipped', reason: CR_DELETE_HANDLER_FAILED_SKIP_REASON };
+      // go-to-k/cdkd#8756: a re-run sends the Delete to this handler again, so
+      // a destroy keeps the backing Lambda and what this resource depends on.
+      return {
+        outcome: 'skipped',
+        reason: CR_DELETE_HANDLER_FAILED_SKIP_REASON,
+        retryNeedsDependencies: true,
+      };
     }
     this.logger.debug(`Successfully deleted custom resource ${logicalId}`);
   } catch (error) {
@@ -334,7 +340,13 @@ export async function deleteImpl(
         show(`Custom resource ${logicalId} delete failure detail: ${failure.detail}`)
       );
     }
-    return { outcome: 'skipped', reason: CR_DELETE_INVOKE_FAILED_SKIP_REASON };
+    // go-to-k/cdkd#8756: as the FAILED arm above, the handler may be reached
+    // again by a re-run.
+    return {
+      outcome: 'skipped',
+      reason: CR_DELETE_INVOKE_FAILED_SKIP_REASON,
+      retryNeedsDependencies: true,
+    };
   }
 }
 

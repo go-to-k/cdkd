@@ -394,6 +394,7 @@ describe('destroy-runner/under-lock-steps.ts: printDestroySummary', () => {
         retainedCount: 0,
         skippedCount: 0,
         blockedCount: 0,
+        retrySkippedCount: 0,
         errorCount: 0,
         guardIndeterminateCount: 0,
         journaledOrphanSkips: 0,
