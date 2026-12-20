@@ -36,6 +36,7 @@ import {
 import { prepareCreateFirstFinalSnapshot } from './delete-context.js';
 import { deleteReplacedAfterCreate } from './delete-replaced.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
+import { ownNameHolderAdvice } from '../../own-name-holder.js';
 
 /**
  * The create-first order for a replacement whose name is KNOWN to move off
@@ -185,8 +186,17 @@ export async function createFirstThenDeleteOld(
             `differs, but the create collided: ${createMsg}. If the collision is on the ` +
             `requested name: ${renderReplacementNameChange(input.change, input.createProps, input.oldResourceType)}. Nothing was deleted` +
             (retainOld ? ` (UpdateReplacePolicy: Retain keeps the old resource in place)` : '') +
-            `. Choose a name no other resource holds, or delete the resource holding it if it ` +
-            `is yours.` +
+            `. ` +
+            // go-to-k/cdkd#8751: a holder this stack's own state records.
+            (ownNameHolderAdvice(
+              deps.ownStateRecords?.(),
+              input.stackName,
+              logicalId,
+              resourceType,
+              input.createProps
+            ) ??
+              `Choose a name no other resource holds, or delete the resource holding it if it ` +
+                `is yours.`) +
             generatedReplacementHolderAdvice({
               stackName: input.stackName,
               logicalId,

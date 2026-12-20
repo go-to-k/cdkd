@@ -10,6 +10,9 @@
 #      the old copy, `--fail` and `--fail-on=destructive` fail, `--json` marks
 #      it, and a non-interactive `--require-approval=destructive` deploy (the
 #      no-change path) refuses with the old role untouched;
+#   3b. the baseline template (the rename reverted) asks for the old copy's
+#      name: `cdkd diff` warns, naming `cdkd rollback`, and the deploy refuses,
+#      naming the holder as this stack's own old copy (issue #8751);
 #   4. plus a description change (the change path): the same deploy refuses,
 #      then `--yes` deploys it, the plan line counts the old copy, and the old
 #      role is deleted;
@@ -180,6 +183,34 @@ expect_rc 1 "no-change deploy --require-approval=destructive without a terminal"
 expect_log "requires approval (--require-approval=destructive), but stdin is not interactive"
 expect_no_log "superseded by an earlier deploy..."
 role_description "${ROLE_A}" >/dev/null
+
+echo "==> Phase 3b: reverting the rename asks for the old copy's name (#8751)"
+# The baseline template again: the role asks for ROLE_A, which the old copy
+# in supersededResources holds. The diff warns and names `cdkd rollback`; the
+# deploy refuses naming the holder as this stack's own, never advising to
+# delete it, and leaves both roles and the state entry as they were.
+RC=0
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >"${LOG}" 2>&1 || RC=$?
+expect_rc 0 "diff of the reverted rename"
+expect_log "is replaced under a name a resource of this stack's state holds"
+# Sentinel: the same warning's remedy, keyed on a different substring.
+expect_log "The holder is this stack's own old copy of Role"
+expect_log "cdkd rollback ${STACK}"
+RC=0
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >"${LOG}" 2>&1 || RC=$?
+if [ "${RC}" = "0" ]; then
+  echo "FAIL: the deploy reverting the rename onto the old copy's name succeeded" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+expect_log "This stack's state records a resource under that name"
+expect_log "The holder is this stack's own old copy of Role"
+expect_no_log "delete the resource holding it if it is yours"
+role_description "${ROLE_A}" >/dev/null
+role_description "${ROLE_B}" >/dev/null
+[ "$(superseded_ids)" = "${ROLE_A}" ] || { echo "FAIL: the refused deploy changed supersededResources" >&2; exit 1; }
 
 echo "==> Phase 4: a change too; refused, then approved"
 CDKD_TEST_UPDATE=rename,desc run_cdkd deploy "${STACK}" --require-approval=destructive

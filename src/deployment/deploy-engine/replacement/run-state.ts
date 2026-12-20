@@ -43,7 +43,9 @@ export class ReplacementRunState {
    * delete's old resource is recorded (`StackState.supersededResources`) so
    * the row's own save persists it. Set beside `deferredReplacedDeletes`.
    */
-  supersededHost: Pick<StackState, 'supersededResources'> | undefined = undefined;
+  supersededHost:
+    | (Pick<StackState, 'supersededResources'> & Partial<Pick<StackState, 'resources' | 'orphans'>>)
+    | undefined = undefined;
   /** go-to-k/cdkd#5111: the entry each deferred delete recorded, per logical id. */
   supersededEntries = new Map<string, SupersededResourceRecord>();
   /**
@@ -248,4 +250,11 @@ export interface ReplacementDeps {
    * on the name-collision refusal, so a deploy that succeeds reads nothing.
    */
   rollbackRetainedCopies?: (stackName: string) => Promise<RollbackRetainedCopy[]>;
+  /**
+   * go-to-k/cdkd#8751: the deploy's live state record, whose containers the
+   * name-collision refusal searches for the holder. Asked only on that refusal.
+   */
+  ownStateRecords?: () =>
+    | Partial<Pick<StackState, 'resources' | 'supersededResources' | 'orphans'>>
+    | undefined;
 }

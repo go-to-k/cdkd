@@ -48,6 +48,7 @@ import { convertDeleteBag } from '../../scalar-coerce.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { replacesDeleteFirst } from '../../delete-first-replacement-types.js';
 import type { ReplacementArmInput } from './arm-input.js';
+import { ownNameHolderAdvice } from '../../own-name-holder.js';
 
 /**
  * `updateByReplacement`'s property-driven create-first arm
@@ -315,8 +316,17 @@ export async function replaceCreateFirst(
                   `\`cdkd deploy --replace\` would delete this resource and still collide.`
                 : ` — so \`cdkd deploy --replace\` would delete this resource and still ` +
                   `collide.`) +
-            ` Choose a name no other resource holds, or delete the resource holding it if ` +
-            `it is yours.`,
+            ` ` +
+            // go-to-k/cdkd#8751: a holder this stack's own state records.
+            (ownNameHolderAdvice(
+              engine.replacementRun.supersededHost,
+              stackName,
+              logicalId,
+              resourceType,
+              resolvedProps
+            ) ??
+              `Choose a name no other resource holds, or delete the resource holding it if ` +
+                `it is yours.`),
           'NAMED_REPLACEMENT_COLLISION',
           // Chained like the fallback twin, so the persisted event
           // names the AWS rejection; safe because the refusal is

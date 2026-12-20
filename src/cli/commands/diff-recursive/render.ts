@@ -639,6 +639,12 @@ export function renderDiffTree(
           .join('; ')
     );
   }
+  // go-to-k/cdkd#8751: a replacement the deploy cannot create while an old
+  // copy holds its name. A warning, not a blocking reason: the copy may be
+  // gone from AWS, which only the deploy's probe reads.
+  for (const warning of node.ownNameHolders ?? []) {
+    logFn(`  Warning: ${stripForDisplay(warning)}`);
+  }
   // AFTER the rows and the summaries, for the same reason `cdkd diff` renders
   // at all when a deploy would refuse: the user came here to see what the
   // deploy would do, and the refusal is one more thing it would do rather than

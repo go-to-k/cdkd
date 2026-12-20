@@ -90,6 +90,7 @@ import {
   passedSecretMacEntriesFor,
 } from './noecho-macs.js';
 import { baselinePendingField } from '../observed-capture-missed.js';
+import { ownStateRecordHolding, ownStateRecordRemedy } from '../own-name-holder.js';
 
 /** The `CREATE` arm of `provisionResourceBody` (`deployment/deploy-engine/provision.ts`, #4200 phase 3a). */
 export async function provisionCreate(
@@ -858,6 +859,26 @@ async function refuseTakenCreateName(
         `Nothing was created. Give the new resource another name, or deploy the removal of ` +
         `${displaySafe(ownHolder[0])} first. Do not delete or import that resource: it is ` +
         `already this stack's.`
+    );
+  }
+  // go-to-k/cdkd#8751: or a record of another container of this stack's
+  // state (an old copy an earlier deploy replaced and keeps to delete, a
+  // rollback's orphan record): named as the stack's own, never to import.
+  const host = engine.replacementRun.supersededHost;
+  const ownRecord = ownStateRecordHolding(
+    {
+      ...(host?.supersededResources !== undefined && {
+        supersededResources: host.supersededResources,
+      }),
+      ...(host?.orphans !== undefined && { orphans: host.orphans }),
+    },
+    resourceType,
+    (id) => probeFoundSameId(resourceType, id, holderId)
+  );
+  if (ownRecord !== undefined) {
+    return refuse(
+      `${subject} is created with ${named}, and a resource of this stack's state already ` +
+        `holds that name. Nothing was created. ${ownStateRecordRemedy(ownRecord, input.stackName)}`
     );
   }
   // A nested-stack child (`<parent>~<logicalId>`) cannot be a `cdkd import`
