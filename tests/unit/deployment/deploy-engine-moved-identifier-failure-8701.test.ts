@@ -61,18 +61,25 @@ const OLD_ID = `${NAME}|${ZONE}|A|w1`;
 const MOVED_ID = `${NAME}|${ZONE}|A|`;
 
 /** As Cloud Control's `update()` throws one: the raw error marked, wrapped. */
-const movedThenFailed = (mark: boolean): Error => {
+const movedThenFailed = (mark: boolean, movedTo = MOVED_ID): Error => {
   const raw = new Error('Cloud Control reported success but TTL still holds its previous value');
-  if (mark) markMovedIdentifier(raw, 'RW', TYPE, MOVED_ID);
+  if (mark) markMovedIdentifier(raw, 'RW', TYPE, movedTo);
   return markNonRetryable(new ProvisioningError('Failed to update resource RW', TYPE, 'RW', OLD_ID, raw));
 };
 
-async function deploy(mark: boolean) {
+/** go-to-k/cdkd#8704: an SDK record the deploy moves onto Cloud Control (#6976). */
+interface SdkMove {
+  recordedId: string;
+  desired: Record<string, unknown>;
+  movedTo: string;
+}
+
+async function deploy(mark: boolean, sdkMove?: SdkMove) {
   const segments: Array<Record<string, unknown>> = [];
   const provider = {
     create: vi.fn(),
     update: vi.fn(async () => {
-      throw movedThenFailed(mark);
+      throw movedThenFailed(mark, sdkMove?.movedTo);
     }),
     delete: vi.fn(),
     getAttribute: vi.fn(),
@@ -83,9 +90,9 @@ async function deploy(mark: boolean) {
     region: 'us-east-1',
     resources: {
       RW: {
-        physicalId: OLD_ID,
+        physicalId: sdkMove?.recordedId ?? OLD_ID,
         resourceType: TYPE,
-        provisionedBy: 'cc-api',
+        provisionedBy: sdkMove === undefined ? 'cc-api' : 'sdk',
         properties: WEIGHTED,
         attributes: {},
         dependencies: [],
@@ -132,7 +139,7 @@ async function deploy(mark: boolean) {
     'us-east-1'
   );
   const template = {
-    Resources: { RW: { Type: TYPE, Properties: { ...SIMPLE, TTL: '300' } } },
+    Resources: { RW: { Type: TYPE, Properties: sdkMove?.desired ?? { ...SIMPLE, TTL: '300' } } },
   } as CloudFormationTemplate;
   let thrown: unknown;
   await engine.deploy('s', template).catch((e: unknown) => {
@@ -176,13 +183,74 @@ describe('the mark (go-to-k/cdkd#8701)', () => {
     expect(recordAfterMovedFailure(record, movedThenFailed(false), 'RW', SIMPLE)).toBe(record);
   });
 
-  it('recordAfterMovedFailure leaves an SDK record (reverted through Cloud Control) as it is', () => {
+  it('recordAfterMovedFailure re-forms an SDK record (reverted through Cloud Control) in its own id form (#8704)', () => {
     const record = {
       physicalId: `${ZONE}|${NAME}|A`,
       resourceType: TYPE,
       provisionedBy: 'sdk',
       properties: WEIGHTED,
     } as ResourceState;
-    expect(recordAfterMovedFailure(record, movedThenFailed(true), 'RW', SIMPLE)).toBe(record);
+    const after = recordAfterMovedFailure(record, movedThenFailed(true), 'RW', SIMPLE);
+    expect(after.physicalId).toBe(`${ZONE}|${NAME}|A`);
+    expect(after.provisionedBy).toBe('sdk');
+    expect(after.properties).not.toHaveProperty('SetIdentifier');
+    expect(after.properties?.['Weight']).toBe(10);
+  });
+
+  it('recordAfterMovedFailure keeps an SDK id it cannot place, with the sent identifier fields (#8704)', () => {
+    // A CloudFormation-imported record set's scalar id (the record name).
+    const record = {
+      physicalId: NAME,
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      properties: WEIGHTED,
+    } as ResourceState;
+    const scalarLeft = recordAfterMovedFailure(record, movedThenFailed(true), 'RW', SIMPLE);
+    expect(scalarLeft.physicalId).toBe(NAME);
+    expect(scalarLeft.properties).not.toHaveProperty('SetIdentifier');
+    // One whose name carries `|` parses as a composite it is not (#3890): not placed.
+    const piped = 'x|y|z.e8701.example.com.';
+    const pipedRecord = {
+      ...record,
+      physicalId: piped,
+      properties: { ...WEIGHTED, Name: piped },
+    } as ResourceState;
+    expect(
+      recordAfterMovedFailure(pipedRecord, movedThenFailed(true), 'RW', { ...SIMPLE, Name: piped })
+        .physicalId
+    ).toBe(piped);
+  });
+});
+
+describe('a failed SDK-to-Cloud Control move that moved the identifier (go-to-k/cdkd#8704)', () => {
+  const RENAMED = 'w2.e8701.example.com.';
+  const sdkMove: SdkMove = {
+    recordedId: `${ZONE}|${NAME}|A`,
+    desired: { ...WEIGHTED, Name: RENAMED, Type: 'TXT', ResourceRecords: ['"x"'], TTL: '300' },
+    movedTo: `${RENAMED}|${ZONE}|TXT|w1`,
+  };
+
+  it('keeps provisionedBy sdk and records the SDK id at the moved values', async () => {
+    const run = await deploy(true, sdkMove);
+    expect(run.thrown).toBeDefined();
+    // Addressed by the Cloud Control identifier built from the record (#6976).
+    expect((run.provider.update.mock.calls[0] as unknown[] | undefined)?.[1]).toBe(OLD_ID);
+    const rw = run.saved?.resources['RW'];
+    expect(rw?.provisionedBy).toBe('sdk');
+    expect(rw?.physicalId).toBe(`${ZONE}|${RENAMED}|TXT`);
+    expect(rw?.properties?.['Name']).toBe(RENAMED);
+    expect(rw?.properties?.['Type']).toBe('TXT');
+    expect(rw?.properties?.['SetIdentifier']).toBe('w1');
+    // Every other property keeps the previous value (the update failed).
+    expect(rw?.properties?.['TTL']).toBe('60');
+    expect(run.failedOps.find((op) => op['logicalId'] === 'RW')?.['physicalId']).toBe(
+      `${ZONE}|${RENAMED}|TXT`
+    );
+  });
+
+  it('an unmarked failure keeps the SDK record as it was', async () => {
+    const run = await deploy(false, sdkMove);
+    expect(run.saved?.resources['RW']?.physicalId).toBe(`${ZONE}|${NAME}|A`);
+    expect(run.saved?.resources['RW']?.properties?.['Name']).toBe(NAME);
   });
 });

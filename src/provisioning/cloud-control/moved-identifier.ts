@@ -25,6 +25,7 @@ import { COMPOSITE_ID_SEPARATOR } from '../composite-id.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../create-only-snapshot.generated.js';
 import { PRIMARY_IDENTIFIER_SNAPSHOT } from '../primary-identifier-snapshot.generated.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../read-only-snapshot.generated.js';
+import { sdkIdAtMovedIdentifier } from '../sdk-id-at-moved-identifier.js';
 import { isReadableBag, type ResourceState } from '../../types/state.js';
 
 const PROPERTIES_PREFIX = '/properties/';
@@ -296,8 +297,13 @@ export function movedIdentifierOf(
  * moved the resource to (the error's mark), with the identifier fields the
  * attempted bag sent: the moved resource holds them, and a record keeping the
  * previous ones would read as moved back by {@link healMovedCcIdentifiers}.
- * Every other property keeps the previous value. Unmarked, or not a Cloud
- * Control record: `record` itself.
+ * Every other property keeps the previous value. Unmarked: `record` itself.
+ *
+ * go-to-k/cdkd#8704: an SDK record moved to (or reverted through) Cloud
+ * Control (#6976) stays `provisionedBy: 'sdk'` and keeps the SDK id FORM, re-
+ * formed from the sent identifier values ({@link sdkIdAtMovedIdentifier}), so
+ * drift, destroy and `--revert-failed` address the live resource. An id the
+ * type's former cannot place is kept, with the sent identifier fields.
  */
 export function recordAfterMovedFailure(
   record: ResourceState,
@@ -305,13 +311,29 @@ export function recordAfterMovedFailure(
   logicalId: string,
   attempted: Readonly<Record<string, unknown>> | undefined
 ): ResourceState {
-  // An SDK record reverted through Cloud Control (#6976) keeps its SDK id.
-  if (record.provisionedBy !== 'cc-api') return record;
   const moved = movedIdentifierOf(error, logicalId, record.resourceType);
-  if (moved === undefined || moved === record.physicalId) return record;
+  if (moved === undefined) return record;
   const properties = isReadableBag(record.properties)
     ? (record.properties as Record<string, unknown>)
     : {};
+  if (record.provisionedBy !== 'cc-api') {
+    if (attempted === undefined) return record;
+    const sdkId = sdkIdAtMovedIdentifier(
+      record.resourceType,
+      record.physicalId,
+      properties,
+      attempted
+    );
+    // An id the former cannot place (a CloudFormation-imported scalar, which
+    // the SDK provider addresses by the record's Name / Type) keeps its id;
+    // the properties still take the sent identifier fields.
+    return {
+      ...record,
+      ...(sdkId !== undefined && { physicalId: sdkId }),
+      properties: previousAtMovedIdentifier(record.resourceType, properties, attempted),
+    };
+  }
+  if (moved === record.physicalId) return record;
   return {
     ...record,
     physicalId: moved,

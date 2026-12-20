@@ -16,7 +16,8 @@
  * before it (a Glue table's `<db>|<table>` gives `<table>` under
  * `<CatalogId>|<DatabaseName>|<Name>`). Anything else -- no composite
  * identifier, two fields missing, a masked or `|`-bearing value -- returns the
- * SDK id unchanged, which is what the move sent before, so its failure (and
+ * SDK id unchanged (an unset updatable identifier field is an empty segment,
+ * not a missing one), which is what the move sent before, so its failure (and
  * #4904's remedy) is no worse than it was.
  *
  * The field ORDER comes from the live schema (`getPrimaryIdentifierFields`,
@@ -28,6 +29,8 @@
 import { getPrimaryIdentifierFields } from './cc-import-identifier.js';
 import { COMPOSITE_ID_SEPARATOR } from './composite-id.js';
 import { getPropertyCoverage } from './property-coverage.js';
+import { UPDATABLE_IDENTIFIER_FIELDS } from './cloud-control/moved-identifier.js';
+import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
 import { SECRET_MASK } from '../deployment/secret-redaction.js';
 
 export interface SdkRecordForCc {
@@ -50,6 +53,20 @@ export async function ccIdentifierFromSdkRecord(record: SdkRecordForCc): Promise
   const values = fields.map(
     (field) => scalar(record.properties?.[field]) ?? scalar(record.attributes?.[field])
   );
+  // go-to-k/cdkd#8704: when every other field resolved, the one left is an
+  // updatable identifier field the record leaves unset (a record set's
+  // `SetIdentifier`, which its SDK id never holds), Cloud Control's empty
+  // segment (measured, #8695: the 3-segment id is a ValidationException).
+  const unsetAt = values.flatMap((v, i) => (v === undefined ? [i] : []));
+  if (
+    unsetAt.length === 1 &&
+    UPDATABLE_IDENTIFIER_FIELDS.get(record.resourceType)?.has(fields[unsetAt[0]!]!) === true &&
+    // A required field (a record set's `Name` / `Type`) is never unset: the SDK id holds it.
+    TOP_LEVEL_REQUIRED.get(record.resourceType)?.includes(fields[unsetAt[0]!]!) !== true &&
+    record.properties?.[fields[unsetAt[0]!]!] === undefined
+  ) {
+    values[unsetAt[0]!] = '';
+  }
   if (
     values.some(
       (v) =>
