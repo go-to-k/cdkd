@@ -579,7 +579,7 @@ rollback-same-id-recreate	2026-12-02T02:44:27Z	PASS	170	verify.sh	rc ok, orph cl
 rollback-skip-delete-first	2026-12-02T05:04:25Z	PASS	240	verify.sh	#7570 plan row shows the kept-copy skip, no recreate; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-sqs-cooldown	2026-12-12T08:19:48Z	PASS	165	verify.sh	rc ok, destroy clean, orph clean, own state bucket
 rollback-type-change-same-id	2026-12-19T17:19:32Z	PASS	100	verify.sh	#8674 sha 3a8b5c5f3; rc ok, orph clean
-route53	2026-12-20T05:08:34Z	PASS	1057	verify.sh	rc ok, orph clean; Phase 2.8 (#8695) ran
+route53	2026-12-20T06:33:24Z	PASS	1222	verify.sh	rc ok, orph clean; Phase 2.8a/2.8b ran (#8720)
 route53-drift-import	2026-12-13T19:59:21Z	PASS	100	verify.sh	rc ok, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)

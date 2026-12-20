@@ -235,3 +235,72 @@ describe('an SDK record reverted through Cloud Control (#6976) keeps its SDK id 
     expect(state.RW.physicalId).toBe(SDK_ID);
   });
 });
+
+describe('a revert of an SDK record through Cloud Control that moved it, then failed (go-to-k/cdkd#8704)', () => {
+  // The forward update renamed the record; the revert renames it back.
+  const RENAMED = 'w2.rb8695.example.com.';
+  const SDK_OLD = `${ZONE}|${NAME}|A`;
+  const SDK_RENAMED = `${ZONE}|${RENAMED}|A`;
+  const RENAMED_PROPS = { ...WEIGHTED, Name: RENAMED };
+  const sdkRecord = (physicalId: string, properties: Record<string, unknown>) =>
+    record(physicalId, properties, { provisionedBy: 'sdk' });
+  const failingRevert = () => ({
+    update: vi.fn(async (_l: string, _id: string) => {
+      throw markMovedIdentifier(new Error('the #8098 bound gave up'), 'RW', TYPE, OLD_ID);
+    }),
+    readCurrentState: vi.fn(async () => ({ ...WEIGHTED })),
+  });
+
+  it('the completed-op revert records the SDK id at the values it moved back to', async () => {
+    const provider = failingRevert();
+    const ops = [
+      {
+        logicalId: 'RW',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: SDK_RENAMED,
+        provisionedBy: 'sdk',
+        wasReplaced: false,
+        previousState: sdkRecord(SDK_OLD, WEIGHTED),
+      } as unknown as CompletedOperation,
+    ];
+    const state = { RW: sdkRecord(SDK_RENAMED, RENAMED_PROPS) };
+    const result = await replayRollback(ops, state, 'stack', ctxOf(provider));
+    expect(provider.update.mock.calls[0]?.[1]).toBe(`${RENAMED}|${ZONE}|A|w1`);
+    expect(result.failures).toBe(1);
+    expect(state.RW.provisionedBy).toBe('sdk');
+    expect(state.RW.physicalId).toBe(SDK_OLD);
+    expect(state.RW.properties?.['Name']).toBe(NAME);
+  });
+
+  it('--revert-failed of the failed move addresses the live record through its SDK provider', async () => {
+    // The record the forward failure left (#8704): the SDK id at the moved values.
+    const provider = {
+      update: vi.fn(async () => ({ physicalId: SDK_OLD, wasReplaced: true })),
+      readCurrentState: vi.fn(async () => ({ ...WEIGHTED })),
+    };
+    const failed = [
+      {
+        logicalId: 'RW',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: SDK_RENAMED,
+        provisionedBy: 'sdk',
+        previousState: sdkRecord(SDK_OLD, WEIGHTED),
+        attemptedProperties: RENAMED_PROPS,
+      } as unknown as FailedOperation,
+    ];
+    const state = { RW: sdkRecord(SDK_RENAMED, RENAMED_PROPS) };
+    const ctx = {
+      ...ctxOf(provider),
+      providerRegistry: {
+        getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+    };
+    const result = await replayFailedOperations(failed, state, 'stack', ctx);
+    expect(result.failures).toBe(0);
+    expect((provider.update.mock.calls[0] as unknown[] | undefined)?.[1]).toBe(SDK_RENAMED);
+    expect(state.RW.provisionedBy).toBe('sdk');
+    expect(state.RW.physicalId).toBe(SDK_OLD);
+  });
+});

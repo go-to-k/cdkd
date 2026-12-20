@@ -55,6 +55,41 @@ describe('ccIdentifierFromSdkRecord (#6976)', () => {
     ).resolves.toBe('123456789012|db|t|x');
   });
 
+  // go-to-k/cdkd#8704: Cloud Control spells an unset SetIdentifier as an empty
+  // last segment (measured, #8695); a 3-segment id is a ValidationException.
+  it('spells an unset updatable identifier field as an empty segment', async () => {
+    await expect(
+      ccIdentifierFromSdkRecord({
+        resourceType: 'AWS::Route53::RecordSet',
+        physicalId: 'Z1|www.example.com.|A',
+        properties: { HostedZoneId: 'Z1', Name: 'www.example.com.', Type: 'A' },
+      })
+    ).resolves.toBe('www.example.com.|Z1|A|');
+    await expect(
+      ccIdentifierFromSdkRecord({
+        resourceType: 'AWS::Route53::RecordSet',
+        physicalId: 'Z1|www.example.com.|A',
+        properties: { HostedZoneId: 'Z1', Name: 'www.example.com.', Type: 'A', SetIdentifier: 'w1' },
+      })
+    ).resolves.toBe('www.example.com.|Z1|A|w1');
+    // Only the one field left: a record lacking `Name`, which the SDK id holds, is not placed.
+    await expect(
+      ccIdentifierFromSdkRecord({
+        resourceType: 'AWS::Route53::RecordSet',
+        physicalId: 'Z1|www.example.com.|A',
+        properties: { HostedZoneId: 'Z1', Type: 'A' },
+      })
+    ).resolves.toBe('Z1|www.example.com.|A');
+    // Nor with a SetIdentifier, where Name is the only field left: it is required.
+    await expect(
+      ccIdentifierFromSdkRecord({
+        resourceType: 'AWS::Route53::RecordSet',
+        physicalId: 'Z1|www.example.com.|A',
+        properties: { HostedZoneId: 'Z1', Type: 'A', SetIdentifier: 'w1' },
+      })
+    ).resolves.toBe('Z1|www.example.com.|A');
+  });
+
   it('reads a field from the attributes when the properties lack it', async () => {
     await expect(
       ccIdentifierFromSdkRecord({
@@ -76,10 +111,10 @@ describe('ccIdentifierFromSdkRecord (#6976)', () => {
     ['a `|` in a middle missing field', 'AWS::EC2::EIP', 'a|b', { AllocationId: 'eipalloc-1' }],
     // The missing field is one the template left unset, not one the SDK id holds.
     [
-      'a record set without SetIdentifier',
+      'a record set named by HostedZoneName without SetIdentifier',
       'AWS::Route53::RecordSet',
       'Z1|www.example.com.|A',
-      { HostedZoneId: 'Z1', Name: 'www.example.com.', Type: 'A' },
+      { HostedZoneName: 'example.com.', Name: 'www.example.com.', Type: 'A' },
     ],
     [
       'an ECS service on the default cluster',
