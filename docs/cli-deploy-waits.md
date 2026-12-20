@@ -325,6 +325,15 @@ never more than half an explicit `--resource-timeout`. The service applies such
 a change after reporting success, so without the wait a rollback could report a
 resource restored while the failed deploy's value lands after it.
 
+A Cloud Control update whose handler fails `ResourceConflict` because the
+resource is still busy is sent again in every mode. For example, removing
+`AdditionalStorageVolumes` from a SQL Server DB instance deletes the volume
+and then fails while the instance backs up. cdkd says so, waits 30 seconds,
+then 60, and sends the update again, up to four more times, deciding on none
+after 15 minutes or past the resource deadline. CloudFormation completes the
+same update. Before this, the failure handed the half-applied change to the
+rollback.
+
 A Lambda-backed custom resource is one wait that every mode keeps. Just before
 cdkd invokes the Lambda function behind an
 `AWS::CloudFormation::CustomResource`, it waits for the function to be
