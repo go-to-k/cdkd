@@ -13,7 +13,15 @@
    failed.  CloudFormation rolls both back (UPDATE_ROLLBACK_COMPLETE, the
    filter and the method read back as before).
 
+   And an `AWS::EC2::Instance` update whose handler stops the instance and
+   then fails (go-to-k/cdkd#8707): an `EbsOptimized` removal stopped it and
+   failed `No attributes specified` (us-east-1, 2026-12-20, a throwaway Cloud
+   Control t3.micro); the automatic revert's update then succeeded without
+   starting it, so it stayed `stopped`.  CloudFormation's rollback ended it
+   `running`.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
+     src/provisioning/cloud-control/ec2-instance-restart.ts
      src/provisioning/cloud-control/update.ts
      src/provisioning/cloud-control/failed-update-marks.ts
      src/deployment/deploy-engine/rollback/unsettled-revert.ts
@@ -62,7 +70,21 @@
                     (`remarked`); before the review of #8642, on any
                     unsettled key, an earlier deploy's (`stale`) included.
 
-   ASSUMPTIONS: one resource, one property that moves; the record may
+     Stop           part of Fail: the handler stopped a running instance
+                    before failing (`stopped`).  RestartFailedStop (main,
+                    #8707): ec2-instance-restart.ts:92 withFailedStopRestarted
+                    reads the state before the update (a `running` one only,
+                    :107) and, on its failure, starts it again before it
+                    rethrows (Restart: restartIfStopped, :118; StartInstances
+                    :136); before #8707 nothing did, and the revert does not
+                    start it.  Not modelled: an instance not running before
+                    the update, an interrupt, an abandoned wait or an expired
+                    deadline (left alone), and a refused start (warned with
+                    the command) — pinned by unit tests.
+
+   ASSUMPTIONS: one resource, one property that moves; the restart's own
+   StartInstances succeeds (a failure is warned with the command, outside the
+   model); the record may
    already carry an earlier deploy's unsettled name (`stale`); the deletion outside
    cdkd happens before the deploy, never during it (cdkd holds the stack
    lock, and a deletion racing the handler is indistinguishable from the
@@ -72,20 +94,21 @@
    reading, outside the model). *)
 EXTENDS Naturals
 
-CONSTANTS MarkSent, RecreateOwn, TruthfulClaim, OwnMarksOnly, JournalOwnMarks
+CONSTANTS MarkSent, RecreateOwn, TruthfulClaim, OwnMarksOnly, JournalOwnMarks,
+          RestartFailedStop
 
-VARIABLES exists, val, uns, stale, remarked, phase, outside, verdict, ok
+VARIABLES exists, val, uns, stale, remarked, phase, outside, verdict, ok, stopped
 
-vars == <<exists, val, uns, stale, remarked, phase, outside, verdict, ok>>
+vars == <<exists, val, uns, stale, remarked, phase, outside, verdict, ok, stopped>>
 
 Init ==
   /\ exists = TRUE /\ val = "old" /\ uns = FALSE /\ stale \in BOOLEAN /\ remarked = FALSE
-  /\ phase = "idle" /\ outside = FALSE /\ verdict = "none" /\ ok = FALSE
+  /\ phase = "idle" /\ outside = FALSE /\ verdict = "none" /\ ok = FALSE /\ stopped = FALSE
 
 DeleteOutside ==
   /\ phase = "idle" /\ exists
   /\ exists' = FALSE /\ outside' = TRUE
-  /\ UNCHANGED <<val, uns, stale, remarked, phase, verdict, ok>>
+  /\ UNCHANGED <<val, uns, stale, remarked, phase, verdict, ok, stopped>>
 
 \* `remarked`: this run's marks name only the key the earlier deploy left.
 Fail(k) ==
@@ -95,6 +118,8 @@ Fail(k) ==
   /\ exists' = (exists /\ k # "delete")
   /\ uns' = (MarkSent /\ k # "notfound")
   /\ remarked' \in (IF stale /\ uns' THEN BOOLEAN ELSE {FALSE})
+  \* Stop: the handler may have stopped the (live) instance before failing.
+  /\ \E stop \in BOOLEAN : stopped' = (stop /\ exists' /\ k # "notfound")
   /\ phase' = "failed"
   /\ UNCHANGED <<stale, outside, verdict, ok>>
 
@@ -124,10 +149,17 @@ Restored ==
 \* `revertOk`: the revert's (or re-create's) own AWS call succeeds.  The
 \* automatic revert acts on this run's marks only (unsettled-revert.ts:130);
 \* the settle keeps a gone op unread on them (deleted-outside-cdkd.ts:110).
+\* Restart (main, #8707): the wrapper starts the instance its failed update
+\* stopped before it rethrows, so before the rollback.
+Restart ==
+  /\ phase = "failed" /\ stopped /\ RestartFailedStop
+  /\ stopped' = FALSE
+  /\ UNCHANGED <<exists, val, uns, stale, remarked, phase, outside, verdict, ok>>
+
 Rollback(revertOk) ==
-  /\ phase = "failed"
+  /\ phase = "failed" /\ ~(RestartFailedStop /\ stopped)
   /\ phase' = "rolledBack" /\ ok' = revertOk
-  /\ UNCHANGED <<outside, stale, remarked>>
+  /\ UNCHANGED <<outside, stale, remarked, stopped>>
   /\ IF ~uns
      THEN IF exists \/ RunProvenance THEN Kept ELSE Outside
      ELSE IF exists
@@ -140,12 +172,13 @@ Rollback(revertOk) ==
 RevertFailed ==
   /\ phase = "rolledBack" /\ verdict \in {"kept", "claimed-restored"} /\ ~exists
   /\ phase' = "revertFailed"
-  /\ UNCHANGED <<outside, stale, remarked, ok>>
+  /\ UNCHANGED <<outside, stale, remarked, ok, stopped>>
   /\ IF RecordProvenance /\ RecreateOwn THEN Restored ELSE Outside
 
 Next ==
   \/ DeleteOutside
   \/ \E k \in {"partial", "delete", "nothing", "notfound"} : Fail(k)
+  \/ Restart
   \/ \E r \in BOOLEAN : Rollback(r)
   \/ RevertFailed
 
@@ -156,7 +189,7 @@ TypeOK ==
   /\ stale \in BOOLEAN /\ remarked \in BOOLEAN
   /\ phase \in {"idle", "failed", "rolledBack", "revertFailed"} /\ outside \in BOOLEAN
   /\ verdict \in {"none", "reverted", "kept", "claimed-restored", "outside"}
-  /\ ok \in BOOLEAN
+  /\ ok \in BOOLEAN /\ stopped \in BOOLEAN
 
 \* What the automatic rollback says is true: "reverted" and "restored the
 \* pre-deploy state" only over the record's resource; "deleted outside cdkd"
@@ -176,6 +209,11 @@ RevertFailedTruthful ==
 \* resource at the record unless it was deleted outside cdkd.
 RevertsOwnFailure ==
   (phase = "rolledBack" /\ ok /\ ~outside) => (exists /\ val = "old")
+
+\* CloudFormation parity (#8707): a failed update that stopped the instance
+\* does not leave it stopped once the rollback ends.
+RunsAfterFailedUpdate ==
+  phase \in {"rolledBack", "revertFailed"} => ~stopped
 
 \* A resource deleted outside cdkd is never re-created by a rollback (#6106):
 \* an earlier deploy's unsettled name is no evidence this update removed it.

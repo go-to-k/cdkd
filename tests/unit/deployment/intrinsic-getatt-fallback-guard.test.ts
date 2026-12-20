@@ -260,11 +260,20 @@ describe('IntrinsicFunctionResolver - per-type default branches route through th
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
-  it('DynamoDB Table: unknown non-Arn attribute keeps warn-and-return', async () => {
+  it('DynamoDB Table: a non-Arn attribute outside the schema is refused (go-to-k/cdkd#8706)', async () => {
     const context = mkTypedContext('AWS::DynamoDB::Table', 'my-table');
-    const result = await resolver.resolve({ 'Fn::GetAtt': ['Res', 'FooBar'] }, context);
+    await expect(resolver.resolve({ 'Fn::GetAtt': ['Res', 'FooBar'] }, context)).rejects.toThrow(
+      /schema declares no property FooBar/
+    );
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('DynamoDB Table: a schema property a Cloud Control record lacks keeps warn-and-return', async () => {
+    const context = mkTypedContext('AWS::DynamoDB::Table', 'my-table');
+    context.resources['Res']!.provisionedBy = 'cc-api';
+    const result = await resolver.resolve({ 'Fn::GetAtt': ['Res', 'TableClass'] }, context);
     expect(result).toBe('my-table');
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Unknown attribute FooBar'));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Unknown attribute TableClass'));
   });
 
   it('EC2 Instance: unknown Arn-suffixed attribute hard-fails', async () => {
@@ -427,7 +436,8 @@ describe('IntrinsicFunctionResolver - physicalId fallback counter (issue #1111)'
 
   it('counts per-type default-branch fallbacks too', async () => {
     const context = mkTypedContext('AWS::DynamoDB::Table', 'my-table');
-    await resolver.resolve({ 'Fn::GetAtt': ['Res', 'FooBar'] }, context);
+    context.resources['Res']!.provisionedBy = 'cc-api';
+    await resolver.resolve({ 'Fn::GetAtt': ['Res', 'TableClass'] }, context);
     expect(resolver.getPhysicalIdFallbackCount()).toBe(1);
   });
 

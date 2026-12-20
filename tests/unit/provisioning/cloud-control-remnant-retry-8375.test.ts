@@ -301,8 +301,11 @@ describe('failed Cloud Control CREATE and unconfirmed cleanup (#8375)', () => {
   it('allows a retry when Cloud Control confirms absence with a typed not-found', async () => {
     const creates = script(NAME);
     const respond = send.getMockImplementation()!;
+    // Gone for the delete is gone for the read that confirms it (go-to-k/cdkd#8713).
+    let gone = false;
     send.mockImplementation(async (command: { constructor: { name: string } }) => {
-      if (command.constructor.name === 'DeleteResourceCommand') {
+      if (command.constructor.name === 'DeleteResourceCommand' || (gone && command.constructor.name === 'GetResourceCommand')) {
+        gone = true;
         throw Object.assign(new Error('missing'), { name: 'ResourceNotFoundException' });
       }
       return respond(command);

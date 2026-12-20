@@ -103,10 +103,12 @@ const accessDenied = (): Error => {
  * go-to-k/cdkd#6242: a DBInstance attribute name in NEITHER the CFn schema's
  * `readOnlyProperties` nor `PHYSICAL_ID_ATTRIBUTES`, so a miss on it still
  * takes the warn-and-return physical-id arm (a read-only one such as
- * `Endpoint.Address` is now refused). Dotted, so the nested-name and
- * withheld-head paths stay exercised.
+ * `Endpoint.Address` is now refused). Its head is a writable property the
+ * specification lists as an attribute: a name outside the schema, or an
+ * unlisted writable one, is refused too (go-to-k/cdkd#8706). Dotted, so the
+ * nested-name and withheld-head paths stay exercised.
  */
-const WARN_ARM_ATTRIBUTE = 'Unmodeled.Address';
+const WARN_ARM_ATTRIBUTE = 'DBSystemId.Address';
 
 describe('stale attribute heal — resolver (#1852)', () => {
   let resolver: IntrinsicFunctionResolver;
@@ -586,7 +588,7 @@ describe('stale attribute heal — resolver (#1852)', () => {
       });
 
       it('the warn-and-return fallback', async () => {
-        const outcome = { kind: 'read', attributes: {}, withheldKeys: ['Unmodeled'] } as const;
+        const outcome = { kind: 'read', attributes: {}, withheldKeys: ['DBSystemId'] } as const;
         const warned = async (readOnly: boolean): Promise<string> => {
           warnSpy.mockClear();
           expect(
@@ -812,7 +814,7 @@ describe('stale attribute heal — resolver (#1852)', () => {
     it('refuses instead of serving *** for an *Arn, flat or nested', async () => {
       const healer = vi.fn().mockResolvedValue({
         kind: 'read',
-        attributes: { Arn: '***', Endpoint: { Address: '***' } },
+        attributes: { Arn: '***', Description: '***' },
       } as const);
       const reads: unknown[] = [];
       const ctx = {
@@ -822,9 +824,31 @@ describe('stale attribute heal — resolver (#1852)', () => {
       const error = await refusalOf(resolver.resolve({ 'Fn::GetAtt': ['Param', 'Arn'] }, ctx));
       expect(error.message).toContain('reports none by that name');
       // A non-Arn name falls back to the physical id — never to the mask.
-      expect(await resolver.resolve({ 'Fn::GetAtt': ['Param', 'Endpoint.Address'] }, ctx)).toBe(
+      expect(await resolver.resolve({ 'Fn::GetAtt': ['Param', 'Description'] }, ctx)).toBe(
         '/app/config'
       );
+      // Nested: a dotted name into a masked member falls back too, never the
+      // mask (a schema-declared head, as go-to-k/cdkd#8706 refuses any other).
+      const nestedHealer = vi.fn().mockResolvedValue({
+        kind: 'read',
+        attributes: { Endpoint: { Address: '***' } },
+      } as const);
+      const db = {
+        ...mkContext(
+          {
+            Db: {
+              physicalId: 'mydb',
+              resourceType: 'AWS::RDS::DBInstance',
+              properties: {},
+              attributes: {},
+              provisionedBy: 'cc-api',
+            },
+          },
+          nestedHealer
+        ),
+        redactedAttributeReads: [] as never,
+      };
+      expect(await resolver.resolve({ 'Fn::GetAtt': ['Db', 'Endpoint.Address'] }, db)).toBe('mydb');
     });
 
     it('says the value was WITHHELD, not that the read reports none', async () => {

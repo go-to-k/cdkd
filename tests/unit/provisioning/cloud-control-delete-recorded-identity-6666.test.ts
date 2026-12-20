@@ -349,7 +349,8 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
     const outcome = await del(ROLE, 'my-role', { recordedAttributes: { RoleId: RECORDED_ROLE_ID } });
 
     expect(outcome).toEqual({ resolved: undefined });
-    expect(sent()).toEqual(['GetResourceCommand', 'DeleteResourceCommand']);
+    // The second read confirms the delete's NotFound (go-to-k/cdkd#8713).
+    expect(sent()).toEqual(['GetResourceCommand', 'DeleteResourceCommand', 'GetResourceCommand']);
   });
 
   it('a throttled read throws for the retry classifiers, and nothing is deleted', async () => {

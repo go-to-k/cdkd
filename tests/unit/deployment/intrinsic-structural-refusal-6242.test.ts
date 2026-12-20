@@ -208,8 +208,17 @@ describe('structural GetAtt refusal (#6242)', () => {
     expect(error).toBeInstanceOf(IntrinsicResolutionRefusalError);
   });
 
-  it('keeps the warn arm for an attribute outside the read-only set', async () => {
-    await expect(resolve('AWS::WAFv2::WebACL', 'acl', 'NotAnAttribute', 'sdk')).resolves.toBe('acl');
+  it('refuses a name outside the schema too (go-to-k/cdkd#8706), on either route', async () => {
+    for (const route of ['sdk', 'cc-api'] as const) {
+      const error = await refusalOf(resolve('AWS::WAFv2::WebACL', 'acl', 'NotAnAttribute', route));
+      expect(error).toBeInstanceOf(IntrinsicResolutionRefusalError);
+      expect((error as Error).message).toContain('schema declares no property NotAnAttribute');
+    }
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the warn arm for a schema property a Cloud Control record lacks', async () => {
+    await expect(resolve('AWS::WAFv2::WebACL', 'acl', 'Description', 'cc-api')).resolves.toBe('acl');
     expect(String(warnSpy.mock.calls[0]![0])).toContain('returning physical ID');
   });
 });

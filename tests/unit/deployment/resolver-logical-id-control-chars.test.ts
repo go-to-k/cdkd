@@ -385,7 +385,8 @@ describe('every remaining sanitized logicalId render, by its emitted bytes (#343
     {
       label: 'the general Resolved Fn::GetAtt debug line',
       attribute: 'TotallyUnknown',
-      record: record({ resourceType: 'AWS::S3::Bucket' }),
+      // No committed schema: a schema's type refuses the name (go-to-k/cdkd#8706).
+      record: record({ resourceType: 'AWS::Example::Widget' }),
       reaches: 'Resolved Fn::GetAtt:',
       kind: 'log',
     },

@@ -8302,6 +8302,13 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
         'no `.`, and never a key anything is stored under',
     ],
     [
+      'src/deployment/getatt-schema-attributes.ts',
+      1,
+      '`${resourceType}.${attributeName}` membership in the closed, generated ' +
+        'SPEC_ATTRIBUTES_OUTSIDE_SCHEMA set (go-to-k/cdkd#8706); a type name holds no `.`, ' +
+        'so the first dot splits it',
+    ],
+    [
       'src/deployment/intrinsic-resolver/getatt-refusals.ts',
       2,
       '`${resourceType}.${attributeName}` membership in the closed, hand-measured ' +

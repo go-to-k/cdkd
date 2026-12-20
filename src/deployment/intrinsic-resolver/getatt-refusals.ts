@@ -8,8 +8,14 @@ import { type ResolverContext, quotedRender } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import type { ResourceState } from '../../types/state.js';
 import { StaleAttributeMissSignal } from '../stale-attribute-heal.js';
+import { noteAttributeSecrecy } from './getatt/secrecy.js';
 import { getPropertyCoverage } from '../../provisioning/property-coverage.js';
 import { isUnexposedRecordedIdentity } from '../unexposed-identity-attribute.js';
+import {
+  isAttributeOutsideSchema,
+  isUnlistedWritableAttribute,
+  recordedWritableValue,
+} from '../getatt-schema-attributes.js';
 import {
   healWithheld,
   staleRecordRemedy,
@@ -366,11 +372,33 @@ export function guardedPhysicalIdFallback(
   // It took no `context` and therefore had nothing to mask against; its only
   // caller has had one since this PR renamed `_context`.
   context?: ResolverContext
-): string {
+): unknown {
   // Issue #1852: under the heal wrapper's PROBE context, do not decide — the
   // record may simply be stale, and the wrapper re-reads it before any
   // verdict. Raised before the shape test on purpose: the warn-and-return
   // arm below serves a wrong value just as the refusal serves none.
+  // go-to-k/cdkd#8715: a writable schema property of a resource cdkd's SDK
+  // provider created answers the property's value, as under CloudFormation:
+  // served from the record before any verdict (a Cloud Control record holds
+  // the whole model in its attributes, served before this helper).
+  {
+    const own =
+      context?.resources !== undefined && Object.hasOwn(context.resources, logicalId)
+        ? context.resources[logicalId]
+        : undefined;
+    const readOnly = getPropertyCoverage(resourceType)?.readOnly;
+    const served =
+      own?.provisionedBy !== 'cc-api' && readOnly !== undefined
+        ? recordedWritableValue(resourceType, attributeName, readOnly, own)
+        : undefined;
+    // Through the same secrecy note as every attribute read (secret-named,
+    // credential and NoEcho recordings) before it reaches a reader or a log.
+    if (served !== undefined) {
+      return context === undefined
+        ? served.value
+        : noteAttributeSecrecy(resolver, logicalId, attributeName, served.value, context);
+    }
+  }
   if (context?.staleAttributeHeal?.phase === 'probe') throw new StaleAttributeMissSignal();
   const healOutcome =
     context?.staleAttributeHeal?.phase === 'settled'
@@ -431,6 +459,22 @@ export function guardedPhysicalIdFallback(
       )
     );
   }
+  // go-to-k/cdkd#8706: a name the type's schema does not declare is no
+  // attribute at all: a CloudFormation deploy of the template stops at it, and
+  // the physical id was served with a green one (`[Instance, PrimaryNetworkInterfaceId]` gave the
+  // instance id to a traffic mirror target). Refused on either route, after the
+  // heal (a record or a re-read may still hold a name an older schema had)
+  // and the two refusals above. Template validation, so no ledger row.
+  if (isAttributeOutsideSchema(resourceType, attributeName)) {
+    throw markNonRetryable(
+      new IntrinsicResolutionRefusalError(
+        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${loggedType}: ` +
+          `the type's schema declares no property ${displayMasked(resolver, attributeName, context)} (a CloudFormation deploy stops with ` +
+          `"Requested attribute ... does not exist in schema"), and the physical ID is not its value. ` +
+          `Read an attribute the type declares, or use Ref.`
+      )
+    );
+  }
   // go-to-k/cdkd#6242: an attribute CloudFormation DEFINES (a read-only
   // property of the type's schema) that an SDK provider's record cannot
   // answer is refused, not served as the physical id: measured against
@@ -450,9 +494,14 @@ export function guardedPhysicalIdFallback(
       ? resources[logicalId]
       : undefined;
   const coverage = getPropertyCoverage(resourceType);
+  // go-to-k/cdkd#8706: a writable schema property the specification does not
+  // list as an attribute (`AWS::EC2::Instance` `ImageId`) too: CloudFormation
+  // answers the property's value there, never the physical id.
   if (
     record?.provisionedBy !== 'cc-api' &&
-    coverage?.readOnly.has(topAttribute) === true &&
+    coverage !== undefined &&
+    (coverage.readOnly.has(topAttribute) ||
+      isUnlistedWritableAttribute(resourceType, topAttribute, coverage.readOnly)) &&
     !isPhysicalIdIdentifier(resourceType, coverage.primaryIdentifier, topAttribute) &&
     !PHYSICAL_ID_ATTRIBUTES.has(`${resourceType}.${attributeName}`) &&
     !(isOwnArnAttribute(resourceType, attributeName) && physicalId.startsWith('arn:'))

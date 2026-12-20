@@ -50,6 +50,7 @@ import {
   VOLUME_ATTACHMENT_POLL_MS,
   VOLUME_ATTACHMENT_WAIT_CAP_MS,
   VOLUME_NOT_FOUND_NAMES,
+  describedInstanceAttributes,
   instanceSsmAssociationEntries,
   instanceSsmAssociationsRefusal,
   refusedBeforeApplying,
@@ -601,23 +602,17 @@ export async function getInstanceAttribute(
   );
   const instance = response.Reservations?.[0]?.Instances?.[0];
   if (!instance) return undefined;
-
-  switch (attributeName) {
-    case 'InstanceId':
-      return instance.InstanceId;
-    case 'PrivateIp':
-      return instance.PrivateIpAddress;
-    case 'PublicIp':
-      return instance.PublicIpAddress;
-    case 'PrivateDnsName':
-      return instance.PrivateDnsName;
-    case 'PublicDnsName':
-      return instance.PublicDnsName;
-    case 'AvailabilityZone':
-      return instance.Placement?.AvailabilityZone;
-    default:
-      return undefined;
-  }
+  // go-to-k/cdkd#8706: the map the create records, so every documented
+  // attribute (`VpcId`, `State` and its members too) answers here as it does
+  // in the deploy's resolver; any other name stays `undefined` (unresolved).
+  const attributes = describedInstanceAttributes(physicalId, instance);
+  const [head, member, ...rest] = attributeName.split('.');
+  if (head === undefined || rest.length > 0 || !Object.hasOwn(attributes, head)) return undefined;
+  const value = attributes[head];
+  if (member === undefined) return value;
+  return typeof value === 'object' && value !== null && Object.hasOwn(value, member)
+    ? (value as Record<string, unknown>)[member]
+    : undefined;
 }
 
 /** The {@link EC2Provider} methods this module defines. */

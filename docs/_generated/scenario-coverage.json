@@ -689,6 +689,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-ec2-dedicated-host-destroy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-ec2-volume-iops",
       "annotated": false,
       "scenarios": []
@@ -5064,6 +5069,7 @@
     "cc-api-lookup",
     "cc-cleared-sibling-resend",
     "cc-cognito-removals",
+    "cc-ec2-dedicated-host-destroy",
     "cc-ec2-volume-iops",
     "cc-elbv2-attributes",
     "cc-failed-update-revert",

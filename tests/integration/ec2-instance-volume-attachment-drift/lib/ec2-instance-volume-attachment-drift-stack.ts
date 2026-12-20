@@ -35,15 +35,29 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
         vpcId: vpc.ref,
         cidrBlock: '10.0.0.0/24',
       });
+      // Phase 7c: `Extra` is attached through Tagged's `Volumes`, then the
+      // list is removed (go-to-k/cdkd#8705: the root stays attached);
+      // CDKD_TEST_TAGGED_TYPE then asks for an instance type the x86 image
+      // cannot run (go-to-k/cdkd#8707: the refused update starts Tagged again).
+      const taggedVolumes = process.env.CDKD_TEST_TAGGED_VOLUMES;
+      const extra = taggedVolumes
+        ? new ec2.CfnVolume(this, 'Extra', {
+            availabilityZone: process.env.CDKD_TEST_PRIMARY_AZ,
+            size: 1,
+            volumeType: 'gp3',
+          })
+        : undefined;
       new ec2.CfnInstance(this, 'Tagged', {
         imageId: process.env.CDKD_TEST_AMI,
-        instanceType: 't3.micro',
+        instanceType: process.env.CDKD_TEST_TAGGED_TYPE || 't3.micro',
         subnetId: subnet.ref,
         tags: [
           { key: 'Name', value: this.stackName },
           { key: 'Phase', value: phase === 'seed' ? 'seed' : 'tags' },
         ],
         propagateTagsToVolumeOnCreation: phase === 'seed' ? true : undefined,
+        volumes:
+          taggedVolumes === 'attach' && extra ? [{ device: '/dev/sdf', volumeId: extra.ref }] : undefined,
       });
       // go-to-k/cdkd#8477: a Cloud Control instance declaring its root (true)
       // and /dev/sdb (false). verify.sh arms the seed copy's /dev/sdb before

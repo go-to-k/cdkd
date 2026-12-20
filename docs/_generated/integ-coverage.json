@@ -2210,6 +2210,7 @@
     {
       "resourceType": "AWS::EC2::Instance",
       "integs": [
+        "cc-ec2-dedicated-host-destroy",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "ec2-association-replace",
@@ -2226,6 +2227,10 @@
         "wait-condition-ec2-signal"
       ],
       "signals": {
+        "cc-ec2-dedicated-host-destroy": [
+          "l1",
+          "literal"
+        ],
         "creation-policy-cfn-init": [
           "l2"
         ],
@@ -4718,6 +4723,7 @@
         "bedrock-agentcore",
         "bench-cdk-sample",
         "cache-streaming",
+        "cc-ec2-dedicated-host-destroy",
         "cc-elbv2-attributes",
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
@@ -4885,6 +4891,9 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-ec2-dedicated-host-destroy": [
+          "l1"
         ],
         "cc-elbv2-attributes": [
           "l1"
@@ -5817,6 +5826,7 @@
         "bedrock-agentcore",
         "bench-cdk-sample",
         "cache-streaming",
+        "cc-ec2-dedicated-host-destroy",
         "cc-elbv2-attributes",
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
@@ -5998,6 +6008,9 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-ec2-dedicated-host-destroy": [
+          "l1"
         ],
         "cc-elbv2-attributes": [
           "l1"
@@ -15022,6 +15035,7 @@
     "AWS::EC2::DHCPOptions",
     "AWS::EC2::EIPAssociation",
     "AWS::EC2::EgressOnlyInternetGateway",
+    "AWS::EC2::Host",
     "AWS::EC2::IPAM",
     "AWS::EC2::IPAMPool",
     "AWS::EC2::IPAMPoolCidr",

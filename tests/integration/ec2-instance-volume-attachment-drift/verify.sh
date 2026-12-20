@@ -47,6 +47,11 @@
 #      the root's flag is left out of the list (Cloud Control writes every
 #      listed flag), so the root stays false while /dev/sdb is cleared, and
 #      the revert exits 2 (go-to-k/cdkd#8477).
+#   7c. `Tagged` (Cloud Control) attaches the stack's `Extra` volume through
+#      `Volumes`, then the list is removed: the deploy succeeds, /dev/sdf is
+#      detached and the root stays (go-to-k/cdkd#8705). Then an instance
+#      type the x86 image cannot run: AWS refuses it after the handler stopped
+#      Tagged, and cdkd starts it again (go-to-k/cdkd#8707).
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -126,7 +131,7 @@ cleanup() {
     # shellcheck disable=SC2086 # three words by construction
     arm_if_same ${entry} 2>/dev/null
   done
-  rm -f "${REVERT_DIR:-/nonexistent}"/revert-ids-* "${REVERT_DIR:-/nonexistent}"/revert.log 2>/dev/null
+  rm -f "${REVERT_DIR:-/nonexistent}"/revert-ids-* "${REVERT_DIR:-/nonexistent}"/revert.log "${REVERT_DIR:-/nonexistent}"/deploy-7c.log 2>/dev/null
   rmdir "${REVERT_DIR:-/nonexistent}" 2>/dev/null
   if [ -x "${LOCAL_DIST}" ] || [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
@@ -803,12 +808,75 @@ if [ "${REGION}" = us-east-1 ]; then
     || { echo "FAIL: Armed's root is no longer ${ARMED_ROOT_VOL}; not arming another volume" >&2; exit 1; }
   echo "    a Tags-only deploy kept the cleared root; a DeleteOnTermination-only deploy set /dev/sdb in place without re-arming it"
 
+  # --- Phase 7c: Cloud Control instance Volumes (#8705), a refused stop (#8707) --
+  echo "==> Phase 7c: a Volumes change keeps the root attached; a refused stopping update starts the instance again"
+  # A failing deploy must not stop the script (set -e) before its assertion,
+  # so each run's rc is read here rather than through deploy_phase.
+  DEPLOY_7C_LOG="${REVERT_DIR}/deploy-7c.log"
+  deploy_7c() {
+    CDKD_TEST_EC2_OMIT=volume CDKD_TEST_ARMED_TAG=7b CDKD_TEST_ARMED_SDB_DOT=true \
+      node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+      --yes --pin-cc-api Tagged --pin-cc-api Armed >"${DEPLOY_7C_LOG}" 2>&1
+  }
+  tagged_state() {
+    aws ec2 describe-instances --region "${REGION}" --instance-ids "${INSTANCE}" \
+      --query 'Reservations[0].Instances[0].State.Name' --output text
+  }
+  if ! CDKD_TEST_TAGGED_VOLUMES=attach deploy_7c; then
+    cat "${DEPLOY_7C_LOG}" >&2
+    # Measured: the handler detached the read's root the sent list lacked.
+    echo "FAIL: #8705: adding Volumes to Tagged failed (the root volume was sent for detaching)" >&2
+    exit 1
+  fi
+  STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+  EXTRA="$(jq -er '.resources.Extra.physicalId' <<<"${STATE_JSON}")"
+  jq -e --arg iid "${INSTANCE}" '.resources.Tagged | .provisionedBy == "cc-api" and .physicalId == $iid' \
+    <<<"${STATE_JSON}" >/dev/null || { echo "FAIL: premise (#8705): Tagged is not the Cloud Control instance" >&2; exit 1; }
+  [ "$(volume_at "${INSTANCE}" /dev/sdf)" = "${EXTRA}" ] \
+    || { echo "FAIL: premise (#8705): Extra ${EXTRA} is not attached to Tagged at /dev/sdf" >&2; exit 1; }
+  # #8705: Cloud Control reads the root under Volumes too; the removal kept it.
+  if ! CDKD_TEST_TAGGED_VOLUMES=detach deploy_7c; then
+    cat "${DEPLOY_7C_LOG}" >&2
+    echo "FAIL: #8705: removing Tagged's Volumes failed (the root volume was sent for detaching)" >&2
+    exit 1
+  fi
+  aws ec2 wait volume-available --region "${REGION}" --volume-ids "${EXTRA}" \
+    || { echo "FAIL: #8705: Extra ${EXTRA} was not detached" >&2; exit 1; }
+  [ "$(root_volume)" = "${ROOT}" ] && [ "$(volume_at "${INSTANCE}" /dev/xvda)" = "${ROOT}" ] \
+    || { echo "FAIL: #8705: Tagged's root volume ${ROOT} is no longer attached at /dev/xvda" >&2; exit 1; }
+  echo "    removing Volumes detached Extra and kept the root"
+
+  # #8707: the handler stops Tagged to change its type, and AWS refuses an
+  # Arm type for the x86 image; the instance must be running afterwards.
+  [ "$(tagged_state)" = "running" ] || { echo "FAIL: premise (#8707): Tagged is not running" >&2; exit 1; }
+  if CDKD_TEST_TAGGED_VOLUMES=detach CDKD_TEST_TAGGED_TYPE=t4g.micro deploy_7c; then
+    echo "FAIL: premise (#8707): the t4g.micro type change on an x86 image was not refused" >&2
+    exit 1
+  fi
+  grep -q "Failed to update Tagged" "${DEPLOY_7C_LOG}" \
+    || { cat "${DEPLOY_7C_LOG}" >&2; echo "FAIL: premise (#8707): the deploy failed elsewhere than Tagged's update" >&2; exit 1; }
+  TAGGED_STATE="$(tagged_state)"
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    [ "${TAGGED_STATE}" = "pending" ] || break
+    sleep 5
+    TAGGED_STATE="$(tagged_state)"
+  done
+  if [ "${TAGGED_STATE}" != "running" ]; then
+    cat "${DEPLOY_7C_LOG}" >&2
+    echo "FAIL: #8707: the refused update left Tagged ${TAGGED_STATE}; CloudFormation's rollback ends it running" >&2
+    aws ec2 start-instances --region "${REGION}" --instance-ids "${INSTANCE}" >/dev/null 2>&1
+    exit 1
+  fi
+  grep -q "cdkd started it again" "${DEPLOY_7C_LOG}" \
+    || { cat "${DEPLOY_7C_LOG}" >&2; echo "FAIL: premise (#8707): Tagged runs, but the update never stopped it (no restart line)" >&2; exit 1; }
+  echo "    the refused type change left Tagged running"
+
   # /dev/sdb is armed: confirm it is still the volume launched there, so only it goes with the instance.
   arm_if_same "${ARMED}" /dev/sdb "${ARMED_SDB_VOL}" \
     || { echo "FAIL: Armed's /dev/sdb is no longer ${ARMED_SDB_VOL}; not arming another volume" >&2; exit 1; }
   node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
   aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${INSTANCE}" "${ARMED}"
-  for vol in "${ROOT}" "${VOLUME}" "${ARMED_ROOT_VOL}" "${ARMED_SDB_VOL}"; do
+  for vol in "${ROOT}" "${VOLUME}" "${ARMED_ROOT_VOL}" "${ARMED_SDB_VOL}" "${EXTRA}"; do
     aws ec2 wait volume-deleted --region "${REGION}" --volume-ids "${vol}"
     assert_gone "volume ${vol} still exists" aws ec2 describe-volumes --region "${REGION}" --volume-ids "${vol}"
   done
@@ -817,7 +885,7 @@ else
   echo "SKIP: Phase 7 requires the us-east-1 Multi-AZ EBS pair (#8310)"
 fi
 
-rm -f "${REVERT_DIR}"/revert-ids-* "${REVERT_DIR}"/revert.log
+rm -f "${REVERT_DIR}"/revert-ids-* "${REVERT_DIR}"/revert.log "${REVERT_DIR}"/deploy-7c.log
 rmdir "${REVERT_DIR}"
 trap - EXIT INT TERM
 echo "PASS: ec2-instance-volume-attachment-drift"

@@ -605,10 +605,11 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     await resolver.resolve(
       { 'Fn::GetAtt': ['Res', sub('Attr${P}')] },
-      makeContext({ resources: queue() }) as never
+      // A type with no committed schema: a schema's type refuses the name (go-to-k/cdkd#8706).
+      makeContext({ resources: queue({ resourceType: 'AWS::Example::Widget' }) }) as never
     );
     expect(everyLine()).toContain(
-      'Unknown attribute Attr*** for resource type AWS::SQS::Queue, returning physical ID'
+      'Unknown attribute Attr*** for resource type AWS::Example::Widget, returning physical ID'
     );
     expect(everyLine().some((l) => l.startsWith('Resolved Fn::GetAtt: Res.Attr*** resolved to '))).toBe(
       true

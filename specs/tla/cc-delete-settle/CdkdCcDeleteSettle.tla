@@ -9,17 +9,30 @@
    Before the fix cdkd surfaced the first verdict: `cdkd destroy` failed and
    left the VPC the target group sat in.
 
+   And a handler that answers NotFound for a resource it did not delete
+   (go-to-k/cdkd#8713): the `AWS::EC2::Host` handler answered FAILED /
+   NotFound while the stack's own instance, deleted in the same level, was
+   still on the host (us-east-1, 2026-12-20).  Before the fix cdkd dropped the
+   record and the host stayed allocated.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/cloud-control/delete.ts
      src/provisioning/cloud-control/handler-settle.ts
+     src/provisioning/cloud-control/delete-false-not-found.ts
 
    Code map:
-     Send     delete.ts:722 the DeleteResource of each attempt
+     Send     delete.ts:724 the DeleteResource of each attempt
      GiveUp   the handler's FAILED NotStabilized verdict
               (isUnsettledDeleteFailure, handler-settle.ts:90)
-     Resend   delete.ts:876 re-sent while resends < Budget
+     Resend   delete.ts:890 re-sent while resends < Budget
               (UNSETTLED_DELETE_RESENDS, handler-settle.ts:95), after the
-              wait at delete.ts:890
+              wait at delete.ts:904
+     FalseNotFound  the handler's NotFound while a holder keeps the resource
+              (`held`).  ConfirmNotFound (main): delete.ts:808 ->
+              confirmDeleteNotFound (delete-false-not-found.ts:32) reads the
+              resource (:39); one still read is re-sent (:48) while
+              nfResends < NfBudget (FALSE_NOT_FOUND_RESENDS), else refused
+              (:52).  Before #8713 the NotFound was taken as gone.
      Gone     a SUCCESS, or a re-send answered NotFound (the gone arm)
      Budget is per RESOURCE (takeUnsettledDeleteResend, handler-settle.ts:134):
      every caller that retries delete() shares it, so one run is this model.
@@ -31,60 +44,80 @@
    AWS traits (per run):
      pd       ticks the service still deletes after it accepted the delete
               (0..Bound)
+     held     re-send waits a holder outside this delete (the stack's own
+              instance on a Dedicated Host) keeps the resource (0..HoldBound);
+              while it does, the handler refuses the delete and answers
+              NotFound
      The handler may give up at any tick while the delete runs.
 
    ASSUMPTION (unmeasured beyond the samples above): the service finishes
    within Bound ticks, and Bound <= Budget, one tick per re-send wait.  The
    invariant holds BY that bound; a delete that outlasts every re-send still
-   surfaces its NotStabilized, which the model does not count as a finding. *)
+   surfaces its NotStabilized, which the model does not count as a finding.
+   Likewise HoldBound <= NfBudget: a holder that outlasts every re-send is
+   refused (result "failed"), never dropped. *)
 EXTENDS Naturals
 
-CONSTANTS Bound, Budget
+CONSTANTS Bound, Budget, HoldBound, NfBudget, ConfirmNotFound
 
-VARIABLES aws, pd, phase, resends, result
+VARIABLES aws, pd, phase, resends, result, held, nfResends
 
-vars == <<aws, pd, phase, resends, result>>
+vars == <<aws, pd, phase, resends, result, held, nfResends>>
 
 Init ==
   /\ aws = "live" /\ pd \in 0..Bound
   /\ phase = "send" /\ resends = 0 /\ result = "none"
+  /\ held \in 0..HoldBound /\ nfResends = 0
 
 Tick ==
   /\ aws = "deleting" /\ pd > 0
   /\ pd' = pd - 1
   /\ aws' = IF pd = 1 THEN "gone" ELSE aws
-  /\ UNCHANGED <<phase, resends, result>>
+  /\ UNCHANGED <<phase, resends, result, held, nfResends>>
 
-\* The delete is accepted (a re-send joins the running delete).
+\* The delete is accepted (a re-send joins the running delete), unless a
+\* holder keeps the resource: then the handler refuses it (FalseNotFound).
 Send ==
   /\ phase = "send"
-  /\ aws' = IF aws = "live" THEN (IF pd = 0 THEN "gone" ELSE "deleting") ELSE aws
+  /\ aws' = IF aws = "live" /\ held = 0 THEN (IF pd = 0 THEN "gone" ELSE "deleting") ELSE aws
   /\ phase' = "wait"
-  /\ UNCHANGED <<pd, resends, result>>
+  /\ UNCHANGED <<pd, resends, result, held, nfResends>>
 
 Success ==
   /\ phase = "wait" /\ aws = "gone"
   /\ phase' = "done" /\ result' = "ok"
-  /\ UNCHANGED <<aws, pd, resends>>
+  /\ UNCHANGED <<aws, pd, resends, held, nfResends>>
 
 GiveUp ==
   /\ phase = "wait" /\ aws = "deleting"
   /\ IF resends < Budget
        THEN phase' = "delay" /\ resends' = resends + 1 /\ UNCHANGED result
        ELSE phase' = "done" /\ result' = "failed" /\ UNCHANGED resends
-  /\ UNCHANGED <<aws, pd>>
+  /\ UNCHANGED <<aws, pd, held, nfResends>>
 
-\* The wait before the re-send: at least one tick of the delete passes.
+\* The handler's NotFound for a resource a holder keeps (#8713).
+FalseNotFound ==
+  /\ phase = "wait" /\ aws = "live" /\ held > 0
+  /\ IF ~ConfirmNotFound
+       THEN phase' = "done" /\ result' = "ok" /\ UNCHANGED nfResends
+       ELSE IF nfResends < NfBudget
+       THEN phase' = "delay" /\ nfResends' = nfResends + 1 /\ UNCHANGED result
+       ELSE phase' = "done" /\ result' = "failed" /\ UNCHANGED nfResends
+  /\ UNCHANGED <<aws, pd, resends, held>>
+
+\* The wait before the re-send: at least one tick of the delete passes, and
+\* of the holder's release.
 Delay ==
   /\ phase = "delay"
   /\ pd' = IF pd > 0 THEN pd - 1 ELSE 0
   /\ aws' = IF aws = "deleting" /\ pd <= 1 THEN "gone" ELSE aws
+  /\ held' = IF held > 0 THEN held - 1 ELSE 0
   /\ phase' = "send"
-  /\ UNCHANGED <<resends, result>>
+  /\ UNCHANGED <<resends, result, nfResends>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
-Next == Tick \/ Send \/ Success \/ GiveUp \/ Delay \/ Done
+Next == Tick \/ Send \/ Success \/ GiveUp \/ FalseNotFound \/ Delay \/ Done
 
 Spec == Init /\ [][Next]_vars
 
@@ -92,9 +125,11 @@ TypeOK ==
   /\ aws \in {"live", "deleting", "gone"} /\ pd \in 0..Bound
   /\ phase \in {"send", "wait", "delay", "done"}
   /\ resends \in 0..Budget /\ result \in {"none", "ok", "failed"}
+  /\ held \in 0..HoldBound /\ nfResends \in 0..NfBudget
 
 \* An accepted delete the service completes is never reported failed.
 NoFailedAcceptedDelete == result # "failed"
-\* A success means the resource is gone.
+\* A success means the resource is gone: never a record dropped over a
+\* resource still there (#8713).
 OkMeansGone == result = "ok" => aws = "gone"
 =============================================================================

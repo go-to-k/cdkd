@@ -1074,16 +1074,35 @@ describe('#2827 review — the SUCCESS-path log lines beside every masked throw'
 });
 
 describe("#2827 review — the throws the first sweeps missed, and BL1's ~40-site default arm", () => {
-  it('guardedPhysicalIdFallback masks the attribute name in its DEFAULT-VERBOSITY warn', async () => {
-    // THE MOST REACHABLE INTERPOLATION IN THE FILE, and missed by two sweeps:
-    // this helper is the `default:` arm of 38 `Fn::GetAtt` call sites, and this
-    // warn — unlike its two sibling throws, which need a shape mismatch or
-    // `--strict-getatt` — fires on every unenriched attribute.
+  it('go-to-k/cdkd#8706: the refusal of a name outside the schema masks the attribute name', async () => {
     const h = makeHarness({
       Resources: { Target: { Type: 'AWS::SQS::Queue', Properties: {} } },
     });
     h.context.resources = {
       Target: { physicalId: 'q-phys', resourceType: 'AWS::SQS::Queue' },
+    } as never;
+    const error = await h.resolver
+      .resolve({ 'Fn::GetAtt': ['Target', assembled('password')] }, h.context as never)
+      .then(
+        () => undefined,
+        (e: unknown) => e as Error
+      );
+    expect(error?.message).toMatch(/schema declares no property \*\*\*/);
+    expect(error?.message).not.toContain(PASSWORD);
+  });
+
+  it('guardedPhysicalIdFallback masks the attribute name in its DEFAULT-VERBOSITY warn', async () => {
+    // THE MOST REACHABLE INTERPOLATION IN THE FILE, and missed by two sweeps:
+    // this helper is the `default:` arm of 38 `Fn::GetAtt` call sites, and this
+    // warn — unlike its two sibling throws, which need a shape mismatch or
+    // `--strict-getatt` — fires on every unenriched attribute.
+    // A type with no committed schema: a schema's type refuses the name
+    // (go-to-k/cdkd#8706; its refusal is masked in the test below).
+    const h = makeHarness({
+      Resources: { Target: { Type: 'AWS::Example::Widget', Properties: {} } },
+    });
+    h.context.resources = {
+      Target: { physicalId: 'q-phys', resourceType: 'AWS::Example::Widget' },
     } as never;
     const resolved = await h.resolver.resolve(
       { 'Fn::GetAtt': ['Target', assembled('password')] },
