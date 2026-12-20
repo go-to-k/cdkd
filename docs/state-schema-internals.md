@@ -1657,7 +1657,10 @@ whose read-back still shows the previous value keeps that value in
 AWS may still apply the sent value. A second source is the cleared-sibling check (issue [#8175](https://github.com/go-to-k/cdkd/issues/8175)): a declared, unchanged key a fresh read proves an update cleared, and that one extra send did not restore (or whose send was interrupted), keeps the template's value in `properties` and is reported in `leftUnsettled` for one #8098 retry. The deploy's rebuilt record and
 `recordAfterRollbackUpdate` add those names (`withLeftUnsettled`). A Cloud
 Control update re-sends every unsettled name the desired side declares, never
-diffing it against the record or a read that may lag, then confirms it: the
+diffing it against the record or a read that may lag (a block the read shows
+with members AWS filled in beside the declared ones goes as one `add` per
+declared leaf, so those members stay: issue
+[#8716](https://github.com/go-to-k/cdkd/issues/8716)), then confirms it: the
 handler's own read lags too and may write nothing, so the update reads until
 AWS has held the sent value for 60 s, re-sending after the earlier write
 lands; at its bound a rollback revert fails and a deploy warns and keeps the

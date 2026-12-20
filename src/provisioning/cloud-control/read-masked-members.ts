@@ -175,7 +175,9 @@ export function keysHoldingMaskedMembers(
  * a key the patch left out is added beside the change. A patch that writes
  * nothing is returned as it is: nothing is sent then. It runs after every
  * other correction, so a row's key must hold no member those carry (a
- * create-only or read-only one; the population test checks it).
+ * create-only or read-only one; the population test checks it). The whole
+ * `add` also replaces the declared-leaf re-send of an unsettled key
+ * (go-to-k/cdkd#8716), so such a key drops members AWS filled in beside it.
  */
 export function withMaskedReadMembersResent(
   resourceType: string,

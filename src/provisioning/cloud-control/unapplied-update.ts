@@ -185,26 +185,34 @@ export function keepStepUnapplied(
 /**
  * go-to-k/cdkd#8098: the top-level names of the detector's paths, for the
  * update result's `leftUnsettled`. A member path names its top-level key: the
- * record holds names only, and a later re-send of the whole key carries the
- * member.
+ * record holds names only, and a later re-send of the key's declared leaves
+ * carries the member.
  */
 export function unappliedTopLevelNames(paths: readonly UnappliedPath[]): string[] {
   return [...new Set(paths.map((path) => path[0]!))].sort();
 }
 
 /**
- * go-to-k/cdkd#8098: the update's patch generator, with an `add` of the
- * desired value appended for each unsettled name the `desired` side declares
- * and no op of the patch already writes, so it is sent whatever the previous
- * side holds. The previous side cannot tell what AWS will hold: the record
- * kept the value before a send whose read-back lagged (go-to-k/cdkd#7099),
- * and the engine's live read (`settleUnsettledPrevious`) can lag the same
- * way, which made a rollback revert of such a key send nothing while the
- * forward value landed after it. The previous bag itself is left as it is,
- * so every later reader of it (the #7099 detector, the nested carry, an
- * interface's secondary addresses) still compares against it. A name
- * `desired` omits gets no op, so a removal stays the generator's `remove`.
- * Re-sending a value AWS already holds is a no-op write.
+ * go-to-k/cdkd#8098: the update's patch generator, with each unsettled name
+ * the `desired` side declares sent whatever the previous side holds. The
+ * previous side cannot tell what AWS will hold: the record kept the value
+ * before a send whose read-back lagged (go-to-k/cdkd#7099), and the engine's
+ * live read (`settleUnsettledPrevious`) can lag the same way, which made a
+ * rollback revert of such a key send nothing while the forward value landed
+ * after it. The previous bag itself is left as it is, so every later reader of
+ * it (the #7099 detector, the nested carry, an interface's secondary
+ * addresses) still compares against it. A name `desired` omits gets no op, so
+ * a removal stays the generator's `remove`.
+ *
+ * go-to-k/cdkd#8716: a name the generator wrote as a whole `add` only
+ * because the previous side (the engine's live read) holds members beside the
+ * declared ones, every declared one showing, is sent as its declared leaves
+ * ({@link declaredLeafOps}) in place of that `add`, a no-op write over the
+ * value AWS holds. A name no op writes is appended whole: its previous side
+ * shows no member beside the declared ones, and a read that lagged a forward
+ * write may not hold the objects a leaf `add` needs (`noSuchPath`). Any other
+ * change keeps the generator's op. A nested member the template dropped
+ * cannot be told from one AWS filled in, so it stays (go-to-k/cdkd#8724).
  */
 export function resender(
   generator: Pick<JsonPatchGenerator, 'generatePatch'>,
@@ -212,15 +220,63 @@ export function resender(
   names: ReadonlySet<string> | undefined
 ): (previous: Record<string, unknown>) => JsonPatchOp[] {
   return (previous) => {
-    const patch = generator.generatePatch(previous, desired as Record<string, unknown>);
+    let patch = generator.generatePatch(previous, desired as Record<string, unknown>);
     for (const name of names ?? []) {
-      if (desired[name] === undefined) continue;
-      const path = `/${name.replace(/~/g, '~0').replace(/\//g, '~1')}`;
-      if (patch.some((op) => op.path === path || op.path.startsWith(`${path}/`))) continue;
-      patch.push({ op: 'add', path, value: desired[name] });
+      const value = desired[name];
+      if (value === undefined) continue;
+      const path = pointerSegment(name);
+      const own = patch.filter((op) => op.path === path || op.path.startsWith(`${path}/`));
+      if (own.length === 0) {
+        patch.push({ op: 'add', path, value });
+      } else if (
+        own.length === 1 &&
+        own[0]!.op === 'add' &&
+        own[0]!.path === path &&
+        isObject(value) &&
+        isObject(previous[name]) &&
+        !holdsStandIn(value) &&
+        !holdsStandIn(previous[name]) &&
+        showsDesired(value, previous[name])
+      ) {
+        const leaves = declaredLeafOps([name], value, previous[name]);
+        patch = patch.flatMap((op) => (op === own[0] ? leaves : [op]));
+      }
     }
     return patch;
   };
+}
+
+/**
+ * go-to-k/cdkd#8716: an `add` for each leaf `value` declares under `path`,
+ * never one carrying a whole object where `base` (what AWS holds there) is an
+ * object too. Cloud Control applies a patch to the model it reads, so a
+ * whole-object `add` drops every member AWS filled in beyond the declared
+ * ones, and the handler reads that as a change: measured in us-east-1 on
+ * 2026-12-20, an `AWS::OpenSearchService::Domain` refused
+ * `add /EncryptionAtRestOptions {Enabled: true}` (its read model also holds
+ * `KmsKeyId`) `NotUpdatable`, and a Cloud Control `AWS::DynamoDB::Table`'s
+ * `RecoveryPeriodInDays` 10 went back to 35 under
+ * `add /PointInTimeRecoverySpecification {PointInTimeRecoveryEnabled: true}`,
+ * while `add /PointInTimeRecoverySpecification/PointInTimeRecoveryEnabled true`
+ * kept it. CloudFormation's handler sees an unchanged block as no change.
+ *
+ * A leaf is a scalar or a list (a list's elements have no stable address once
+ * AWS reorders them). An empty object declares no member, so it sends nothing.
+ * Where `base` holds no object, the whole declared value is one `add`: an
+ * `add` under an object the model lacks is refused `noSuchPath` (measured).
+ */
+export function declaredLeafOps(path: UnappliedPath, value: unknown, base: unknown): JsonPatchOp[] {
+  if (!isObject(value) || !isObject(base)) {
+    return [{ op: 'add', path: path.map(pointerSegment).join(''), value }];
+  }
+  return Object.keys(value)
+    .filter((member) => value[member] !== undefined)
+    .flatMap((member) => declaredLeafOps([...path, member], value[member], base[member]));
+}
+
+/** `/name` with JSON Pointer escaping (RFC 6901). */
+function pointerSegment(name: string): string {
+  return `/${name.replace(/~/g, '~0').replace(/\//g, '~1')}`;
 }
 
 /**

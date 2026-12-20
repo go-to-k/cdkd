@@ -28,6 +28,8 @@ export class OpenSearchDomainStack extends cdk.Stack {
     // L2 Domain for robust, battle-tested defaults (no VPC / no fine-grained
     // access control — a public single-node domain with no access policy is
     // inaccessible but valid, which is all this read-only endpoint test needs).
+    // `CDKD_TEST_UPDATE` is a comma-separated list of the update phases below.
+    const updates = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
     const domain = new opensearch.Domain(this, 'Domain', {
       // Explicit name (3-28 chars, lowercase letter-first) so verify.sh's
       // orphan sweep can match it deterministically; without it AWS
@@ -43,6 +45,12 @@ export class OpenSearchDomainStack extends cdk.Stack {
         volumeSize: 10,
         volumeType: cdk.aws_ec2.EbsDeviceVolumeType.GP3,
       },
+      // Encrypted at rest from the start (issue #8716): AWS then fills
+      // `EncryptionAtRestOptions.KmsKeyId` / `EncryptionMode` beside the
+      // declared `Enabled`, the block a re-send must not drop. Step 2c's
+      // `CDKD_TEST_UPDATE=...,encryption-off` asks to disable it, which
+      // OpenSearch refuses on a live domain.
+      encryptionAtRest: { enabled: !updates.includes('encryption-off') },
       // RETAIN is the L2 default for this stateful resource; force DESTROY so
       // the integ leaves no orphan.
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -58,7 +66,7 @@ export class OpenSearchDomainStack extends cdk.Stack {
     // domain declares neither `AdvancedOptions` nor `AIMLOptions`, and Cloud
     // Control reads back defaults for both that `UpdateDomainConfig` refuses
     // unless the update drops them (issue #6676).
-    if (process.env.CDKD_TEST_UPDATE === 'policy') {
+    if (updates.includes('policy')) {
       cfnDomain.accessPolicies = {
         Version: '2012-10-17',
         Statement: [
