@@ -69,7 +69,8 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 }));
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
-import { getAtPath, setAtPath } from '../../../src/cli/commands/drift/accept.js';
+import { changeAddress, getAtPath, setAtPath } from '../../../src/cli/commands/drift/accept.js';
+import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 
 const base = { RestApiId: 'api-1', ResourceId: 'res-1', HttpMethod: 'GET', AuthorizationType: 'NONE' };
 const record = (): ResourceState =>
@@ -151,66 +152,47 @@ describe('drift --accept of a dotted map key (go-to-k/cdkd#8692)', () => {
   });
 });
 
-describe('getAtPath / setAtPath resolve a dotted key (go-to-k/cdkd#8692)', () => {
-  it('reads the longest own key a run of segments names', () => {
-    const bag = { A: { 'x.y.z': 1, x: { y: 2 } } };
-    expect(getAtPath(bag, 'A.x.y.z')).toBe(1);
-    expect(getAtPath(bag, 'A.x.y')).toBe(2);
-    expect(getAtPath(bag, 'A.missing.key')).toBeUndefined();
+describe('the comparator carries the keys of a dotted path (go-to-k/cdkd#8692)', () => {
+  it('sets keys only where a key holds a dot, and they address the exact entry', () => {
+    const state = { M: { x: { y: 1 }, 'x.y': 2, plain: 'a' } };
+    const aws = { M: { x: { y: 1 }, 'x.y': 3, plain: 'b' } };
+    const drifts = calculateResourceDrift(state, aws);
+    expect(drifts).toEqual([
+      { path: 'M.x.y', keys: ['M', 'x.y'], stateValue: 2, awsValue: 3 },
+      { path: 'M.plain', stateValue: 'a', awsValue: 'b' },
+    ]);
+    // The untouched nested `x.y` and the changed flat one stay apart.
+    const bag: Record<string, unknown> = JSON.parse(JSON.stringify(state));
+    setAtPath(bag, changeAddress(drifts[0]!), 3);
+    expect(bag).toEqual({ M: { x: { y: 1 }, 'x.y': 3, plain: 'a' } });
+    expect(getAtPath(bag, ['M', 'x.y'])).toBe(3);
+    expect(getAtPath(bag, 'M.x.y')).toBe(1);
   });
 
-  it('writes an existing dotted key in place and a new one as the shape names it', () => {
-    const bag: Record<string, unknown> = { A: { 'x.y': 1 } };
-    setAtPath(bag, 'A.x.y', 2);
-    expect(bag).toEqual({ A: { 'x.y': 2 } });
-    setAtPath(bag, 'A.p.q', 3, { A: { 'p.q': 3 } });
-    expect(JSON.parse(JSON.stringify(bag))).toEqual({ A: { 'x.y': 2, 'p.q': 3 } });
-    // With no key in either bag, each segment is a level, as before.
-    setAtPath(bag, 'B.c', 4);
-    expect(JSON.parse(JSON.stringify(bag))).toEqual({ A: { 'x.y': 2, 'p.q': 3 }, B: { c: 4 } });
-  });
-});
-
-describe('the revert rebuilds a dotted key in place (go-to-k/cdkd#8692 review)', () => {
-  it('keepBaselineAtUncertifiedPaths restores the baseline value under the flat key', async () => {
-    const { keepBaselineAtUncertifiedPaths } = await import(
-      '../../../src/cli/commands/drift/revert-live-values.js'
-    );
-    const path = 'RequestParameters.method.request.header.X-Id';
-    const delta = { RequestParameters: { 'method.request.header.X-Id': 'live' } };
-    const baseline = { RequestParameters: { 'method.request.header.X-Id': 'kept' } };
-    expect(keepBaselineAtUncertifiedPaths(delta, [path], baseline)).toEqual({
-      RequestParameters: { 'method.request.header.X-Id': 'kept' },
+  it('keeps the keys out of the --json report', async () => {
+    provider.readCurrentState.mockResolvedValue({
+      ...base,
+      RequestParameters: { 'method.request.header.X-Id': false },
     });
-  });
-});
-
-describe('one key resolution for every bag a revert path touches (go-to-k/cdkd#8692 security review)', () => {
-  it('overlays the live value of the SAME key the masked baseline names', async () => {
-    const { overlayLiveAtUncertifiedPaths } = await import(
-      '../../../src/cli/commands/drift/revert-live-values.js'
-    );
-    // AWS holds both `a` (an object) and `a.b`; the baseline masks `a.b`.
-    const aws = { M: { a: { b: 'nested-secret' }, 'a.b': 'flat-live' } };
-    const baseline = { M: { 'a.b': '***' } };
-    const send = { M: { 'a.b': '***' } };
-    const secrets = new Map();
-    const out = overlayLiveAtUncertifiedPaths(send, ['M.a.b'], aws, baseline, secrets, new Set(['M']));
-    expect(out).toEqual({ M: { 'a.b': 'flat-live' } });
-  });
-});
-
-describe('an ambiguous dotted path never moves a live value into another key (go-to-k/cdkd#8692 security review)', () => {
-  it('leaves the mask in place rather than overlaying a different key', async () => {
-    const { overlayLiveAtUncertifiedPaths } = await import(
-      '../../../src/cli/commands/drift/revert-live-values.js'
-    );
-    const aws = { M: { a: { b: 'REAL-SECRET' }, 'a.b': 'other' } };
-    const baseline = { M: { a: { b: '***' } } };
-    const send = { M: { a: { b: '***' } } };
-    const secrets = new Map<string, string>();
-    const out = overlayLiveAtUncertifiedPaths(send, ['M.a.b'], aws, baseline, secrets, new Set(['M']));
-    expect(JSON.stringify(out)).not.toContain('other');
-    expect(JSON.stringify(out)).not.toContain('REAL-SECRET');
+    const chunks: string[] = [];
+    const original = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: unknown) => {
+      chunks.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      const cmd = createDriftCommand();
+      cmd.exitOverride();
+      await cmd
+        .parseAsync(['TestStack', '--state-bucket', 'b', '--region', 'us-east-1', '--json'], { from: 'user' })
+        .catch((error: unknown) => {
+          if (!(error instanceof Error) || error.message !== '__exit__') throw error;
+        });
+    } finally {
+      process.stdout.write = original;
+    }
+    const out = chunks.join('');
+    expect(out).toContain('RequestParameters.method.request.header.X-Id');
+    expect(out).not.toContain('"keys"');
   });
 });

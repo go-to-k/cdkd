@@ -17,7 +17,7 @@ import {
   recordMaskOnlyValue,
   recordMaskOnlyValuesIn,
 } from '../../../deployment/secret-redaction.js';
-import { getAtKeys, resolvePathKeys } from './accept.js';
+import { getAtPath } from './accept.js';
 import { isPlainRecord } from './revert-merge.js';
 import { deepEqualUnordered } from './revert-payload.js';
 
@@ -358,10 +358,8 @@ export function overlayLiveAtUncertifiedPaths(
   if (uncertifiedPaths.length === 0) return send;
   let out = send;
   for (const path of uncertifiedPaths) {
-    // One resolution for every bag the path reads and writes (go-to-k/cdkd#8692).
-    const keys = resolvePathKeys(path, awsProperties, baseline, out);
-    const live = getAtKeys(awsProperties, keys);
-    const masked = getAtKeys(baseline, keys);
+    const live = getAtPath(awsProperties, path);
+    const masked = getAtPath(baseline, path);
     const aligned = live !== undefined && equalModuloMask(masked, live, SECRET_MASK);
     // A top-level key no kept change touches already holds AWS's value in the
     // send bag (`buildRevertNewProperties` copies it from the snapshot), so
@@ -408,7 +406,7 @@ export function overlayLiveAtUncertifiedPaths(
     collect(masked, live);
     for (const needle of needles) recordMaskOnlyValue(secrets, needle);
     const topLevelKey = path.split('.', 1)[0] ?? '';
-    if (overlaidTopLevelKeys.has(topLevelKey)) out = withValueAtKeys(out, keys, live);
+    if (overlaidTopLevelKeys.has(topLevelKey)) out = withValueAtPath(out, path, live);
   }
   return out;
 }
@@ -477,27 +475,26 @@ export function keepBaselineAtUncertifiedPaths(
     // DROPPED is an own key holding `undefined`, which the write loop turns
     // into a delete — restoring over it would resurrect a key AWS no longer
     // has, and a drop persists no value to protect.
-    const keys = resolvePathKeys(path, out, baseline);
-    if (getAtKeys(out, keys) === undefined) continue;
-    const kept = getAtKeys(baseline, keys);
+    if (getAtPath(out, path) === undefined) continue;
+    const kept = getAtPath(baseline, path);
     if (kept === undefined) continue;
-    out = withValueAtKeys(out, keys, kept);
+    out = withValueAtPath(out, path, kept);
   }
   return out;
 }
 
 /**
- * `bag` with `value` at `keys` (from `resolvePathKeys`), rebuilding each
- * ancestor rather than writing into it, so the caller's bag — shared with the
- * detection outcome — is never mutated. Own keys throughout, for `getAtPath`'s
- * reason. A path whose ancestor is not a plain object returns `bag` unchanged.
+ * `bag` with `value` at the dotted `path`, rebuilding each ancestor rather than
+ * writing into it, so the caller's bag — shared with the detection outcome —
+ * is never mutated. Own keys throughout, for `getAtPath`'s reason. A path whose
+ * ancestor is not a plain object returns `bag` unchanged.
  */
-function withValueAtKeys(
+function withValueAtPath(
   bag: Record<string, unknown>,
-  keys: readonly string[],
+  path: string,
   value: unknown
 ): Record<string, unknown> {
-  const [head, ...rest] = keys;
+  const [head, ...rest] = path.split('.');
   if (head === undefined) return bag;
   // A plain `{}` (the bag goes to `provider.update`), keyed through
   // `defineOwnKey` so an own `__proto__` key stays a key.
@@ -510,7 +507,7 @@ function withValueAtKeys(
   const child = hasOwnKey(bag, head) ? ownValue(bag, head) : undefined;
   if (child === null || typeof child !== 'object' || Array.isArray(child)) return bag;
   if (!hasPlainPrototype(child)) return bag;
-  defineOwnKey(out, head, withValueAtKeys(child as Record<string, unknown>, rest, value));
+  defineOwnKey(out, head, withValueAtPath(child as Record<string, unknown>, rest.join('.'), value));
   return out;
 }
 

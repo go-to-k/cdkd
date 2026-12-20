@@ -240,16 +240,21 @@ DRIFT_RC=$?
 set -e
 printf '%s\n' "${DRIFT_OUT}" | sed 's/^/    | /'
 expect_eq "phase 2c: cdkd drift exit code" "${DRIFT_RC}" "1"
-grep -qF 'RequestParameters.method.request.header.X-Id8692' <<<"${DRIFT_OUT}" \
-  || { echo "FAIL: phase 2c: the drift report does not name the header parameter" >&2; exit 1; }
+for p in RequestParameters.method.request.header.X-Id8692 RequestParameters.method.request.querystring.q8692; do
+  grep -qF "${p}" <<<"${DRIFT_OUT}" || { echo "FAIL: phase 2c: the drift report does not name ${p}" >&2; exit 1; }
+done
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept -y
 ITEMS_GET_LID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -r --arg id "${PLAIN_ID}|${ITEMS_RES}|GET" \
   '[.resources | to_entries[] | select(.value.resourceType == "AWS::ApiGateway::Method" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else empty end')"
 [ -n "${ITEMS_GET_LID}" ] || { echo "FAIL: phase 2c: no single AWS::ApiGateway::Method record holds the /items GET" >&2; exit 1; }
 # THE ARM: the accepted baseline holds both values under the flat keys, nothing nested.
-expect_eq "phase 2c: accepted request parameters" "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
-  | jq -c --arg l "${ITEMS_GET_LID}" '.resources[$l].observedProperties.RequestParameters')" \
+STATE_NOW="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+expect_eq "phase 2c: accepted request parameters" "$(jq -cS --arg l "${ITEMS_GET_LID}" \
+  '.resources[$l].observedProperties.RequestParameters' <<<"${STATE_NOW}")" \
   '{"method.request.header.X-Id8692":true,"method.request.querystring.q8692":false}'
+# --accept writes the observed baseline only; the template's properties stay.
+expect_eq "phase 2c: properties keep the template's parameters" "$(jq -cS --arg l "${ITEMS_GET_LID}" \
+  '.resources[$l].properties.RequestParameters' <<<"${STATE_NOW}")" '{"method.request.header.X-Id8692":false}'
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 
 echo "==> Phase 3: drift --revert refuses to replace a Resource (go-to-k/cdkd#6638)"

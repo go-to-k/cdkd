@@ -41,6 +41,20 @@ import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-path
 import { displayDriftPath } from './report.js';
 
 /**
+ * A path as keys: a dotted path split on `.`, or the keys a drift change
+ * carries when one of them holds a dot (go-to-k/cdkd#8692), which a dotted
+ * path cannot spell.
+ */
+function segmentsOf(path: string | readonly string[]): readonly string[] {
+  return typeof path === 'string' ? path.split('.') : path;
+}
+
+/** Where a drift change sits in a bag: its keys when it carries them, else its path. */
+export function changeAddress(change: PropertyDrift): string | readonly string[] {
+  return change.keys ?? change.path;
+}
+
+/**
  * Read the value at a dotted path, or `undefined` when any segment is missing.
  * The read counterpart of {@link setAtPath}, and it parses the same subset:
  * the drift comparator only synthesizes paths through plain objects.
@@ -60,61 +74,15 @@ import { displayDriftPath } from './report.js';
  * normalisers keep the key as an own key on both sides) a top-level
  * `__proto__` drift also reaches both through the command.
  */
-export function getAtPath(source: unknown, path: string): unknown {
+export function getAtPath(source: unknown, path: string | readonly string[]): unknown {
   if (path.length === 0) return source;
-  return getAtKeys(source, resolvePathKeys(path, source));
-}
-
-/**
- * The keys a dotted `path` names, level by level, resolved ONCE against every
- * bag a caller reads or writes at it (go-to-k/cdkd#8692): each bag then
- * addresses the same key, even where a map holds both `a` and `a.b`.
- */
-export function resolvePathKeys(path: string, ...bags: unknown[]): string[] {
-  const segments = path.split('.');
-  const keys: string[] = [];
-  let cursors = bags;
-  for (let i = 0; i < segments.length;) {
-    const [key, after] = pathKeyAt(segments, i, ...cursors);
-    keys.push(key);
-    cursors = cursors.map((c) => (isRecord(c) && hasOwnKey(c, key) ? c[key] : undefined));
-    i = after;
-  }
-  return keys;
-}
-
-/** The value at `keys` (from {@link resolvePathKeys}), OWN keys only. */
-export function getAtKeys(source: unknown, keys: readonly string[]): unknown {
   let cursor: unknown = source;
-  for (const key of keys) {
+  for (const segment of segmentsOf(path)) {
     if (cursor === null || typeof cursor !== 'object' || Array.isArray(cursor)) return undefined;
-    if (!hasOwnKey(cursor, key)) return undefined;
-    cursor = (cursor as Record<string, unknown>)[key];
+    if (!hasOwnKey(cursor, segment)) return undefined;
+    cursor = (cursor as Record<string, unknown>)[segment];
   }
   return cursor;
-}
-
-/**
- * The key a dotted path names at `segments[i]`, and the index after it
- * (go-to-k/cdkd#8692). The comparator joins keys with `.` unescaped, so a map
- * key holding dots (API Gateway's `method.request.header.X`) spans several
- * segments: the LONGEST run of segments that is an own key of one of `bags`
- * at this level is the key, else the single segment.
- */
-export function pathKeyAt(
-  segments: readonly string[],
-  i: number,
-  ...bags: unknown[]
-): [string, number] {
-  for (let end = segments.length; end > i + 1; end--) {
-    const candidate = segments.slice(i, end).join('.');
-    if (bags.some((bag) => isRecord(bag) && hasOwnKey(bag, candidate))) return [candidate, end];
-  }
-  return [segments[i]!, i + 1];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**
@@ -131,25 +99,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export function setAtPath(
   target: Record<string, unknown>,
-  path: string,
-  value: unknown,
-  shape?: unknown
+  path: string | readonly string[],
+  value: unknown
 ): void {
   if (path.length === 0) {
     return;
   }
-  const segments = path.split('.');
+  const segments = segmentsOf(path);
   let cursor: Record<string, unknown> = target;
-  // `shape` (the read-back the change came from) names a dotted key the
-  // target does not hold yet: one added out of band (go-to-k/cdkd#8692).
-  let model: unknown = shape;
-  for (let i = 0; ;) {
-    const [key, after] = pathKeyAt(segments, i, cursor, model);
-    model = isRecord(model) && hasOwnKey(model, key) ? model[key] : undefined;
-    if (after >= segments.length) {
-      defineOwnKey(cursor, key, value);
-      return;
-    }
+  for (let i = 0; i < segments.length - 1; i++) {
+    const key = segments[i]!;
     const next = ownValue(cursor, key);
     if (next === undefined || next === null || typeof next !== 'object' || Array.isArray(next)) {
       const fresh: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
@@ -158,8 +117,8 @@ export function setAtPath(
     } else {
       cursor = next as Record<string, unknown>;
     }
-    i = after;
   }
+  defineOwnKey(cursor, segments[segments.length - 1]!, value);
 }
 
 // `hasOwnKey` / `ownValue` / `defineOwnKey` / `hasPlainPrototype` were
@@ -458,9 +417,8 @@ export async function runAccept(
           const raw = acceptRawReadValue(outcome.resourceType, change.path, outcome.awsProperties);
           setAtPath(
             newBaseline,
-            change.path,
-            raw === undefined ? change.awsValue : raw.value,
-            outcome.awsProperties
+            changeAddress(change),
+            raw === undefined ? change.awsValue : raw.value
           );
           accepted.push(change);
         }
@@ -547,13 +505,13 @@ export async function runAccept(
         // `postgres`) when the readback list no longer pairs with it; the
         // accepted value keeps it, as the report shows it.
         for (const change of accepted) {
-          const kept = getAtPath(redactedBaseline, change.path);
+          const kept = getAtPath(redactedBaseline, changeAddress(change));
           const restored = restoreRecordedLiterals(
-            getAtPath(newBaseline, change.path),
+            getAtPath(newBaseline, changeAddress(change)),
             kept,
             recordedLiteralsAt(existing.properties ?? {}, change.path)
           );
-          if (restored !== kept) setAtPath(redactedBaseline, change.path, restored);
+          if (restored !== kept) setAtPath(redactedBaseline, changeAddress(change), restored);
         }
         let recordedChanges = 0;
         for (const change of accepted) {
@@ -567,7 +525,9 @@ export async function runAccept(
           const written =
             acceptRawReadValue(outcome.resourceType, change.path, outcome.awsProperties) ??
             ({ value: change.awsValue } as const);
-          if (deepEqualUnordered(getAtPath(redactedBaseline, change.path), written.value)) {
+          if (
+            deepEqualUnordered(getAtPath(redactedBaseline, changeAddress(change)), written.value)
+          ) {
             recordedChanges++;
             continue;
           }
