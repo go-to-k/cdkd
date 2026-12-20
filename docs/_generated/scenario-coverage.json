@@ -4175,6 +4175,11 @@
       ]
     },
     {
+      "name": "verified-access-endpoint-policy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "vpc-lambda",
       "annotated": true,
       "scenarios": [
@@ -5507,6 +5512,7 @@
     "termination-protection",
     "unrecognized-key-autoroute",
     "update-deleted-outside",
+    "verified-access-endpoint-policy",
     "vpclattice-default-name",
     "vpclattice-rule-update",
     "vpclattice-vpc-association-sg",

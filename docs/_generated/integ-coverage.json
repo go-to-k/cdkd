@@ -4392,6 +4392,7 @@
         "tags-propagation",
         "unrecognized-key-autoroute",
         "update-replace",
+        "verified-access-endpoint-policy",
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpclattice-vpc-association-sg"
@@ -4647,6 +4648,10 @@
           "l2",
           "literal"
         ],
+        "verified-access-endpoint-policy": [
+          "l1",
+          "literal"
+        ],
         "vpc-lambda": [
           "l2"
         ],
@@ -4862,6 +4867,7 @@
         "subnet-mappublicip-removal",
         "superseded-sg-destroy-order",
         "tags-propagation",
+        "verified-access-endpoint-policy",
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
@@ -5312,6 +5318,10 @@
         ],
         "tags-propagation": [
           "l1"
+        ],
+        "verified-access-endpoint-policy": [
+          "l1",
+          "literal"
         ],
         "vpc-lambda": [
           "l2"
@@ -5982,6 +5992,7 @@
         "subnet-mappublicip-removal",
         "superseded-sg-destroy-order",
         "tags-propagation",
+        "verified-access-endpoint-policy",
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
@@ -6490,6 +6501,10 @@
         ],
         "tags-propagation": [
           "l1"
+        ],
+        "verified-access-endpoint-policy": [
+          "l1",
+          "literal"
         ],
         "vpc-lambda": [
           "l2"
@@ -9733,7 +9748,8 @@
         "s3-replication-and-filter",
         "s3-vectors",
         "sqs-esm-max-concurrency",
-        "stepfunctions-removal-keep"
+        "stepfunctions-removal-keep",
+        "verified-access-endpoint-policy"
       ],
       "signals": {
         "cc-rds-omissions": [
@@ -9848,6 +9864,10 @@
         ],
         "stepfunctions-removal-keep": [
           "l2"
+        ],
+        "verified-access-endpoint-policy": [
+          "l2",
+          "literal"
         ]
       }
     },
@@ -15113,6 +15133,9 @@
     "AWS::EC2::VPCDHCPOptionsAssociation",
     "AWS::EC2::VPCPeeringConnection",
     "AWS::EC2::VPNGateway",
+    "AWS::EC2::VerifiedAccessEndpoint",
+    "AWS::EC2::VerifiedAccessGroup",
+    "AWS::EC2::VerifiedAccessInstance",
     "AWS::EC2::VerifiedAccessTrustProvider",
     "AWS::EC2::Volume",
     "AWS::EC2::VolumeAttachment",
