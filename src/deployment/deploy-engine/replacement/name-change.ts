@@ -264,20 +264,7 @@ async function checkReplacementNameChange(
   ) {
     return undefined;
   }
-  // go-to-k/cdkd#5143: the holder may be this resource's own copy that an
-  // earlier rolled-back deploy kept; say so only when the history shows it.
-  const keptByRollback =
-    (await deps.rollbackRetainedCopies?.(input.stackName).catch(() => [])) ?? [];
-  const ownRetainedCopy = keptByRollback.some(
-    (copy) =>
-      copy.logicalId === logicalId &&
-      copy.resourceType === resourceType &&
-      probeFoundSameId(resourceType, copy.physicalId, found.physicalId)
-  );
-  // Worded from what the history records, not as a fact about the live
-  // holder: the copy may since have been deleted and the name taken by an
-  // unrelated resource, which the advice must not tell anyone to delete.
-  // go-to-k/cdkd#8751: or a record of this stack's own state, in any of its
+  // go-to-k/cdkd#8751: the holder is a record of this stack's own state, in any of its
   // containers (an old copy an earlier deploy replaced and keeps to delete,
   // another resource of the stack, a rollback's orphan record).
   const ownRecord = ownStateRecordHolding(deps.ownStateRecords?.(), resourceType, (id) =>
@@ -296,6 +283,19 @@ async function checkReplacementNameChange(
       )
     );
   }
+  // go-to-k/cdkd#5143: the holder may be this resource's own copy that an
+  // earlier rolled-back deploy kept; say so only when the history shows it.
+  const keptByRollback =
+    (await deps.rollbackRetainedCopies?.(input.stackName).catch(() => [])) ?? [];
+  const ownRetainedCopy = keptByRollback.some(
+    (copy) =>
+      copy.logicalId === logicalId &&
+      copy.resourceType === resourceType &&
+      probeFoundSameId(resourceType, copy.physicalId, found.physicalId)
+  );
+  // Worded from what the history records, not as a fact about the live
+  // holder: the copy may since have been deleted and the name taken by an
+  // unrelated resource, which the advice must not tell anyone to delete.
   const remedy = ownRetainedCopy
     ? `This stack's event history records that a rolled-back deploy kept ` +
       `${displaySafe(logicalId)}'s replacement under this name because of ` +

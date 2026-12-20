@@ -257,12 +257,13 @@ be created while it exists: the usual case is reverting a rename after a
 warning naming the old resource, and the deploy refuses the replacement before
 creating anything. To go back to the old resource, run `cdkd rollback`, which
 takes it back and deletes the new one; do not delete it by hand, since it is
-the resource as it was before that deploy. The diff warns the same way when
-another resource of the stack holds the name. The warning does not change the
-exit code, since only the deploy reads whether the holder still exists.
+the resource as it was before that deploy. The diff warns only when the
+template asks to re-create that old resource exactly, with every property as
+recorded. The warning does not change the exit code, since only the deploy
+reads whether the old resource still exists.
 
 ```text
-  Warning: NamedQ051E0205 (AWS::SQS::Queue) is replaced under a name a resource of this stack's state holds, ...
+  Warning: NamedQ051E0205 (AWS::SQS::Queue) is replaced under a name an old copy of it in this stack's state holds, ...
 ```
 
 ```text

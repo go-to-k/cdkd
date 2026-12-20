@@ -246,7 +246,10 @@ describe('DeployEngine — a plain CREATE onto a name another resource holds (#4
       const err = await create(engine, QUEUE, { QueueName: 'their-queue' });
 
       expect(err!.message).toContain("a resource of this stack's state already holds that name");
-      expect(err!.message).toContain('The holder is');
+      expect(err!.message).toContain(
+        container === 'orphans' ? 'orphan record of Old' : "this stack's own old copy of Old"
+      );
+      expect(err!.message).not.toContain('if it is yours');
       expect(err!.message).not.toContain('cdkd import');
       expect(h.provider.create).not.toHaveBeenCalled();
     }

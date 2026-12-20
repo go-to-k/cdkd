@@ -37,6 +37,7 @@ import { prepareCreateFirstFinalSnapshot } from './delete-context.js';
 import { deleteReplacedAfterCreate } from './delete-replaced.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
 import { ownNameHolderAdvice } from '../../own-name-holder.js';
+import { refusedBeforeApplyingUnlessReplayed } from '../../own-name-holder.js';
 
 /**
  * The create-first order for a replacement whose name is KNOWN to move off
@@ -178,43 +179,46 @@ export async function createFirstThenDeleteOld(
     }
     // Marked: the message quotes the collision text, which the recreate
     // retry classifier would otherwise retry for minutes.
-    throw markNonRetryable(
-      new CdkdError(
-        maskName(
-          `${displaySafe(logicalId)} (${displaySafe(resourceType)}) requires replacement ` +
-            `(${input.trigger}), and cdkd created the new resource first because its name ` +
-            `differs, but the create collided: ${createMsg}. If the collision is on the ` +
-            `requested name: ${renderReplacementNameChange(input.change, input.createProps, input.oldResourceType)}. Nothing was deleted` +
-            (retainOld ? ` (UpdateReplacePolicy: Retain keeps the old resource in place)` : '') +
-            `. ` +
-            // go-to-k/cdkd#8751: a holder this stack's own state records.
-            (ownNameHolderAdvice(
-              deps.ownStateRecords?.(),
-              input.stackName,
-              logicalId,
-              resourceType,
-              input.createProps
-            ) ??
-              `Choose a name no other resource holds, or delete the resource holding it if it ` +
-                `is yours.`) +
-            generatedReplacementHolderAdvice({
-              stackName: input.stackName,
-              logicalId,
-              change: input.change,
-              oldPhysicalId: currentResource.physicalId,
-              oldResourceType: currentResource.resourceType,
-              // The printing bag too: the old name can be secret-derived.
-              mask: (text: string) =>
-                maskName(
-                  maskSecretsInText(
-                    text,
-                    unionOfSecretBags([secrets, printingSecretsFor(deps.secretsRun(), logicalId)])
-                  )
-                ),
-            })
-        ),
-        'NAMED_REPLACEMENT_COLLISION',
-        createError instanceof Error ? createError : undefined
+    throw refusedBeforeApplyingUnlessReplayed(
+      createError,
+      markNonRetryable(
+        new CdkdError(
+          maskName(
+            `${displaySafe(logicalId)} (${displaySafe(resourceType)}) requires replacement ` +
+              `(${input.trigger}), and cdkd created the new resource first because its name ` +
+              `differs, but the create collided: ${createMsg}. If the collision is on the ` +
+              `requested name: ${renderReplacementNameChange(input.change, input.createProps, input.oldResourceType)}. Nothing was deleted` +
+              (retainOld ? ` (UpdateReplacePolicy: Retain keeps the old resource in place)` : '') +
+              `. ` +
+              // go-to-k/cdkd#8751: a holder this stack's own state records.
+              (ownNameHolderAdvice(
+                deps.ownStateRecords?.(),
+                input.stackName,
+                logicalId,
+                resourceType,
+                input.createProps
+              ) ??
+                `Choose a name no other resource holds, or delete the resource holding it if it ` +
+                  `is yours.`) +
+              generatedReplacementHolderAdvice({
+                stackName: input.stackName,
+                logicalId,
+                change: input.change,
+                oldPhysicalId: currentResource.physicalId,
+                oldResourceType: currentResource.resourceType,
+                // The printing bag too: the old name can be secret-derived.
+                mask: (text: string) =>
+                  maskName(
+                    maskSecretsInText(
+                      text,
+                      unionOfSecretBags([secrets, printingSecretsFor(deps.secretsRun(), logicalId)])
+                    )
+                  ),
+              })
+          ),
+          'NAMED_REPLACEMENT_COLLISION',
+          createError instanceof Error ? createError : undefined
+        )
       )
     );
   }

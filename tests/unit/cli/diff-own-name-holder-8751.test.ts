@@ -102,7 +102,7 @@ describe('cdkd diff: a replacement onto a superseded old copy name (#8751)', () 
 
     const warnings = lines.filter((line) => line.includes('Warning:'));
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('Q (AWS::SQS::Queue) is replaced under a name a resource of this stack');
+    expect(warnings[0]).toContain('Q (AWS::SQS::Queue) is replaced under a name an old copy of it');
     expect(warnings[0]).toContain('cdkd rollback App');
     // A warning, not a blocking reason: the copy may already be gone.
     expect(tree.blocking).toEqual([]);

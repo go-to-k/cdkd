@@ -33,6 +33,7 @@ import { awsSdkError } from '../_aws-sdk-error.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { OWN_RECORD_READERS } from '../../../src/deployment/own-name-holder.js';
+import { markReplayMayCollide } from '../../../src/deployment/retryable-errors.js';
 import { withSkipPrefix, withStackScope } from '../../../src/provisioning/resource-name.js';
 
 // go-to-k/cdkd#4438: a Retain that leaves the old resource alive rotates the
@@ -310,58 +311,74 @@ describe('DeployEngine — create-first when a replacement moves its name (#3931
     h = makeHarness('AWS::Lambda::Function', { withImport: false });
   });
 
-  // go-to-k/cdkd#8751: a create AWS refused for the name, where this stack's
-  // own state records a resource under it, says so in place of "delete the
-  // resource holding it if it is yours". Every create-collision site, each
-  // container.
+  // go-to-k/cdkd#8751: a create AWS refused for the name, where the template
+  // asks to re-create exactly the old copy this stack keeps in
+  // supersededResources (a reverted rename), names that copy and
+  // `cdkd rollback` in place of "delete the resource holding it if it is
+  // yours", and is marked refused-before-applying. Both create-first sites.
   describe.each([
     ['the UPDATE-not-supported fallback', false],
     ['a property-driven replacement', true],
-  ])('an own-state holder on %s', (_site, replacement) => {
-    const lambdaNamed = (name: string) => ({
-      physicalId: name,
-      resourceType: 'AWS::Lambda::Function',
-      properties: { FunctionName: name },
-      attributes: {},
-      dependencies: [],
-    });
-    it.each([
-      ['supersededResources', "own old copy of Other", 'cdkd rollback MyStack'],
-      ['resources', 'Other of this same stack', 'rename Other in an earlier deploy'],
-      ['orphans', 'orphan record', 'Other'],
-    ])('names a holder in %s', async (container, phrase, remedy) => {
+  ])('an old copy re-created on %s', (_site, replacement) => {
+    const hostWith = (logicalId: string, properties: Record<string, unknown>) =>
+      ({
+        resources: {},
+        supersededResources: [
+          {
+            logicalId,
+            supersededAt: 1,
+            state: {
+              physicalId: 'taken-name',
+              resourceType: 'AWS::Lambda::Function',
+              properties,
+              attributes: {},
+              dependencies: [],
+            },
+          },
+        ],
+      }) as never;
+    const desired = { Runtime: 'nodejs22.x', FunctionName: 'taken-name' };
+
+    it('names the old copy and the rollback', async () => {
       h.createFailures = [collision('taken-name')];
       const engine = makeEngine(h);
-      const state = lambdaNamed('taken-name');
-      engine.replacementRun.supersededHost = {
-        resources: container === 'resources' ? { Other: state } : {},
-        supersededResources:
-          container === 'supersededResources' ? [{ logicalId: 'Other', supersededAt: 1, state }] : [],
-        orphans: container === 'orphans' ? [{ logicalId: 'Other', orphanedAt: 1, state }] : [],
-      } as never;
+      engine.replacementRun.supersededHost = hostWith('Fn', desired);
 
       const err = await provision(engine, { recorded: 'my-fn', desired: 'taken-name', replacement });
 
       expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
-      expect(err!.message).toContain("This stack's state records a resource under that name");
-      expect(err!.message).toContain(phrase);
-      expect(err!.message).toContain(remedy);
+      expect(err!.message).toContain("This stack's state keeps an old copy of this resource");
+      expect(err!.message).toContain("The holder is this stack's own old copy of Fn");
+      expect(err!.message).toContain('cdkd rollback MyStack');
       expect(err!.message).not.toContain('if it is yours');
+      expect(isRefusedBeforeApplying(err, 'Fn')).toBe(true);
       expect(h.provider.delete).not.toHaveBeenCalled();
     });
 
-    it('keeps the generic advice when no own record holds the name', async () => {
+    it.each([
+      ['another logical id', 'Other', desired],
+      ['other properties', 'Fn', { ...desired, Runtime: 'nodejs20.x' }],
+    ])('keeps the generic advice for a copy with %s', async (_n, logicalId, properties) => {
       h.createFailures = [collision('taken-name')];
       const engine = makeEngine(h);
-      engine.replacementRun.supersededHost = {
-        resources: {},
-        supersededResources: [{ logicalId: 'Other', supersededAt: 1, state: lambdaNamed('else') }],
-      } as never;
+      engine.replacementRun.supersededHost = hostWith(logicalId, properties);
 
       const err = await provision(engine, { recorded: 'my-fn', desired: 'taken-name', replacement });
 
       expect(err!.message).toContain('if it is yours');
-      expect(err!.message).not.toContain("This stack's state records");
+      expect(err!.message).not.toContain("This stack's state keeps");
+      // Marked all the same: the collision was this call's.
+      expect(isRefusedBeforeApplying(err, 'Fn')).toBe(true);
+    });
+
+    it('leaves a collision an earlier attempt may have caused unmarked', async () => {
+      h.createFailures = [markReplayMayCollide(collision('taken-name'))];
+
+      const err = await provision(makeEngine(h), { recorded: 'my-fn', desired: 'taken-name', replacement });
+
+      // Whatever it becomes, it is no proof that nothing was applied.
+      expect(err).not.toBeNull();
+      expect(isRefusedBeforeApplying(err, 'Fn')).toBe(false);
     });
   });
 
@@ -1226,7 +1243,7 @@ describe('DeployEngine — a rename onto a name a name-adopting create would tak
     const err = await provision(engine, queue('their-queue'));
 
     expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
-    expect(err!.message).toContain('The holder is');
+    expect(err!.message).toMatch(/The holder is|orphan record of Other/);
     expect(err!.message).toContain('Other');
     expect(err!.message).not.toContain('another existing resource');
     expect(err!.message).not.toContain('delete the resource holding it if it is yours');

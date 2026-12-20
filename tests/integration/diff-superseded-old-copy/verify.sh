@@ -216,7 +216,7 @@ expect_log "was not deleted: the deploy failed first"
 # The template the failed deploy started from: the role asks for ROLE_B again.
 CDKD_TEST_UPDATE=rename,desc run_cdkd diff "${STACK}"
 expect_rc 0 "diff of the reverted rename"
-expect_log "is replaced under a name a resource of this stack's state holds"
+expect_log "is replaced under a name an old copy of it in this stack's state holds"
 # Sentinel: the same warning's remedy, keyed on a different substring.
 expect_log "The holder is this stack's own old copy of Role"
 expect_log "cdkd rollback ${STACK}"
@@ -226,9 +226,11 @@ if [ "${RC}" = "0" ]; then
   cat "${LOG}" >&2
   exit 1
 fi
-expect_log "This stack's state records a resource under that name"
+expect_log "This stack's state keeps an old copy of this resource under that name"
 expect_log "The holder is this stack's own old copy of Role"
 expect_no_log "delete the resource holding it if it is yours"
+# Refused before applying: the rollback asks for no --revert-failed.
+expect_no_log "AWS may hold part of its update"
 role_description "${ROLE_A}" >/dev/null
 role_description "${ROLE_B}" >/dev/null
 [ "$(superseded_ids)" = "${ROLE_B}" ] || { echo "FAIL: the refused deploy changed supersededResources" >&2; exit 1; }

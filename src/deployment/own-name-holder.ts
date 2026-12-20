@@ -11,7 +11,6 @@
  * ({@link OWN_RECORD_READERS}, exhaustive by type). Reads state only, no AWS
  * call.
  */
-import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
 import { explicitNamePropertyFor } from '../provisioning/resource-name.js';
 import type {
   ResourceChange,
@@ -22,7 +21,9 @@ import type {
 import { displaySafe } from '../utils/display-safe.js';
 import { pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
 import { usableRecordedName } from './secret-redaction/recorded-secrecy.js';
-import { equalIdNamesDifferentResources } from './type-change-guard.js';
+import { isDeepStrictEqual } from 'node:util';
+import { markRefusedBeforeApplying } from './prior-attempt-scope.js';
+import { hasReplayMayCollide } from './retryable-errors.js';
 
 /** The sentence naming `entry` as this stack's own old copy, and the way back to it. */
 export function supersededNameHolderRemedy(
@@ -33,8 +34,7 @@ export function supersededNameHolderRemedy(
     pasteableCommand('cdkd rollback', [{ value: stackName, hole: 'stack' }]).command
   );
   return (
-    `The holder is this stack's own old copy of ${displaySafe(entry.logicalId)} ` +
-    `(${displaySafe(displayPhysicalId(entry.state.resourceType, entry.state.physicalId))}): an earlier ` +
+    `The holder is this stack's own old copy of ${displaySafe(entry.logicalId)}: an earlier ` +
     `deploy replaced it and has not deleted it yet, so cdkd keeps it in state to delete once a ` +
     `deploy succeeds. If that deploy failed, run ${rollback} to go back to it: the rollback re-adopts ` +
     `that copy and deletes the new one. To keep the new one, deploy the template that deploy asked ` +
@@ -118,12 +118,13 @@ export function ownStateRecordHolding(
   return undefined;
 }
 
-/** What the name-holder refusal says of a holder this stack's state records. */
+/**
+ * What the name-holder refusal says of a holder this stack's state records.
+ * It names logical ids only: a physical id can spell a secret-derived name
+ * the surrounding message masks and this sentence would not.
+ */
 export function ownStateRecordRemedy(record: OwnStateRecord, stackName: string): string {
   const id = displaySafe(record.logicalId);
-  const physical = displaySafe(
-    displayPhysicalId(record.state.resourceType, record.state.physicalId)
-  );
   switch (record.container) {
     case 'supersededResources':
       return supersededNameHolderRemedy(
@@ -132,27 +133,31 @@ export function ownStateRecordRemedy(record: OwnStateRecord, stackName: string):
       );
     case 'resources':
       return (
-        `The holder is ${id} of this same stack (${physical}). One deploy cannot move a name from ` +
-        `one resource to another: rename ${id} in an earlier deploy, or choose another name. Do not ` +
+        `The holder is ${id} of this same stack. One deploy cannot move a name from one ` +
+        `resource to another: rename ${id} in an earlier deploy, or choose another name. Do not ` +
         `delete it by hand: this stack manages it.`
       );
     case 'orphans':
       return (
-        `The holder is ${id} (${physical}), which a rollback of this stack could not delete and ` +
-        `state keeps as an orphan record. If you no longer need it, delete it and re-run; ` +
-        `otherwise choose another name.`
+        `This stack's state keeps an orphan record of ${id} under that id: a rollback left that ` +
+        `resource in place, deliberately under DeletionPolicy: Retain or because its delete ` +
+        `failed. If the holder is still that resource and you no longer need it, delete it and ` +
+        `re-run; otherwise choose another name.`
       );
   }
 }
 
 /**
- * The record of this stack's state, in any container, of `resourceType`
- * whose recorded name is the literal name `desiredProperties` asks for,
- * compared exactly. `logicalId`'s own live record is skipped: it holds the
- * name being replaced. `undefined` for a type with no explicit name property,
- * or a name that is not a plain string on either side (masked, an intrinsic).
+ * The old copy of `logicalId` in `supersededResources` that the template asks
+ * to re-create exactly: same type, and recorded properties equal to
+ * `desiredProperties` (the name among them). That is the reverted rename
+ * #8751 found, where the create cannot take the name while the copy exists. A
+ * name alone is not enough: the same name can live in another namespace (a
+ * rule on another bus, a new layer version, a name the stack prefix or case
+ * rewrites), so anything short of the whole bag answers `undefined`, as does
+ * an unresolved intrinsic on the desired side.
  */
-export function ownStateRecordNamed(
+export function supersededCopyRecreated(
   host: OwnRecordsHost | null | undefined,
   logicalId: string,
   resourceType: string,
@@ -160,26 +165,14 @@ export function ownStateRecordNamed(
 ): OwnStateRecord | undefined {
   const property = explicitNamePropertyFor(resourceType);
   if (host == null || property === undefined || desiredProperties === undefined) return undefined;
-  const desired = usableRecordedName(desiredProperties[property]);
-  if (desired === undefined) return undefined;
-  for (const container of Object.keys(OWN_RECORD_READERS) as RecordContainerKey[]) {
-    const found = OWN_RECORD_READERS[container](host).find(
-      (row) =>
-        !(container === 'resources' && row.logicalId === logicalId) &&
-        row.state.resourceType === resourceType &&
-        usableRecordedName(row.state.properties?.[property]) === desired &&
-        // A name scoped to a parent (a stage on another API, a table in
-        // another database) is not the same name.
-        !equalIdNamesDifferentResources({
-          resourceType,
-          physicalId: row.state.physicalId,
-          oldProperties: row.state.properties,
-          newProperties: desiredProperties,
-        })
-    );
-    if (found !== undefined) return { container, ...found };
-  }
-  return undefined;
+  if (usableRecordedName(desiredProperties[property]) === undefined) return undefined;
+  const found = OWN_RECORD_READERS.supersededResources(host).find(
+    (row) =>
+      row.logicalId === logicalId &&
+      row.state.resourceType === resourceType &&
+      isDeepStrictEqual(row.state.properties, desiredProperties)
+  );
+  return found === undefined ? undefined : { container: 'supersededResources', ...found };
 }
 
 /**
@@ -195,10 +188,11 @@ export function ownNameHolderAdvice(
   resourceType: string,
   desiredProperties: Record<string, unknown> | undefined
 ): string | undefined {
-  const record = ownStateRecordNamed(host, logicalId, resourceType, desiredProperties);
+  const record = supersededCopyRecreated(host, logicalId, resourceType, desiredProperties);
   if (record === undefined) return undefined;
   return (
-    `This stack's state records a resource under that name, so the holder is most likely it. ` +
+    `This stack's state keeps an old copy of this resource under that name, so the holder is ` +
+    `most likely it. ` +
     ownStateRecordRemedy(record, stackName)
   );
 }
@@ -217,7 +211,7 @@ export function ownNameHolderWarnings(
   for (const change of changes) {
     if (change.changeType !== 'UPDATE') continue;
     if (!(change.propertyChanges ?? []).some((pc) => pc.requiresReplacement)) continue;
-    const record = ownStateRecordNamed(
+    const record = supersededCopyRecreated(
       state,
       change.logicalId,
       change.resourceType,
@@ -226,9 +220,23 @@ export function ownNameHolderWarnings(
     if (record === undefined) continue;
     warnings.push(
       `${displaySafe(change.logicalId)} (${displaySafe(change.resourceType)}) is replaced under a ` +
-        `name a resource of this stack's state holds, so cdkd deploy cannot create the ` +
-        `replacement while it exists. ${ownStateRecordRemedy(record, stackName)}`
+        `name an old copy of it in this stack's state holds, so cdkd deploy cannot create the ` +
+        `replacement while that copy exists. ${ownStateRecordRemedy(record, stackName)}`
     );
   }
   return warnings;
+}
+
+/**
+ * `refusal`, marked refused-before-applying (go-to-k/cdkd#8751) when the
+ * create collision `cause` is AWS refusing a taken name on this call, so the
+ * rollback journals no attempted update for `--revert-failed`. A collision
+ * stamped replay-may-collide (an earlier attempt may have created the
+ * resource) proves nothing was applied no longer, so it stays unmarked.
+ */
+export function refusedBeforeApplyingUnlessReplayed<E extends Error>(
+  cause: unknown,
+  refusal: E
+): E {
+  return hasReplayMayCollide(cause) ? refusal : markRefusedBeforeApplying(refusal);
 }

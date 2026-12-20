@@ -20,6 +20,7 @@ import {
   setPasteableRunFlags,
   setPasteableVerbFlags,
 } from '../../../src/utils/pasteable-run-context.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -359,7 +360,7 @@ describe('DeployEngine — replacement collision on a name another resource hold
             state: {
               physicalId: 'taken-name',
               resourceType: TYPE,
-              properties: { FunctionName: 'taken-name' },
+              properties: { Runtime: 'nodejs22.x', FunctionName: 'taken-name' },
               attributes: {},
               dependencies: [],
             },
@@ -374,9 +375,10 @@ describe('DeployEngine — replacement collision on a name another resource hold
         replacement: false,
       });
 
-      expect(err!.message).toContain("This stack's state records a resource under that name");
+      expect(err!.message).toContain("This stack's state keeps an old copy of this resource");
       expect(err!.message).toContain('cdkd rollback MyStack');
       expect(err!.message).not.toContain('if it is yours');
+      expect(isRefusedBeforeApplying(err, 'Fn')).toBe(true);
     });
 
     it('keeps the Retain wording for a same-name replacement (negative control)', async () => {
