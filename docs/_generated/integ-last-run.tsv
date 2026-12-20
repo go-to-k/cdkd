@@ -690,6 +690,7 @@ unrecognized-key-autoroute	2026-12-09T20:42:38Z	PASS	203	verify.sh	sha b4a9121a3
 update-deleted-outside	2026-12-19T17:25:13Z	PASS	136	verify.sh	rc ok, orph clean (e191238fe, fixture-only delta after)
 update-policy-mutations	2026-11-29T12:57:27Z	PASS	73	verify.sh	rc ok, orph clean; #7208 full sweep
 update-replace	2026-11-29T12:56:11Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
+verified-access-endpoint-policy	2026-12-20T17:57:03Z	PASS	3301	verify.sh	rc ok, orph clean; sse-dropped + policy-dropped in place (#8729)
 vpc-lambda	2026-12-20T14:45:39Z	PASS	341	standard	PR #8744 8071a934e us-east-1 rc ok, orph clean
 vpc-lambda-cr-race	2026-11-29T05:09:30Z	PASS	1455	standard	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 vpc-lookup	2026-11-29T13:02:44Z	PASS	32	standard	rc ok, orph clean; #7208 full sweep
