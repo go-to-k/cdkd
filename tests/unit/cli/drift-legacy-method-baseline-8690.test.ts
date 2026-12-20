@@ -114,8 +114,11 @@ async function runDrift(args: string[]): Promise<void> {
     await cmd.parseAsync(['TestStack', '--state-bucket', 'b', '--region', 'us-east-1', ...args], {
       from: 'user',
     });
-  } catch {
-    // drift exits non-zero over drift; the assertions read what it did
+  } catch (error) {
+    // drift exits non-zero over drift (the process.exit stub throws
+    // `__exit__`); the assertions read what it did. Anything else is a failure.
+    const name = (error as { name?: string }).name;
+    if (!(error instanceof Error) || (error.message !== '__exit__' && name !== 'CommanderError')) throw error;
   } finally {
     process.stdout.write = original;
   }
@@ -171,7 +174,7 @@ describe('drift --accept over an SDK-shaped Method baseline (go-to-k/cdkd#8690 r
     await runDrift(['--accept', '--yes']);
     // It read the method and compared it: not a run that stopped early.
     expect(provider.readCurrentState).toHaveBeenCalledTimes(1);
-    expect(exitSpy.mock.calls.filter(([code]) => code !== 0 && code !== undefined)).toEqual([]);
+    expect(exitSpy.mock.calls.filter((call: unknown[]) => call[0] !== 0 && call[0] !== undefined)).toEqual([]);
     expect(mockSaveState).not.toHaveBeenCalled();
   });
 });
@@ -232,5 +235,21 @@ describe('withCfnShapedMethodBaselines re-points masked-leaf coordinates (go-to-
     for (const c of coordinates.slice(0, 3)) {
       expect(at(healed.resources.M.observedProperties, c)).toBe('***');
     }
+  });
+});
+
+describe('a masked-leaf coordinate under an IntegrationResponses that is no SDK map (go-to-k/cdkd#8690 review)', () => {
+  it('follows the renamed key and keeps the rest of the path', () => {
+    const s = {
+      resources: {
+        M: {
+          resourceType: METHOD,
+          observedProperties: { Integration: { type: 'MOCK', integrationResponses: { odd: { x: '***' } } } },
+          observedMaskedLeaves: [['Integration', 'integrationResponses', 'odd', 'x']],
+        },
+      },
+    };
+    const healed = withCfnShapedMethodBaselines(s) as typeof s;
+    expect(healed.resources.M.observedMaskedLeaves).toEqual([['Integration', 'IntegrationResponses', 'odd', 'x']]);
   });
 });

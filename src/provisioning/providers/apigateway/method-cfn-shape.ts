@@ -209,7 +209,8 @@ function cfnMethodCoordinate(
   if (!isPlainObject(integration) || !hasSdkSpelledMember(integration)) return coordinate;
   if (second === 'integrationResponses' && coordinate.length >= 3) {
     const index = listIndexOf(integration['integrationResponses'], third);
-    if (index === undefined) return coordinate;
+    // Not a response map: the conversion renamed the key and kept the value.
+    if (index === undefined) return [head, 'IntegrationResponses', ...coordinate.slice(2)];
     return fourth === undefined
       ? [head, 'IntegrationResponses', index]
       : [
