@@ -575,7 +575,7 @@ async function stateDestroyCommand(
           await eventRecorder.finalize(destroyRunResult);
         }
         totalErrors += result.errorCount;
-        totalBlocked += result.blockedCount;
+        totalBlocked += result.blockedCount + (result.heldChildTargets?.length ?? 0);
         totalSkipped += result.skippedCount;
         totalOrphanSkips += result.journaledOrphanSkips;
         if (result.interrupted) interrupted = true;

@@ -436,8 +436,10 @@ export type ResourceDeleteResult =
        * whose `Delete` handler answered FAILED, or whose `Delete` request did
        * not complete, is retried by sending the request to the same handler
        * again. A stack destroy then keeps every resource this one transitively
-       * depends on (its backing Lambda function, role and policy included), in
-       * AWS and in state, as CloudFormation's DELETE_FAILED does. Absent: the
+       * depends on over cdkd's delete-order edges (recorded and implicit: its
+       * handler's function, role and policies when the stack deploys them), in
+       * AWS and in state, which keeps at least what CloudFormation's
+       * DELETE_FAILED keeps. Absent: the
        * skip blocks nothing (an unaddressable record, whose dependencies the
        * destroy still deletes). A deploy's delete reads it nowhere.
        */

@@ -24,13 +24,14 @@ const mockLambdaSend = vi.hoisted(() => vi.fn());
 const mockS3Send = vi.hoisted(() => vi.fn());
 const mockSnsSend = vi.hoisted(() => vi.fn());
 const mockStsSend = vi.hoisted(() => vi.fn(() => Promise.resolve({ Account: '123456789012' })));
+const warnSpy = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../src/utils/logger.js', () => {
   const quiet = () => ({
     setLevel: vi.fn(),
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: warnSpy,
     error: vi.fn(),
     child: () => quiet(),
   });
@@ -96,6 +97,8 @@ interface Arm {
   retry: boolean;
   record: Partial<ResourceState>;
   lambda: Lambda;
+  /** Extra destroy context: a template-holding `cdkd destroy` (C5). */
+  ctx?: Record<string, unknown>;
   /**
    * The runner refuses a record with no `properties` map at the load, before
    * any delete, so this arm's outcome is taken from the provider directly and
@@ -131,6 +134,19 @@ const ARMS: Arm[] = [
     record: { properties: { ServiceToken: '{{resolve:ssm:/provider/arn}}' } },
     lambda: functionActive,
   },
+  // A run holding no template (`cdkd state destroy`): a `cdkd destroy` from
+  // the app may re-resolve the value and reach the handler, so it is a retry.
+  {
+    reason: skipReasons.CR_NOECHO_PROPERTIES_SKIP_REASON,
+    retry: true,
+    record: {
+      properties: { ServiceToken: SERVICE_TOKEN, Password: SECRET_MASK },
+      noEchoLeaves: [['Password']],
+    },
+    lambda: functionActive,
+  },
+  // A run that holds the template and still could not re-resolve it: no
+  // later destroy will either, so nothing is held.
   {
     reason: skipReasons.CR_NOECHO_PROPERTIES_SKIP_REASON,
     retry: false,
@@ -139,6 +155,14 @@ const ARMS: Arm[] = [
       noEchoLeaves: [['Password']],
     },
     lambda: functionActive,
+    ctx: {
+      noEchoReresolver: {
+        valuesFor: async () => undefined,
+        recordedNoEchoValuesFor: () => undefined,
+        printingNoEchoValues: async () => undefined,
+        templateOf: () => undefined,
+      },
+    },
   },
   {
     reason: skipReasons.CR_MASKED_PROPERTIES_SKIP_REASON,
@@ -218,7 +242,8 @@ describe('every custom-resource skip arm: the destroy holds dependencies exactly
   const recorded: DeploymentEvent[] = [];
   const saveState = vi.fn();
 
-  function ctxFor(crProvider: { delete: unknown } = new CustomResourceProvider({ responseBucket: 'test-bucket' })) {
+  function ctxFor(
+    extra: Record<string, unknown> = {},crProvider: { delete: unknown } = new CustomResourceProvider({ responseBucket: 'test-bucket' })) {
     return {
       stateBackend: {
         saveState,
@@ -243,6 +268,7 @@ describe('every custom-resource skip arm: the destroy holds dependencies exactly
       stateBucket: 'test-bucket',
       skipConfirmation: true,
       stackDestroy: true,
+      ...extra,
       eventRecorder: {
         record: (event: DeploymentEvent) => {
           recorded.push(event);
@@ -254,6 +280,7 @@ describe('every custom-resource skip arm: the destroy holds dependencies exactly
 
   beforeEach(() => {
     stubDelete.mockReset().mockResolvedValue(undefined);
+    warnSpy.mockReset();
     saveState.mockReset().mockResolvedValue('"etag"');
     mockS3Send.mockReset().mockResolvedValue({});
     mockSnsSend.mockReset();
@@ -272,7 +299,7 @@ describe('every custom-resource skip arm: the destroy holds dependencies exactly
       .map(([, value]) => value as string)
       .sort();
     expect(exported.length).toBeGreaterThanOrEqual(9);
-    expect(ARMS.map((a) => a.reason).sort()).toEqual(exported);
+    expect([...new Set(ARMS.map((a) => a.reason))].sort()).toEqual(exported);
   });
 
   it("matches the producer's population: one arm per `outcome: 'skipped'`, the flag on the retry arms only", () => {
@@ -281,14 +308,20 @@ describe('every custom-resource skip arm: the destroy holds dependencies exactly
       'utf8'
     );
     const count = (needle: string): number => source.split(needle).length - 1;
-    expect(count("outcome: 'skipped'")).toBe(ARMS.length);
-    expect(count('retryNeedsDependencies: true')).toBe(ARMS.filter((a) => a.retry).length);
+    // One literal per reason (the NoEcho arm is driven twice, its flag being
+    // conditional on whether the run can re-resolve the value).
+    // ...plus the backing-Lambda-gone arm's superseded-copy twin, driven by
+    // the superseded case below.
+    expect(count("outcome: 'skipped'")).toBe(new Set(ARMS.map((a) => a.reason)).size + 1);
+    expect(count('retryNeedsDependencies: true')).toBe(
+      new Set(ARMS.filter((a) => a.retry).map((a) => a.reason)).size
+    );
   });
 
   it.each(ARMS.map((arm) => [arm.reason, arm] as const))('%s', async (_reason, arm) => {
     mockLambdaSend.mockImplementation(arm.lambda);
 
-    let ctx = ctxFor();
+    let ctx = ctxFor(arm.ctx);
     if (arm.direct) {
       const answer = await new CustomResourceProvider({ responseBucket: 'test-bucket' }).delete(
         CR,
@@ -297,7 +330,7 @@ describe('every custom-resource skip arm: the destroy holds dependencies exactly
         undefined,
         { stackDestroy: true }
       );
-      ctx = ctxFor({ delete: vi.fn(async () => answer), disableOuterRetry: true } as never);
+      ctx = ctxFor({}, { delete: vi.fn(async () => answer), disableOuterRetry: true } as never);
     }
     const result = await runDestroyForStack('TestStack', stackWith(arm), ctx);
 
@@ -322,5 +355,40 @@ describe('every custom-resource skip arm: the destroy holds dependencies exactly
       expect(result.retrySkippedCount).toBe(0);
       expect(kept).toEqual([CR]);
     }
+  });
+  // The other consumer of the custom-resource skip: an OLD copy a replacement
+  // left to delete (`supersededResources`). It has no record of its own, so the
+  // destroy drops it after one more attempt and holds nothing for it; the
+  // provider must not promise a retry there (it is told by
+  // `DeleteContext.supersededCopy`).
+  it.each([
+    [skipReasons.CR_DELETE_HANDLER_FAILED_SKIP_REASON],
+    [skipReasons.CR_BACKING_LAMBDA_GONE_SKIP_REASON],
+  ])('a superseded old copy (%s): dropped, nothing held, no retry promised', async (reason) => {
+    mockLambdaSend.mockImplementation(ARMS.find((a) => a.reason === reason)!.lambda);
+    const state = stackWith(ARMS.find((a) => a.reason === skipReasons.CR_DELETE_HANDLER_FAILED_SKIP_REASON)!);
+    delete state.resources[CR];
+    state.supersededResources = [
+      {
+        logicalId: CR,
+        supersededAt: 1,
+        state: record('Custom::Thing', [FN, POLICY], {
+          physicalId: 'old-copy',
+          properties: { ServiceToken: SERVICE_TOKEN },
+        }),
+      },
+    ];
+
+    const result = await runDestroyForStack('TestStack', state, ctxFor());
+
+    const attempted = stubDelete.mock.calls.map((c) => String(c[0]));
+    expect(attempted.filter((id) => HELD.includes(id)).sort()).toEqual(HELD);
+    expect(result.blockedCount).toBe(0);
+    expect(result.skippedCount).toBe(1);
+    expect(result.journaledOrphanSkips).toBe(1);
+    const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warned).toContain(skipReasons.CR_SUPERSEDED_COPY_REMEDY);
+    expect(warned).not.toContain('This record is a retry');
+    expect(warned).not.toContain('cdkd is KEEPING the state record');
   });
 });

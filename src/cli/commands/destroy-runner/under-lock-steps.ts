@@ -580,17 +580,27 @@ export function printDestroySummary({
         'warning above, which says what to do with it). This stack no longer records them.'
     );
   }
-  // go-to-k/cdkd#8756: a whole-stack `cdkd state orphan` of THIS stack would
-  // also drop the records it kept blocked for a retry, leaving those resources
-  // in AWS untracked, so it is not offered while any is blocked; a child
-  // stack's target keeps its line (its blocked records are its own run's).
+  // go-to-k/cdkd#8756: a whole-record `cdkd state orphan` would also drop the
+  // records a destroy kept blocked for a failed or retried delete, leaving
+  // those resources in AWS untracked. So it is never offered for THIS stack
+  // while it keeps any, nor for a nested child whose own run kept any
+  // (`heldChildTargets`, reported by the nested row's delete).
+  const heldChildren = result.heldChildTargets ?? [];
   const droppable = (targets: readonly string[]): string[] =>
-    result.blockedCount > 0 ? targets.filter((t) => t !== stackName) : [...targets];
+    targets.filter(
+      (t) => !(result.blockedCount > 0 && t === stackName) && !heldChildren.includes(t)
+    );
+  const heldRecords = [
+    ...(result.blockedCount > 0
+      ? [`this stack's (${result.blockedCount} blocked resource(s))`]
+      : []),
+    ...[...new Set(heldChildren)].map((t) => `nested stack ${plainOrDescribed(t, 'stack name')}'s`),
+  ];
   const blockedDropNote =
-    result.blockedCount > 0
-      ? ` Do not drop this stack's whole record while it keeps ${result.blockedCount} blocked ` +
-        `resource(s): give up on one resource by dropping only its record with the --resource ` +
-        `form of 'cdkd state orphan', then re-run to delete what it kept.`
+    heldRecords.length > 0
+      ? ` Do not drop the whole record of a stack that keeps blocked resources — ` +
+        `${heldRecords.join(', ')}: give up on one resource by dropping only its record with the ` +
+        `--resource form of 'cdkd state orphan', then re-run to delete what was kept.`
       : '';
   if (!preserveState) {
     // go-to-k/cdkd#4658: with resources the failed deploy created left in
@@ -607,10 +617,10 @@ export function printDestroySummary({
     );
   } else if (result.errorCount === 0) {
     // Skips only. Nothing FAILED, so "partially destroyed" with an error
-    // count would misdescribe the run — and the remedy is different too:
-    // a skip is not a retry, and which remedy fits depends on its cause
-    // (go-to-k/cdkd#2122), so the text names both and points at the lines
-    // carrying the cause.
+    // count would misdescribe the run — and the remedy depends on the cause
+    // (go-to-k/cdkd#2122): an unaddressable record is skipped again until it
+    // is repaired, a custom resource's handler is retried (go-to-k/cdkd#8756),
+    // so the text names each and points at the lines carrying the cause.
     const targets = [...skippedStateTargets];
     const showHint = hintFor('cdkd state show', targets, 'Inspect it with');
     const orphanHint = hintFor('cdkd state orphan', droppable(targets), 'Drop the record with');
@@ -647,9 +657,8 @@ export function printDestroySummary({
     // case (the skip-only arm above is unreachable once errorCount > 0). The
     // counters already print `, N skipped`, so saying nothing about them here
     // would name a remedy for the failures and silently drop #1752's guidance
-    // for the skips — whose remedy is DIFFERENT in kind: a skip is not
-    // retryable as it stands (go-to-k/cdkd#2122: which remedy fits depends
-    // on its cause).
+    // for the skips — whose remedy depends on the cause (go-to-k/cdkd#2122;
+    // a retried custom-resource handler, go-to-k/cdkd#8756).
     const skippedTargets = [...skippedStateTargets];
     const skippedClause =
       skippedTargets.length > 0

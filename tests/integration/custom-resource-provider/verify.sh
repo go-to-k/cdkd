@@ -268,20 +268,67 @@ lc_teardown() {
 . ../cr-log-groups.sh
 
 # go-to-k/cdkd#8756: "fix what made the handler fail", done out of band on the
-# function a destroy KEPT: REFUSE_DELETE=0, PARAM_NAME unchanged (the update
-# replaces the whole environment). Addressed by the ARN the custom resource's
-# record sends its Delete to, so it is the very function a retry reaches.
-# Prints that ARN.
+# function a destroy KEPT: REFUSE_DELETE=0, every other environment key kept
+# (the update replaces the whole environment, so it is read and merged).
+# Addressed by the ARN the custom resource's record sends its Delete to, so it
+# is the very function a retry reaches, and refused unless that function is
+# this stack's (`<stack>-...`). Prints that ARN.
 disarm_refusal() {
-  local state token
+  local state token vars env
   state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)" || return 1
   token="$(printf '%s' "${state}" | jq -r --arg id "${CR_LOGICAL_ID}" \
     '.resources[$id].properties.ServiceToken // empty')" || return 1
-  [ -n "${token}" ] || return 1
+  case "${token##*:function:}" in
+    "${STACK}"-?*) ;;
+    *)
+      echo "disarm refused: '${token}' is not a function of ${STACK}" >&2
+      return 1
+      ;;
+  esac
+  vars="$(aws lambda get-function-configuration --region "${REGION}" --function-name "${token}" \
+    --query 'Environment.Variables' --output json)" || return 1
+  env="$(jq -c '{Variables: ((. // {}) + {REFUSE_DELETE: "0"})}' <<<"${vars:-null}")" || return 1
   aws lambda update-function-configuration --region "${REGION}" --function-name "${token}" \
-    --environment "Variables={PARAM_NAME=${PARAM},REFUSE_DELETE=0}" >/dev/null || return 1
+    --environment "${env}" >/dev/null || return 1
   aws lambda wait function-updated --region "${REGION}" --function-name "${token}" || return 1
   printf '%s\n' "${token}"
+}
+
+# go-to-k/cdkd#8756: the trap's last resort when the record still holds the
+# handler's Lambda, role and policies (the disarm or the destroy failed):
+# delete them DIRECTLY, by the names the record holds, before the record is
+# dropped, so dropping it never leaves them in AWS untracked. Best effort,
+# each step logged; only `DeleteRefusalHandler*` records of this stack.
+delete_held_handler() {
+  ( set +eu
+    local state fn role policy name roles r
+    state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)" || exit 0
+    fn="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::Lambda::Function") | .value.physicalId][0] // empty' <<<"${state}")"
+    role="$(jq -r '[.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::IAM::Role") | .value.physicalId][0] // empty' <<<"${state}")"
+    [ -n "${fn}" ] && echo "    cleanup: deleting the held handler function ${fn}" && \
+      aws lambda delete-function --region "${REGION}" --function-name "${fn}" >/dev/null
+    if [ -n "${role}" ]; then
+      for policy in $(aws iam list-role-policies --role-name "${role}" --query 'PolicyNames[]' --output text); do
+        echo "    cleanup: deleting inline policy ${policy} of the held role ${role}"
+        aws iam delete-role-policy --role-name "${role}" --policy-name "${policy}"
+      done
+      for policy in $(aws iam list-attached-role-policies --role-name "${role}" --query 'AttachedPolicies[].PolicyArn' --output text); do
+        echo "    cleanup: detaching ${policy} from the held role ${role}"
+        aws iam detach-role-policy --role-name "${role}" --policy-arn "${policy}"
+      done
+      echo "    cleanup: deleting the held role ${role}"
+      aws iam delete-role --role-name "${role}"
+    fi
+    # A standalone policy on a role this record does not name (none today).
+    jq -r '.resources | to_entries[] | select((.key | startswith("DeleteRefusalHandler")) and .value.resourceType == "AWS::IAM::Policy") | [.value.properties.PolicyName, ((.value.properties.Roles // []) | join(" "))] | @tsv' <<<"${state}" |
+      while IFS=$'\t' read -r name roles; do
+        for r in ${roles}; do
+          [ "${r}" = "${role}" ] && continue
+          echo "    cleanup: deleting policy ${name} from role ${r}"
+          aws iam delete-role-policy --role-name "${r}" --policy-name "${name}"
+        done
+      done
+  )
 }
 
 cleanup() {
@@ -306,6 +353,9 @@ cleanup() {
       --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" \
       --yes
+    # Still recorded after that destroy: delete the held handler by hand
+    # BEFORE the record goes (go-to-k/cdkd#8756).
+    delete_held_handler
     # A record whose delete keeps being refused survives `state destroy`; the
     # orphan command is the remedy cdkd's own skip warning names.
     node "${LOCAL_DIST}" state orphan "${STACK}" \
@@ -649,8 +699,9 @@ echo "    OK: the refused custom resource is still in state as ${CR_LOGICAL_ID}"
 
 # go-to-k/cdkd#8756: a re-run sends the Delete to the SAME handler, so the
 # destroy KEPT what the custom resource depends on — the handler's Lambda, its
-# role and every policy on it (all `DeleteRefusalHandler*`) — as CloudFormation's
-# DELETE_FAILED does, and deleted everything else. Before the fix those were
+# role and every policy on it (all `DeleteRefusalHandler*`), over cdkd's
+# delete-order edges (at least what CloudFormation's DELETE_FAILED keeps), and
+# deleted everything else. Before the fix those were
 # deleted in this run and the retry could never reach the handler.
 HELD=$(printf '%s' "${STATE_AFTER}" \
   | jq -r --arg cr "${CR_LOGICAL_ID}" '[.resources | keys[] | select(. != $cr)] | sort | join(",")')
@@ -660,11 +711,24 @@ if [ -n "${OUTSIDE}" ]; then
   echo "FAIL: destroy kept resources the refusing custom resource does not depend on: ${OUTSIDE}" >&2
   exit 1
 fi
-HELD_TYPES=$(printf '%s' "${STATE_AFTER}" \
-  | jq -r --arg cr "${CR_LOGICAL_ID}" '[.resources | to_entries[] | select(.key != $cr) | .value.resourceType] | unique | join(",")')
-if [ "${HELD_TYPES}" != "AWS::IAM::Policy,AWS::IAM::Role,AWS::Lambda::Function" ]; then
-  echo "FAIL: destroy kept '${HELD_TYPES}' (${HELD}) beside ${CR_LOGICAL_ID}, expected the handler's" >&2
-  echo "    Lambda, role and policies (go-to-k/cdkd#8756: the retry needs them)" >&2
+# The kept set, pinned by type AND logical id (the hash suffix aside): the
+# handler, its role, the role's default policy, and the standalone policy
+# #7208's implicit edge orders after the custom resource.
+HELD_SHAPE=$(printf '%s' "${STATE_AFTER}" \
+  | jq -r --arg cr "${CR_LOGICAL_ID}" '[.resources | to_entries[] | select(.key != $cr) | "\(.value.resourceType) \(.key | sub("[0-9A-F]{8}$"; ""))"] | sort | join(",")')
+EXPECTED_SHAPE="AWS::IAM::Policy DeleteRefusalHandlerExtraGrants,AWS::IAM::Policy DeleteRefusalHandlerServiceRoleDefaultPolicy,AWS::IAM::Role DeleteRefusalHandlerServiceRole,AWS::Lambda::Function DeleteRefusalHandler"
+if [ "${HELD_SHAPE}" != "${EXPECTED_SHAPE}" ]; then
+  echo "FAIL: destroy kept '${HELD_SHAPE}' beside ${CR_LOGICAL_ID}, expected '${EXPECTED_SHAPE}'" >&2
+  echo "    (go-to-k/cdkd#8756: the retry needs the handler's Lambda, role and policies)" >&2
+  exit 1
+fi
+# Their AWS names, for phase 4's absence checks.
+HELD_ROLE=$(printf '%s' "${STATE_AFTER}" \
+  | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::IAM::Role" and (.key | startswith("DeleteRefusalHandlerServiceRole"))) | .value.physicalId][0] // empty')
+HELD_POLICY_NAMES=$(printf '%s' "${STATE_AFTER}" \
+  | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::IAM::Policy" and (.key | startswith("DeleteRefusalHandler"))) | .value.properties.PolicyName // empty] | join(" ")')
+if [ -z "${HELD_ROLE}" ] || [ "$(wc -w <<<"${HELD_POLICY_NAMES}" | tr -d ' ')" != "2" ]; then
+  echo "FAIL: could not read the kept role ('${HELD_ROLE}') or both policy names ('${HELD_POLICY_NAMES}')" >&2
   exit 1
 fi
 HELD_COUNT=$(printf '%s' "${HELD}" | tr ',' '\n' | grep -c .)
@@ -755,6 +819,12 @@ assert_gone "SSM parameter ${PARAM} still exists after the retry destroy (the ha
   aws ssm get-parameter --region "${REGION}" --name "${PARAM}"
 assert_gone "kept handler ${SERVICE_TOKEN} still exists after the retry destroy" \
   aws lambda get-function --region "${REGION}" --function-name "${SERVICE_TOKEN}"
+for HELD_POLICY in ${HELD_POLICY_NAMES}; do
+  assert_gone "kept policy ${HELD_POLICY} still on ${HELD_ROLE} after the retry destroy" \
+    aws iam get-role-policy --role-name "${HELD_ROLE}" --policy-name "${HELD_POLICY}"
+done
+assert_gone "kept role ${HELD_ROLE} still exists after the retry destroy" \
+  aws iam get-role --role-name "${HELD_ROLE}"
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after the retry destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: the handler deleted its parameter, and the kept Lambda, role and policies are gone"

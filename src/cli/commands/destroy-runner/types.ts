@@ -400,6 +400,12 @@ export interface DestroyRunnerResult {
    * keeps what that row depends on too.
    */
   retrySkippedCount: number;
+  /**
+   * The nested child records (`<parent>~<child>`) whose run kept blocked
+   * resources (go-to-k/cdkd#8756): dropping one whole would leave those in AWS
+   * untracked, so the summary never offers it.
+   */
+  heldChildTargets?: string[];
   /** Number of resources that failed to delete. State is preserved on >0 errors. */
   errorCount: number;
   /**

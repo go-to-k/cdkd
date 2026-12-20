@@ -329,6 +329,16 @@ export interface DeleteContext extends SecretMaskingContext {
   stackDestroy?: boolean | undefined;
 
   /**
+   * The delete targets an OLD copy a replacement left to delete
+   * (`StackState.supersededResources`, go-to-k/cdkd#5111), set by
+   * `deleteSupersededEntry` on every phase. Such a copy has no record of its
+   * own to keep: a delete cdkd cannot confirm drops it from state (a destroy
+   * after one more attempt), so a skip warning must not promise a kept record
+   * or a retry (go-to-k/cdkd#8756).
+   */
+  supersededCopy?: boolean | undefined;
+
+  /**
    * The stack's own holders of this resource may still hold it at this
    * delete, and are pointed at its replacement afterwards
    * (go-to-k/cdkd#6770): an `AWS::IAM::InstanceProfile` holding a role, a

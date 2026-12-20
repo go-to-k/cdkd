@@ -52,6 +52,11 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 }));
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import {
+  getCurrentNestedStackContext,
+  withNestedStackContext,
+  type NestedStackProviderContext,
+} from '../../../src/provisioning/nested-stack-context.js';
 import { TemplateParser } from '../../../src/analyzer/template-parser.js';
 import {
   CR_BACKING_LAMBDA_GONE_SKIP_REASON,
@@ -222,7 +227,9 @@ describe('runDestroyForStack holds what a retried skip depends on (#8756)', () =
     );
     // The whole-stack drop would orphan the three held records: not offered.
     expect(warn).not.toMatch(/Drop the record with: cdkd state orphan/);
-    expect(warn).toContain("Do not drop this stack's whole record while it keeps 3 blocked resource(s)");
+    expect(warn).toContain(
+      "Do not drop the whole record of a stack that keeps blocked resources — this stack's (3 blocked resource(s))"
+    );
   });
 
   it('a skip WITHOUT the flag (backing Lambda gone) holds nothing: its dependencies are deleted', async () => {
@@ -287,5 +294,72 @@ describe('runDestroyForStack holds what a retried skip depends on (#8756)', () =
     const info = text(infoSpy);
     expect(info).toContain('Param (AWS::SSM::Parameter) not deleted (Bucket depends on it and its delete failed)');
     expect(info).toContain(`not deleted (${CR} depends on it and a re-run retries its delete)`);
+    // The error arm owns a mixed run: neither its failure hint nor its skip
+    // hint may offer dropping this stack's whole record while it keeps blocked
+    // resources.
+    const warn = text(warnSpy);
+    expect(warn).toMatch(/Stack TestStack partially destroyed .*1 errors/);
+    expect(warn).toMatch(/^Inspect it with: cdkd state show TestStack --stack-region/m);
+    expect(warn).not.toMatch(/Drop the record with: cdkd state orphan '?TestStack'? /);
+    expect(warn).toContain("this stack's (4 blocked resource(s))");
+  });
+  // The blocked records a nested child's own run kept live in the CHILD's
+  // record, so the parent's summary must not offer dropping that record whole
+  // either: the nested row reports it through the #1989 slot, on its throw
+  // (a failed child) and on its skip (a retried one).
+  it.each([
+    ['throws (a child resource failed)', 'throw'],
+    ['skips (a child custom resource is retried)', 'skip'],
+  ] as const)(
+    'withholds the whole-record drop of a nested child whose run kept blocked records when its row %s',
+    async (_label, shape) => {
+      mockProviderDelete.mockImplementation(async (logicalId: string) => {
+        if (logicalId !== 'Child') return undefined;
+        const slot = getCurrentNestedStackContext()?.childUnaddressed;
+        if (slot) slot.last = { deleteSkipped: 0, updatePartial: 0, holdsBlocked: true };
+        if (shape === 'throw') throw new Error('Nested stack TestStack~Child failed to destroy');
+        return { outcome: 'skipped', reason: 'nested stack child skipped 1 resource(s)' };
+      });
+      const state = crStackState();
+      state.resources['Child'] = {
+        physicalId: 'arn:cdkd-local:us-east-1:123:nested-stack/TestStack/Child',
+        resourceType: 'AWS::CloudFormation::Stack',
+        properties: {},
+        attributes: {},
+      };
+      for (const id of [CR, FN, ROLE, POLICY]) delete state.resources[id];
+
+      const result = await withNestedStackContext({} as NestedStackProviderContext, () =>
+        runDestroyForStack('TestStack', state, makeCtx())
+      );
+
+      expect(result.heldChildTargets).toEqual(['TestStack~Child']);
+      const warn = text(warnSpy);
+      // The arm was reached (its summary printed), so the absence below is not vacuous.
+      expect(warn).toMatch(/Stack TestStack partially destroyed/);
+      expect(warn).not.toMatch(/Drop the record with: cdkd state orphan 'TestStack~Child'/);
+      expect(warn).toContain('Do not drop the whole record of a stack that keeps blocked resources');
+    }
+  );
+
+  it('still offers the whole-record drop of a nested child that kept nothing blocked', async () => {
+    mockProviderDelete.mockImplementation(async (logicalId: string) => {
+      if (logicalId === 'Child') throw new Error('Nested stack TestStack~Child failed to destroy');
+      return undefined;
+    });
+    const state = crStackState();
+    state.resources['Child'] = {
+      physicalId: 'arn:cdkd-local:us-east-1:123:nested-stack/TestStack/Child',
+      resourceType: 'AWS::CloudFormation::Stack',
+      properties: {},
+      attributes: {},
+    };
+
+    const result = await withNestedStackContext({} as NestedStackProviderContext, () =>
+      runDestroyForStack('TestStack', state, makeCtx())
+    );
+
+    expect(result.heldChildTargets).toBeUndefined();
+    expect(text(warnSpy)).toMatch(/Drop the record with: cdkd state orphan 'TestStack~Child'/);
   });
 });

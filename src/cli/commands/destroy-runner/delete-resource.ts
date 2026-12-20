@@ -16,7 +16,10 @@ import {
   deleteSkipRetryNeedsDependencies,
   UNSPECIFIED_SKIP_REASON,
 } from '../../../deployment/delete-outcome.js';
-import { collectNestedChildUnaddressed } from '../../../provisioning/nested-stack-context.js';
+import {
+  collectNestedChildUnaddressed,
+  type NestedChildUnaddressedSlot,
+} from '../../../provisioning/nested-stack-context.js';
 import { getLiveRenderer } from '../../../utils/live-renderer.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
 import {
@@ -254,6 +257,14 @@ export async function deleteStackResource(
   const baseLabel = `Deleting ${logicalId} (${resource.resourceType})`;
   renderer.addTask(logicalId, baseLabel);
   const resourceStartedAt = Date.now();
+  // go-to-k/cdkd#8756: a nested row's child that kept blocked records
+  // reports it here, readable after the row's delete THROWS too.
+  const childSlot: NestedChildUnaddressedSlot = {};
+  const noteHeldChild = (target: string): void => {
+    if (childSlot.last?.holdsBlocked === true) {
+      (result.heldChildTargets ??= []).push(target);
+    }
+  };
   recordDestroyEvent(ctx.eventRecorder, {
     eventType: 'RESOURCE_STARTED',
     stackName,
@@ -449,52 +460,54 @@ export async function deleteStackResource(
               () =>
                 // go-to-k/cdkd#4492: only a RETAINED record outlives the
                 // destroy, so a resource it shares stays in place.
-                collectNestedChildUnaddressed(() =>
-                  withStackRecords(destroyStackRecordsView(state.resources), () =>
-                    provider.delete(
-                      logicalId,
-                      resource.physicalId,
-                      resource.resourceType,
-                      deleteProperties,
-                      {
-                        ...(state.region !== undefined && { expectedRegion: state.region }),
-                        ...(ctx.removeProtection === true && { removeProtection: true }),
-                        ...(finalSnapshotIdentifier !== undefined && {
-                          finalSnapshotIdentifier,
-                        }),
-                        // Issue #4029: the EFFECTIVE policy, absent read as
-                        // CloudFormation's `Delete` (RDS's `Snapshot` default is
-                        // already in `policy`).
-                        deletionPolicy: policy ?? 'Delete',
-                        ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
-                        ...(secretPrincipalOptIn !== undefined && {
-                          resolveSecretDerivedPrincipals: secretPrincipalOptIn,
-                        }),
-                        // Issue #4157: the identity evidence of the record deleted.
-                        recordedAttributes: resource.attributes,
-                        recordedCreateOnlyDrops: resource.acceptedCreateOnlyDrops,
-                        // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
-                        recordedNoEchoLeaves: resource.noEchoLeaves,
-                        // go-to-k/cdkd#6309: a custom resource's Delete payload types.
-                        recordedTypedPayloadLeaves: resource.typedPayloadLeaves,
-                        recordedCustomResourceStackId: resource.customResourceStackId, // #7400
-                        ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
-                        ...(ctx.noEchoReresolver !== undefined && {
-                          noEchoReresolver: ctx.noEchoReresolver,
-                        }),
-                        // go-to-k/cdkd#2115: only a whole-stack teardown.
-                        ...(ctx.stackDestroy === true && { stackDestroy: true }),
-                        // go-to-k/cdkd#2007: the printing bag this delete
-                        // runs under, so a provider that asks whether a
-                        // name is secret-derived sees what the sink masks.
-                        maskSecrets: createUnionSecretMasker([printingBagOf(logicalId)]),
-                        // go-to-k/cdkd#6772: printing only, never a judge.
-                        maskStackSecretNames: printingBagOf.stackMaskerFor([
-                          printingBagOf(logicalId),
-                        ]),
-                      }
-                    )
-                  )
+                collectNestedChildUnaddressed(
+                  () =>
+                    withStackRecords(destroyStackRecordsView(state.resources), () =>
+                      provider.delete(
+                        logicalId,
+                        resource.physicalId,
+                        resource.resourceType,
+                        deleteProperties,
+                        {
+                          ...(state.region !== undefined && { expectedRegion: state.region }),
+                          ...(ctx.removeProtection === true && { removeProtection: true }),
+                          ...(finalSnapshotIdentifier !== undefined && {
+                            finalSnapshotIdentifier,
+                          }),
+                          // Issue #4029: the EFFECTIVE policy, absent read as
+                          // CloudFormation's `Delete` (RDS's `Snapshot` default is
+                          // already in `policy`).
+                          deletionPolicy: policy ?? 'Delete',
+                          ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+                          ...(secretPrincipalOptIn !== undefined && {
+                            resolveSecretDerivedPrincipals: secretPrincipalOptIn,
+                          }),
+                          // Issue #4157: the identity evidence of the record deleted.
+                          recordedAttributes: resource.attributes,
+                          recordedCreateOnlyDrops: resource.acceptedCreateOnlyDrops,
+                          // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
+                          recordedNoEchoLeaves: resource.noEchoLeaves,
+                          // go-to-k/cdkd#6309: a custom resource's Delete payload types.
+                          recordedTypedPayloadLeaves: resource.typedPayloadLeaves,
+                          recordedCustomResourceStackId: resource.customResourceStackId, // #7400
+                          ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
+                          ...(ctx.noEchoReresolver !== undefined && {
+                            noEchoReresolver: ctx.noEchoReresolver,
+                          }),
+                          // go-to-k/cdkd#2115: only a whole-stack teardown.
+                          ...(ctx.stackDestroy === true && { stackDestroy: true }),
+                          // go-to-k/cdkd#2007: the printing bag this delete
+                          // runs under, so a provider that asks whether a
+                          // name is secret-derived sees what the sink masks.
+                          maskSecrets: createUnionSecretMasker([printingBagOf(logicalId)]),
+                          // go-to-k/cdkd#6772: printing only, never a judge.
+                          maskStackSecretNames: printingBagOf.stackMaskerFor([
+                            printingBagOf(logicalId),
+                          ]),
+                        }
+                      )
+                    ),
+                  childSlot
                 )
             );
             // Assign INSIDE the loop, not after it: the loop can
@@ -657,9 +670,15 @@ export async function deleteStackResource(
       );
       result.skippedCount++;
       skippedStateTargets.add(stateTargetFor(logicalId, resource.resourceType));
+      noteHeldChild(stateTargetFor(logicalId, resource.resourceType));
       // go-to-k/cdkd#8756: a re-run retries this delete (a custom resource's
       // handler is sent the Delete again) and needs what it depends on, so
-      // they are kept, as CloudFormation's DELETE_FAILED keeps them.
+      // they are kept, as CloudFormation's DELETE_FAILED keeps them. Also when
+      // this runner destroys a nested child a DEPLOY removed: CloudFormation
+      // deletes a removed nested stack with a stack DELETE of the child, whose
+      // DELETE_FAILED keeps the child's own dependencies the same way; only
+      // the parent's cleanup deletes the parent's, and the deploy path never
+      // reads this flag.
       if (deleteSkipRetryNeedsDependencies(deleteResult)) {
         result.retrySkippedCount++;
         blockDependenciesOf(
@@ -821,6 +840,7 @@ export async function deleteStackResource(
       logger.error(`  ✗ Failed to delete ${displaySafe(logicalId)}:`, wrapped.message);
       result.errorCount++;
       failedStateTargets.add(stateTargetFor(logicalId, resource.resourceType));
+      noteHeldChild(stateTargetFor(logicalId, resource.resourceType));
       blockDependenciesOf(logicalId, `${logicalId} depends on it and its delete failed`);
       recordDestroyEvent(ctx.eventRecorder, {
         eventType: 'RESOURCE_FAILED',
@@ -844,6 +864,7 @@ export async function deleteStackResource(
       if (protectionHint) logger.error(safeMsg`    ${protectionHint}`);
       result.errorCount++;
       failedStateTargets.add(stateTargetFor(logicalId, resource.resourceType));
+      noteHeldChild(stateTargetFor(logicalId, resource.resourceType));
       blockDependenciesOf(logicalId, `${logicalId} depends on it and its delete failed`);
       recordDestroyEvent(ctx.eventRecorder, {
         eventType: 'RESOURCE_FAILED',

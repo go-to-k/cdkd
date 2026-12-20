@@ -265,6 +265,17 @@ export async function deleteImpl(
   //    child logical id `HandleNotFoundException` dropped the parent's row
   //    while the child state survived). The marker is what those guards
   //    read, so it closes that hole without touching them.
+  // go-to-k/cdkd#8756: the child's run kept records for a failed or retried
+  // delete; tell the destroy runner before this row's throw or skip, so its
+  // summary never offers dropping the child's whole record.
+  if (
+    deleteContext?.stackDestroy === true &&
+    ctx.childUnaddressed !== undefined &&
+    (childResult.blockedCount > 0 || (childResult.heldChildTargets?.length ?? 0) > 0)
+  ) {
+    ctx.childUnaddressed.last = { deleteSkipped: 0, updatePartial: 0, holdsBlocked: true };
+  }
+
   if (childResult.errorCount > 0) {
     // The run's account flags (go-to-k/cdkd#4648), so the pasted command
     // reads the child record in the bucket this destroy read.
@@ -332,7 +343,7 @@ export async function deleteImpl(
       // go-to-k/cdkd#8756: the child kept a record a re-run retries (a custom
       // resource's handler), and that re-run destroys the child again, which may
       // need what this row passed in: the PARENT keeps this row's dependencies,
-      // as CloudFormation's nested DELETE_FAILED does.
+      // which keeps at least what CloudFormation's nested DELETE_FAILED keeps.
       ...(childResult.retrySkippedCount > 0 && { retryNeedsDependencies: true as const }),
     };
   }

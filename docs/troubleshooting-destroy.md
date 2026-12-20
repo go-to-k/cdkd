@@ -121,13 +121,15 @@ What to do depends on whether the function can be restored:
 - **The function can come back at the same ARN** (redeploy the shared provider
   stack): do that, then re-run `cdkd destroy`.
 - **It cannot**: confirm by hand that what the handler manages is gone, or
-  tear it down. Then drop the stack's records:
+  tear it down. Then drop that resource's record:
 
   ```bash
-  cdkd state orphan MyStack --stack-region us-east-1
+  cdkd state orphan MyStack --stack-region us-east-1 --resource <logicalId>
   ```
 
-  This drops every record for the stack in that region, not only this one.
+  Without `--resource` it drops every record for the stack in that region,
+  including any the destroy kept as `not deleted`, which would leave those
+  resources in AWS untracked.
 
 ### The same situation during a deploy
 

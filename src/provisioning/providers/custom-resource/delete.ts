@@ -32,6 +32,8 @@ import {
   CR_BACKING_LAMBDA_GONE_SKIP_REASON,
   DEPLOY_SKIP_CAVEAT,
   handlerSkipRemedy,
+  noEchoSkipIsRetry,
+  CR_SUPERSEDED_COPY_REMEDY,
   unresolvedTokenDeleteRemedy,
   unaddressableServiceTokenRemedy,
 } from './delete-skip-reasons.js';
@@ -171,7 +173,12 @@ export async function deleteImpl(
         `custom resource manages is LEFT IN PLACE. ${NOECHO_RERESOLUTION_BOUND} ` +
         safeMsg`${noEchoPropertiesRemedy(context, logicalId)}`
     );
-    return { outcome: 'skipped', reason: CR_NOECHO_PROPERTIES_SKIP_REASON };
+    return {
+      outcome: 'skipped',
+      reason: CR_NOECHO_PROPERTIES_SKIP_REASON,
+      // go-to-k/cdkd#8756: a destroy from the app may re-resolve the value.
+      ...(noEchoSkipIsRetry(context) && { retryNeedsDependencies: true as const }),
+    };
   }
   // go-to-k/cdkd#4682 (the issue's second decision): a mask NO coordinate
   // names (one embedded through `Fn::Join` in a record an older binary wrote,
@@ -215,6 +222,15 @@ export async function deleteImpl(
   // deploy-engine delete it stays a loud warn-and-drop. See
   // {@link CR_BACKING_LAMBDA_GONE_SKIP_REASON} for why the phases differ.
   if (!this.isSnsServiceToken(serviceToken) && (await this.isBackingLambdaGone(serviceToken))) {
+    if (context?.stackDestroy === true && context.supersededCopy === true) {
+      // go-to-k/cdkd#8756: an old copy has no record of its own to keep.
+      this.logger.warn(
+        safeMsg`Backing Lambda for custom resource ${logicalId}'s old copy no longer exists ` +
+          safeMsg`(${serviceToken}), so its Delete handler cannot be invoked; skipping deletion — ` +
+          safeMsg`anything it manages may still be LIVE. ${CR_SUPERSEDED_COPY_REMEDY}`
+      );
+      return { outcome: 'skipped', reason: CR_BACKING_LAMBDA_GONE_SKIP_REASON };
+    }
     if (context?.stackDestroy === true) {
       // No DEPLOY_SKIP_CAVEAT: this arm is reached only from a destroy.
       this.logger.warn(

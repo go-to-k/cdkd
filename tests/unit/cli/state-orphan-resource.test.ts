@@ -440,6 +440,11 @@ describe('cdkd state orphan --resource', () => {
         /Drop the child with: cdkd state orphan 'App~Child' --stack-region us-east-1 --state-bucket test-bucket$/m
       );
       expect(errors()).not.toMatch(/other region/);
+      // go-to-k/cdkd#8756: a child a destroy left holding blocked records is
+      // finished by that destroy, not dropped whole.
+      expect(errors()).toContain(
+        'If a destroy left the child\'s record (it kept blocked resources there), finish that destroy instead'
+      );
       expect(mockSaveState).not.toHaveBeenCalled();
       expect(mockReleaseLock).toHaveBeenCalledWith('App', 'us-east-1');
     });

@@ -595,7 +595,10 @@ async function stateOrphanResources(
             `of its own. The child's resources are recorded there, and removing this row would ` +
             `leave that record behind with nothing that removes it. Drop the child's record ` +
             `first (it keeps the child's AWS resources; a child with nested stacks of its own ` +
-            `has records under '<child>~<logicalId>' too), then re-run.` +
+            `has records under '<child>~<logicalId>' too), then re-run. If a destroy left the child's ` +
+            `record (it kept blocked resources there), finish that destroy instead: ` +
+            `re-run it, or drop single records in the child with --resource, since dropping the child's ` +
+            `whole record leaves every resource it still lists in AWS untracked.` +
             withheldTargetClause(childCommand, 'stack', 'cdkd state orphan') +
             (otherRegions > 0
               ? ` The child also has records in ${otherRegions} other region(s); ` +

@@ -5,7 +5,8 @@
    (#5670), and a custom resource whose Delete handler answered FAILED or
    whose Delete request did not complete, which a re-run sends to the same
    handler again (its backing Lambda function, role and policy are among its
-   dependencies). CloudFormation's DELETE_FAILED keeps all of them.
+   dependencies). The hold follows cdkd's delete-order edges (recorded and
+   implicit), which keeps at least what CloudFormation's DELETE_FAILED keeps.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/cli/commands/destroy-runner/delete-resource.ts
@@ -17,18 +18,21 @@
      Walk(r)       one resource's delete, dispatched once every resource
                    that depends on it has settled (the delete graph's order).
      blocked       the blockedBy map: a blocked resource is never sent a
-                   delete and keeps its record (delete-resource.ts:148).
+                   delete and keeps its record (delete-resource.ts:151).
      Block         blockDependenciesOf over the blocking graph's transitive
                    dependencies (under-lock.ts:483), called from the failure
-                   arms (delete-resource.ts:824, :847) and, with HoldOnRetry,
+                   arms (delete-resource.ts:844, :868) and, with HoldOnRetry,
                    from the skip arm when the outcome carries
-                   retryNeedsDependencies (delete-resource.ts:663).
+                   retryNeedsDependencies (delete-resource.ts:682).
      outcome       what the provider answers, fixed per resource: deleted;
                    failed; a skip whose retry needs the dependencies (the
-                   custom-resource handler arms, delete.ts:302, :348; a
+                   custom-resource handler arms, delete.ts:318, :364, and
+                   its NoEcho arm in a run holding no template, :180; a
                    nested stack row whose child kept one, nested-stack/
-                   delete.ts:336); a skip that blocks nothing (an
+                   delete.ts:347); a skip that blocks nothing (an
                    unaddressable record, a backing Lambda already gone).
+                   A replaced old copy (supersededResources) is outside the
+                   walk: it has no record to keep and holds nothing.
 
    Assumptions: the recorded dependencies are acyclic (deps[i] names lower
    indices only); every resource the walk reaches is sent at most one delete

@@ -49,7 +49,8 @@ export function skippedDestroyMessage(
  * resource whose delete failed, or a re-run retries, depends on them;
  * go-to-k/cdkd#5670, go-to-k/cdkd#8756), the whole-stack `cdkd state orphan`
  * would drop their records too and leave them in AWS untracked, so only the
- * single-record `--resource` form is named then.
+ * single-record `--resource` form is named then. `totalBlocked` counts the
+ * blocked resources plus one per nested child record whose run kept some.
  */
 export function failedDestroyMessage(
   totalErrors: number,
@@ -64,8 +65,8 @@ export function failedDestroyMessage(
   if (totalBlocked > 0) {
     return (
       head +
-      `${totalBlocked} resource(s) were kept because a resource that depends on them was not ` +
-      `deleted: do not drop a stack's whole state record while it keeps them, which would leave ` +
+      `This run kept resources because a resource that depends on them was not deleted: do not ` +
+      `drop the whole state record of a stack that keeps them, which would leave ` +
       `them in AWS untracked. If the same resource keeps failing, ` +
       `${pasteableCommand('cdkd state orphan', [...target, { flag: '--resource', hole: 'logicalId' }]).command} ` +
       `drops only its record without deleting AWS resources; then re-run to delete what was kept.`

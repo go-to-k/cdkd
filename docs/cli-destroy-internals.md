@@ -556,7 +556,7 @@ The custom-resource handler causes attempted the delete. The per-resource
   stacks that use it, or the function was deleted outside cdkd. Either
   redeploy a function at that exact ARN and re-run, or confirm by hand that
   what the handler manages is gone (or tear it down) and drop the record with
-  `cdkd state orphan '<stack>' --stack-region <region>`. A
+  `cdkd state orphan '<stack>' --stack-region <region> --resource <logicalId>`. A
   `cdkd deploy` that deletes such a custom resource (removed from the
   template, replaced, or rolled back) still does that, with a warning, as
   CloudFormation ignores delete failures in an update's cleanup phase.

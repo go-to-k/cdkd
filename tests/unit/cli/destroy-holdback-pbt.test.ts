@@ -92,7 +92,9 @@ function closure(deps: readonly (readonly number[])[], r: number): Set<number> {
 
 describe('destroy holds what a retried delete depends on (CdkdDestroyHoldback)', () => {
   it('NoLostDependency and NoOverHold over random graphs and outcomes', async () => {
-    let retriedWithDeps = 0;
+    // Reach floors, per kind of hold: a retried skip and a failure.
+    let skipHoldsWithDeps = 0;
+    let failureHoldsWithDeps = 0;
     await fc.assert(
       fc.asyncProperty(world, async ({ deps, outcomes }) => {
         const n = outcomes.length;
@@ -148,10 +150,15 @@ describe('destroy holds what a retried delete depends on (CdkdDestroyHoldback)',
           baseRegion: 'us-east-1',
           stateBucket: 'b',
           skipConfirmation: true,
+          // As `cdkd destroy` / `cdkd state destroy` pass it.
+          stackDestroy: true,
         });
 
         const holders = [...attempted].filter((r) => RETRIED.has(outcomes[r]!));
-        if (holders.some((r) => deps[r]!.length > 0)) retriedWithDeps++;
+        const withDeps = (o: Outcome): boolean =>
+          holders.some((r) => outcomes[r] === o && deps[r]!.length > 0);
+        if (withDeps('skipRetry')) skipHoldsWithDeps++;
+        if (withDeps('failed')) failureHoldsWithDeps++;
         // NoLostDependency
         for (const r of holders) {
           for (const d of closure(deps, r)) {
@@ -172,6 +179,7 @@ describe('destroy holds what a retried delete depends on (CdkdDestroyHoldback)',
       }
     );
     // Reach floor: the guarded shape (a retried resource with dependencies).
-    expect(retriedWithDeps).toBeGreaterThanOrEqual(10);
+    expect(skipHoldsWithDeps).toBeGreaterThanOrEqual(8);
+    expect(failureHoldsWithDeps).toBeGreaterThanOrEqual(8);
   }, 60_000);
 });

@@ -822,7 +822,7 @@ export async function destroyCommand(
           )
         );
         totalErrors += result.errorCount;
-        totalBlocked += result.blockedCount;
+        totalBlocked += result.blockedCount + (result.heldChildTargets?.length ?? 0);
         totalSkipped += result.skippedCount;
         totalOrphanSkips += result.journaledOrphanSkips;
         stackInterrupted = result.interrupted;

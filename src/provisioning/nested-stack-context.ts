@@ -152,6 +152,13 @@ export interface NestedChildUnaddressed {
   updatePartial: number;
   /** go-to-k/cdkd#7209: `DeployResult.queuedRemovals`. Absent means 0. */
   queuedRemovals?: number;
+  /**
+   * go-to-k/cdkd#8756: on a stack destroy, the child's run KEPT records for a
+   * failed or retried delete (blocked, or held in a grandchild), so the
+   * parent's summary never offers dropping the child's whole record. Written
+   * before the row's skip or throw.
+   */
+  holdsBlocked?: boolean;
 }
 
 /**
@@ -201,11 +208,12 @@ export function getCurrentNestedStackContext(): NestedStackProviderContext | und
  * resource that is not an `AWS::CloudFormation::Stack` row.
  */
 export async function collectNestedChildUnaddressed<T>(
-  fn: () => Promise<T>
+  fn: () => Promise<T>,
+  /** The caller's own slot, readable after `fn` THROWS (go-to-k/cdkd#8756). */
+  slot: NestedChildUnaddressedSlot = {}
 ): Promise<{ value: T; unaddressed: NestedChildUnaddressed | undefined }> {
   const ctx = storage.getStore();
   if (!ctx) return { value: await fn(), unaddressed: undefined };
-  const slot: NestedChildUnaddressedSlot = {};
   const value = await storage.run({ ...ctx, childUnaddressed: slot }, fn);
   return { value, unaddressed: slot.last };
 }

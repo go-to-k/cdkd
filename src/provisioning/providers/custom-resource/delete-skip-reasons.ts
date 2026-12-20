@@ -93,6 +93,15 @@ export function noEchoPropertiesRemedy(
   context: DeleteContext | undefined,
   logicalId: string
 ): string {
+  if (context?.supersededCopy === true) return CR_SUPERSEDED_COPY_REMEDY;
+  if (noEchoSkipIsRetry(context)) {
+    return (
+      `cdkd is KEEPING the state record and the run exits non-zero. This run holds no template to ` +
+      `re-resolve the value; ${proseQuoted(cdkdRemedy('cdkd destroy'))} from the app may (see above), ` +
+      `so the destroy KEPT every resource of this stack the custom resource depends on for that ` +
+      `run to reach the handler. ${crGiveUpOneRecord(logicalId)}`
+    );
+  }
   return context?.stackDestroy === true
     ? `cdkd is KEEPING the state record and the run exits non-zero, and every re-run skips it again. ` +
         `Tear down what the handler manages by hand, then drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
@@ -265,18 +274,54 @@ export const CR_BACKING_LAMBDA_GONE_SKIP_REASON =
  * re-run afterwards deletes them.
  */
 export function crDestroyHandlerSkipRetry(logicalId: string): string {
+  // N3: `cdkd destroy` and `cdkd state destroy` both set `stackDestroy`, and
+  // the context does not say which ran, so the re-run is named generically.
+  return (
+    `This record is a retry: the destroy KEPT every resource of this stack the custom resource ` +
+    `depends on (its handler's function, role and policies when this stack deploys them; a ` +
+    `handler outside the stack is not this destroy's to delete). Fix what made the Delete fail ` +
+    `and re-run the destroy you ran, which sends it to the handler again. ${crGiveUpOneRecord(logicalId)}`
+  );
+}
+
+/** Giving up on a retried custom resource: ONE record, never the whole stack's. */
+function crGiveUpOneRecord(logicalId: string): string {
   const dropOne = pasteableCommand('cdkd state orphan', [
     { hole: 'stack' },
     { flag: '--stack-region', hole: 'region' },
     { flag: '--resource', value: logicalId, hole: 'logicalId', opts: { plainIdent: true } },
   ]).command;
   return (
-    `This record is a retry: the destroy KEPT the backing Lambda and every resource this custom resource ` +
-    `depends on, as CloudFormation does. Fix what made the Delete fail and re-run ` +
-    `${proseQuoted(cdkdRemedy('cdkd destroy'))}, which sends it to the handler again. To give up instead, ` +
-    `tear down by hand what the handler manages, drop only this record with ${dropOne} (never without ` +
-    `--resource here: that also drops the records the destroy kept, leaving those resources in AWS ` +
-    `untracked), then re-run the destroy to delete what it kept.`
+    `To give up instead, tear down by hand what the handler manages, drop only this record with ` +
+    `${dropOne} (never without --resource here: that also drops the records the destroy kept, ` +
+    `leaving those resources in AWS untracked), then re-run the destroy to delete what it kept.`
+  );
+}
+
+/**
+ * Every custom-resource skip on an OLD copy a replacement left to delete
+ * (`DeleteContext.supersededCopy`, go-to-k/cdkd#8756): the copy has no record
+ * of its own, so nothing is kept for a retry and nothing holds its handler.
+ */
+export const CR_SUPERSEDED_COPY_REMEDY =
+  `This is an old copy a replacement left to delete, with no state record of its own: ` +
+  `cdkd stops tracking it once its delete is not confirmed (a destroy tries it once more ` +
+  `first), and keeps nothing for a retry. Tear down what the handler manages by hand.`;
+
+/**
+ * The NoEcho-mask skip on a stack destroy that holds no template to
+ * re-resolve the value (`DeleteContext.noEchoReresolver` and
+ * `noEchoDeleteValues` both absent: `cdkd state
+ * destroy`, or `cdkd destroy` of a stack its app no longer synthesizes). A
+ * `cdkd destroy` from the app may re-resolve it (`NOECHO_RERESOLUTION_BOUND`)
+ * and reach the handler, so the skip is a retry (go-to-k/cdkd#8756, C5).
+ */
+export function noEchoSkipIsRetry(context: DeleteContext | undefined): boolean {
+  return (
+    context?.stackDestroy === true &&
+    context.supersededCopy !== true &&
+    context.noEchoReresolver === undefined &&
+    context.noEchoDeleteValues === undefined
   );
 }
 
@@ -366,6 +411,7 @@ export function crDestroyUnaddressableRemedy(
  * deploy remedy scopes the kept record to a template removal instead.
  */
 export function handlerSkipRemedy(context: DeleteContext | undefined, logicalId: string): string {
+  if (context?.supersededCopy === true) return `. ${CR_SUPERSEDED_COPY_REMEDY}`;
   return context?.stackDestroy === true
     ? ` — cdkd is KEEPING the state record and the run exits non-zero. ${crDestroyHandlerSkipRetry(logicalId)}`
     : `. ${CR_DEPLOY_HANDLER_SKIP_HEAD}${crDeploySkipTail(logicalId)}`;
@@ -419,6 +465,7 @@ export function unaddressableServiceTokenRemedy(
   context: DeleteContext | undefined,
   logicalId: string
 ): string {
+  if (context?.supersededCopy === true) return CR_SUPERSEDED_COPY_REMEDY;
   return context?.stackDestroy === true
     ? crDestroyUnaddressableRemedy(context, logicalId)
     : `${CR_DEPLOY_UNADDRESSABLE_HEAD}${crDeploySkipTail(logicalId)}`;

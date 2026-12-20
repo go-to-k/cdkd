@@ -129,7 +129,10 @@ More on each row:
 - **`***` or a secret reference.** cdkd stores a secret as the mask `***` or
   as its `{{resolve:...}}` expression, and neither names anything in AWS.
   Repairing does not help here, because a redeploy records the same thing
-  again.
+  again. One case is retried instead: a custom resource whose properties hold
+  a `NoEcho` parameter's value. `cdkd destroy` run from the app re-resolves
+  it and sends the `Delete`, so a destroy without the app (`cdkd state
+  destroy`) keeps what the custom resource depends on for that run.
 - **A nested stack.** Its record is named `<parent>~<childLogicalId>`, and
   the summary names it.
 
