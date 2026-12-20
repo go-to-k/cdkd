@@ -119,7 +119,10 @@ function serializeRedriveAllowPolicy(value: unknown): string {
  *   - `KmsMasterKeyId` is cleared with the empty string (removes a custom
  *     CMK; SQS falls back to its own default encryption behavior).
  *   - Numeric attributes reset to their documented `SetQueueAttributes`
- *     defaults (see the SQS API reference).
+ *     defaults (see the SQS API reference). `MaximumMessageSize` resets to
+ *     1048576, the value a queue created without it gets, where
+ *     CloudFormation (and the Cloud Control handler) still send the old
+ *     262144 default (go-to-k/cdkd#8686).
  *   - `ContentBasedDeduplication` resets to `'false'` (the CFn default —
  *     omitting the property means disabled). FIFO-only, but the reset only
  *     fires when the PREVIOUS properties carried the key, and only a FIFO
@@ -147,7 +150,7 @@ const SQS_ATTRIBUTE_REMOVAL_RESET: Record<string, string> = {
   RedriveAllowPolicy: '',
   KmsMasterKeyId: '',
   VisibilityTimeout: '30',
-  MaximumMessageSize: '262144',
+  MaximumMessageSize: '1048576',
   MessageRetentionPeriod: '345600',
   DelaySeconds: '0',
   ReceiveMessageWaitTimeSeconds: '0',

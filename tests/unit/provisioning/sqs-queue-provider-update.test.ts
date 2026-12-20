@@ -460,13 +460,15 @@ describe('SQSQueueProvider.update', () => {
     ['RedriveAllowPolicy', { redrivePermission: 'allowAll' }, ''],
     ['KmsMasterKeyId', 'alias/aws/sqs', ''],
     ['VisibilityTimeout', 120, '30'],
-    ['MaximumMessageSize', 2048, '262144'],
+    // The value a queue created without it gets, not CloudFormation's
+    // older 262144 (go-to-k/cdkd#8686).
+    ['MaximumMessageSize', 2048, '1048576'],
     ['MessageRetentionPeriod', 60, '345600'],
     ['DelaySeconds', 5, '0'],
     ['ReceiveMessageWaitTimeSeconds', 5, '0'],
     ['KmsDataKeyReusePeriodSeconds', 600, '300'],
     ['ContentBasedDeduplication', true, 'false'],
-  ])('RESETS %s on removal, as CloudFormation does (issue #5004)', async (key, previous, reset) => {
+  ])('RESETS %s on removal to its documented default (issue #5004)', async (key, previous, reset) => {
     mockSend.mockResolvedValueOnce({}); // SetQueueAttributes
     mockSend.mockResolvedValueOnce({ Attributes: { QueueArn: 'arn:aws:sqs:us-east-1:0:q' } });
 
