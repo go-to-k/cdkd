@@ -561,6 +561,17 @@ describe('DocDBProvider GlobalClusterIdentifier (go-to-k/cdkd#5628)', () => {
       expect(order.slice(0, before + 1).filter((n) => n === 'DescribeDBClustersCommand')).toHaveLength(4);
     });
 
+    it('a cluster no longer listed but still modifying (an interrupted detach) settles before the delete (#8719)', async () => {
+      const modifying = { DBClusterArn: ARN, Status: 'modifying', DeletionProtection: false };
+      armDelete({ memberPolls: [[]], clusterReads: [modifying, modifying, modifying] });
+      await del({ GlobalClusterIdentifier: GLOBAL });
+      expect(names()).not.toContain('RemoveFromGlobalClusterCommand');
+      // The detach's read and two waits are `modifying`; the next read is `available`.
+      const order = names();
+      const before = order.lastIndexOf('DescribeDBClustersCommand', order.indexOf('DeleteDBClusterCommand'));
+      expect(order.slice(0, before + 1).filter((n) => n === 'DescribeDBClustersCommand').length).toBeGreaterThanOrEqual(4);
+    });
+
     it('a cluster gone after the detach ends the wait, and the detach is claimed', async () => {
       armDelete({
         clusterReads: [{ DBClusterArn: ARN, Status: 'available', DeletionProtection: false }, null],

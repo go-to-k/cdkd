@@ -70,7 +70,7 @@ function names(): string[] {
 }
 
 function script(s: Script): void {
-  const polls = [...(s.memberPolls ?? [[]])];
+  const polls = [...(s.memberPolls ?? [[ARN], []])];
   const removes = Array.isArray(s.remove) ? [...s.remove] : [s.remove];
   const protection = [...(s.protection ?? [false])];
   let deleted = false;
@@ -136,7 +136,7 @@ describe('RDSProvider cluster delete detaches a global-cluster member first (iss
 
   it('waits for the cluster to be available again before the delete', async () => {
     let statusCalls = 0;
-    script({ memberPolls: [[]] });
+    script({ memberPolls: [[ARN], []] });
     const base = rdsSend.getMockImplementation()!;
     rdsSend.mockImplementation((cmd) => {
       if (cmd.constructor.name === 'DescribeDBClustersCommand' && statusCalls++ < 3) {
@@ -154,7 +154,7 @@ describe('RDSProvider cluster delete detaches a global-cluster member first (iss
   it.each(['GlobalClusterNotFoundFault', 'DBClusterNotFoundFault'])(
     'a %s from the detach means nothing to detach: the delete still runs',
     async (fault) => {
-      script({ remove: awsError(fault, 'x not found'), memberPolls: [[]] });
+      script({ remove: awsError(fault, 'x not found'), memberPolls: [[ARN], []] });
 
       await provider.delete('Db', 'db-1', CLUSTER, { GlobalClusterIdentifier: GLOBAL });
 
@@ -306,7 +306,7 @@ describe('RDSProvider cluster delete detaches a global-cluster member first (iss
   });
 
   it('a delete failing after the detach says the cluster is already standalone', async () => {
-    script({ memberPolls: [[]] });
+    script({ memberPolls: [[ARN], []] });
     const base = rdsSend.getMockImplementation()!;
     rdsSend.mockImplementation((cmd) =>
       cmd.constructor.name === 'DeleteDBClusterCommand'

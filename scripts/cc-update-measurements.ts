@@ -2053,10 +2053,12 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::RDS::DBCluster',
-    probe: 'BackupRetentionPeriod (ModifyDBCluster)',
-    result: 'clean',
-    issue: 8310,
-    measured: '2026-12-15',
+    probe: 'BackupRetentionPeriod (ModifyDBCluster); GlobalClusterIdentifier removal (RemoveFromGlobalCluster, then ModifyDBCluster)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 8719,
+    measured: '2026-12-20',
+    note: 'A standalone cluster accepted BackupRetentionPeriod (#8310). A global-cluster member reads back EnableGlobalWriteForwarding, which the handler re-sends on every update; removing GlobalClusterIdentifier detached the cluster, then RDS refused the flag (measured twice).',
   },
   {
     type: 'AWS::RDS::DBClusterParameterGroup',

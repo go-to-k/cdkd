@@ -1308,6 +1308,7 @@ describe('RDSProvider thrown wraps withhold AWS text (#2319)', () => {
   });
 
   it('the DBCluster delete keeps the detached note after the withheld class', async () => {
+    let detached = false;
     mockSend.mockImplementation(async (cmd: { constructor: { name: string } }) => {
       switch (cmd.constructor.name) {
         case 'DescribeDBClustersCommand':
@@ -1317,9 +1318,19 @@ describe('RDSProvider thrown wraps withhold AWS text (#2319)', () => {
             ],
           };
         case 'RemoveFromGlobalClusterCommand':
+          detached = true;
           return {};
         case 'DescribeGlobalClustersCommand':
-          return { GlobalClusters: [{ GlobalClusterMembers: [] }] };
+          // A member until the detach (go-to-k/cdkd#8719: a non-member is not detached).
+          return {
+            GlobalClusters: [
+              {
+                GlobalClusterMembers: detached
+                  ? []
+                  : [{ DBClusterArn: 'arn:aws:rds:us-east-1:1:cluster:db-1', IsWriter: true }],
+              },
+            ],
+          };
         default:
           throw denied();
       }

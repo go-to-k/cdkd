@@ -760,7 +760,7 @@ describe('RDSProvider DBCluster point-in-time restore (go-to-k/cdkd#5639)', () =
   });
 
   it('a restored record whose membership cannot be read detaches as before', async () => {
-    const base = (arm(), mockSend.getMockImplementation()!);
+    const base = (arm({ globalMemberOf: 'global-1' }), mockSend.getMockImplementation()!);
     let reads = 0;
     mockSend.mockImplementation((command: Command) => {
       // The membership scan (no filter) fails; the detach's own read answers.
