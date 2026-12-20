@@ -2,7 +2,7 @@
   "_comment": ["Additional CREATE change sets, never executed. Recheck with scripts/measure-preflight-paths.ts.","shapes binds all other sorted [path,kind] pairs to one observed refusal verdict.","sites binds the remaining sorted [path,required members,closed] triples to zero validation events.","Each digest is SHA-256 over the JSON array. A combinator probe emptied just that path."],
   "region": "us-east-1",
   "measuredOn": "2026-12-16",
-  "evidence": "#8310, #8330, #8389, #8460",
+  "evidence": "#8310, #8330, #8389, #8460, #8747",
   "types": {
     "AWS::ApiGateway::ApiKey": {"shapes":{"count":3,"digest":"ef85d257411ef154dbd2da867a354137a6e3cdf252fb0b00ca5c0fb44634d576","refused":true}},
     "AWS::ApiGateway::Authorizer": {"shapes":{"count":8,"digest":"5cdcd413c46d5879dd6f36bbca6cec26b1f0fccacca6454eae1cd6349681ef84","refused":true}},
@@ -107,6 +107,7 @@
     "AWS::Config::OrganizationConfigRule": {"shapes":{"count":11,"digest":"ddd0de22852fca6b286cb97f169f3c76d40b813e38004d15334cc18c842dd08c","refused":true}},
     "AWS::Connect::Rule": {"shapes":{"count":52,"digest":"f70ddacb5d22840ae60713dfe7c1cd635fa6a3f5f25d489a7080c9fc237edd5f","refused":true}},
     "AWS::DLM::LifecyclePolicy": {"shapes":{"count":64,"digest":"41a65c84526e8ccf34daee006ec5115c87cb6ce6645ce1c9be1a6e7dd96076eb","refused":true}},
+    "AWS::DataZone::Project": {"shapes":{"count":10,"digest":"2dd21548781ecf2cdd95fed830b5c7f373c4211c5b718855698deb612e68ce5c","refused":true}},
     "AWS::DocDB::DBCluster": {"shapes":{"count":5,"digest":"b6a07130a1d4c816d582cdb0b6cb5294fea8c58d3da899620d201f572ce63d4b","refused":false}},
     "AWS::DocDB::DBClusterParameterGroup": {"shapes":{"count":2,"digest":"706b7fbcabfadb554d38a90209245f3de2f932cf8ddbf8eb623fae86110ef0d0","refused":true}},
     "AWS::DocDB::DBInstance": {"shapes":{"count":1,"digest":"b4b29323506af894d3618e511af483dbac6f8d872b945a37ef5c6cf1eb9d9a8c","refused":true}},

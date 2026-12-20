@@ -1797,7 +1797,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ],
   [
     'AWS::DataZone::Project',
-    '{"MembershipAssignments":{"$":["Designation","Member","UserCreatedDesignationId"],"Member":{"$":["GroupIdentifier","UserIdentifier"]}},"ResourceTags":{"$":["Key","Value"]},"UserParameters":{"$":["EnvironmentBlueprintId","EnvironmentConfigurationName","EnvironmentId","EnvironmentParameters","EnvironmentResolvedAccount"],"EnvironmentParameters":{"$":["Name","Value"]}}}',
+    '{"MembershipAssignments":{"$":["Designation","Member","UserCreatedDesignationId"],"Member":{"$":["GroupIdentifier","UserIdentifier"]}},"ResourceTags":{"$":["Key","Value"]},"UserParameters":{"$":["EnvironmentBlueprintId","EnvironmentConfigurationName","EnvironmentId","EnvironmentParameters","EnvironmentResolvedAccount"],"EnvironmentParameters":{"$":["Name","Value"]},"EnvironmentResolvedAccount":{"$":["AwsAccountId","RegionName","SourceAccountPoolId"]}}}',
   ],
   ['AWS::DataZone::ProjectMembership', '{"Member":{"$":["GroupIdentifier","UserIdentifier"]}}'],
   [

@@ -3267,7 +3267,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ['AWS::DataZone::Domain', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::DataZone::Project',
-    '{"MembershipAssignments":{"$":["Designation","Member"]},"ResourceTags":{"$":["Key","Value"]}}',
+    '{"MembershipAssignments":{"$":["Designation","Member"]},"ResourceTags":{"$":["Key","Value"]},"UserParameters":{"EnvironmentResolvedAccount":{"$":["AwsAccountId","RegionName"]}}}',
   ],
   [
     'AWS::DataZone::ProjectProfile',
