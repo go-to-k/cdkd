@@ -111,12 +111,43 @@ describe('substituteRevisions over nested values (#8768, class)', () => {
             expect(substituteRevisions(`pre ${from} post`, moves)).toBe(`pre ${to} post`);
             expect(substituteRevisions({ a: [from] }, moves)).toEqual({ a: [to] });
           }
-          // A replacement is never matched again by another pair.
-          const chained = new Map([
-            [oldName, other],
-            [other, newName],
-          ]);
-          expect(substituteRevisions(`${oldName} ${other}`, chained)).toBe(`${other} ${newName}`);
+          // Two rollbacks' moves in one map (B -> B', then B' -> A') compose,
+          // whole value by whole value, for the ARN as for the name.
+          const later = new Map([...moves, [newName, other], [pairs[2]![1], `${other}-arn`]]);
+          expect(substituteRevisions(oldName, later)).toBe(other);
+          expect(substituteRevisions(pairs[2]![0], later)).toBe(`${other}-arn`);
+          // A token inside a replacement is never matched again.
+          expect(substituteRevisions(pairs[1]![0], later)).toBe(pairs[1]![1]);
+        }
+      )
+    );
+  });
+
+  /** `origin/main`'s pair-after-pair substitution, transcribed (#8768's subject). */
+  function pairAfterPair(text: string, moves: ReadonlyMap<string, string>): string {
+    let out = text;
+    for (const [from, to] of moves) out = out.split(from).join(to);
+    return out;
+  }
+
+  it('matches the pair-after-pair substitution wherever no moved value holds another', () => {
+    // Fixed-length tokens: none contains another, so the old order was safe
+    // and the new one must agree with it, chains and cycles included.
+    const fixed = fc.stringMatching(/^[A-Za-z0-9]{8}$/);
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fixed, { minLength: 2, maxLength: 6 }),
+        fc.array(fc.tuple(fc.nat(), fc.nat()), { minLength: 1, maxLength: 8 }),
+        fc.array(fc.nat(), { minLength: 1, maxLength: 8 }),
+        (tokens, rawPairs, picks) => {
+          const moves = new Map<string, string>();
+          for (const [f, t] of rawPairs) {
+            const from = tokens[f % tokens.length]!;
+            const to = tokens[t % tokens.length]!;
+            if (from !== to && !moves.has(from)) moves.set(from, to);
+          }
+          const text = picks.map((p) => tokens[p % tokens.length]!).join(' / ');
+          expect(substituteRevisions(text, moves)).toBe(pairAfterPair(text, moves));
         }
       )
     );

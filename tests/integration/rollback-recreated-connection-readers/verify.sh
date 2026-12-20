@@ -85,6 +85,8 @@ SECRET_ID="Password67973E0B"
 NAMED_CONN="${STACK}-conn"
 FAILING_QUEUE_NAME="${STACK}-failing-queue"
 LOG_DIR=""
+OLD_NAME=""
+RE_NAME=""
 
 # We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -99,12 +101,28 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  aws events delete-connection --name "${NAMED_CONN}" >/dev/null 2>&1
+  # Whatever a run aborted mid-scenario left outside the state record. A
+  # delete is asynchronous, and the next deploy reuses the named one: wait.
+  for c in "${NAMED_CONN}" "${OLD_NAME:-}" "${RE_NAME:-}"; do
+    [ -n "${c}" ] || continue
+    aws events delete-connection --name "${c}" >/dev/null 2>&1
+    for _ in $(seq 1 30); do
+      out="$(aws events describe-connection --name "${c}" 2>&1)" \
+        || { grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" && break; }
+      sleep 4
+    done
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
-    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
-    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
-    aws s3 rm "s3://${STATE_BUCKET}/${JOURNAL_KEY}" >/dev/null 2>&1
-    s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" noncurrent || true
+    out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" 2>&1)"
+    if [ $? -eq 0 ] || ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+      # Destroy did not finish (or the probe could not tell): the record is
+      # what a manual cleanup needs.
+      echo "WARN: ${STATE_KEY} kept: destroy did not finish; clean up with cdkd destroy, then the prefix" >&2
+    else
+      aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
+      aws s3 rm "s3://${STATE_BUCKET}/${JOURNAL_KEY}" >/dev/null 2>&1
+      s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" noncurrent || true
+    fi
   fi
   rm -f "${LOG_DIR:-/nonexistent}"/*.log 2>/dev/null
   rmdir "${LOG_DIR:-/nonexistent}" 2>/dev/null
@@ -156,7 +174,8 @@ echo "==> Phase 1: deploy v1 (unnamed connection)"
 cdkd deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 OLD_NAME="$(state_field "${CONN_ID}" '.physicalId')"
 OLD_ARN="$(conn_arn "${OLD_NAME}")"
-if [ "$(dest_conn_arn)" != "${OLD_ARN}" ]; then
+DEST_ARN="$(dest_conn_arn)"
+if [ "${DEST_ARN}" != "${OLD_ARN}" ]; then
   echo "FAIL: Phase 1: the destination does not read the connection's ARN" >&2
   exit 1
 fi
@@ -175,11 +194,13 @@ if [ "${P2_RC}" -eq 0 ]; then
   exit 1
 fi
 NAMED_ARN="$(conn_arn "${NAMED_CONN}")"
-if [ "$(dest_conn_arn)" != "${NAMED_ARN}" ]; then
+DEST_ARN="$(dest_conn_arn)"
+if [ "${DEST_ARN}" != "${NAMED_ARN}" ]; then
   echo "FAIL: Phase 2: premise: the destination does not read the replacement connection" >&2
   exit 1
 fi
-if [ "$(conn_arn "${OLD_NAME}")" != "${OLD_ARN}" ]; then
+KEPT_ARN="$(conn_arn "${OLD_NAME}")"
+if [ "${KEPT_ARN}" != "${OLD_ARN}" ]; then
   echo "FAIL: Phase 2: premise: the old connection is not kept" >&2
   exit 1
 fi
@@ -212,15 +233,18 @@ if [ "${RE_NAME}" = "${NAMED_CONN}" ] || [ "${RE_NAME}" = "${OLD_NAME}" ]; then
   exit 1
 fi
 RE_ARN="$(conn_arn "${RE_NAME}")"
-if [ "$(dest_conn_arn)" != "${RE_ARN}" ]; then
+DEST_ARN="$(dest_conn_arn)"
+if [ "${DEST_ARN}" != "${RE_ARN}" ]; then
   echo "FAIL: Phase 4: THE BUG: the destination does not read the re-created connection's ARN" >&2
   exit 1
 fi
-if [ "$(state_field "${CONN_ID}" '.attributes.Arn')" != "${RE_ARN}" ]; then
+STATE_ARN="$(state_field "${CONN_ID}" '.attributes.Arn')"
+if [ "${STATE_ARN}" != "${RE_ARN}" ]; then
   echo "FAIL: Phase 4: state does not record the re-created connection's ARN" >&2
   exit 1
 fi
-if [ "$(state_field "${DEST_ID}" '.properties.ConnectionArn')" != "${RE_ARN}" ]; then
+STATE_DEST_ARN="$(state_field "${DEST_ID}" '.properties.ConnectionArn')"
+if [ "${STATE_DEST_ARN}" != "${RE_ARN}" ]; then
   echo "FAIL: Phase 4: state does not record the destination on the re-created ARN" >&2
   exit 1
 fi
