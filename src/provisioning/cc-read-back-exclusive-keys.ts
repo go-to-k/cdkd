@@ -45,6 +45,14 @@ export interface CcReadBackExclusiveKey {
  *   OpenSearch Service destination reads back under no key at all, and a tag
  *   update re-adding it succeeds (both measured), so neither has a row.
  *
+ * - `AWS::DocDB::DBCluster` (go-to-k/cdkd#8759): the model holds the managed
+ *   secret's `MasterUserSecretKmsKeyId`; the write-only
+ *   `RotateMasterUserPassword`, re-sent on every update, fails with "A
+ *   ManageMasterUserPassword value is required when MasterUserSecretKmsKeyId
+ *   is specified." (with `ManageMasterUserPassword: true` re-sent too). With
+ *   the removal the update rotated the secret, as CloudFormation's own
+ *   tags-only update did, and the key stayed.
+ *
  * The same patch plus `remove /<readBack>` was measured to succeed for each,
  * with AWS then reporting the new value. A type joins by measurement, never by
  * reading its schema.
@@ -64,6 +72,9 @@ export const CC_READ_BACK_EXCLUSIVE_KEYS: Readonly<
   ],
   'AWS::Bedrock::Flow': [
     { readBack: 'Definition', writtenAs: ['DefinitionString', 'DefinitionS3Location'] },
+  ],
+  'AWS::DocDB::DBCluster': [
+    { readBack: 'MasterUserSecretKmsKeyId', writtenAs: ['RotateMasterUserPassword'] },
   ],
   'AWS::Events::EventBusPolicy': [
     { readBack: 'Statement', writtenAs: ['Action', 'Principal', 'Condition'] },

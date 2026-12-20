@@ -65,8 +65,8 @@ describe('exclusive read-back pairs, every pair × every op kind (go-to-k/cdkd#8
   );
 
   it('covers every measured pair (a literal floor: a dropped entry fails here)', () => {
-    expect(Object.keys(CC_READ_BACK_EXCLUSIVE_KEYS)).toHaveLength(6);
-    expect(pairs).toHaveLength(13);
+    expect(Object.keys(CC_READ_BACK_EXCLUSIVE_KEYS)).toHaveLength(7);
+    expect(pairs).toHaveLength(14);
   });
 
   it('holds the mechanism premise: each written key is write-only, each read-back key is readable', () => {
@@ -107,7 +107,7 @@ describe('exclusive read-back pairs, every pair × every op kind (go-to-k/cdkd#8
         cases++;
       }
     }
-    expect(cases).toBe(52);
+    expect(cases).toBe(56);
   });
 
   // go-to-k/cdkd#8659: on `cdkd drift --revert` the desired bag is the
@@ -188,7 +188,7 @@ describe('exclusive read-back pairs, every pair × every op kind (go-to-k/cdkd#8
         cases++;
       }
     }
-    expect(cases).toBe(52);
+    expect(cases).toBe(56);
   });
 });
 

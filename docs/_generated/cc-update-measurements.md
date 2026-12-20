@@ -13,8 +13,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 ## Summary
 
 - Types: **347**
-- clean: **257**
-- refuses: **37**
+- clean: **256**
+- refuses: **38**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **10**
@@ -510,7 +510,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::DSQL::Cluster | clean | DeletionProtectionEnabled (UpdateCluster); PolicyDocument (PutClusterPolicy) |  | #6676 | 2026-11-20 |  |
 | AWS::DataSync::LocationS3 | clean | S3StorageClass (UpdateLocationS3) |  | #6676 | 2026-11-20 |  |
 | AWS::DataSync::Task | refuses | Options.VerifyMode (UpdateTask) | `cc-read-back-empty-keys` | #6676 | 2026-11-20 | Read-back `Schedule: {}` is sent as a null schedule.scheduleExpression and refused; an unnamed task reads back `Name: ""`, refused by Cloud Control model validation (minLength 1) |
-| AWS::DocDB::DBCluster | clean | BackupRetentionPeriod (ModifyDBCluster) |  | #8543 | 2026-12-17 | Cloud Control UpdateResource in the shape cdkd sends, on a cluster created with ManageMasterUserPassword: the read model holds MasterUserSecretKmsKeyId but never the write-only ManageMasterUserPassword, so a patch of BackupRetentionPeriod alone is refused ("A ManageMasterUserPassword value is required when MasterUserSecretKmsKeyId is specified"); with the declared write-only key re-added (#809) the update 3 -> 5 and the revert 5 -> 3 succeed and the managed secret is unchanged. Turning RotateMasterUserPassword on is refused with the same message even with ManageMasterUserPassword re-added (CloudFormation rotates) |
+| AWS::DocDB::DBCluster | refuses | BackupRetentionPeriod, then Tags beside RotateMasterUserPassword (ModifyDBCluster) | `cc-read-back-exclusive-keys` | #8759 | 2026-12-20 | Cloud Control UpdateResource in the shape cdkd sends, on a cluster created with ManageMasterUserPassword: the read model holds MasterUserSecretKmsKeyId but never the write-only ManageMasterUserPassword, so a patch of BackupRetentionPeriod alone is refused ("A ManageMasterUserPassword value is required when MasterUserSecretKmsKeyId is specified"); with the declared write-only key re-added (#809) the update 3 -> 5 and the revert 5 -> 3 succeed and the managed secret is unchanged (#8543). With RotateMasterUserPassword declared, re-sending it beside the read-back MasterUserSecretKmsKeyId is refused with the same message even with ManageMasterUserPassword re-added; the same patch plus `remove /MasterUserSecretKmsKeyId` succeeds, rotates the secret as CloudFormation does and keeps the key (#8759) |
 | AWS::DocDB::DBClusterParameterGroup | clean | Parameters.audit_logs (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::DocDB::DBInstance | clean | PreferredMaintenanceWindow (ModifyDBInstance) |  | #8310 | 2026-12-15 |  |
 | AWS::DocDB::DBSubnetGroup | clean | DBSubnetGroupDescription (ModifyDBSubnetGroup) |  | #8310 | 2026-12-15 |  |

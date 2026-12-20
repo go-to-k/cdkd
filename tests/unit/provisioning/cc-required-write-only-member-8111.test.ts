@@ -126,9 +126,8 @@ const REASONS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** Measured top-level rows of the table (go-to-k/cdkd#8543), outside the nested shape. */
-const TOP_LEVEL_MEASURED: ReadonlyMap<string, readonly string[]> = new Map([
-  ['AWS::DocDB::DBCluster', ['RotateMasterUserPassword']],
-]);
+// The DocDB RotateMasterUserPassword row left the table with go-to-k/cdkd#8759.
+const TOP_LEVEL_MEASURED: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>();
 
 function topLevelWriteOnly(type: string, key: string): boolean {
   return (WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).some((p) => p.length === 1 && p[0] === key);
