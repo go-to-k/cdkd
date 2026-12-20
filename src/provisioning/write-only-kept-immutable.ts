@@ -22,6 +22,11 @@
  *    master credentials"); a re-sent `MasterUserAuthenticationType` FAILED on
  *    a replica and, without a password beside it, on a standalone instance;
  *    a re-sent `UseDefaultProcessorFeatures` modified the instance class.
+ *  - Passwords a re-send resets to the same value (#8757 review, #8759): see
+ *    the RDS and DocDB cluster rows. A declared `RotateMasterUserPassword:
+ *    true` is NOT a row on DocDB or Lightsail: CloudFormation's own tags-only
+ *    update rotated it too (#8759), so the re-send is parity (DocDB's needs
+ *    `cc-read-back-exclusive-keys.ts` to succeed at all).
  *  - `AWS::SSM::Document`: a re-sent `Attachments` failed "Create-Only Property
  *    cannot be updated." on an Automation document holding an attachment;
  *    omitted, the attachment and the document version stayed.
@@ -108,6 +113,9 @@ export const IMMUTABLE_ON_RESEND_ROWS: ReadonlyArray<[string, ReadonlyMap<string
     'AWS::RDS::DBCluster',
     new Map([['MasterUserPassword', ['ManageMasterUserPassword', 'MasterUserAuthenticationType']]]),
   ],
+  // Same as the RDS cluster (#8759): the re-send made ModifyDBCluster carry
+  // `masterUserPassword` (CloudTrail); omitted, ModifyDBCluster carried none.
+  ['AWS::DocDB::DBCluster', new Map([['MasterUserPassword', ['ManageMasterUserPassword']]])],
   [
     'AWS::SSM::Document',
     // A new document version (`UpdateMethod: NewVersion`) carries its attachments.

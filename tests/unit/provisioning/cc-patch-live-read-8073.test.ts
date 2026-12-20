@@ -263,7 +263,7 @@ describe('a patch completed from the live model never goes out incomplete (go-to
         }
       }
     }
-    expect(arms).toBe(13);
+    expect(arms).toBe(14);
   });
 
   it('propagates a Ctrl-C during the throttle backoff and sends nothing', async () => {

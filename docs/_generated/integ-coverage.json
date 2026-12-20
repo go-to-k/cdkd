@@ -1776,6 +1776,7 @@
     {
       "resourceType": "AWS::DocDB::DBCluster",
       "integs": [
+        "cc-docdb-rotation",
         "cc-final-snapshot-handlers",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
@@ -1786,6 +1787,9 @@
         "local-aws-emulator"
       ],
       "signals": {
+        "cc-docdb-rotation": [
+          "literal"
+        ],
         "cc-final-snapshot-handlers": [
           "l1",
           "literal"
@@ -1845,6 +1849,7 @@
     {
       "resourceType": "AWS::DocDB::DBSubnetGroup",
       "integs": [
+        "cc-docdb-rotation",
         "cc-final-snapshot-handlers",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
@@ -1854,6 +1859,9 @@
         "lambda-esm-documentdb"
       ],
       "signals": {
+        "cc-docdb-rotation": [
+          "literal"
+        ],
         "cc-final-snapshot-handlers": [
           "l1",
           "literal"
@@ -4323,6 +4331,7 @@
         "batch",
         "bench-cdk-sample",
         "cache-streaming",
+        "cc-docdb-rotation",
         "cc-elbv2-attributes",
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
@@ -4415,6 +4424,9 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-docdb-rotation": [
+          "l1"
         ],
         "cc-elbv2-attributes": [
           "l1"
@@ -4737,6 +4749,7 @@
         "bedrock-agentcore",
         "bench-cdk-sample",
         "cache-streaming",
+        "cc-docdb-rotation",
         "cc-ec2-dedicated-host-destroy",
         "cc-elbv2-attributes",
         "cc-final-snapshot-handlers",
@@ -4907,6 +4920,9 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-docdb-rotation": [
+          "l1"
         ],
         "cc-ec2-dedicated-host-destroy": [
           "l1"
@@ -5849,6 +5865,7 @@
         "bedrock-agentcore",
         "bench-cdk-sample",
         "cache-streaming",
+        "cc-docdb-rotation",
         "cc-ec2-dedicated-host-destroy",
         "cc-elbv2-attributes",
         "cc-final-snapshot-handlers",
@@ -6033,6 +6050,9 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-docdb-rotation": [
+          "l1"
         ],
         "cc-ec2-dedicated-host-destroy": [
           "l1"

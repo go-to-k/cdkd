@@ -699,6 +699,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-docdb-rotation",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-ec2-dedicated-host-destroy",
       "annotated": false,
       "scenarios": []
@@ -5101,6 +5106,7 @@
     "cc-cleared-sibling-resend",
     "cc-cognito-removals",
     "cc-datasync-object-storage-subdirectory",
+    "cc-docdb-rotation",
     "cc-ec2-dedicated-host-destroy",
     "cc-ec2-volume-iops",
     "cc-elbv2-attributes",
