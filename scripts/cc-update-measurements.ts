@@ -36,6 +36,7 @@ export type CcUpdateFix =
   | 'cc-read-back-default-paths'
   | 'cc-read-back-exclusive-keys'
   | 'cc-read-back-respelled-strings'
+  | 'cc-read-back-shape-keys'
   | 'guardduty-detector-patch'
   | 'elbv2-attributes-patch'
   | 'elbv2-listener-rule-patch'
@@ -47,6 +48,7 @@ export const CC_UPDATE_FIX_MODULES: Readonly<Record<CcUpdateFix, string>> = {
   'cc-read-back-default-paths': 'cc-read-back-default-paths.ts',
   'cc-read-back-exclusive-keys': 'cc-read-back-exclusive-keys.ts',
   'cc-read-back-respelled-strings': 'cc-read-back-respelled-strings.ts',
+  'cc-read-back-shape-keys': 'cc-read-back-shape-keys.ts',
   'guardduty-detector-patch': 'guardduty-detector-patch.ts',
   'elbv2-attributes-patch': 'elbv2-attributes-patch.ts',
   'elbv2-listener-rule-patch': 'elbv2-listener-rule-patch.ts',
@@ -2069,10 +2071,12 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::RDS::DBInstance',
-    probe: 'BackupRetentionPeriod (ModifyDBInstance)',
-    result: 'clean',
-    issue: 8310,
-    measured: '2026-12-15',
+    probe: 'BackupRetentionPeriod / DomainIAMRoleName / Domain (ModifyDBInstance)',
+    result: 'refuses',
+    fix: 'cc-read-back-shape-keys',
+    issue: 8730,
+    measured: '2026-12-20',
+    note: 'an instance joined to an AWS Managed Microsoft AD directory reads back the self-managed DomainFqdn and DomainDnsIps, which the handler sends on every update, so RDS refused each update of a joined PostgreSQL instance as a self-managed join; the same patch with both removed succeeds. An unjoined instance updates clean (#8310)',
   },
   {
     type: 'AWS::RDS::DBParameterGroup',

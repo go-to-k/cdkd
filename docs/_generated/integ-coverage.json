@@ -4373,6 +4373,7 @@
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-processor-features",
         "rds-full-stack",
+        "rds-instance-managed-ad",
         "rds-multiaz-cluster",
         "redshift-cluster-getatt",
         "remove-protection",
@@ -4580,6 +4581,9 @@
         ],
         "rds-full-stack": [
           "l2"
+        ],
+        "rds-instance-managed-ad": [
+          "l1"
         ],
         "rds-multiaz-cluster": [
           "l2"
@@ -8862,6 +8866,7 @@
         "rds-aurora",
         "rds-dbinstance-backfill",
         "rds-dbinstance-getatt-attributes",
+        "rds-instance-managed-ad",
         "recreate-mixed-direction",
         "recreate-nested-logical-id-collision",
         "recreate-parent-child-permission",
@@ -9367,6 +9372,9 @@
           "l2"
         ],
         "rds-dbinstance-getatt-attributes": [
+          "l2"
+        ],
+        "rds-instance-managed-ad": [
           "l2"
         ],
         "recreate-mixed-direction": [
@@ -11521,6 +11529,7 @@
         "rds-dbinstance-snapshot-restore",
         "rds-express-cluster",
         "rds-fix-forward-orphan",
+        "rds-instance-managed-ad",
         "rds-multiaz-cluster"
       ],
       "signals": {
@@ -11568,6 +11577,9 @@
         "rds-fix-forward-orphan": [
           "l1"
         ],
+        "rds-instance-managed-ad": [
+          "l1"
+        ],
         "rds-multiaz-cluster": [
           "l1",
           "literal"
@@ -11593,6 +11605,7 @@
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
         "rds-full-stack",
+        "rds-instance-managed-ad",
         "replace-snapshot-failed-rollback"
       ],
       "signals": {
@@ -11656,6 +11669,10 @@
         "rds-full-stack": [
           "l2"
         ],
+        "rds-instance-managed-ad": [
+          "l1",
+          "literal"
+        ],
         "replace-snapshot-failed-rollback": [
           "l1",
           "literal"
@@ -11712,6 +11729,7 @@
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
         "rds-full-stack",
+        "rds-instance-managed-ad",
         "rds-multiaz-cluster",
         "replace-snapshot-failed-rollback"
       ],
@@ -11773,6 +11791,9 @@
         ],
         "rds-full-stack": [
           "l2"
+        ],
+        "rds-instance-managed-ad": [
+          "l1"
         ],
         "rds-multiaz-cluster": [
           "l2"

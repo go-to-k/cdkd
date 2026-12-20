@@ -454,8 +454,8 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::QBusiness::Plugin', paths: 'AuthConfiguration.BasicAuthConfiguration.RoleArn AuthConfiguration.OAuth2ClientCredentialConfiguration.RoleArn' },
   { type: 'AWS::QBusiness::Retriever', paths: 'RoleArn' },
   { type: 'AWS::QBusiness::WebExperience', paths: 'IdentityProviderConfiguration.OpenIDConnectConfiguration.SecretsRole RoleArn' },
-  // #8241 (reached through the spec): `DomainIAMRoleName` unmeasured.
-  { type: 'AWS::RDS::DBCluster', paths: 'AssociatedRoles[].RoleArn DomainIAMRoleName MonitoringRoleArn' },
+  // #8732: `DomainIAMRoleName` on a Cloud Control create, twice; a later attempt passed.
+  { type: 'AWS::RDS::DBCluster', paths: 'AssociatedRoles[].RoleArn DomainIAMRoleName MonitoringRoleArn', refusals: ['IAM role provided is not valid, please check that the role exists and has the correct policies (Service: Rds, Status Code: 400)'] },
   { type: 'AWS::RDS::DBProxy', paths: 'RoleArn' },
   { type: 'AWS::RUM::AppMonitor', paths: 'AppMonitorConfiguration.GuestRoleArn AppMonitorConfiguration.MetricDestinations[].IamRoleArn' },
   { type: 'AWS::Redshift::Cluster', paths: 'IamRoles[]' },

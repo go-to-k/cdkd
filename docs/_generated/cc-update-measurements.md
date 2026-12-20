@@ -13,8 +13,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 ## Summary
 
 - Types: **347**
-- clean: **258**
-- refuses: **36**
+- clean: **257**
+- refuses: **37**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **10**
@@ -652,7 +652,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::RAM::Permission | clean | Status (UpdatePermission) |  | #8318 | 2026-12-15 |  |
 | AWS::RDS::DBCluster | refuses | BackupRetentionPeriod (ModifyDBCluster); GlobalClusterIdentifier removal (RemoveFromGlobalCluster, then ModifyDBCluster) | `cc-read-back-default-paths` | #8719 | 2026-12-20 | A standalone cluster accepted BackupRetentionPeriod (#8310). A global-cluster member reads back EnableGlobalWriteForwarding, which the handler re-sends on every update; removing GlobalClusterIdentifier detached the cluster, then RDS refused the flag (measured twice). |
 | AWS::RDS::DBClusterParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
-| AWS::RDS::DBInstance | clean | BackupRetentionPeriod (ModifyDBInstance) |  | #8310 | 2026-12-15 |  |
+| AWS::RDS::DBInstance | refuses | BackupRetentionPeriod / DomainIAMRoleName / Domain (ModifyDBInstance) | `cc-read-back-shape-keys` | #8730 | 2026-12-20 | an instance joined to an AWS Managed Microsoft AD directory reads back the self-managed DomainFqdn and DomainDnsIps, which the handler sends on every update, so RDS refused each update of a joined PostgreSQL instance as a self-managed join; the same patch with both removed succeeds. An unjoined instance updates clean (#8310) |
 | AWS::RDS::DBParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::RDS::DBProxy | clean | IdleClientTimeout (ModifyDBProxy) |  | #8310 | 2026-12-15 |  |
 | AWS::RDS::DBProxyEndpoint | clean | VpcSecurityGroupIds (ModifyDBProxyEndpoint) |  | #8310 | 2026-12-15 |  |

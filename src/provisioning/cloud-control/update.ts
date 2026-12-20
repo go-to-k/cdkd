@@ -40,6 +40,7 @@ import {
   withCcReadBackEmptyKeyRemovals,
 } from '../cc-read-back-empty-keys.js';
 import { withCcReadBackExclusiveKeyRemovals } from '../cc-read-back-exclusive-keys.js';
+import { withCcReadBackShapeKeyRemovals as shapeKeyRemovals } from '../cc-read-back-shape-keys.js';
 import { withCcReadModelAliasOps } from '../cc-read-model-aliases.js';
 import { retryDebugLogs, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
 import {
@@ -427,8 +428,7 @@ export async function applyUpdateInIdLogScope(
     // API refuses (an Image Builder infrastructure configuration's `ResourceTags: {}`); see
     // the helper. Every type reads the live model before the send anyway (go-to-k/cdkd#8078).
     // It is read, not taken from `cleanPreviousProperties`: the template's view on a deploy.
-    // go-to-k/cdkd#6581: this and the gap carry below share ONE GetResource;
-    // nothing is written to AWS between the two reads.
+    // go-to-k/cdkd#6581: it and the gap carry below share ONE GetResource, no write between.
     // go-to-k/cdkd#8073: throttles retried; a correction that needs it refuses on a failed read.
     const readLiveModel = (): Promise<Record<string, unknown> | undefined> => live.read();
     if (hasCcReadBackEmptyKeys(resourceType)) {
@@ -500,8 +500,8 @@ export async function applyUpdateInIdLogScope(
       );
     }
 
-    // #6818/#6819: the read-back spelling AWS refuses beside a written write-only key (an
-    // alias's RoutingConfiguration); #8659: a revert judges "declared" by the template.
+    // The read-back spelling AWS refuses beside a written write-only key (#6818, #8659: a revert
+    // judges "declared" by the template), or beside the other shape of a setting (#8730).
     const why = 'remove the read-back spelling Cloud Control refuses beside the written one';
     patch = await withCcReadBackExclusiveKeyRemovals(
       resourceType,
@@ -510,6 +510,7 @@ export async function applyUpdateInIdLogScope(
       () => live.readRequired(why),
       context
     );
+    patch = await shapeKeyRemovals(resourceType, patch, cleanProperties, readLiveModel, context);
 
     if (resourceType === 'AWS::Cognito::UserPool') {
       patch = await withCognitoRemovals(

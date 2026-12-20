@@ -521,6 +521,7 @@ rds-dbinstance-snapshot-restore	2026-11-29T14:38:17Z	PASS	3340	verify.sh	rc ok, 
 rds-express-cluster	2026-12-18T07:05:41Z	PASS	1308	verify.sh	rc ok, orph clean; network mode + rollback restore (#8475)
 rds-fix-forward-orphan	2026-11-29T19:34:16Z	PASS	1214	verify.sh	rc ok, orph clean, own state bucket for #7309
 rds-full-stack	2026-12-14T07:43:02Z	PASS	1182	verify.sh	PR 8297: rc ok, orph clean
+rds-instance-managed-ad	2026-12-20T14:15:51Z	PASS	2765	verify.sh	join/change/drop-role/drop-both OK at 1b40724ca; destroy 0 errors, 0 orphans
 rds-multiaz-cluster	2026-11-28T22:21:21Z	PASS	4171	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 rds-option-group-revert	2026-11-29T11:31:37Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-mixed-direction	2026-12-03T18:42:01Z	PASS	150	verify.sh	#7659 a4d70ecf0 rc ok, orph clean

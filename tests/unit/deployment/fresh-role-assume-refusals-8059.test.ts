@@ -98,8 +98,11 @@ describe('fresh-role refusal shapes (#8059)', () => {
     'does not have the correct trust policies',
     'does not have proper access to the input data',
   ];
+  const PARTICIPLES = ['provided', 'given', 'specified', 'supplied', 'passed'];
   // Shape 3: reaching something through the role, or the role itself.
-  const THROUGH = ['could not be accessed using the given role', 'Unable to access provided IAM Role', 'cannot be read with the specified role'];
+  const THROUGH = ['could not be accessed using the given role', 'Unable to access provided IAM Role', 'cannot be read with the specified role',
+    // #8732 sweep: DataSync's two-word negation.
+    'DataSync can not access the secret using the provided role'];
   const MISCONFIGURED = ['PodExecutionRole', 'ExecutionRole', 'Role'];
 
   const assumeCases = NEGATIONS.flatMap((neg) => ROLE_PHRASES.map((phrase) => `Service ${neg} ${phrase} ${ARN}.`));
@@ -107,6 +110,14 @@ describe('fresh-role refusal shapes (#8059)', () => {
     ...VERDICTS.map((verdict) => `${role} '${ARN}' ${verdict}.`),
     ...VERDICTS.map((verdict) => `${role} ${ARN} ${verdict}.`),
     ...VERDICTS.map((verdict) => `${role} ${verdict}.`),
+    // #8732: RDS "IAM role provided is not valid".
+    ...PARTICIPLES.flatMap((p) =>
+      VERDICTS.flatMap((verdict) => [
+        `${role} ${p} ${verdict}.`,
+        `${role} ${p} '${ARN}' ${verdict}.`,
+        `${role} ${p} ${ARN} ${verdict}.`,
+      ])
+    ),
   ]);
   const throughCases = THROUGH.map((t) => `The secret ${t}. (Service: X)`);
   const misconfiguredCases = MISCONFIGURED.map((r) => `Misconfigured ${r} Trust Policy; add the principal`);
@@ -133,6 +144,8 @@ describe('fresh-role refusal shapes (#8059)', () => {
       // A verdict on another noun of the same sentence (#8059 review).
       ...VERDICTS.map((verdict) => `The task definition role ${ARN} is set, but the subnet subnet-123 ${verdict}.`),
       ...VERDICTS.map((verdict) => `RoleArn and SubnetIds provided; SecurityGroupIds sg-1 ${verdict}.`),
+      // A participle then a verdict on another noun (#8732 review).
+      ...VERDICTS.map((verdict) => `The role provided and the subnet subnet-123 ${verdict}.`),
     ];
     expect(roleless.filter((m) => hasFreshRoleRefusalShape(m))).toEqual([]);
   });
