@@ -284,6 +284,15 @@ export interface Exemption {
 
 export const EXEMPTIONS: readonly Exemption[] = [
   {
+    file: 'src/provisioning/providers/apigateway/method-cfn-shape.ts',
+    fn: 'withCfnShapedMethodBaselines',
+    count: 1,
+    reason:
+      'cdkd drift (go-to-k/cdkd#8690) renames the keys of an API Gateway Method baseline an older cdkd ' +
+      'stored in the SDK shape, on load: every leaf, a mask included, is the stored one, and ' +
+      '`--accept` / `--revert` save it through their own masking (`maskMarkedNoEchoBaseline`)',
+  },
+  {
     file: 'src/deployment/deploy-engine/observed-capture.ts',
     fn: 'drainObservedCaptures',
     count: 1,
@@ -407,6 +416,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 2,
     kind: 'stored-rewrite',
     reason: 'a legacy spelling of today\'s secret reference in the stored baseline takes today\'s spelling (#4986 / #5056)',
+  },
+  {
+    file: 'src/provisioning/providers/apigateway/method-cfn-shape.ts',
+    fn: 'withCfnShapedMethodBaselines',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'an API Gateway Method baseline stored in the SDK shape takes CloudFormation\'s names and response lists (#8690)',
   },
   {
     file: 'src/cli/commands/scrub/twin-references.ts',

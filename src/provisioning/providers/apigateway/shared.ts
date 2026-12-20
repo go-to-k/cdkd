@@ -632,11 +632,17 @@ export function methodChildCalls(
   // Structural: a bag the revert rebuilt around a masked leaf holds
   // null-prototype objects, which `isDeepStrictEqual` alone tells apart from
   // the same values in a plain object (go-to-k/cdkd#8690 review).
-  const same = (a: unknown, b: unknown): boolean =>
-    isDeepStrictEqual(
-      a === undefined ? a : (JSON.parse(JSON.stringify(a)) as unknown),
-      b === undefined ? b : (JSON.parse(JSON.stringify(b)) as unknown)
-    );
+  const plain = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(plain)
+      : v !== null && typeof v === 'object'
+        ? Object.fromEntries(
+            Object.entries(v)
+              .filter(([, m]) => m !== undefined)
+              .map(([k, m]) => [k, plain(m)])
+          )
+        : v;
+  const same = (a: unknown, b: unknown): boolean => isDeepStrictEqual(plain(a), plain(b));
   const integrationChanged = !same(withoutResponses(newInt), withoutResponses(oldInt));
   const mrGoing = [...oldMr.keys()].filter(
     (code) => !newMr.has(code) || !same(newMr.get(code), oldMr.get(code))

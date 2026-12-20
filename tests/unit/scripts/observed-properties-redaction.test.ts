@@ -95,10 +95,16 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
 
   it('the drain exemption: the deploy engine still saves through the persist choke point', () => {
     expect(EXEMPTIONS.map((e) => `${e.file}#${e.fn}`)).toEqual([
+      'src/provisioning/providers/apigateway/method-cfn-shape.ts#withCfnShapedMethodBaselines',
       'src/deployment/deploy-engine/observed-capture.ts#drainObservedCaptures',
       'src/deployment/deploy-engine/observed-capture-expected.ts#installExpectedBaseline',
       'src/cli/commands/scrub/twin-references.ts#withObservedTwinsPositioned',
     ]);
+    // go-to-k/cdkd#8690: the drift load's Method rename is saved only by
+    // --accept / --revert, each masking the baseline it writes.
+    for (const writer of ['src/cli/commands/drift/accept.ts', 'src/cli/commands/drift/revert.ts']) {
+      expect(readFileSync(join(REPO_ROOT, writer), 'utf8')).toContain('maskMarkedNoEchoBaseline(');
+    }
     const engine = readFileSync(join(REPO_ROOT, 'src/deployment/deploy-engine.ts'), 'utf8');
     expect(engine).toContain('return redactStateForPersist.call(this, state);');
     const persist = readFileSync(join(REPO_ROOT, 'src/deployment/deploy-engine/state-persist.ts'), 'utf8');
