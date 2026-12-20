@@ -55,6 +55,7 @@ BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/T-prefix:KeepRequest"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/R-prefix:ObserveBoundedCreate"
 # #8728: explicit --resource-timeout, the CREATE guard and the rollback re-poll.
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/X"
+BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/RJ-prefix:KeepRequest"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/X-prefix:ObserveWithinExplicit cc-create-budget/G-prefix:KeepRequest cc-create-budget/B-prefix:RollbackFollowsCreate"
 CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"

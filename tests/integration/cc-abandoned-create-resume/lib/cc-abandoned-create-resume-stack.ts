@@ -38,7 +38,9 @@ export class CcAbandonedCreateResumeStack extends cdk.Stack {
     super(scope, id, props);
 
     new ec2.CfnPrefixList(this, 'PrefixList', {
-      prefixListName: 'cdkd-ccacr',
+      // `CCACR_F_NAME=true` (verify.sh's step F, go-to-k/cdkd#8770) renames it, which
+      // `--replace-resource` plans as a create-first replacement.
+      prefixListName: process.env.CCACR_F_NAME === 'true' ? 'cdkd-ccacr-f' : 'cdkd-ccacr',
       addressFamily: 'IPv4',
       maxEntries: 1,
     });

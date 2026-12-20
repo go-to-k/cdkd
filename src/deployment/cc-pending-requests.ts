@@ -37,6 +37,7 @@
 
 import type { FailedOperation } from './rollback-executor.js';
 import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
+import { samePhysicalId } from './replacement-name-holder/name-keys.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../types/rollback-journal.js';
 import type { AbandonedRequestOutcome } from '../provisioning/cloud-control-provider.js';
 import { logicalIdShown, resourceTypeShown } from '../provisioning/composite-id.js';
@@ -303,6 +304,22 @@ async function settlePending(
           settlements.set(token, { kind: 'drop' });
           break;
         }
+        const replacing = op.pendingReplacementOf;
+        if (
+          replacing !== undefined &&
+          samePhysicalId(replacing.resourceType, replacing.physicalId, made)
+        ) {
+          // go-to-k/cdkd#8770: a replacement's new copy under the id of the
+          // copy it replaced (a delete-first reusing the name) is not one
+          // cdkd can tell apart from that copy; the parser also refuses an
+          // orphan naming its own id as the one it replaced.
+          logger.warn(
+            safeMsg`The CREATE of ${named} made ${madeShown}, the id of the resource it was ` +
+              'replacing, so cdkd cannot tell the two apart and leaves it in place. Check it in AWS.'
+          );
+          settlements.set(token, { kind: 'drop' });
+          break;
+        }
         const holder = keys.holder(op.resourceType, made, op.logicalId);
         if (holder !== undefined) {
           // An id the handler returned, even a minted one, does not prove
@@ -346,7 +363,18 @@ async function settlePending(
           settlements.set(token, { kind: 'resume' });
           break;
         }
-        if (params.resume !== undefined && !unique) {
+        if (op.pendingReplacementOf !== undefined && !unique) {
+          // go-to-k/cdkd#8770: the record still holds the copy it replaced,
+          // so importing this one under it would leave that copy untracked.
+          logger.warn(
+            safeMsg`The CREATE of ${named} ${ended} in AWS after cdkd stopped waiting, and made ` +
+              safeMsg`${madeShown}, the new copy of a replacement. cdkd cannot prove its id is unique (it ` +
+              'may be a name, which can since belong to another resource), so it is not deleted: ' +
+              safeMsg`delete it by hand. Do not import it as ${logicalIdShown(op.logicalId)}, whose state ` +
+              'record still holds the resource it was replacing. It is kept in the rollback journal ' +
+              "as the replacement's new copy."
+          );
+        } else if (params.resume !== undefined && !unique) {
           // spec-S1: a deploy never takes over a NAME it cannot prove is still
           // that create's, and its own CREATE asks for that same name, so it
           // says what to do rather than leave the user to decode a collision.
@@ -380,7 +408,11 @@ async function settlePending(
           safeMsg`Cloud Control no longer has the CREATE request of ${named}: requests expire after ` +
             'seven days, and a request is not visible from another account or region. cdkd cannot ' +
             'tell whether it created the resource and stops tracking the request. If it exists, ' +
-            safeMsg`adopt it with ${cdkdRemedy('cdkd import')} or delete it by hand.`
+            (op.pendingReplacementOf !== undefined
+              ? // go-to-k/cdkd#8770: the record still holds the replaced copy.
+                safeMsg`delete it by hand: it was the new copy of a replacement, and ${logicalIdShown(op.logicalId)}'s ` +
+                'state record still holds the resource it was replacing.'
+              : safeMsg`adopt it with ${cdkdRemedy('cdkd import')} or delete it by hand.`)
         );
         settlements.set(token, { kind: 'drop' });
         break;
@@ -408,7 +440,7 @@ async function settlePending(
       if (settlement?.kind === 'drop') return withoutPendingRequest(op);
       if (settlement?.kind !== 'orphan') return op;
       const orphan: FailedOperation = {
-        ...withoutPendingRequest(op),
+        ...settledOrphanBase(op),
         provisionedBy: 'cc-api',
         physicalId: settlement.physicalId,
         physicalIdRecoveredFromError: true,
@@ -424,7 +456,7 @@ async function settlePending(
       const orphan = rewritten.get(token);
       if (settlement.kind === 'orphan' && orphan !== undefined) {
         params.onSettled?.(token, (op) => ({
-          ...withoutPendingRequest(op),
+          ...settledOrphanBase(op),
           provisionedBy: orphan.provisionedBy,
           physicalId: orphan.physicalId,
           physicalIdRecoveredFromError: orphan.physicalIdRecoveredFromError,
@@ -601,6 +633,23 @@ function nameSegments(value: string): string[] {
 
 /** The op without its request: a plain failed CREATE. */
 export function withoutPendingRequest(op: FailedOperation): FailedOperation {
-  const { pendingCloudControlRequest: _settled, ...rest } = op;
+  const { pendingCloudControlRequest: _settled, pendingReplacementOf: _of, ...rest } = op;
   return rest;
+}
+
+/**
+ * The op without its request, as the proven orphan's base: a replacement's
+ * (go-to-k/cdkd#8770) names the record it replaced, the shape a
+ * provider-proven replacement orphan carries (`replacementOrphanOpFor`).
+ */
+function settledOrphanBase(op: FailedOperation): FailedOperation {
+  const of = op.pendingReplacementOf;
+  const base = withoutPendingRequest(op);
+  if (of === undefined) return base;
+  return {
+    ...base,
+    replacedPhysicalId: of.physicalId,
+    replacedResourceType: of.resourceType,
+    ...(of.deleted === true && { replacedResourceDeleted: true }),
+  };
 }

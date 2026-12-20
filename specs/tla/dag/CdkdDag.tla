@@ -59,9 +59,9 @@ CONSTANTS
   C,            \* --concurrency
   Reports,      \* provider reports its create to the sink (A3)
   Window,       \* awaits exist between "record in newResources + clear sink"
-                \* (create.ts:453) and completedOperations.push (provision-node.ts:454)
+                \* (create.ts:453) and completedOperations.push (provision-node.ts:477)
   PostFail,     \* a node can fail AFTER completedOperations.push without
-                \* setting engine.interrupted (provision-node.ts:543-559)
+                \* setting engine.interrupted (provision-node.ts:570-586)
   BudgetExit,   \* A6
   FlushReadsRecords, \* TRUE on main (#7525's fix, #7530): the force-quit flush
                      \* also records a running node's live newResources entry
@@ -199,7 +199,7 @@ Record(n) ==
   /\ UNCHANGED <<saveFailed, st, aws, compl, failedId, interrupted, sigs, fq, reg, journal,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
-\* provision-node.ts:454 completedOperations.push, :543 saveStateAfterResource,
+\* provision-node.ts:477 completedOperations.push, :570 saveStateAfterResource,
 \* dag-executor.ts:325 state = 'completed'. Without Window, fused with Record.
 Complete(n) ==
   /\ Live /\ st[n] = "running"
@@ -213,7 +213,7 @@ Complete(n) ==
                  saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
 \* PostFail: the node already pushed completedOperations and queued its save,
-\* then a later await throws (provision-node.ts:543-559) -- DAG marks it
+\* then a later await throws (provision-node.ts:570-586) -- DAG marks it
 \* failed (dag-executor.ts:327-329). Modelled as a completed node flipping.
 PostRecordFail(n) ==
   /\ Live /\ PostFail /\ st[n] = "completed" /\ compl[n]

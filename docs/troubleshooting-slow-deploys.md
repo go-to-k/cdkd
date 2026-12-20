@@ -406,6 +406,12 @@ running:
 | Cloud Control no longer has the request | Warns and forgets it. Requests expire after seven days, and a request is not visible from another account or region. Look for the resource in the console, then import or delete it |
 | Still running, or its status cannot be read | Refuses the command and prints the status command. Re-run once the request has finished |
 
+A replacement's new copy is a create too: when cdkd stopped waiting for it, the
+request is recorded beside the resource it was replacing, whose state record
+stays. The rows above apply, except that the next deploy never takes the new
+copy over (the record still names the old one): it is recorded as the
+replacement's new copy and deleted, or named, as above.
+
 If the status can never be read (the request belongs to an account you can no
 longer reach), check the resource by hand, then remove the request from the
 journal with the `cdkd rollback <stack> --drop-failed <logicalId>` command the
@@ -413,7 +419,8 @@ refusal prints.
 
 ### After an update or a delete
 
-Only a create can leave a resource without a state record. After an update or
+Only a create, a replacement's included, can leave a resource without a state
+record. After an update or
 a delete the resource still has its record, so re-running `cdkd deploy` or
 `cdkd destroy` finishes the job once the network is back.
 

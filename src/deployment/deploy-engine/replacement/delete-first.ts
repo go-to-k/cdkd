@@ -332,7 +332,10 @@ export async function replaceDeleteFirstAndRecreate(
           // replacement route can silently skip the nested-stack seed.
           () =>
             withCurrentResourceSecrets(secrets, () =>
-              replaceProvider.create(logicalId, resourceType, replaceProps, createContext)
+              // go-to-k/cdkd#8770: an abandoned Cloud Control CREATE's token is noted.
+              deps.noteAbandonedCreate(logicalId, () =>
+                replaceProvider.create(logicalId, resourceType, replaceProps, createContext)
+              )
             ),
           logicalId,
           undefined,

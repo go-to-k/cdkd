@@ -31,12 +31,21 @@
      src/provisioning/resource-timeout-registry.ts
      src/deployment/deploy-engine/execute/rollback-after-failure.ts
      src/deployment/deploy-engine/rollback/own-pending-creates.ts
-     src/deployment/cc-pending-requests.ts *)
+     src/deployment/cc-pending-requests.ts
+
+   #8770: the CREATE can be a REPLACEMENT's new copy (an UPDATE row). Its
+   abandoned token was journaled only for a plain CREATE, so a replacement's
+   was lost (Replacements, JournalsReplacement). The fix journals it beside
+   the record it replaces (execute/provision-node.ts), and the settle turns
+   it into that replacement's orphan.
+   Further cited file:
+     src/deployment/deploy-engine/execute/provision-node.ts *)
 EXTENDS Naturals
 
-CONSTANTS Bound, Floor, CallerFloor, Headroom, GlobalBudgets, Explicits, Fixed, Guard
-VARIABLES ready, setup, global, explicit, elapsed, status, rollback
-vars == <<ready, setup, global, explicit, elapsed, status, rollback>>
+CONSTANTS Bound, Floor, CallerFloor, Headroom, GlobalBudgets, Explicits, Fixed, Guard,
+          Replacements, JournalsReplacement
+VARIABLES ready, setup, global, explicit, elapsed, status, rollback, replacement
+vars == <<ready, setup, global, explicit, elapsed, status, rollback, replacement>>
 
 Init == /\ ready \in (0..Bound) \cup {181}
         /\ setup \in 0..2
@@ -45,6 +54,7 @@ Init == /\ ready \in (0..Bound) \cup {181}
         /\ elapsed = 0
         /\ status = "polling"
         /\ rollback = "none"
+        /\ replacement \in Replacements
 
 Max(a, b) == IF a > b THEN a ELSE b
 \* wait.ts (innerWaitCapMs) and resource-budget.ts respectively.
@@ -55,14 +65,18 @@ CallerExpired == setup + elapsed >= CallerBudget
 \* wait.ts createDeadlineHeadroomMs: after the first poll only.
 GuardFires == Fixed /\ elapsed > 0 /\ CallerBudget - (setup + elapsed) <= Guard
 
+\* provision-node.ts: an abandoned token is journaled for a plain CREATE, and
+\* (#8770) for a replacement's only with JournalsReplacement.
+Abandoned == IF replacement /\ ~JournalsReplacement THEN "lost" ELSE "abandoned"
+
 Poll == /\ status = "polling"
-        /\ UNCHANGED <<ready, setup, global, explicit, rollback>>
+        /\ UNCHANGED <<ready, setup, global, explicit, rollback, replacement>>
         /\ IF GuardFires
-              THEN /\ status' = "abandoned" /\ UNCHANGED elapsed
+              THEN /\ status' = Abandoned /\ UNCHANGED elapsed
               ELSE IF CallerExpired
               THEN /\ status' = "lost" /\ UNCHANGED elapsed
               ELSE IF PollExpired
-              THEN /\ status' = "abandoned" /\ UNCHANGED elapsed
+              THEN /\ status' = Abandoned /\ UNCHANGED elapsed
               ELSE IF elapsed = ready
                       THEN /\ status' = "observed" /\ UNCHANGED elapsed
                       ELSE /\ elapsed' = elapsed + 1 /\ UNCHANGED status
@@ -75,7 +89,7 @@ Poll == /\ status = "polling"
 \* delete what it depends on, blocked as before.
 Rollback == /\ status = "abandoned" /\ rollback = "none"
             /\ rollback' = IF Fixed /\ ready <= elapsed + PollCap THEN "followed" ELSE "blocked"
-            /\ UNCHANGED <<ready, setup, global, explicit, elapsed, status>>
+            /\ UNCHANGED <<ready, setup, global, explicit, elapsed, status, replacement>>
 
 Spec == Init /\ [][Poll \/ Rollback \/ (status # "polling" /\ UNCHANGED vars)]_vars
 TypeOK == /\ status \in {"polling", "observed", "abandoned", "lost"}

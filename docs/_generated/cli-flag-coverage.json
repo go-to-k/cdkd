@@ -740,6 +740,7 @@
         "backup",
         "batch",
         "cache-streaming",
+        "cc-abandoned-create-resume",
         "cc-api-fallback",
         "cc-cognito-removals",
         "cc-ec2-dedicated-host-destroy",
@@ -2500,6 +2501,7 @@
     {
       "flag": "--replace-resource",
       "integs": [
+        "cc-abandoned-create-resume",
         "replace-resource-flag"
       ]
     },

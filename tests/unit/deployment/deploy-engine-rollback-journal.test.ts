@@ -3667,6 +3667,98 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       >;
     }
 
+    // go-to-k/cdkd#8770: a replacement's Cloud Control CREATE whose wait was
+    // abandoned journals its token beside the UPDATE, naming the old record.
+    it('journals an abandoned replacement CREATE as a pending request naming the replaced record', async () => {
+      const ops = await failedOpsOf(
+        markWaitAbandoned(
+          new ProvisioningError('CREATE of B: cdkd stopped waiting', 'AWS::SQS::Queue', 'B'),
+          { requestToken: 'tok-8770', operation: 'CREATE' }
+        )
+      );
+      const pending = ops.find((o) => o['pendingCloudControlRequest'] !== undefined);
+      expect(pending).toMatchObject({
+        logicalId: 'B',
+        changeType: 'CREATE',
+        provisionedBy: 'cc-api',
+        pendingCloudControlRequest: { requestToken: 'tok-8770', abandonedAt: expect.any(Number) },
+        pendingReplacementOf: { physicalId: 'b-old', resourceType: 'AWS::SQS::Queue' },
+        attemptedProperties: { p: 'new' },
+      });
+      // Create-first: the old copy is live, so `deleted` is absent.
+      expect(pending!['pendingReplacementOf']).toEqual({
+        physicalId: 'b-old',
+        resourceType: 'AWS::SQS::Queue',
+      });
+      expect(pending).not.toHaveProperty('physicalId');
+      // The UPDATE still names the old record; the journal parses.
+      expect(ops.find((o) => o['changeType'] === 'UPDATE')).toMatchObject({ physicalId: 'b-old' });
+      const body = JSON.stringify({
+        journalVersion: 1,
+        stackName,
+        region: 'us-east-1',
+        segments: [
+          { timestamp: 1, reason: 'deploy-failed', initialDeploy: false, operations: [], failedOperations: ops },
+        ],
+      });
+      expect(
+        parseRollbackJournal(body, stackName).segments[0]!.failedOperations!.find(
+          (o) => o.pendingReplacementOf !== undefined
+        )
+      ).toBeDefined();
+    });
+
+    it("the failed deploy's rollback follows an abandoned replacement CREATE and deletes the new copy, not the old", async () => {
+      const { engine, provider } = replacingEngine(
+        markWaitAbandoned(
+          new ProvisioningError('CREATE of B: cdkd stopped waiting', 'AWS::SQS::Queue', 'B'),
+          { requestToken: 'tok-8770', operation: 'CREATE' }
+        ),
+        { noRollback: false }
+      );
+      const reader = {
+        resumeAbandonedRequest: vi.fn().mockResolvedValue({ status: 'succeeded', identifier: 'minted-new' }),
+        buildResumeCommand: vi.fn().mockResolvedValue('aws cloudcontrol get-resource-request-status'),
+      };
+      (
+        engine as unknown as { providerRegistry: { getCloudControlProvider: ReturnType<typeof vi.fn> } }
+      ).providerRegistry.getCloudControlProvider.mockReturnValue(reader);
+      journal.loadRollbackJournal.mockImplementation(() => {
+        const segments = journal.appendRollbackJournalSegment.mock.calls.map((c) => c[2]);
+        return Promise.resolve(segments.length === 0 ? null : { version: 1, segments });
+      });
+      journal.rewriteRollbackJournalFailedOperations.mockImplementation(
+        (_s: string, _r: string, rewrite: (op: FailedOperation) => FailedOperation | null) => {
+          for (const c of journal.appendRollbackJournalSegment.mock.calls) {
+            for (const op of c[2].failedOperations ?? []) rewrite(op);
+          }
+          return Promise.resolve(1);
+        }
+      );
+      await expect(engine.deploy(stackName, replaceTemplate())).rejects.toThrow();
+      expect(reader.resumeAbandonedRequest).toHaveBeenCalledWith('tok-8770', 'B', 'AWS::SQS::Queue');
+      const deleted = provider.delete.mock.calls.map((c) => c[1]);
+      expect(deleted).toContain('minted-new');
+      expect(deleted).not.toContain('b-old');
+    });
+
+    it('journals an abandoned replacement CREATE under the template DeletionPolicy', async () => {
+      const ops = await failedOpsOf(
+        markWaitAbandoned(
+          new ProvisioningError('CREATE of B: cdkd stopped waiting', 'AWS::SQS::Queue', 'B'),
+          { requestToken: 'tok-8770', operation: 'CREATE' }
+        ),
+        { policy: 'Retain' }
+      );
+      const pending = ops.find((o) => o['pendingCloudControlRequest'] !== undefined);
+      expect(pending).toMatchObject({ deletionPolicy: 'Retain' });
+    });
+
+    it('journals no pending replacement for an UPDATE whose failure was not an abandoned CREATE', async () => {
+      const ops = await failedOpsOf(new Error('boom'));
+      expect(ops.some((o) => o['pendingCloudControlRequest'] !== undefined)).toBe(false);
+    });
+
     // go-to-k/cdkd#5511: a replacement create that reported its new resource
     // and then outlived the deadline journals the orphan from the sink.
     it('journals the replacement orphan from a report when the deadline dropped the marked error', async () => {
@@ -3909,6 +4001,29 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
         replacementOrphaned: 'delete-first',
         // go-to-k/cdkd#4690: the delete-first guard reads it.
         oldDeletedBeforeCreate: true,
+      });
+    });
+
+    // go-to-k/cdkd#8770: the delete-first fallback's abandoned CREATE names the
+    // deleted record, so its settle says the replacement deleted it first.
+    it('journals a delete-first abandoned CREATE with the replaced record marked deleted', async () => {
+      const { engine, provider } = replacingEngine(
+        markWaitAbandoned(
+          new ProvisioningError('CREATE of B: cdkd stopped waiting', 'AWS::SQS::Queue', 'B'),
+          { requestToken: 'tok-8770-df', operation: 'CREATE' }
+        ),
+        { inPlace: true }
+      );
+      (provider as unknown as { update: ReturnType<typeof vi.fn> }).update.mockRejectedValue(
+        Object.assign(new Error('update not supported'), { name: 'UnsupportedActionException' })
+      );
+      await expect(engine.deploy(stackName, replaceTemplate())).rejects.toThrow();
+      const ops = journal.appendRollbackJournalSegment.mock.calls[0]![2].failedOperations as Array<
+        Record<string, unknown>
+      >;
+      expect(ops.find((o) => o['pendingCloudControlRequest'] !== undefined)).toMatchObject({
+        pendingCloudControlRequest: { requestToken: 'tok-8770-df' },
+        pendingReplacementOf: { physicalId: 'b-old', resourceType: 'AWS::SQS::Queue', deleted: true },
       });
     });
 
