@@ -67,6 +67,8 @@ import { refuseRestoreFromItself } from '../../../provisioning/restore-source-gu
 import { verifyRestoreSourceIdentity } from '../../restore-source-identity.js';
 import { maskedInputSources } from '../resolver-context.js';
 import type { ProviderRoutingDecision } from '../../../provisioning/provider-registry.js';
+import { ownNameHolderAdvice } from '../../own-name-holder.js';
+import { refusedBeforeApplyingUnlessReplayed } from '../../own-name-holder.js';
 
 /**
  * The update-not-supported replacement fallback of `updateInPlace`
@@ -741,16 +743,28 @@ export async function replaceFallbackFor(
       physicalId: currentResource.physicalId,
     });
     if (nameHeldElsewhere !== undefined) {
-      throw markNonRetryable(
-        new CdkdError(
-          safeMsg`${logicalId} (${resourceType}) requires replacement because the ` +
-            `provisioning layer cannot update it in place, but the create collided. ` +
-            safeMsg`${renderNameHeldElsewhere(nameHeldElsewhere, currentResource.resourceType)} — so removing ` +
-            `UpdateReplacePolicy: Retain would delete this resource and still ` +
-            `collide. Choose a name no other resource holds, or delete the resource ` +
-            `holding it if it is yours.`,
-          'NAMED_REPLACEMENT_COLLISION',
-          createError instanceof Error ? createError : undefined
+      throw refusedBeforeApplyingUnlessReplayed(
+        createError,
+        markNonRetryable(
+          new CdkdError(
+            safeMsg`${logicalId} (${resourceType}) requires replacement because the ` +
+              `provisioning layer cannot update it in place, but the create collided. ` +
+              safeMsg`${renderNameHeldElsewhere(nameHeldElsewhere, currentResource.resourceType)} — so removing ` +
+              `UpdateReplacePolicy: Retain would delete this resource and still ` +
+              `collide. ` +
+              // go-to-k/cdkd#8751: a holder this stack's own state records.
+              (ownNameHolderAdvice(
+                engine.replacementRun.supersededHost,
+                stackName,
+                logicalId,
+                resourceType,
+                resolvedProps
+              ) ??
+                `Choose a name no other resource holds, or delete the resource ` +
+                  `holding it if it is yours.`),
+            'NAMED_REPLACEMENT_COLLISION',
+            createError instanceof Error ? createError : undefined
+          )
         )
       );
     }

@@ -31,6 +31,9 @@ import { ccUpdateUnsupportedRejection } from '../_cc-unsupported-action.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control-provider.js';
 import { awsSdkError } from '../_aws-sdk-error.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
+import { OWN_RECORD_READERS } from '../../../src/deployment/own-name-holder.js';
+import { markReplayMayCollide } from '../../../src/deployment/retryable-errors.js';
 import { withSkipPrefix, withStackScope } from '../../../src/provisioning/resource-name.js';
 
 // go-to-k/cdkd#4438: a Retain that leaves the old resource alive rotates the
@@ -306,6 +309,87 @@ describe('DeployEngine — create-first when a replacement moves its name (#3931
     logger.info.mockClear();
     logger.warn.mockClear();
     h = makeHarness('AWS::Lambda::Function', { withImport: false });
+  });
+
+  // go-to-k/cdkd#8751: a create AWS refused for the name, where the template
+  // asks to re-create exactly the old copy this stack keeps in
+  // supersededResources (a reverted rename), names that copy and
+  // `cdkd rollback` in place of "delete the resource holding it if it is
+  // yours", and is marked refused-before-applying. Both create-first sites.
+  describe.each([
+    ['the UPDATE-not-supported fallback', false],
+    ['a property-driven replacement', true],
+  ])('an old copy re-created on %s', (_site, replacement) => {
+    const hostWith = (logicalId: string, properties: Record<string, unknown>) =>
+      ({
+        resources: {},
+        supersededResources: [
+          {
+            logicalId,
+            supersededAt: 1,
+            state: {
+              physicalId: 'taken-name',
+              resourceType: 'AWS::Lambda::Function',
+              properties,
+              attributes: {},
+              dependencies: [],
+            },
+          },
+        ],
+      }) as never;
+    const desired = { Runtime: 'nodejs22.x', FunctionName: 'taken-name' };
+
+    it('names the old copy and the rollback', async () => {
+      h.createFailures = [collision('taken-name')];
+      const engine = makeEngine(h);
+      engine.replacementRun.supersededHost = hostWith('Fn', desired);
+
+      const err = await provision(engine, { recorded: 'my-fn', desired: 'taken-name', replacement });
+
+      expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
+      expect(err!.message).toContain("This stack's state keeps an old copy of this resource");
+      expect(err!.message).toContain("The holder is this stack's own old copy of Fn");
+      expect(err!.message).toContain('cdkd rollback MyStack');
+      expect(err!.message).not.toContain('if it is yours');
+      expect(isRefusedBeforeApplying(err, 'Fn')).toBe(true);
+      expect(h.provider.delete).not.toHaveBeenCalled();
+    });
+
+    it('conditions the advice on a name-only match, never advising a delete', async () => {
+      h.createFailures = [collision('taken-name')];
+      const engine = makeEngine(h);
+      engine.replacementRun.supersededHost = hostWith('Fn', { ...desired, Runtime: 'nodejs20.x' });
+
+      const err = await provision(engine, { recorded: 'my-fn', desired: 'taken-name', replacement });
+
+      expect(err!.message).toContain('If the holder is that copy');
+      expect(err!.message).toContain('cdkd rollback MyStack');
+      expect(err!.message).not.toContain('if it is yours');
+      expect(isRefusedBeforeApplying(err, 'Fn')).toBe(true);
+    });
+
+    it('keeps the generic advice for a copy of another logical id', async () => {
+      h.createFailures = [collision('taken-name')];
+      const engine = makeEngine(h);
+      engine.replacementRun.supersededHost = hostWith('Other', desired);
+
+      const err = await provision(engine, { recorded: 'my-fn', desired: 'taken-name', replacement });
+
+      expect(err!.message).toContain('if it is yours');
+      expect(err!.message).not.toContain("This stack's state keeps");
+      // Marked all the same: the collision was this call's.
+      expect(isRefusedBeforeApplying(err, 'Fn')).toBe(true);
+    });
+
+    it('leaves a collision an earlier attempt may have caused unmarked', async () => {
+      h.createFailures = [markReplayMayCollide(collision('taken-name'))];
+
+      const err = await provision(makeEngine(h), { recorded: 'my-fn', desired: 'taken-name', replacement });
+
+      // Whatever it becomes, it is no proof that nothing was applied.
+      expect(err).not.toBeNull();
+      expect(isRefusedBeforeApplying(err, 'Fn')).toBe(false);
+    });
   });
 
   describe('the UPDATE-not-supported fallback', () => {
@@ -1085,6 +1169,151 @@ describe('DeployEngine — a rename onto a name a name-adopting create would tak
 
     expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
     expect(err!.message).toContain('delete the resource holding it if it is yours');
+  });
+
+  // go-to-k/cdkd#8751: the holder is this stack's old copy an earlier deploy
+  // replaced and keeps in `supersededResources` (a failed --no-rollback
+  // rename, then the rename reverted in the template).
+  const withSupersededCopies = (
+    engine: ReturnType<typeof makeEngine>,
+    copies: Array<{ logicalId: string; resourceType: string; physicalId: string }>
+  ): ReturnType<typeof makeEngine> => {
+    const original = engine.replacementDeps.bind(engine);
+    vi.spyOn(engine, 'replacementDeps').mockImplementation(() => ({
+      ...original(),
+      ownStateRecords: () => ({
+        resources: {},
+        supersededResources: copies.map(({ logicalId, resourceType, physicalId }) => ({
+          logicalId,
+          supersededAt: 1,
+          state: {
+            physicalId,
+            resourceType,
+            properties: { QueueName: 'their-queue' },
+            attributes: {},
+            dependencies: [],
+          },
+        })),
+      }),
+    }));
+    return engine;
+  };
+
+  it("names the holder as this stack's own superseded old copy and points to cdkd rollback", async () => {
+    h.importResult = { physicalId: THEIRS };
+    const engine = withSupersededCopies(makeEngine(h), [
+      { logicalId: 'Fn', resourceType: QUEUE, physicalId: THEIRS },
+    ]);
+
+    const err = await provision(engine, queue('their-queue'));
+
+    expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
+    expect(err!.message).toContain("The holder is this stack's own old copy of Fn");
+    expect(err!.message).toContain('cdkd rollback MyStack');
+    expect(err!.message).toContain('Do not delete that copy by hand');
+    expect(err!.message).not.toContain('another existing resource');
+    expect(err!.message).not.toContain('delete the resource holding it if it is yours');
+    // Refused before the create: the rollback must not ask to revert it.
+    expect(isRefusedBeforeApplying(err, 'Fn')).toBe(true);
+    expect(h.callOrder).toEqual(['import']);
+  });
+
+  // go-to-k/cdkd#8751 class closure (recurrence of #5143): a holder found in
+  // ANY container of this stack's state is named as the stack's own, never
+  // as "another existing resource" to delete. Generated over the containers
+  // `OWN_RECORD_READERS` must cover (a compile error until a new one is read).
+  const holderRecord = (resourceType: string, physicalId: string) => ({
+    physicalId,
+    resourceType,
+    properties: { QueueName: 'their-queue' },
+    attributes: {},
+    dependencies: [],
+  });
+  const hostWith = (container: string, record: ReturnType<typeof holderRecord>) => {
+    const host: Record<string, unknown> = { resources: {}, supersededResources: [], orphans: [] };
+    if (container === 'resources') host['resources'] = { Other: record };
+    else if (container === 'supersededResources')
+      host['supersededResources'] = [{ logicalId: 'Other', supersededAt: 1, state: record }];
+    else if (container === 'orphans')
+      host['orphans'] = [{ logicalId: 'Other', orphanedAt: 1, state: record }];
+    else throw new Error(`no fixture for container ${container}`);
+    return host as never;
+  };
+  const containers = Object.keys(OWN_RECORD_READERS);
+
+  it('covers every container of the state record', () => {
+    expect([...containers].sort()).toEqual(['orphans', 'resources', 'supersededResources']);
+  });
+
+  it.each(containers)('names a holder in %s as this stack\'s own', async (container) => {
+    h.importResult = { physicalId: THEIRS };
+    const engine = makeEngine(h);
+    engine.replacementRun.supersededHost = hostWith(container, holderRecord(QUEUE, THEIRS));
+
+    const err = await provision(engine, queue('their-queue'));
+
+    expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
+    expect(err!.message).toMatch(/The holder is|orphan record of Other/);
+    expect(err!.message).toContain('Other');
+    expect(err!.message).not.toContain('another existing resource');
+    expect(err!.message).not.toContain('delete the resource holding it if it is yours');
+    expect(isRefusedBeforeApplying(err, 'Fn')).toBe(true);
+  });
+
+  it.each(
+    containers.flatMap((container) => [
+      [container, 'another physical id', holderRecord(QUEUE, OLD_URL.replace('my-queue', 'x'))],
+      [container, 'another type', holderRecord('AWS::SNS::Topic', THEIRS)],
+    ])
+  )('keeps the generic remedy for a record in %s with %s', async (container, _n, record) => {
+    h.importResult = { physicalId: THEIRS };
+    const engine = makeEngine(h);
+    engine.replacementRun.supersededHost = hostWith(container as string, record as never);
+
+    const err = await provision(engine, queue('their-queue'));
+
+    expect(err!.message).toContain('another existing resource');
+    expect(err!.message).toContain('delete the resource holding it if it is yours');
+  });
+
+  it("reads the superseded copies from the deploy's live state", async () => {
+    h.importResult = { physicalId: THEIRS };
+    const engine = makeEngine(h);
+    engine.replacementRun.supersededHost = {
+      resources: {},
+      supersededResources: [
+        {
+          logicalId: 'Fn',
+          supersededAt: 1,
+          state: {
+            physicalId: THEIRS,
+            resourceType: QUEUE,
+            properties: { QueueName: 'their-queue' },
+            attributes: {},
+            dependencies: [],
+          },
+        },
+      ],
+    };
+
+    const err = await provision(engine, queue('their-queue'));
+
+    expect(err!.message).toContain("The holder is this stack's own old copy of Fn");
+  });
+
+  it.each([
+    ['another physical id', { logicalId: 'Fn', resourceType: QUEUE, physicalId: OLD_URL }],
+    ['another type', { logicalId: 'Fn', resourceType: 'AWS::SNS::Topic', physicalId: THEIRS }],
+  ])('keeps the generic remedy for a superseded copy with %s', async (_n, copy) => {
+    h.importResult = { physicalId: THEIRS };
+    const engine = withSupersededCopies(makeEngine(h), [copy]);
+
+    const err = await provision(engine, queue('their-queue'));
+
+    expect(err!.message).toContain('delete the resource holding it if it is yours');
+    expect(err!.message).not.toContain("this stack's own old copy");
+    // Every name refusal here is before the create (go-to-k/cdkd#8751).
+    expect(isRefusedBeforeApplying(err, 'Fn')).toBe(true);
   });
 
   it('reads no history when no resource holds the new name', async () => {

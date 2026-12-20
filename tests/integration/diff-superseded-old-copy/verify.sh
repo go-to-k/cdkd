@@ -13,6 +13,11 @@
 #   4. plus a description change (the change path): the same deploy refuses,
 #      then `--yes` deploys it, the plan line counts the old copy, and the old
 #      role is deleted;
+#   4b. issue #8751: rename back under `--no-rollback` with the refused queue
+#      (old copy ROLE_B kept), then revert that rename: the deploy refuses
+#      naming the holder as this
+#      stack's own old copy (never "delete it if it is yours"), and the advised
+#      `cdkd rollback` takes ROLE_B back and deletes ROLE_A;
 #   5. destroy.
 set -euo pipefail
 
@@ -198,6 +203,46 @@ expect_log "to update, "
 assert_gone "old copy ${ROLE_A} survived the approved deploy" \
   aws iam get-role --role-name "${ROLE_A}"
 [ -z "$(superseded_ids)" ] || { echo "FAIL: state still keeps a superseded entry" >&2; exit 1; }
+
+echo "==> Phase 4b: reverting a failed rename asks for the old copy's name (#8751)"
+CDKD_TEST_UPDATE=desc,fail run_cdkd deploy "${STACK}" --no-rollback --yes
+if [ "${RC}" = "0" ]; then
+  echo "FAIL: the rename-back deploy with the refused queue succeeded" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+expect_log "was not deleted: the deploy failed first"
+[ "$(superseded_ids)" = "${ROLE_B}" ] || { echo "FAIL: state does not keep ${ROLE_B} as superseded" >&2; exit 1; }
+# The template the failed deploy started from: the role asks for ROLE_B again.
+# `cdkd diff` does not warn for an IAM role (its sent name depends on the
+# prefix flag, so the deploy may succeed); it still lists the old copy.
+CDKD_TEST_UPDATE=rename,desc run_cdkd diff "${STACK}"
+expect_rc 0 "diff of the reverted rename"
+expect_log "1 old resource(s) an earlier deploy replaced, to delete: Role"
+expect_no_log "is replaced under a name an old copy of it"
+CDKD_TEST_UPDATE=rename,desc run_cdkd deploy "${STACK}" --yes
+if [ "${RC}" = "0" ]; then
+  echo "FAIL: the deploy reverting the rename onto the old copy's name succeeded" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+expect_log "This stack's state keeps an old copy of this resource under that name"
+expect_log "The holder is this stack's own old copy of Role"
+expect_no_log "delete the resource holding it if it is yours"
+# Refused before applying: the rollback asks for no --revert-failed.
+expect_no_log "AWS may hold part of its update"
+role_description "${ROLE_A}" >/dev/null
+role_description "${ROLE_B}" >/dev/null
+[ "$(superseded_ids)" = "${ROLE_B}" ] || { echo "FAIL: the refused deploy changed supersededResources" >&2; exit 1; }
+# The advised way back: the rollback takes the old copy back and deletes the new one.
+run_cdkd rollback "${STACK}" --yes
+expect_rc 0 "cdkd rollback after the refused revert"
+role_description "${ROLE_B}" >/dev/null
+assert_gone "new copy ${ROLE_A} survived the rollback" \
+  aws iam get-role --role-name "${ROLE_A}"
+[ -z "$(superseded_ids)" ] || { echo "FAIL: state still keeps a superseded entry after the rollback" >&2; exit 1; }
+CDKD_TEST_UPDATE=rename,desc run_cdkd diff "${STACK}" --fail
+expect_rc 0 "diff --fail after the rollback"
 
 echo "==> Phase 5: destroy"
 CDKD_TEST_UPDATE=rename,desc node "${LOCAL_DIST}" destroy "${STACK}" \

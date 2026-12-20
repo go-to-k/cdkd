@@ -149,6 +149,11 @@ export interface DiffNodeJson {
    * the selection still uses them (`heldBy`). Present on a node that has one.
    */
   keptOldCopies?: Array<Omit<KeptOldCopy, 'stackName'>>;
+  /**
+   * go-to-k/cdkd#8751: one warning per replacement asking for the name an old
+   * copy an earlier deploy replaced still holds. Present on a node that has one.
+   */
+  ownNameHolders?: string[];
   children: DiffNodeJson[];
 }
 
@@ -241,6 +246,10 @@ export function diffTreeToJson(node: DiffTreeNode): DiffNodeJson {
     ...(node.keptOldCopies !== undefined &&
       node.keptOldCopies.length > 0 && {
         keptOldCopies: node.keptOldCopies.map(({ stackName: _stack, ...copy }) => copy),
+      }),
+    ...(node.ownNameHolders !== undefined &&
+      node.ownNameHolders.length > 0 && {
+        ownNameHolders: node.ownNameHolders,
       }),
     children: node.children.map(diffTreeToJson),
   };

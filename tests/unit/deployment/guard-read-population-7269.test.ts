@@ -76,7 +76,7 @@ const NOT_A_GUARD_READ: Readonly<Record<string, string>> = {
   // Reads that already retry a throttle by other means.
   "src/deployment/deploy-engine/create.ts#refuseTakenCreateName#import":
     "inside engine.withRetry, whose default schedule retries a throttle",
-  "src/deployment/deploy-engine/replacement/name-change.ts#checkedReplacementNameChange#import":
+  "src/deployment/deploy-engine/replacement/name-change.ts#checkReplacementNameChange#import":
     "inside engine.withRetry, whose default schedule retries a throttle",
   "src/deployment/unsettled-convergence.ts#waitForUnsettledSettled#unsettledInTransition":
     "a bounded poll: a failed read counts as moving and is polled again",

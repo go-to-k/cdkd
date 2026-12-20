@@ -12,6 +12,8 @@ import type { ResourceState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displayAwsMessage, displaySafe } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
+import { ownStateRecordHolding, ownStateRecordRemedy } from '../../own-name-holder.js';
+import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import {
   type ReplacementNameChange,
   probeErrorMeansNameHeld,
@@ -78,24 +80,42 @@ export function typeChangeNameQuestion(
  */
 export async function checkedReplacementNameChange(
   deps: ReplacementDeps,
-  input: {
-    logicalId: string;
-    resourceType: string;
-    oldResourceType: string;
-    stackName: string;
-    currentResource: ResourceState;
-    desiredProperties: Record<string, unknown>;
-    createProvider: ResourceProvider;
-    createdVia: ProvisionedBy | undefined;
-    createProps: Record<string, unknown>;
-    secrets: RecordedSecretValues;
-    /**
-     * go-to-k/cdkd#6589: the answer orders a `--recreate-via-*` replacement,
-     * so a name only the reverse-replacement name keys read counts too
-     * ({@link replacementNameKeyMoves}).
-     */
-    recreate?: boolean;
+  input: CheckedReplacementNameChangeInput
+): Promise<ReplacementNameChange | undefined> {
+  try {
+    return await checkReplacementNameChange(deps, input);
+  } catch (error) {
+    // go-to-k/cdkd#8751: every refusal here comes before the create, and
+    // says nothing was created or deleted, so the rollback does not ask for
+    // a `--revert-failed` of an update AWS never saw.
+    throw error instanceof CdkdError && error.code === 'NAMED_REPLACEMENT_COLLISION'
+      ? markRefusedBeforeApplying(error)
+      : error;
   }
+}
+
+interface CheckedReplacementNameChangeInput {
+  logicalId: string;
+  resourceType: string;
+  oldResourceType: string;
+  stackName: string;
+  currentResource: ResourceState;
+  desiredProperties: Record<string, unknown>;
+  createProvider: ResourceProvider;
+  createdVia: ProvisionedBy | undefined;
+  createProps: Record<string, unknown>;
+  secrets: RecordedSecretValues;
+  /**
+   * go-to-k/cdkd#6589: the answer orders a `--recreate-via-*` replacement,
+   * so a name only the reverse-replacement name keys read counts too
+   * ({@link replacementNameKeyMoves}).
+   */
+  recreate?: boolean;
+}
+
+async function checkReplacementNameChange(
+  deps: ReplacementDeps,
+  input: CheckedReplacementNameChangeInput
 ): Promise<ReplacementNameChange | undefined> {
   const { logicalId, resourceType, currentResource, secrets } = input;
   const question = {
@@ -243,6 +263,25 @@ export async function checkedReplacementNameChange(
     probeFoundSameId(resourceType, found.physicalId, currentResource.physicalId)
   ) {
     return undefined;
+  }
+  // go-to-k/cdkd#8751: the holder is a record of this stack's own state, in any of its
+  // containers (an old copy an earlier deploy replaced and keeps to delete,
+  // another resource of the stack, a rollback's orphan record).
+  const ownRecord = ownStateRecordHolding(deps.ownStateRecords?.(), resourceType, (id) =>
+    probeFoundSameId(resourceType, id, found.physicalId)
+  );
+  if (ownRecord !== undefined) {
+    throw markNonRetryable(
+      new CdkdError(
+        maskName(
+          `${subject} requires replacement, and the name it asks for is held. ` +
+            `${renderReplacementNameChange(change, input.createProps, input.oldResourceType)}. Since ${adoptsText}, creating the replacement ` +
+            `would take that resource over. Nothing was created or deleted. ` +
+            ownStateRecordRemedy(ownRecord, input.stackName)
+        ),
+        'NAMED_REPLACEMENT_COLLISION'
+      )
+    );
   }
   // go-to-k/cdkd#5143: the holder may be this resource's own copy that an
   // earlier rolled-back deploy kept; say so only when the history shows it.

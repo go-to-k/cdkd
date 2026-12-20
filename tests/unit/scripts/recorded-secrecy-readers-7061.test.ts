@@ -1657,7 +1657,7 @@ describe(
     // without scope, the documented over-approximation this relies on. A
     // scope-aware fence would need another name for this memo pin.)
     expect(violations({}, { 'src/zz-probe-memo.ts': "export const generatedMove = '***';" })).toContain(
-      `hand test: ${NAME}#checkedReplacementNameChange#change === generatedMove`
+      `hand test: ${NAME}#checkReplacementNameChange#change === generatedMove`
     );
   });
 

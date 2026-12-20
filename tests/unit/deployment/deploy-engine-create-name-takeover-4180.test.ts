@@ -222,6 +222,39 @@ describe('DeployEngine — a plain CREATE onto a name another resource holds (#4
     }
   });
 
+  // go-to-k/cdkd#8751: a holder an old copy or an orphan record of this
+  // stack's state names is the stack's own: never "delete or import it".
+  it.each(['supersededResources', 'orphans'])(
+    'names a holder in %s as the stack\'s own',
+    async (container) => {
+      h.importResult = { physicalId: THEIRS };
+      const engine = makeEngine(h);
+      const state = {
+        physicalId: THEIRS,
+        resourceType: QUEUE,
+        properties: { QueueName: 'their-queue' },
+        attributes: {},
+        dependencies: [],
+      };
+      engine.replacementRun.supersededHost = {
+        resources: {},
+        supersededResources:
+          container === 'supersededResources' ? [{ logicalId: 'Old', supersededAt: 1, state }] : [],
+        orphans: container === 'orphans' ? [{ logicalId: 'Old', orphanedAt: 1, state }] : [],
+      } as never;
+
+      const err = await create(engine, QUEUE, { QueueName: 'their-queue' });
+
+      expect(err!.message).toContain("a resource of this stack's state already holds that name");
+      expect(err!.message).toContain(
+        container === 'orphans' ? 'orphan record of Old' : "this stack's own old copy of Old"
+      );
+      expect(err!.message).not.toContain('if it is yours');
+      expect(err!.message).not.toContain('cdkd import');
+      expect(h.provider.create).not.toHaveBeenCalled();
+    }
+  );
+
   it('creates when no resource holds the name (negative control)', async () => {
     h.importResult = null;
 

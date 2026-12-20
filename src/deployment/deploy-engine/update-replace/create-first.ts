@@ -48,6 +48,8 @@ import { convertDeleteBag } from '../../scalar-coerce.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { replacesDeleteFirst } from '../../delete-first-replacement-types.js';
 import type { ReplacementArmInput } from './arm-input.js';
+import { ownNameHolderAdvice } from '../../own-name-holder.js';
+import { refusedBeforeApplyingUnlessReplayed } from '../../own-name-holder.js';
 
 /**
  * `updateByReplacement`'s property-driven create-first arm
@@ -304,24 +306,36 @@ export async function replaceCreateFirst(
       // Marked: a template value and a recorded name decide it, and
       // the message quotes the create's collision text, which the
       // recreate retry classifier treats as retryable.
-      throw markNonRetryable(
-        new CdkdError(
-          safeMsg`${logicalId} (${resourceType}) requires replacement, but the create-first ` +
-            safeMsg`attempt collided: ${createSentence}. ${renderNameHeldElsewhere(nameHeldElsewhere, currentResource.resourceType)}` +
-            (engine.options.replace === true
-              ? ` — so --replace was NOT applied and nothing was deleted.`
-              : updateReplacePolicy === 'Retain'
-                ? ` — so removing UpdateReplacePolicy: Retain and re-running with ` +
-                  `\`cdkd deploy --replace\` would delete this resource and still collide.`
-                : ` — so \`cdkd deploy --replace\` would delete this resource and still ` +
-                  `collide.`) +
-            ` Choose a name no other resource holds, or delete the resource holding it if ` +
-            `it is yours.`,
-          'NAMED_REPLACEMENT_COLLISION',
-          // Chained like the fallback twin, so the persisted event
-          // names the AWS rejection; safe because the refusal is
-          // marked, which the retry classifiers read first.
-          createError instanceof Error ? createError : undefined
+      throw refusedBeforeApplyingUnlessReplayed(
+        createError,
+        markNonRetryable(
+          new CdkdError(
+            safeMsg`${logicalId} (${resourceType}) requires replacement, but the create-first ` +
+              safeMsg`attempt collided: ${createSentence}. ${renderNameHeldElsewhere(nameHeldElsewhere, currentResource.resourceType)}` +
+              (engine.options.replace === true
+                ? ` — so --replace was NOT applied and nothing was deleted.`
+                : updateReplacePolicy === 'Retain'
+                  ? ` — so removing UpdateReplacePolicy: Retain and re-running with ` +
+                    `\`cdkd deploy --replace\` would delete this resource and still collide.`
+                  : ` — so \`cdkd deploy --replace\` would delete this resource and still ` +
+                    `collide.`) +
+              ` ` +
+              // go-to-k/cdkd#8751: a holder this stack's own state records.
+              (ownNameHolderAdvice(
+                engine.replacementRun.supersededHost,
+                stackName,
+                logicalId,
+                resourceType,
+                resolvedProps
+              ) ??
+                `Choose a name no other resource holds, or delete the resource holding it if ` +
+                  `it is yours.`),
+            'NAMED_REPLACEMENT_COLLISION',
+            // Chained like the fallback twin, so the persisted event
+            // names the AWS rejection; safe because the refusal is
+            // marked, which the retry classifiers read first.
+            createError instanceof Error ? createError : undefined
+          )
         )
       );
     }

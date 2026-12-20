@@ -145,6 +145,11 @@ export interface DiffTreeNode {
    * stack outside the diffed selection still uses them. A top-level node only.
    */
   keptOldCopies?: KeptOldCopy[];
+  /**
+   * go-to-k/cdkd#8751: one warning per replacement asking for the name an old
+   * copy in `supersededResources` holds. Present on a node that has one.
+   */
+  ownNameHolders?: string[];
   /** Direct nested-stack children, DFS order. Empty for leaves and for non-recursive runs. */
   children: DiffTreeNode[];
 }

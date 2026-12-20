@@ -1,3 +1,4 @@
+import { ownNameHolderWarnings } from '../../../deployment/own-name-holder.js';
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import { deletedRowRecordTainted, maskDeletedSubtree } from './deleted-subtree-taint.js';
 import { childStackTags } from '../../../provisioning/stack-tags.js';
@@ -515,6 +516,11 @@ export async function buildDiffTree(args: {
     ssmNameHeal === 'pending' || isNestedChild
       ? undefined
       : await keptOldCopiesFor?.(stateAfterAdoption);
+  // go-to-k/cdkd#8751: a replacement asking for an old copy's name.
+  const ownNameHolders =
+    ssmNameHeal === 'pending'
+      ? []
+      : ownNameHolderWarnings(stackName, changes.values(), stateAfterAdoption);
   // go-to-k/cdkd#7068: what this node PRINTS, masked by provenance; every
   // decision below reads the unmasked `changes`.
   const node: DiffTreeNode = {
@@ -570,6 +576,7 @@ export async function buildDiffTree(args: {
     ...(kept !== undefined && {
       keptOldCopies: keptOldCopies(stackName, stateAfterAdoption, kept),
     }),
+    ...(ownNameHolders.length > 0 && { ownNameHolders }),
     children: [],
   };
   if (found && !isNestedChild && node.blocking.length === 0) {

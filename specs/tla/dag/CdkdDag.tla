@@ -59,7 +59,7 @@ CONSTANTS
   C,            \* --concurrency
   Reports,      \* provider reports its create to the sink (A3)
   Window,       \* awaits exist between "record in newResources + clear sink"
-                \* (create.ts:452) and completedOperations.push (provision-node.ts:454)
+                \* (create.ts:453) and completedOperations.push (provision-node.ts:454)
   PostFail,     \* a node can fail AFTER completedOperations.push without
                 \* setting engine.interrupted (provision-node.ts:543-559)
   BudgetExit,   \* A6
@@ -190,7 +190,7 @@ Fail(n) ==
 \* saveStateAfterResource (execute.ts:248-268): join a queued save or queue one.
 Enqueue == queued' = TRUE
 
-\* create.ts:418 newResources[id] = ...; create.ts:452 clearCreatedReport().
+\* create.ts:419 newResources[id] = ...; create.ts:453 clearCreatedReport().
 Record(n) ==
   /\ Live /\ Window /\ st[n] = "running" /\ ph[n] = "called"
   /\ ph' = [ph EXCEPT ![n] = "recorded"]

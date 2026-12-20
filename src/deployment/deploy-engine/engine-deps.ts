@@ -182,6 +182,7 @@ export function replacementDeps(this: DeployEngine): ReplacementDeps {
     guardedReplacementCreate: (input, create) => guardedReplacementCreate(this, input, create),
     generatedNameGuarded: (logicalId) =>
       this.generatedNameGuard?.candidate(logicalId) !== undefined,
+    ownStateRecords: () => this.replacementRun.supersededHost,
     rollbackRetainedCopies: (stackName) => {
       const reader = new DeploymentEventsReader(this.stateBackend);
       return loadRollbackRetainedCopies(
