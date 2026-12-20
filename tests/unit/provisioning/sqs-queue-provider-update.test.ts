@@ -484,6 +484,8 @@ describe('SQSQueueProvider.update', () => {
     ['a snapshot holding a string', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: '262144' } }, '262144'],
     ['a redacted snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: '***' } }, '1048576'],
     ['an out-of-range snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: 0 } }, '1048576'],
+    ['a one-element array snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: [262144] } }, '1048576'],
+    ['a padded string snapshot', { replayingState: true, restoredObservedProperties: { MaximumMessageSize: ' 262144 ' } }, '1048576'],
     ['no snapshot', { replayingState: true }, '1048576'],
     ['a template deploy carrying a snapshot', { restoredObservedProperties: { MaximumMessageSize: 262144 } }, '1048576'],
   ])('MaximumMessageSize removal under %s sends %s', async (_label, context, sent) => {

@@ -167,7 +167,13 @@ const SQS_ATTRIBUTE_REMOVAL_RESET: Record<string, string> = {
  */
 function removalResetValue(cdkKey: string, context: UpdateContext | undefined): string {
   if (cdkKey === 'MaximumMessageSize' && context?.replayingState === true) {
-    const observed = Number(context.restoredObservedProperties?.['MaximumMessageSize']);
+    const raw = context.restoredObservedProperties?.['MaximumMessageSize'];
+    const observed =
+      typeof raw === 'number'
+        ? raw
+        : typeof raw === 'string' && /^\d+$/.test(raw)
+          ? Number(raw)
+          : NaN;
     if (Number.isInteger(observed) && observed >= 1024 && observed <= 1048576) {
       return String(observed);
     }
