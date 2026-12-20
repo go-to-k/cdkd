@@ -196,3 +196,26 @@ describe('the comparator carries the keys of a dotted path (go-to-k/cdkd#8692)',
     expect(out).not.toContain('"keys"');
   });
 });
+
+describe('redactDriftChanges keeps the keys of an unmasked dotted path (go-to-k/cdkd#8692 security review)', () => {
+  it('carries keys on a resource that holds a secret elsewhere, never with a secret key name', async () => {
+    const { redactDriftChanges } = await import('../../../src/cli/commands/drift/redaction.js');
+    const secret = 'hunter2-secret-value';
+    const secrets = new Map([[secret, '{{resolve:secretsmanager:s}}']]);
+    // A secret path elsewhere on the resource: the redaction walk runs.
+    const secretPaths = new Set(['Other']);
+    const out = redactDriftChanges(
+      [
+        { path: 'P.a.b', keys: ['P', 'a.b'], stateValue: 1, awsValue: 2 },
+        { path: `P.x.${secret}`, keys: ['P', `x.${secret}`], stateValue: 1, awsValue: 2 },
+      ],
+      secrets,
+      secretPaths,
+      new Set()
+    );
+    expect(out.changes[0]).toEqual({ path: 'P.a.b', keys: ['P', 'a.b'], stateValue: 1, awsValue: 2 });
+    // The key name carries the secret: its path is masked and no keys ride along.
+    expect(out.changes[1]!.keys).toBeUndefined();
+    expect(JSON.stringify(out.changes[1])).not.toContain(secret);
+  });
+});

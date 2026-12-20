@@ -670,7 +670,14 @@ export function redactDriftChanges(
     ) {
       maskedPaths.add(maskedPath);
     }
-    redacted.push({ path: maskedPath, stateValue, awsValue });
+    // The keys of a dotted path (go-to-k/cdkd#8692) ride along only when the
+    // path is unmasked: a masked path's keys would carry a secret key name in
+    // the clear, and such a change is refused through `maskedPaths` anyway.
+    redacted.push(
+      change.keys !== undefined && maskedPath === change.path
+        ? { path: maskedPath, keys: change.keys, stateValue, awsValue }
+        : { path: maskedPath, stateValue, awsValue }
+    );
   }
   return { changes: redacted, maskedPaths };
 }
