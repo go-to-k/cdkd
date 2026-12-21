@@ -267,6 +267,24 @@ describe('removal arm of the replacement decision (go-to-k/cdkd#8079)', () => {
     expect(await verdict(type, 'CustomerMetadataProperties', { ...before, CustomerMetadataProperties: { audit: 'seven' } }, before)).toBe(false);
   });
 
+  // Only the description-and-attributes removal was measured (#8799); the
+  // one-member rows follow the #7083 predicate's change verdict.
+  it.each([
+    ['a description and searchable attributes', { ThingTypeDescription: 'd1', SearchableAttributes: ['attr1'] }, true],
+    ['a description only', { ThingTypeDescription: 'd1' }, true],
+    ['searchable attributes only', { SearchableAttributes: ['attr1'] }, true],
+    // CloudFormation failed this removal in place ("Must specify thing type
+    // properties") rather than replacing, as Cloud Control does.
+    [
+      'only Mqtt5Configuration',
+      { Mqtt5Configuration: { PropagatingAttributes: [{ UserPropertyKey: 'k1', ConnectionAttribute: 'iot:ClientId' }] } },
+      false,
+    ],
+  ])('judges a thing type removing ThingTypeProperties that held %s by its predicate (#8799)', async (_label, block, expected) => {
+    const type = 'AWS::IoT::ThingType';
+    expect(await verdict(type, 'ThingTypeProperties', { ThingTypeProperties: block }, {})).toBe(expected);
+  });
+
   it('a removal-only row leaves a change in place', async () => {
     const type = 'AWS::ElasticLoadBalancing::LoadBalancer';
     const check = (target: string) => ({ HealthCheck: { Target: target } });
