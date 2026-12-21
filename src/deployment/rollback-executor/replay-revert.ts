@@ -588,13 +588,14 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     warn: (message) => keptWarnings.push(message),
     viaCloudControl: revertVia !== 'sdk',
     // go-to-k/cdkd#8811: a read-only block the forward record cannot prove.
-    readback: await readOnlyProofReadback(
+    readOnlyProof: await readOnlyProofReadback(
       provider,
       op,
       current.physicalId,
       previousState,
       current,
-      revertVia !== 'sdk'
+      revertVia !== 'sdk',
+      mask
     ),
   });
   // go-to-k/cdkd#5380, #8493: what either record names unsettled, plus what

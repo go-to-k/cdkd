@@ -87,10 +87,12 @@ import {
 import { supersedingAlternative } from '../../provisioning/cc-write-only-alternatives.js';
 import {
   provenReadOnlyRemovalRefusal,
+  readOnlyRemovalMayNeedProof,
   readOnlyRemovalNeedsProof,
   readOnlyRemovalRefusalOn,
   uncheckedReadOnlyRemoval,
 } from '../../provisioning/cc-read-only-removal-proof.js';
+import { MERGE_SEMANTICS_KEYS } from '../unsettled-convergence.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import {
@@ -486,11 +488,12 @@ export function keepRecordedCcRemovals(input: {
   /** The revert goes through Cloud Control: refused write-only removals count (#8081). */
   viaCloudControl?: boolean;
   /**
-   * go-to-k/cdkd#8811: AWS's read-back from {@link readOnlyProofReadback},
-   * proving a read-only block the forward record's read model cannot (a
-   * deploy captures it only after its last op); `null` when unanswered.
+   * go-to-k/cdkd#8811: {@link readOnlyProofReadback}'s answer: the read-only
+   * blocks the forward record's read model cannot prove (a deploy captures it
+   * only after its last op) and AWS's read-back that proves them. Its
+   * candidates are judged as computed there, so the two cannot drift.
    */
-  readback?: Record<string, unknown> | null | undefined;
+  readOnlyProof?: ReadOnlyProof | undefined;
   /** Receives the kept names the read-back proved, for the op's masker check. */
   readbackHeld?: string[];
 }): ResourceState {
@@ -516,23 +519,20 @@ export function keepRecordedCcRemovals(input: {
   // go-to-k/cdkd#8811: what the forward record cannot prove, the read-back
   // can; the kept value is still the forward record's.
   const readbackProven: string[] = [];
-  for (const property of readOnlyCandidates) {
-    if (input.readback === null) {
-      input.warn(unreadReadOnlyBlockWarning(input.logicalId, input.resourceType, property));
-      continue;
-    }
-    if (input.readback === undefined) continue;
+  const proof = input.readOnlyProof;
+  for (const property of proof?.candidates ?? []) {
+    if (!readOnlyCandidates.includes(property)) continue;
     const refusal = readOnlyRemovalRefusalOn(
       input.resourceType,
       property,
       currentProps?.[property],
-      input.readback
+      proof!.readback
     );
     if (refusal === undefined) continue;
     readOnlyProven[property] = refusal;
     const isSecret =
       secretShaped(currentProps?.[property]) ||
-      secretShaped(input.readback[property]) ||
+      secretShaped(proof!.readback[property]) ||
       markedSecret([input.restored, input.current], property);
     (isSecret ? secret : kept).push(property);
     if (!isSecret) readbackProven.push(property);
@@ -611,29 +611,68 @@ export function withCarriedReadbackProof(
 }
 
 /**
- * go-to-k/cdkd#8811: a read-only block the unanswered read-back could not
- * prove. Names schema names only.
+ * go-to-k/cdkd#8811: a revert removing a block that holds read-only members
+ * whose read-back failed. Sent, the removal is refused whenever AWS holds such
+ * a member, so the op is refused before the update with the read's cause
+ * (`cause`, already masked) and the next step. Names schema names only.
  */
-function unreadReadOnlyBlockWarning(
+export function unreadReadOnlyBlockRefusal(
   logicalId: string,
   resourceType: string,
-  property: string
-): string {
-  const name = safe(property);
-  return (
-    `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): the revert removes ${name}, ` +
-    `which holds read-only members, but the resource could not be read back to tell whether ` +
-    `AWS holds them; if it does, Cloud Control refuses the removal. Check ${name} in AWS ` +
-    `afterwards, and keep it in the template if it stayed`
+  properties: readonly string[],
+  cause: string
+): Error {
+  const names = properties.map(safe).join(', ');
+  return new Error(
+    `Rollback refused for ${safe(logicalId)} (${safe(resourceType)}): the revert removes ${names}, ` +
+      `which ${properties.length === 1 ? 'holds' : 'hold'} read-only members, and reading the resource ` +
+      `back to tell whether AWS holds them failed (${cause}); Cloud Control refuses such a removal ` +
+      `while AWS holds them. Retry the rollback once ${safe(logicalId)} can be read, or keep ${names} ` +
+      `in the template and deploy again.`
   );
+}
+
+/** The masked cause of a failed read, for {@link unreadReadOnlyBlockRefusal}. */
+function readFailureCause(error: unknown, mask: ((text: string) => string) | undefined): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return (mask ?? ((t: string) => t))(text);
+}
+
+const NOT_READ = 'the resource was not found or the provider returned nothing';
+
+/** {@link readOnlyProofReadback}'s answer. */
+export interface ReadOnlyProof {
+  readonly candidates: readonly string[];
+  readonly readback: Record<string, unknown>;
+}
+
+/**
+ * Whether the op's mask changes `value`: its JSON text or any scalar leaf,
+ * since a needle the JSON text escapes (a quote) or a short one only matched
+ * whole is missed in the text alone.
+ */
+export function maskChanges(mask: (text: string) => string, value: unknown): boolean {
+  const text = JSON.stringify(value) ?? '';
+  if (mask(text) !== text) return true;
+  const leaves = (node: unknown): unknown[] =>
+    Array.isArray(node)
+      ? node.flatMap(leaves)
+      : node !== null && typeof node === 'object'
+        ? Object.values(node).flatMap(leaves)
+        : [node];
+  return leaves(value).some((leaf) => {
+    if (leaf === undefined || leaf === null) return false;
+    const raw = String(leaf);
+    return raw !== '' && mask(raw) !== raw;
+  });
 }
 
 /**
  * go-to-k/cdkd#8811: AWS's read-back for a COMPLETED op's revert, read once
  * only when a removal of a block holding read-only members is left that the
  * forward record's read model cannot prove; `undefined` when none is (no
- * AWS call), `null` when the read is unanswered. A rollback only: an
- * ordinary deploy never reaches it.
+ * AWS call). A failed read refuses the op ({@link unreadReadOnlyBlockRefusal}).
+ * A rollback only: an ordinary deploy never reaches it.
  */
 export async function readOnlyProofReadback(
   provider: ResourceProvider,
@@ -641,8 +680,9 @@ export async function readOnlyProofReadback(
   physicalId: string,
   restored: ResourceState,
   current: ResourceState,
-  viaCloudControl: boolean
-): Promise<Record<string, unknown> | null | undefined> {
+  viaCloudControl: boolean,
+  mask?: (text: string) => string
+): Promise<ReadOnlyProof | undefined> {
   const { readOnlyCandidates } = classifyCcRemovals(
     op.resourceType,
     restored.properties,
@@ -653,8 +693,9 @@ export async function readOnlyProofReadback(
     current
   );
   if (readOnlyCandidates.length === 0) return undefined;
+  let read: Awaited<ReturnType<NonNullable<ResourceProvider['readCurrentState']>>>;
   try {
-    const read = await withGuardReadRetry(
+    read = await withGuardReadRetry(
       async () =>
         provider.readCurrentState?.(
           physicalId,
@@ -665,10 +706,18 @@ export async function readOnlyProofReadback(
       'kept-removal readback',
       { silent: true }
     );
-    return read === RESOURCE_NOT_FOUND || read == null ? null : read;
-  } catch {
-    return null;
+  } catch (error) {
+    throw unreadReadOnlyBlockRefusal(
+      op.logicalId,
+      op.resourceType,
+      readOnlyCandidates,
+      readFailureCause(error, mask)
+    );
   }
+  if (read === RESOURCE_NOT_FOUND || read == null) {
+    throw unreadReadOnlyBlockRefusal(op.logicalId, op.resourceType, readOnlyCandidates, NOT_READ);
+  }
+  return { candidates: readOnlyCandidates, readback: read };
 }
 
 /**
@@ -694,6 +743,14 @@ export async function keepLiveCcRemovals(
     /** Receives each property copied from the readback ({@link refuseKeptPlaintextSecrets}). */
     held?: string[];
     table?: RemovalTable;
+    /**
+     * go-to-k/cdkd#8811: on the automatic rollback, the names this op's update
+     * left unsettled. Its attempted bag is dropped, so a block it ADDED is in
+     * neither bag, yet the convergence puts AWS's value back on the previous
+     * side and the revert removes it: such a name is a candidate too, judged
+     * on the read-back alone.
+     */
+    unsettledNames?: ReadonlySet<string> | undefined;
   }
 ): Promise<ResourceState> {
   const baseTable = options.table ?? CC_TOP_LEVEL_REMOVALS;
@@ -753,11 +810,25 @@ export async function keepLiveCcRemovals(
   const candidates = classified.keep.filter(
     (property) => !isWriteOnlyRow(property) && !omitted(property)
   );
-  if (candidates.length === 0 && classified.readOnlyCandidates.length === 0) {
+  const measuredRows = table.get(resourceType) ?? {};
+  const unsettledAdded = viaCloudControl
+    ? [...(options.unsettledNames ?? [])].filter(
+        (property) =>
+          !MERGE_SEMANTICS_KEYS.has(property) &&
+          !Object.hasOwn(measuredRows, property) &&
+          !topLevelRequiredDecides(resourceType, property) &&
+          holdsNothing(restored.properties?.[property]) &&
+          holdsNothing(options.removedFrom?.[property]) &&
+          readOnlyRemovalMayNeedProof(resourceType, property)
+      )
+    : [];
+  const readOnlyCandidates = [...classified.readOnlyCandidates, ...unsettledAdded];
+  if (candidates.length === 0 && readOnlyCandidates.length === 0) {
     warnUnproven();
     return restored;
   }
   let live: Record<string, unknown> | undefined;
+  let readFailure: string = NOT_READ;
   try {
     // A throttle is asked again (go-to-k/cdkd#7269): the answer decides what
     // the record holds. Silent: no retry line names the resource's values.
@@ -769,11 +840,18 @@ export async function keepLiveCcRemovals(
     );
     // A provider answering `null` is unanswered too.
     live = read === RESOURCE_NOT_FOUND || read == null ? undefined : read;
-  } catch {
+  } catch (error) {
     // Unanswered, as an absent reader is: warned below, never sent.
     live = undefined;
+    readFailure = readFailureCause(error, options.mask);
   }
   if (live === undefined) {
+    // go-to-k/cdkd#8811: a removal of a block holding read-only members is
+    // refused by Cloud Control whenever AWS holds one, so the op is refused
+    // here, with the read's cause, rather than sent.
+    if (readOnlyCandidates.length > 0) {
+      throw unreadReadOnlyBlockRefusal(logicalId, resourceType, readOnlyCandidates, readFailure);
+    }
     for (const property of candidates) {
       options.warn(
         mayKeepWarning(
@@ -785,22 +863,18 @@ export async function keepLiveCcRemovals(
         )
       );
     }
-    for (const property of classified.readOnlyCandidates) {
-      options.warn(unreadReadOnlyBlockWarning(logicalId, resourceType, property));
-    }
     warnUnproven();
     return restored;
   }
   // go-to-k/cdkd#8811: a block only the attempted bag holds is proven by the
   // readback, as the plan check proves it on a record's read model.
   const liveProven: Record<string, CcRemovalMeasurement> = {};
-  for (const property of classified.readOnlyCandidates) {
-    const refusal = readOnlyRemovalRefusalOn(
-      resourceType,
-      property,
-      options.removedFrom?.[property],
-      live
-    );
+  for (const property of readOnlyCandidates) {
+    // A name only AWS holds (`unsettledAdded`) is judged on its live value.
+    const recorded = unsettledAdded.includes(property)
+      ? live[property]
+      : options.removedFrom?.[property];
+    const refusal = readOnlyRemovalRefusalOn(resourceType, property, recorded, live);
     if (refusal === undefined) continue;
     liveProven[property] = refusal;
   }
@@ -823,10 +897,9 @@ export async function keepLiveCcRemovals(
     if (holdsNothing(live[property])) continue;
     // A readback the op's mask changes is plaintext of a known secret: never
     // copied into the record.
-    const text = JSON.stringify(live[property]) ?? '';
     if (
       secretShaped(live[property]) ||
-      (options.mask !== undefined && options.mask(text) !== text)
+      (options.mask !== undefined && maskChanges(options.mask, live[property]))
     ) {
       options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));
       continue;
@@ -856,10 +929,9 @@ export function refuseKeptPlaintextSecrets(
   logicalId: string
 ): void {
   for (const property of held) {
-    const text = JSON.stringify(desired?.[property]) ?? '';
-    if (mask(text) === text) continue;
+    if (!maskChanges(mask, desired?.[property])) continue;
     throw new Error(
-      `Rollback refused for ${logicalId}: the value AWS holds for ${property} is a secret, ` +
+      `Rollback refused for ${logicalId}: the value kept for ${property} is a secret, ` +
         `which cdkd does not copy into the record. Set ${property} in the template and deploy again.`
     );
   }

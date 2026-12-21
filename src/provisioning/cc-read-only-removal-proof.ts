@@ -85,6 +85,19 @@ function valueAt(root: unknown, path: readonly string[]): unknown {
 }
 
 /**
+ * The value-independent half of {@link readOnlyRemovalNeedsProof}: `property`
+ * has a read-only member, no measured removed shape, and is not write-only.
+ * Asked before a value is known (a removal whose value only AWS holds).
+ */
+export function readOnlyRemovalMayNeedProof(resourceType: string, property: string): boolean {
+  if (readOnlyMembersUnder(resourceType, property).length === 0) return false;
+  if (Object.hasOwn(removedObjectEntries(resourceType), property)) return false;
+  // A write-only key is dropped from the previous side, so no `remove` is
+  // sent; the write-only ledger decides it (`cc-write-only-removals.ts`).
+  return !WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some((path) => path[0] === property);
+}
+
+/**
  * Whether a removal of `property` holding `recorded` sends a `remove` that
  * could drag a read-only member: the static half of
  * {@link provenReadOnlyRemovalRefusal}, before any read model is asked
@@ -95,13 +108,7 @@ export function readOnlyRemovalNeedsProof(
   property: string,
   recorded: unknown
 ): boolean {
-  if (readOnlyMembersUnder(resourceType, property).length === 0) return false;
-  if (Object.hasOwn(removedObjectEntries(resourceType), property)) return false;
-  // A write-only key is dropped from the previous side, so no `remove` is
-  // sent; the write-only ledger decides it (`cc-write-only-removals.ts`).
-  if (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some((path) => path[0] === property)) {
-    return false;
-  }
+  if (!readOnlyRemovalMayNeedProof(resourceType, property)) return false;
   // A recorded value holding only read-only members leaves both sides of the
   // patch with them, so no `remove` is sent either.
   return writablePart(resourceType, property, recorded) !== undefined;

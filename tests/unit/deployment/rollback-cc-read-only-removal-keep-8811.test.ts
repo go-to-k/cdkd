@@ -23,6 +23,7 @@ import {
   classifyCcRemovals,
   keepLiveCcRemovals,
   keepRecordedCcRemovals,
+  maskChanges,
   refuseKeptPlaintextSecrets,
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -83,10 +84,17 @@ async function runArm(
     /** The failed deploy's own secret bag for `R` (`logOnlyNeedlesFor`). */
     deployBag?: Map<string, string>;
     failures?: number;
+    /** The read-back throws this instead of answering. */
+    liveThrows?: Error;
+    /** The automatic rollback's own unsettled names for `R` (`previousFromRecord`). */
+    ownUnsettled?: string[];
   }
 ) {
   const update = vi.fn().mockResolvedValue({ physicalId: 'p' });
-  const readCurrentState = vi.fn(async () => (opts.live === null ? null : { ...(opts.live ?? BASE) }));
+  const readCurrentState = vi.fn(async () => {
+    if (opts.liveThrows !== undefined) throw opts.liveThrows;
+    return opts.live === null ? null : { ...(opts.live ?? BASE) };
+  });
   const warn = vi.fn();
   const logger = {
     debug: vi.fn(),
@@ -125,7 +133,13 @@ async function runArm(
   const outcome =
     arm === 'revert'
       ? await replayRollback([op as unknown as CompletedOperation], state, 'S', ctx)
-      : await replayFailedOperations([op as unknown as FailedOperation], state, 'S', ctx);
+      : await replayFailedOperations([op as unknown as FailedOperation], state, 'S', ctx, {
+          ...(opts.ownUnsettled !== undefined && {
+            previousFromRecord: new Map([
+              ['R', { names: new Set(opts.ownUnsettled), items: new Map(), lateSuccess: false }],
+            ]),
+          }),
+        });
   expect(outcome.failures).toBe(opts.failures ?? 0);
   return {
     update,
@@ -218,15 +232,25 @@ describe('completed op revert through Cloud Control (#8811)', () => {
     expect(run.warned).not.toContain('AWS cannot apply the removal');
   });
 
-  it('a forward record without a read model and an unanswered read-back: warned, removed as recorded', async () => {
+  it.each([
+    ['answers nothing', { live: null }, 'the resource was not found or the provider returned nothing'],
+    ['throws', { liveThrows: new Error('Throttling: rate exceeded for kept-secret-ttl') }, 'Throttling: rate exceeded'],
+  ])('a forward record without a read model and a read-back that %s: refused before the update, with the cause', async (_label, read, cause) => {
     const run = await runArm('revert', {
       restored: { ...BASE },
       current: { ...BASE, Memory: MEMORY },
-      live: null,
       captureObservedState: false,
+      deployBag: new Map([['kept-secret-ttl', '{{resolve:secretsmanager:x:SecretString:k::}}']]),
+      failures: 1,
+      ...read,
     });
-    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'Memory')).toBe(false);
-    expect(run.warned).toContain('the revert removes Memory, which holds read-only members');
+    expect(run.update).not.toHaveBeenCalled();
+    expect(`${run.errors}\n${run.warned}`).toContain('Rollback refused for R');
+    expect(`${run.errors}\n${run.warned}`).toContain('the revert removes Memory, which holds read-only members');
+    expect(`${run.errors}\n${run.warned}`).toContain(cause);
+    expect(`${run.errors}\n${run.warned}`).toContain('keep Memory in the template and deploy again');
+    expect(`${run.errors}\n${run.warned}\n${run.infos}`).not.toContain('kept-secret-ttl');
+    expect(run.infos).not.toContain('Restoring R');
   });
 
   it('a proven forward record is not read back', async () => {
@@ -249,7 +273,7 @@ describe('completed op revert through Cloud Control (#8811)', () => {
       failures: 1,
     });
     expect(run.update).not.toHaveBeenCalled();
-    expect(`${run.errors}\n${run.warned}`).toContain('the value AWS holds for Memory is a secret');
+    expect(`${run.errors}\n${run.warned}`).toContain('the value kept for Memory is a secret');
     expect(`${run.errors}\n${run.warned}\n${run.infos}`).not.toContain(value);
     expect(run.infos).not.toContain('Restoring R');
     expect(run.warned).not.toContain('kept, not removed');
@@ -265,14 +289,14 @@ describe('completed op revert through Cloud Control (#8811)', () => {
       current: res(HARNESS, { ...BASE, Memory: MEMORY }),
       warn: (m) => warned.push(m),
       viaCloudControl: true,
-      readback: { ...BASE, Memory: OBSERVED_MEMORY },
+      readOnlyProof: { candidates: ['Memory'], readback: { ...BASE, Memory: OBSERVED_MEMORY } },
       readbackHeld,
     });
     expect(readbackHeld).toEqual(['Memory']);
     expect(restored.properties?.['Memory']).toEqual(MEMORY);
     const full = (text: string) => text.replaceAll('30', '***');
     expect(() => refuseKeptPlaintextSecrets(restored.properties, readbackHeld, full, 'R')).toThrow(
-      /the value AWS holds for Memory is a secret/
+      /the value kept for Memory is a secret/
     );
     // A block the forward record proves is not a read-back keep.
     const fromRecord: string[] = [];
@@ -433,18 +457,60 @@ describe('failed op revert through Cloud Control (#8811)', () => {
     expect(run.warned).not.toContain('Memory');
   });
 
-  it('an unanswered readback warns that the read-only block could not be checked', async () => {
+  it.each([
+    ['answers nothing', { live: null }, 'the resource was not found or the provider returned nothing'],
+    ['throws', { liveThrows: new Error('Throttling: rate exceeded') }, 'Throttling: rate exceeded'],
+  ])('a read-back that %s refuses the revert before the update, with the cause', async (_label, read, cause) => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
       current: { ...BASE },
       currentExtra: { observedProperties: { ...BASE } },
       attempted: { ...BASE, Memory: MEMORY },
-      live: null,
+      failures: 1,
+      ...read,
     });
     expect(run.readCurrentState).toHaveBeenCalled();
-    expect(Object.hasOwn(run.record?.properties ?? {}, 'Memory')).toBe(false);
-    expect(run.warned).toContain('the revert removes Memory, which holds read-only members');
-    expect(run.warned).not.toContain('EventExpiryDuration');
+    expect(run.update).not.toHaveBeenCalled();
+    expect(`${run.errors}\n${run.warned}`).toContain('Rollback refused for R');
+    expect(`${run.errors}\n${run.warned}`).toContain(cause);
+    expect(`${run.errors}\n${run.warned}`).not.toContain('EventExpiryDuration');
+  });
+
+  it('the automatic rollback keeps a block its own update added and left unsettled (previousFromRecord)', async () => {
+    // The record is the pre-failure bag; the attempted bag is dropped, so
+    // only the unsettled name says the update added Memory.
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['Memory'] },
+      attempted: { ...BASE, Memory: MEMORY },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+      ownUnsettled: ['Memory'],
+    });
+    expect(run.warned).toContain('Memory is kept, not removed');
+    const calls = run.update.mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) expect(call[3]['Memory']).toEqual(OBSERVED_MEMORY);
+    // Another unsettled name of this run is no candidate unless it holds read-only members.
+    const other = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['Memory'] },
+      attempted: { ...BASE, Memory: MEMORY },
+      live: { ...BASE, Memory: { ManagedMemoryConfiguration: { EventExpiryDuration: 30 } } },
+      ownUnsettled: ['Memory'],
+    });
+    expect(other.warned).not.toContain('Memory is kept, not removed');
+  });
+
+  it('maskChanges sees a secret the JSON text escapes or one the mask only matches whole', () => {
+    const quoted = 'p"w';
+    const byText = (t: string) => t.replaceAll(quoted, '***');
+    expect(maskChanges(byText, { A: { B: quoted } })).toBe(true);
+    const whole = (t: string) => (t === 'ab' ? '***' : t);
+    expect(maskChanges(whole, { A: ['x', 'ab'] })).toBe(true);
+    expect(maskChanges(whole, { A: ['x', 'abc'] })).toBe(false);
+    expect(maskChanges(whole, 7)).toBe(false);
   });
 
   it('a secrecy marker on the record keeps a readback-proven block out of the record', async () => {

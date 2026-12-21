@@ -672,6 +672,8 @@ export async function replayFailedOperationsUnbound(
           prev = await keepLiveCcRemovals(provider, keepOp, current.physicalId, prev, {
             ...{ removedFrom: attemptedBag ?? current.properties, current, mask, held: kept },
             warn: (message) => keptWarnings.push(message),
+            // #8811: a block the update added and left unsettled is in neither bag.
+            ...(own !== undefined && { unsettledNames: own.names }),
           });
           // #8493: plus what the forward update removed, on a Cloud Control revert.
           const converge = withForwardRemovals(revertUnsettled, prev, attemptedBag ?? current.properties, revertVia); // prettier-ignore
