@@ -34,8 +34,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 # ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
-# Failure output quotes ARNs: mask the account ID in everything on stderr.
-# (perl unbuffered: sed block-buffers on a pipe.)
+# ARNs and the state bucket's name carry the account ID: mask it in all
+# output. (perl unbuffered: sed block-buffers on a pipe.)
+exec > >(perl -pe 'BEGIN { $| = 1 } s/\b\d{12}\b/<ACCOUNT_ID>/g')
 exec 2> >(perl -pe 'BEGIN { $| = 1 } s/\b\d{12}\b/<ACCOUNT_ID>/g' >&2)
 
 # go-to-k/cdkd#8801: a Storage Gateway file share's EncryptionType removal
@@ -71,7 +72,17 @@ gateway_arn() { # fails when the listing itself fails
   listing="$(aws storagegateway list-gateways --region "${REGION}" --output json)" || return 1
   jq -r --arg n "${STACK}" '[.Gateways[] | select(.GatewayName == $n) | .GatewayARN] | first // empty' <<<"${listing}"
 }
+# Whether a gateway carries this run's tag (cdkd-integ-run=<stack>): a name
+# alone can be another gateway's. Fails when the tags cannot be read.
+run_tagged() {
+  local tags
+  tags="$(aws storagegateway list-tags-for-resource --resource-arn "$1" --region "${REGION}" --output json)" || return 2
+  jq -e --arg v "${STACK}" 'any(.Tags[]?; .Key == "cdkd-integ-run" and .Value == $v)' <<<"${tags}" >/dev/null
+}
 DESTROYED=0
+# Until when an Activation create may still be running (ActivationFn's 15
+# minute timeout after the first deploy starts); unset before it.
+SWEEP_UNTIL=0
 cleanup() {
   # Once: an INT/TERM trap's `exit` would fire the EXIT trap again.
   trap - EXIT INT TERM
@@ -89,20 +100,32 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" --region "${REGION}"
   fi
   # A torn run can leave the activated gateway, which no stack resource names.
-  # Retry a failed listing or delete. Stop once the gateway is deleted, or
-  # (Activation finished) once a listing shows none; while Activation may
-  # still be running it can appear later, so watch its whole timeout.
-  local rounds=48
-  [ "${activated}" = 1 ] && rounds=6
-  for _ in $(seq 1 "${rounds}"); do
+  # Delete only a gateway carrying this run's tag; report any other. Retry a
+  # failed listing or delete. Stop once the gateway is deleted, or once a
+  # listing shows none and no Activation create can still be running (it
+  # finished, or ActivationFn's timeout has passed).
+  local tries=0 tagged
+  while :; do
+    tries=$((tries + 1))
     if gw="$(gateway_arn)"; then
       if [ -n "${gw}" ]; then
-        aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null && break
-      elif [ "${activated}" = 1 ]; then
+        run_tagged "${gw}"
+        tagged=$?
+        if [ "${tagged}" = 0 ]; then
+          aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null && break
+        else
+          echo "WARN: gateway ${gw} is named ${STACK} but $([ "${tagged}" = 2 ] && echo 'its tags cannot be read' || echo 'lacks this run tag'): not deleted, delete it by hand" >&2
+          break
+        fi
+      elif [ "${activated}" = 1 ] || [ "$(date +%s)" -ge "${SWEEP_UNTIL}" ]; then
         break
       fi
     else
       echo "WARN: cannot list gateways to sweep ${STACK}" >&2
+    fi
+    if [ "${tries}" -ge 6 ] && [ "$(date +%s)" -ge "${SWEEP_UNTIL}" ]; then
+      echo "WARN: gave up sweeping gateways for ${STACK}" >&2
+      break
     fi
     sleep 20
   done
@@ -142,6 +165,7 @@ assert_encryption() { # expected-json
 
 echo "==> Deploy the gateway and two SSE-KMS file shares"
 unset CDKD_TEST_PHASE
+SWEEP_UNTIL=$(($(date +%s) + 960))
 deploy
 GATEWAY="$(gateway_arn)" || fail "cannot list gateways"
 [ -n "${GATEWAY}" ] || fail "no activated gateway named ${STACK}"

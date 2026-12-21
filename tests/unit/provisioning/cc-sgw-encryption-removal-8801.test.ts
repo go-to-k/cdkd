@@ -307,6 +307,20 @@ describe('a file share KMSKey removal sends what CloudFormation resets (#8801)',
         { op: 'add', path: '/EncryptionType', value: 'SseKms' },
         { op: 'add', path: '/KMSEncrypted', value: true },
       ]);
+      // DsseKms: EncryptionType alone (KMSEncrypted beside it is unmeasured),
+      // and the read model's KMSEncrypted goes.
+      const dsse = await sentFor(
+        type,
+        s3,
+        restored,
+        base,
+        replay({ ...base, EncryptionType: 'DsseKms', KMSEncrypted: true, KMSKey: KEY })
+      );
+      expect(dsse?.find((op) => op.path === '/EncryptionType')?.value).toBe('DsseKms');
+      expect(dsse?.find((op) => op.path === '/KMSEncrypted')).toEqual({
+        op: 'remove',
+        path: '/KMSEncrypted',
+      });
       // A masked or SSE-S3 snapshot value, no snapshot, or no replay: nothing restored.
       for (const context of [
         replay({ ...base, EncryptionType: '***', KMSEncrypted: false }),

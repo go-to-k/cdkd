@@ -26,9 +26,12 @@
 import type { UpdateContext } from '../types/resource/contexts.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
 
+// KMSEncrypted beside DsseKms is an unmeasured pair: EncryptionType alone
+// carries it (the paired write then drops the read model's KMSEncrypted).
 const SGW_SSE_KMS = {
   EncryptionType: (value: unknown) => value === 'SseKms' || value === 'DsseKms',
-  KMSEncrypted: (value: unknown) => value === true,
+  KMSEncrypted: (value: unknown, snapshot: Readonly<Record<string, unknown>>) =>
+    value === true && snapshot['EncryptionType'] !== 'DsseKms',
 };
 
 const SGW_ENCRYPTION_PAIRS = {
@@ -89,7 +92,14 @@ export async function withPairedSpellingsCleared(
  */
 const CC_REPLAY_COMPANIONS: ReadonlyMap<
   string,
-  Readonly<Record<string, Readonly<Record<string, (value: unknown) => boolean>>>>
+  Readonly<
+    Record<
+      string,
+      Readonly<
+        Record<string, (value: unknown, snapshot: Readonly<Record<string, unknown>>) => boolean>
+      >
+    >
+  >
 > = new Map([
   ['AWS::StorageGateway::NFSFileShare', { KMSKey: SGW_SSE_KMS }],
   ['AWS::StorageGateway::SMBFileShare', { KMSKey: SGW_SSE_KMS }],
@@ -127,7 +137,7 @@ export function withReplayCompanionsRestored(
       const touched = result.some(
         (op) => (op.path === `/${key}` && op.op !== 'remove') || op.path.startsWith(`/${key}/`)
       );
-      if (!touched && companions[key]!(value))
+      if (!touched && companions[key]!(value, snapshot))
         result = [
           ...result.filter((op) => op.path !== `/${key}`),
           { op: 'add', path: `/${key}`, value },

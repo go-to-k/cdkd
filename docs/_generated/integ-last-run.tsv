@@ -655,6 +655,7 @@ sg-circular-dependency	2026-11-28T18:15:03Z	PASS	321	verify.sh	us-west-2 lane C 
 sg-ingress-secret-source	2026-11-29T20:15:47Z	PASS	121	verify.sh	#7330 2e217ae71 rc ok, orph clean
 sg-ingress-source-replacement	2026-12-11T06:16:55Z	PASS	100	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
 sg-rule-description-update	2026-12-02T08:10:29Z	PASS	160	verify.sh	rc ok, orph clean (rebased 8c9195156)
+sgw-file-share-encryption-removal	2026-12-21T16:29:49Z	PASS	2005	verify.sh	rc ok, orph clean; #8818 first cdkd run, all phases
 shared-stackname-multi-region	2026-11-29T12:43:19Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 sns-event-source	2026-11-29T12:58:40Z	PASS	69	verify.sh	rc ok, orph clean; #7208 full sweep
 sns-inline-subscription	2026-12-03T13:10:28Z	PASS	61	verify.sh	rc ok, orph clean (#7640 b3)
