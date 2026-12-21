@@ -37,7 +37,14 @@ against the cluster's `Endpoint.Address` / `Endpoint.Port`.
    `LoggingProperties`, and phase 5 changes only `Tags`: logging stays off. Cloud
    Control's read model still names the bucket after the removal, and pre-fix the
    Tags-only update turned logging back on; CloudFormation leaves it off.
-5. Destroy is clean: state + SSM params + log bucket + cluster all gone, 0 orphans.
+5. **(load-bearing, go-to-k/cdkd#8807)** phase 6 declares a maintenance window;
+   an out-of-band change to it is undone by `cdkd drift --revert --yes`. The
+   window must be restored and logging must stay off: the revert's read-back bag
+   used to carry the read model's kept `LoggingProperties`, and the handler
+   turned logging back on. The revert now asks `DescribeLoggingStatus` and,
+   with logging off, sends the key removed
+   (`src/cli/commands/drift/revert-off-feature-settings.ts`).
+6. Destroy is clean: state + SSM params + log bucket + cluster all gone, 0 orphans.
    Automated snapshot copies in the destination region expire on their own.
 
 Run via `/run-integ redshift-cluster-getatt`.
