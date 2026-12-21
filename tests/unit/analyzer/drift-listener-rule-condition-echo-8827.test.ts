@@ -168,6 +168,24 @@ describe('stripListenerRuleConditionEcho', () => {
     expect(stripListenerRuleConditionEcho(read, TYPE, declared)).toBe(read);
   });
 
+  it('drops an empty echo even where another declared condition uses the legacy Values', () => {
+    const declared = {
+      Conditions: [
+        { Field: 'path-pattern', PathPatternConfig: { Values: ['/a/*'] } },
+        { Field: 'host-header', Values: ['x.example.com'] },
+      ],
+    };
+    const read = {
+      Conditions: [
+        { Field: 'path-pattern', PathPatternConfig: { Values: ['/a/*'] }, Values: [] },
+        { Field: 'host-header', Values: ['x.example.com'] },
+      ],
+    };
+    expect(
+      calculateResourceDrift(declared, read, { resourceType: TYPE, declaredProperties: declared })
+    ).toEqual([]);
+  });
+
   it('never drops a config holding more than the echoed member', () => {
     const read = {
       Conditions: [
