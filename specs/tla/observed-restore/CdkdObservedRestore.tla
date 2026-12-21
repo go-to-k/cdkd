@@ -77,7 +77,7 @@
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
             value read as Default.
           - t declared, P unsettled: the previous side is what AWS holds now
-            (settleUnsettledPrevious, unsettled-convergence.ts:129,
+            (settleUnsettledPrevious, unsettled-convergence.ts:134,
             update-in-place.ts:325), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
             (apply-diffs.ts:613, kinesis/update.ts:226, retention-restore.ts:39,

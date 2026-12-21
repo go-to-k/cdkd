@@ -927,8 +927,11 @@ export async function keepLiveCcRemovals(
     if (holdsNothing(live[property])) continue;
     // A readback the op's mask changes is plaintext of a known secret: never
     // copied into the record.
+    // The attempted bag's secrecy holds on every arm: the automatic rollback's
+    // `removedFrom` is the record, not the bag the failed update sent.
     if (
       secretShaped(live[property]) ||
+      secretShaped(options.attempted?.[property]) ||
       (options.mask !== undefined && maskChanges(options.mask, live[property]))
     ) {
       options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));

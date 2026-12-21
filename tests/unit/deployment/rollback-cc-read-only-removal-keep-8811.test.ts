@@ -590,6 +590,48 @@ describe('failed op revert through Cloud Control (#8811)', () => {
     expect(text).not.toContain('EventExpiryDuration');
   });
 
+  it('a null the restored record declares is a removal too: refused like an absent one', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE, Memory: null },
+      current: { ...BASE },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['Memory'] },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+      ccInstance: true,
+      failures: 1,
+    });
+    expect(run.update).not.toHaveBeenCalled();
+    expect(`${run.errors}\n${run.warned}`).toContain('AWS holds Memory, which the record names unsettled');
+  });
+
+  it('the automatic rollback keeps a record-proven block out of the record when the attempted bag held it as a secret', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: { ...PROVEN, unsettledProperties: ['Memory'] },
+      attempted: {
+        ...BASE,
+        Memory: { ManagedMemoryConfiguration: { EventExpiryDuration: '{{resolve:secretsmanager:x:SecretString:k::}}' } },
+      },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+      ownUnsettled: ['Memory'],
+    });
+    expect(run.record?.properties?.['Memory']).not.toEqual(OBSERVED_MEMORY);
+    expect(run.warned).toContain('Its value is a secret reference or masked');
+  });
+
+  it('an empty Cloud Control model never converges an unsettled name away', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['Memory'] },
+      live: {},
+      ccInstance: true,
+      failures: 1,
+    });
+    expect(run.update).not.toHaveBeenCalled();
+    expect(`${run.errors}\n${run.warned}`).toContain('could not be read to converge it');
+  });
+
   it('maskChanges sees a secret the JSON text escapes or one the mask only matches whole', () => {
     const quoted = 'p"w';
     const byText = (t: string) => t.replaceAll(quoted, '***');

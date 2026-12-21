@@ -29,7 +29,10 @@ import { replaysAmbiguousCreate } from '../idempotent-create.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from '../retryable-errors/marks.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { CloudControlProvider } from '../../provisioning/cloud-control-provider.js';
-import { CC_TOP_LEVEL_REMOVALS } from '../../provisioning/cc-top-level-removals.js';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  declaresCcProperty,
+} from '../../provisioning/cc-top-level-removals.js';
 import { readOnlyRemovalRefusalOn } from '../../provisioning/cc-read-only-removal-proof.js';
 import {
   withLeftUnsettled,
@@ -79,7 +82,8 @@ function refuseConvergedReadOnlyRemovals(
   if (!(provider instanceof CloudControlProvider) || unsettled === undefined) return;
   const rows = CC_TOP_LEVEL_REMOVALS.get(resourceType) ?? {};
   for (const name of unsettled) {
-    if (Object.hasOwn(sent, name) || Object.hasOwn(rows, name)) continue;
+    // A null is stripped by Cloud Control, so it is sent as a removal too.
+    if (declaresCcProperty(sent[name]) || Object.hasOwn(rows, name)) continue;
     const refusal = readOnlyRemovalRefusalOn(resourceType, name, previous[name], previous);
     if (refusal === undefined) continue;
     throw new Error(

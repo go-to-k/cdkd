@@ -99,6 +99,11 @@ async function readLive(
     return undefined;
   }
   if (typeof live !== 'object' || live === null || Array.isArray(live)) return 'unreadable';
+  // No Cloud Control resource reads back as an empty model (go-to-k/cdkd#8811):
+  // it is unanswered, never "AWS holds none of the names".
+  if (provider instanceof CloudControlProvider && Object.keys(live).length === 0) {
+    return 'unreadable';
+  }
   return live as Record<string, unknown>;
 }
 
