@@ -142,7 +142,7 @@ exports.handler = async (event, context) => {
     if (event.RequestType === 'Delete') {
       if (event.PhysicalResourceId.startsWith('arn:')) {
         await client.send(new sg.DeleteGatewayCommand({ GatewayARN: event.PhysicalResourceId })).catch((e) => {
-          if (!(e && e.error && e.error.errorCode === 'GatewayNotFound')) throw e;
+          if (!(e && (e.name === 'AccessDeniedException' || (e.error && e.error.errorCode === 'GatewayNotFound')))) throw e;
         });
       }
       return respond(event, 'SUCCESS', {}, event.PhysicalResourceId);
@@ -184,7 +184,9 @@ exports.handler = async (event, context) => {
         resources: ['*'],
       })
     );
-    // Every call on a gateway, DeleteGateway included, only on this run's.
+    // Every call on a gateway, DeleteGateway included, only on this run's. A
+    // gateway already gone is then refused (no tag), which Delete accepts:
+    // verify.sh asserts the gateway is gone.
     activator.addToRolePolicy(
       new iam.PolicyStatement({
         actions: [
