@@ -16,6 +16,7 @@ import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.j
 import { canonicalizeListenerRuleConditions } from '../../../src/analyzer/drift-listener-rule-condition-echo.js';
 import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
+import { conditionsToSend } from '../../../src/provisioning/elbv2-listener-rule-patch.js';
 import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
 
 const TYPE = 'AWS::ElasticLoadBalancingV2::ListenerRule';
@@ -191,6 +192,43 @@ describe('mixed and legacy spellings (#8827 review)', () => {
     };
     expect(calculateResourceDrift(before, moved, { resourceType: TYPE }).map((c) => c.path)).toEqual([
       'Conditions',
+    ]);
+  });
+
+  it('a top-level RegexValues declaration compares clean against its config read back', () => {
+    const declared = { Conditions: [{ Field: 'path-pattern', RegexValues: ['^/abc$'] }] };
+    const read = (regex: string) => ({
+      Conditions: [
+        { Field: 'path-pattern', PathPatternConfig: { RegexValues: [regex] }, RegexValues: [regex] },
+      ],
+    });
+    expect(drift(declared, read('^/abc$'))).toEqual([]);
+    expect(drift(declared, read('^/xyz$'))).toEqual(['Conditions']);
+    const configOnly = {
+      Conditions: [{ Field: 'path-pattern', PathPatternConfig: { RegexValues: ['^/abc$'] } }],
+    };
+    expect(drift(declared, configOnly)).toEqual([]);
+  });
+
+  it('a top-level value the config already holds differently stays compared', () => {
+    const declared = {
+      Conditions: [{ Field: 'path-pattern', PathPatternConfig: { Values: ['/a*'] } }],
+    };
+    const read = {
+      Conditions: [{ Field: 'path-pattern', PathPatternConfig: { Values: ['/a*'] }, Values: ['/b*'] }],
+    };
+    expect(drift(declared, read)).toEqual(['Conditions']);
+  });
+
+  it('the update patch sends an echoed RegexValues in the config spelling only', () => {
+    expect(
+      conditionsToSend([
+        { Field: 'path-pattern', PathPatternConfig: { RegexValues: ['^/a'] }, RegexValues: ['^/a'] },
+        { Field: 'path-pattern', PathPatternConfig: { RegexValues: ['^/a'] }, RegexValues: ['^/b'] },
+      ])
+    ).toEqual([
+      { Field: 'path-pattern', PathPatternConfig: { RegexValues: ['^/a'] } },
+      { Field: 'path-pattern', PathPatternConfig: { RegexValues: ['^/a'] }, RegexValues: ['^/b'] },
     ]);
   });
 

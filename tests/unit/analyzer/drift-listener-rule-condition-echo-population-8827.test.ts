@@ -99,6 +99,9 @@ describe('every listener-rule condition member spelled twice (#8827)', () => {
       expect(population).toContainEqual(
         expect.objectContaining({ config, member: 'Values', element: 's', sameShape: true })
       );
+      expect(population).toContainEqual(
+        expect.objectContaining({ config, member: 'RegexValues', element: 's', sameShape: true })
+      );
     }
   });
 
@@ -111,7 +114,8 @@ describe('every listener-rule condition member spelled twice (#8827)', () => {
   for (const pos of population) {
     const where = `${pos.config}.${pos.member}`;
     const field = fieldOf(pos.config);
-    const legacyMapped = pos.member === 'Values' && field !== 'other';
+    // A top-level spelling moves into a mapped field's config (both members).
+    const legacyMapped = field !== 'other' && pos.sameShape;
     const a = [value(pos.element, 'a'), value(pos.element, 'b')];
     const config = { [pos.config]: { [pos.member]: a } };
     const z = [value(pos.element, 'z')];

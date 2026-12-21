@@ -38,23 +38,32 @@ export function echoedConditionConfig(condition: unknown, member = 'Values'): st
 }
 
 /**
- * One condition without its legacy top-level `Values` when a `*Config`
- * member sits beside it and the `Values` is empty or holds the config's
- * `Values` in any order (the read-back echo). Anything else, including a
- * `Values` that differs from the config's, is returned as is.
+ * The condition members a `*Config` member also holds, so a read can echo
+ * them at the top level: `Values` and `RegexValues` (the registry schema's
+ * pairs; `drift-listener-rule-condition-echo-population-8827.test.ts`).
+ */
+export const CONDITION_ECHO_MEMBERS: readonly string[] = ['RegexValues', 'Values'];
+
+/**
+ * One condition without each top-level member ({@link CONDITION_ECHO_MEMBERS})
+ * that a `*Config` member beside it echoes: empty, or the config's values in
+ * any order (the read-back echo). Anything else, including a top-level value
+ * that differs from the config's, is returned as is.
  */
 function withoutEchoedValues(condition: unknown): unknown {
-  // The second test only narrows the type: a non-object has no echo.
-  if (echoedConditionConfig(condition) === undefined || !isPlainObject(condition)) {
-    return condition;
+  if (!isPlainObject(condition)) return condition;
+  let out: Record<string, unknown> = condition;
+  for (const member of CONDITION_ECHO_MEMBERS) {
+    if (echoedConditionConfig(out, member) === undefined) continue;
+    const { [member]: _echo, ...rest } = out;
+    out = rest;
   }
-  const { Values: _echo, ...rest } = condition;
-  return rest;
+  return out;
 }
 
 /**
  * The conditions as `ModifyRule` takes them: each read-back echo of a
- * `*Config` member's `Values` dropped (`withoutEchoedValues`). Shared with the
+ * `*Config` member's `Values` / `RegexValues` dropped (`withoutEchoedValues`). Shared with the
  * emulator's SDK provider (go-to-k/cdkd#8391), whose `drift --revert` desired
  * bag is the same read-back.
  */

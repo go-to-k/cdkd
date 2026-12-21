@@ -13,36 +13,35 @@
  *
  * - a top-level member ({@link CONDITION_ECHO_MEMBERS}) echoing a config's
  *   (empty, or the same values in any order) leaves the condition;
- * - a legacy `Values` with no config beside it, on a field the ELBv2 API
- *   accepts it for ({@link LEGACY_VALUES_CONFIG}: `host-header`,
- *   `path-pattern`), moves into that config, which AWS treats as the same
- *   condition.
+ * - a top-level `Values` / `RegexValues` the config does not hold, on a
+ *   field the ELBv2 API takes it for ({@link LEGACY_VALUES_CONFIG}:
+ *   `host-header`, `path-pattern`), moves into that config, which AWS treats
+ *   as the same condition.
  *
  * Anything else is left as it is, so a top-level value that differs from
- * every config, a changed pattern, or a legacy `Values` on another field
- * stays compared. Without the fold, a comparison of the template against a
+ * every config (the config holding that member already), a changed pattern,
+ * or a top-level value on another field stays compared. Without the fold, a comparison of the template against a
  * read (a deploy's settle proof, `unsettledAfterUpdate`; `cdkd drift`; the
  * `--revert` check) never matched an untouched rule, so a failed rule update
  * left `Conditions` unsettled forever. Synchronous and offline; pure,
  * returning `bag` itself when nothing changes.
  */
-import { echoedConditionConfig } from '../provisioning/elbv2-listener-rule-patch.js';
+import {
+  CONDITION_ECHO_MEMBERS,
+  conditionsToSend,
+} from '../provisioning/elbv2-listener-rule-patch.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
 
 const LISTENER_RULE_TYPE = 'AWS::ElasticLoadBalancingV2::ListenerRule';
 
-/**
- * The condition members the registry schema spells both at the top level and
- * inside a `*Config` member; `drift-listener-rule-condition-echo-population-8827.test.ts`
- * derives the set from the registry capture and fails when it changes.
- */
-export const CONDITION_ECHO_MEMBERS: readonly string[] = ['RegexValues', 'Values'];
+export { CONDITION_ECHO_MEMBERS };
 
 /**
- * The config a legacy top-level `Values` means, per condition `Field`: the
- * ELBv2 API accepts the legacy `Values` only for these two fields
- * (`RuleCondition.Values`: "Specify only when Field is host-header or
- * path-pattern").
+ * The config a top-level `Values` / `RegexValues` means, per condition
+ * `Field`: the ELBv2 API accepts the legacy `Values` only for these two
+ * fields (`RuleCondition.Values`: "Specify only when Field is host-header or
+ * path-pattern"), and both configs hold `RegexValues` too. `http-header`'s
+ * top-level `RegexValues` is not moved: its config also names the header.
  */
 export const LEGACY_VALUES_CONFIG: Readonly<Record<string, string>> = {
   'host-header': 'HostHeaderConfig',
@@ -71,25 +70,26 @@ export function canonicalizeListenerRuleConditions(
 
 /** One condition in the `*Config` spelling, or itself when it has no other. */
 function canonicalCondition(condition: unknown): unknown {
-  if (!isPlainObject(condition)) return condition;
-  let out: Record<string, unknown> = condition;
-  for (const member of CONDITION_ECHO_MEMBERS) {
-    if (echoedConditionConfig(out, member) === undefined) continue;
-    const { [member]: _echo, ...rest } = out;
-    out = rest;
-  }
+  // The echo drop is the update patch's own (`conditionsToSend`).
+  const dropped = (conditionsToSend([condition]) as unknown[])[0];
+  if (!isPlainObject(dropped)) return dropped;
+  let out: Record<string, unknown> = dropped;
   const field = out['Field'];
   const config = typeof field === 'string' ? LEGACY_VALUES_CONFIG[field] : undefined;
-  const values = out['Values'];
-  if (
-    config !== undefined &&
-    !Object.hasOwn(out, config) &&
-    Array.isArray(values) &&
-    values.length > 0 &&
-    values.every((v) => typeof v === 'string')
-  ) {
-    const { Values: _legacy, ...rest } = out;
-    out = { ...rest, [config]: { Values: values } };
+  if (config === undefined) return out;
+  for (const member of CONDITION_ECHO_MEMBERS) {
+    const values = out[member];
+    const held = out[config];
+    if (
+      !Array.isArray(values) ||
+      values.length === 0 ||
+      !values.every((v) => typeof v === 'string') ||
+      (held !== undefined && (!isPlainObject(held) || Object.hasOwn(held, member)))
+    ) {
+      continue;
+    }
+    const { [member]: _legacy, ...rest } = out;
+    out = { ...rest, [config]: { ...(isPlainObject(held) ? held : {}), [member]: values } };
   }
   return out;
 }
