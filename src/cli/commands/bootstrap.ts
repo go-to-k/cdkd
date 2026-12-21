@@ -512,8 +512,8 @@ export function createBootstrapCommand(): Command {
     .option(
       '--state-kms-key <key>',
       'Encrypt the state bucket with this KMS key (key id, key ARN, alias name or alias ARN; ' +
-        "an enabled symmetric key in the bucket's region). Applies to an existing bucket " +
-        'without --force. Default: SSE-S3 (AES-256), keeping a KMS default the bucket already has'
+        "an enabled, customer managed, symmetric key in the bucket's region). Applies to an existing bucket " +
+        'without --force. Default: the bucket keeps its current default encryption (SSE-S3 for a new bucket)'
     )
     .option(
       '--destroy',

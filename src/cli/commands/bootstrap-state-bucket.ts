@@ -19,7 +19,10 @@ import { safeMsg } from '../../utils/display-safe.js';
 import {
   applyBucketDefaultEncryption,
   describeKmsDefault,
+  readBucketKmsDefaultEncryption,
+  type KmsDefaultEncryption,
 } from '../../utils/bucket-default-encryption.js';
+import { CdkdError } from '../../utils/error-handler.js';
 
 /**
  * The state-bucket half of `cdkd bootstrap`, shared with the `--aws-emulator`
@@ -74,40 +77,60 @@ export async function createStateBucket(args: StateBucketSetupArgs): Promise<voi
 }
 
 /**
- * The state bucket's default encryption: the `--state-kms-key` key when given,
- * otherwise SSE-S3, keeping a KMS default the bucket already has
- * (go-to-k/cdkd#8828). A default that cannot be read is left as it is, with a
- * warning.
+ * The state bucket's default encryption (go-to-k/cdkd#8828, #8829): the
+ * `--state-kms-key` key when given, and otherwise nothing -- a new bucket
+ * keeps S3's SSE-S3 default and an existing bucket's default is never written
+ * over unless asked, so `--force` cannot turn a KMS default back into SSE-S3.
+ *
+ * An explicit key on an existing DSSE-KMS bucket keeps DSSE-KMS (only the key
+ * changes); the current default is read for that, and an unreadable one is
+ * refused rather than risk the downgrade.
  */
 export async function applyStateBucketEncryption(
   args: StateBucketSetupArgs & StateBucketEncryptionArgs
 ): Promise<void> {
   const { s3, bucketName, accountId, report, created, kmsKeyArn } = args;
   getLogger().debug('Setting bucket encryption...');
+  let kms: KmsDefaultEncryption | undefined;
+  if (kmsKeyArn !== undefined) {
+    kms = { algorithm: 'aws:kms', keyId: kmsKeyArn };
+    // Read even a bucket this run created: in us-east-1 CreateBucket also
+    // answers 200 for one a concurrent run already set up (with DSSE-KMS, say).
+    const current = await readBucketKmsDefaultEncryption(s3, bucketName, accountId);
+    if (current.kind === 'unread') {
+      throw new CdkdError(
+        safeMsg`Could not read the default encryption of ${bucketName} (${current.reason}), ` +
+          'so --state-kms-key was not applied: without it cdkd cannot tell whether the bucket ' +
+          'uses DSSE-KMS, which the key change must keep. Grant s3:GetEncryptionConfiguration ' +
+          'on the bucket and re-run.',
+        'STATE_BUCKET_ENCRYPTION_UNREAD'
+      );
+    }
+    if (current.kind === 'kms' && current.kms.algorithm === 'aws:kms:dsse') {
+      kms = { algorithm: 'aws:kms:dsse', keyId: kmsKeyArn };
+    } else if (current.kind === 'kms' && current.kms.bucketKeyEnabled === false) {
+      // A Bucket Key changes the encryption context from the object ARN to
+      // the bucket ARN; a key policy conditioned on the former must keep it off.
+      kms = { ...kms, bucketKeyEnabled: false };
+    }
+  }
   const outcome = await applyBucketDefaultEncryption({
     s3,
     bucket: bucketName,
     expectedBucketOwner: accountId,
     created,
-    ...(kmsKeyArn !== undefined && { kms: { algorithm: 'aws:kms', keyId: kmsKeyArn } }),
+    ...(kms !== undefined && { kms }),
   });
   switch (outcome.kind) {
     case 'kms-applied':
       report(safeMsg`✓ Enabled bucket encryption (${describeKmsDefault(outcome.kms)})`);
       break;
-    case 'aes256-applied':
-      report('✓ Enabled bucket encryption (AES-256)');
+    case 's3-default':
+      report('✓ Bucket encryption: SSE-S3 (the S3 default)');
       break;
-    case 'kms-kept':
+    case 'unchanged':
       report(
-        safeMsg`✓ Kept bucket encryption (${describeKmsDefault(outcome.kms)}); pass --state-kms-key to change the key`
-      );
-      break;
-    case 'unread':
-      getLogger().warn(
-        safeMsg`Could not read the default encryption of ${bucketName} (${outcome.errorName}), ` +
-          'so it was left unchanged. Grant s3:GetEncryptionConfiguration on the bucket and re-run ' +
-          'to have cdkd bootstrap set it.'
+        "✓ Left the bucket's default encryption unchanged (pass --state-kms-key to set a KMS key)"
       );
       break;
   }
@@ -123,6 +146,12 @@ export async function configureStateBucket(
   const { s3, bucketName, accountId, report } = args;
   const logger = getLogger();
 
+  // On an existing bucket (--force) the encryption step goes first, so
+  // --state-kms-key on an unreadable bucket refuses before any other change.
+  // On a bucket this run created it goes last, so a refusal there leaves the
+  // bucket versioned and account-only rather than half set up.
+  if (!args.created) await applyStateBucketEncryption(args);
+
   // Enable versioning
   logger.debug('Enabling bucket versioning...');
   await s3.send(
@@ -135,8 +164,6 @@ export async function configureStateBucket(
     })
   );
   report('✓ Enabled bucket versioning');
-
-  await applyStateBucketEncryption(args);
 
   // Set bucket policy to deny external access.
   //
@@ -188,4 +215,6 @@ export async function configureStateBucket(
       safeMsg`✓ Lifecycle rule ${CUSTOM_RESOURCE_RESPONSE_LIFECYCLE_RULE_ID} already present (left unchanged)`
     );
   }
+
+  if (args.created) await applyStateBucketEncryption(args);
 }

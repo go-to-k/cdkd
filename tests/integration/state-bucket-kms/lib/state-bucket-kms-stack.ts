@@ -17,7 +17,8 @@ export class StateBucketKmsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     new ssm.StringParameter(this, 'Marker', {
-      parameterName: `${this.stackName}-marker`,
+      // Run-unique, so a run's cleanup can never delete another run's parameter.
+      parameterName: `${this.stackName}-marker-${process.env.CDKD_KMS_IT_RUN_ID ?? 'local'}`,
       stringValue: process.env.CDKD_TEST_UPDATE === 'true' ? 'after-kms' : 'before-kms',
     });
   }

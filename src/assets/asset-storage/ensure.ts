@@ -17,10 +17,7 @@ import { getLogger } from '../../utils/logger.js';
 import { CdkdError, normalizeAwsError } from '../../utils/error-handler.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import { buildDenyExternalAccessPolicy } from '../../utils/deny-external-access-policy.js';
-import {
-  applyBucketDefaultEncryption,
-  describeKmsDefault,
-} from '../../utils/bucket-default-encryption.js';
+import { applyBucketDefaultEncryption } from '../../utils/bucket-default-encryption.js';
 import { pasteableCommand } from '../../utils/pasteable-command.js';
 import {
   ASSET_SUPPORT_VERSION,
@@ -278,20 +275,16 @@ export async function ensureAssetStorage(
     // versioning — assets are immutable content-addressed blobs (design §5).
     // `ExpectedBucketOwner` on every configuration PUT closes the
     // (tiny) window between the ownership probe above and these writes.
-    // SSE-S3, keeping a KMS default the user gave the bucket (go-to-k/cdkd#8828).
+    // No default-encryption write: a bucket this run created keeps S3's own
+    // SSE-S3 default, and an existing bucket's default is left as it is, so
+    // --force cannot turn a KMS default the user gave it back into SSE-S3
+    // (go-to-k/cdkd#8828).
     const encryption = await applyBucketDefaultEncryption({
       s3: s3Client,
       bucket: assetBucket,
       expectedBucketOwner: accountId,
       created: bucketCreated,
     });
-    if (encryption.kind === 'unread') {
-      logger.warn(
-        safeMsg`Could not read the default encryption of ${shownName(assetBucket)} (${encryption.errorName}), ` +
-          'so it was left unchanged. Grant s3:GetEncryptionConfiguration on the bucket and re-run ' +
-          'to have cdkd bootstrap set it.'
-      );
-    }
     await s3Client.send(
       new PutPublicAccessBlockCommand({
         Bucket: assetBucket,
@@ -325,11 +318,7 @@ export async function ensureAssetStorage(
       })
     );
     const encryptionLabel =
-      encryption.kind === 'kms-kept'
-        ? `kept ${describeKmsDefault(encryption.kms)} encryption`
-        : encryption.kind === 'unread'
-          ? 'encryption left unchanged'
-          : 'AES-256 encryption';
+      encryption.kind === 'unchanged' ? 'default encryption left unchanged' : 'SSE-S3 encryption';
     logger.info(
       safeMsg`✓ Configured asset bucket (${encryptionLabel}, public access block, deny external access)`
     );

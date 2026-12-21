@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
   CreateBucketCommand,
   HeadBucketCommand,
-  PutBucketEncryptionCommand,
   PutBucketPolicyCommand,
   PutBucketVersioningCommand,
 } from '@aws-sdk/client-s3';
@@ -115,7 +114,7 @@ describe('ensureAwsEmulatorStateBucket', () => {
       HeadBucketCommand.name,
       CreateBucketCommand.name,
       PutBucketVersioningCommand.name,
-      PutBucketEncryptionCommand.name,
+      // No encryption write: a new bucket keeps S3's SSE-S3 default (#8828).
       PutBucketPolicyCommand.name,
     ]);
     const create = c.s3Calls[1] as CreateBucketCommand;

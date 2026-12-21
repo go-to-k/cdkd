@@ -126,9 +126,10 @@ aws s3api put-bucket-encryption \
 To encrypt with a KMS key, run
 `cdkd bootstrap --state-bucket my-team-state --state-kms-key <key>`, or set
 `SSEAlgorithm` to `aws:kms` and add `KMSMasterKeyID` with the key ARN.
-`cdkd bootstrap --force` keeps a KMS default it finds, and
-[`cdkd state migrate`](cli-state-writing.md#cdkd-state-migrate) gives the new bucket the old bucket's
-KMS default.
+`cdkd bootstrap` never changes an existing bucket's default encryption unless
+`--state-kms-key` is passed, and
+[`cdkd state migrate`](cli-state-writing.md#cdkd-state-migrate) gives a new
+bucket the old bucket's KMS default.
 
 ## IAM actions cdkd needs on the bucket
 
@@ -169,7 +170,7 @@ This bucket policy grants them to one role:
 | `s3:ListBucketVersions` | Bucket | Find earlier versions of an object cdkd deleted |
 | `s3:DeleteObjectVersion` | Objects | Remove those versions |
 | `s3:GetReplicationConfiguration` | Bucket | Optional; lets cdkd warn about [replication](#s3-replication-keeps-copies-cdkd-cannot-delete) |
-| `kms:Decrypt`, `kms:GenerateDataKey` | The bucket's KMS key | Only when the bucket is encrypted with a KMS key |
+| `kms:Decrypt`, plus `kms:GenerateDataKey` to write | The bucket's KMS key | Only when the bucket is encrypted with a KMS key; granted in the key policy or IAM, not in this bucket policy ([details](cli-bootstrap.md#permissions-for-a-kms-encrypted-state-bucket)) |
 
 ### A policy scoped to one state prefix
 

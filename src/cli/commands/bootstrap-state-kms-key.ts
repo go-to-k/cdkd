@@ -9,7 +9,10 @@ import { safeMsg } from '../../utils/display-safe.js';
  * S3 accepts any string as `KMSMasterKeyID` and only fails at the first
  * `PutObject`, so a key that does not exist, is disabled, is asymmetric or
  * lives in another region would leave a bucket no deploy can write. The key
- * must be an enabled symmetric `ENCRYPT_DECRYPT` key in the bucket's region.
+ * must be an enabled, customer managed, symmetric `ENCRYPT_DECRYPT` key in the
+ * bucket's region. Another service's AWS managed key (`alias/aws/ebs`) cannot
+ * encrypt S3 objects, and S3's own (`alias/aws/s3`) gives no `kms:Decrypt`
+ * control apart from the bucket's, the point of the flag (#8829).
  * An alias resolves to its key's ARN, so a later re-point of the alias does
  * not move the state's key under it.
  */
@@ -20,6 +23,18 @@ export async function resolveStateKmsKey(args: {
   bucketRegion: string;
 }): Promise<string> {
   const { kms, key, bucketRegion } = args;
+  // A key or alias ARN names its region: a wrong one is refused by name here,
+  // where DescribeKey would only answer NotFound.
+  if (key.startsWith('arn:')) {
+    const named = key.split(':')[3];
+    if (named !== undefined && named !== '' && named !== bucketRegion) {
+      throw new CdkdError(
+        safeMsg`KMS key ${key} is in ${named}, not the state bucket's region ${bucketRegion}. ` +
+          "S3 encrypts with a key in the bucket's own region: pass a key or alias of that region.",
+        'INVALID_OPTIONS'
+      );
+    }
+  }
   let meta;
   try {
     meta = (await kms.send(new DescribeKeyCommand({ KeyId: key }))).KeyMetadata;
@@ -28,7 +43,7 @@ export async function resolveStateKmsKey(args: {
     if (name === 'NotFoundException') {
       throw new CdkdError(
         safeMsg`KMS key ${key} was not found in ${bucketRegion}, the state bucket's region. ` +
-          'S3 encrypts with a key in the bucket\u2019s own region: pass a key or alias of that region.',
+          "S3 encrypts with a key in the bucket's own region: pass a key or alias of that region.",
         'INVALID_OPTIONS',
         error as Error
       );
@@ -60,13 +75,21 @@ export async function resolveStateKmsKey(args: {
   if (meta?.KeyUsage !== 'ENCRYPT_DECRYPT') {
     problems.push(`its usage is ${meta?.KeyUsage ?? 'unknown'}, not ENCRYPT_DECRYPT`);
   }
+  if (meta?.KeyManager !== 'CUSTOMER') {
+    problems.push(
+      `it is ${meta?.KeyManager ?? 'unknown'}-managed, not customer managed ` +
+        '(an AWS managed key such as aws/s3 grants decryption to every identity that can read the bucket; ' +
+        'keep the default SSE-S3 instead, or pass a key you created)'
+    );
+  }
   if (meta?.KeySpec !== 'SYMMETRIC_DEFAULT') {
     problems.push(`its spec is ${meta?.KeySpec ?? 'unknown'}, not SYMMETRIC_DEFAULT`);
   }
   if (problems.length > 0) {
+    // cdkd-arn-display: a KMS key ARN DescribeKey returned, not a role ARN; safeMsg flattens it.
     throw new CdkdError(
       safeMsg`KMS key ${arn} cannot encrypt the state bucket: ${problems.join('; ')}. ` +
-        'S3 default encryption needs an enabled symmetric encryption key in the bucket\u2019s region.',
+        "S3 default encryption needs an enabled, customer managed, symmetric encryption key in the bucket's region.",
       'INVALID_OPTIONS'
     );
   }

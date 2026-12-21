@@ -120,8 +120,8 @@ but has been deleted from AWS shows up as drift.
 ### Where state lives
 
 `cdkd bootstrap` creates the state bucket once per account, so you do not
-create it yourself. The bucket has versioning and AES-256 encryption turned
-on, and a policy that denies access from outside the account.
+create it yourself. The bucket has versioning, SSE-S3 encryption (or
+[your KMS key](cli-bootstrap.md#encrypt-the-state-bucket-with-a-kms-key)), and a policy that denies access from outside the account.
 
 The default bucket name is `cdkd-state-{accountId}`. To use another bucket,
 name it in any of these places:

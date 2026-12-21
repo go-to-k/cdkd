@@ -254,11 +254,29 @@ copied with the records.
 
 A destination bucket that cdkd creates gets versioning, the account-only
 bucket policy and the source bucket's default encryption: the same KMS key
-when the source uses one, otherwise SSE-S3. When cdkd cannot read the source's
-setting, the new bucket gets SSE-S3 and cdkd warns, naming the
-[`--state-kms-key`](cli-bootstrap.md#encrypt-the-state-bucket-with-a-kms-key)
-command that sets the key afterwards. An existing destination bucket is not
-reconfigured.
+(and Bucket Key setting) when the source uses one, otherwise S3's SSE-S3
+default. An existing destination bucket is not reconfigured. When the source
+uses a KMS key, each copy is written with the destination's checked KMS
+setting.
+
+`state migrate` copies nothing when:
+
+| Case | When it stops |
+| --- | --- |
+| It cannot read the source's default encryption | Before it creates the destination |
+| The source uses a KMS key and the destination protects the copies less | Before it copies |
+| The source uses a KMS key and it cannot read the destination's default encryption | Before it copies |
+
+"Protects less" means no KMS key, the AWS managed `aws/s3` key in place of a
+customer managed one, or SSE-KMS in place of DSSE-KMS. A different customer
+managed key is accepted, with a note. The `aws/s3` key is recognised when the
+destination names no key or the `alias/aws/s3` alias, not by its key id.
+
+Reading needs `s3:GetEncryptionConfiguration` on the source, and on the
+destination when the source uses a KMS key. To fix a refused destination, set
+a customer managed key with
+[`cdkd bootstrap --state-bucket <destination> --state-kms-key <key>`](cli-bootstrap.md#encrypt-the-state-bucket-with-a-kms-key),
+or DSSE-KMS through the bucket's S3 default-encryption setting, then re-run.
 
 ::: steps
 1. Preview

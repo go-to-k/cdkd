@@ -134,6 +134,14 @@ async function runMigrate(args: string[]): Promise<string> {
  * invocation, and the last entry is sticky after exhaustion.
  */
 function planS3(plan: Record<string, Array<() => unknown>>): void {
+  // A plan that does not script it reads an SSE-S3 source (go-to-k/cdkd#8828).
+  plan = {
+    GetBucketEncryptionCommand: [
+      () =>
+        Object.assign(new Error('none'), { name: 'ServerSideEncryptionConfigurationNotFoundError' }),
+    ],
+    ...plan,
+  };
   const counters: Record<string, number> = {};
   s3SendImpl.mockImplementation((cmd: { constructor: { name: string } }) => {
     const name = cmd.constructor.name;
@@ -659,6 +667,11 @@ describe('cdkd state migrate', () => {
   describe("the new bucket's default encryption (go-to-k/cdkd#8828)", () => {
     const KEY = 'arn:aws:kms:us-east-1:123456789012:key/abcd';
     const encryptionPuts: unknown[] = [];
+    const copyInputs = () =>
+      s3SendImpl.mock.calls
+        .map((c) => c[0] as { constructor: { name: string }; input: Record<string, unknown> })
+        .filter((c) => c.constructor.name === 'CopyObjectCommand')
+        .map((c) => c.input);
 
     function planWithSourceEncryption(read: () => unknown): void {
       encryptionPuts.length = 0;
@@ -669,7 +682,15 @@ describe('cdkd state migrate', () => {
           () => Object.assign(new Error('NotFound'), { name: 'NotFound' }),
         ],
         ListObjectsV2Command: [listing],
-        GetBucketEncryptionCommand: [read],
+        // The source, then the new bucket on S3's SSE-S3 default.
+        GetBucketEncryptionCommand: [
+          read,
+          () => ({
+            ServerSideEncryptionConfiguration: {
+              Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } }],
+            },
+          }),
+        ],
         CreateBucketCommand: [() => ({})],
         PutBucketVersioningCommand: [() => ({})],
         PutBucketEncryptionCommand: [() => ({})],
@@ -698,16 +719,21 @@ describe('cdkd state migrate', () => {
             Rules: [
               {
                 ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: KEY },
-                BucketKeyEnabled: true,
+                BucketKeyEnabled: false, // the source omits it: off, carried as off,
               },
             ],
           },
         }),
       ]);
+      expect(copyInputs()[0]).toMatchObject({
+        ServerSideEncryption: 'aws:kms',
+        SSEKMSKeyId: KEY,
+        BucketKeyEnabled: false,
+      });
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
-    it('writes AES-256 for an SSE-S3 source', async () => {
+    it("leaves the new bucket on S3's SSE-S3 default for an SSE-S3 source", async () => {
       planWithSourceEncryption(() => ({
         ServerSideEncryptionConfiguration: {
           Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } }],
@@ -716,18 +742,274 @@ describe('cdkd state migrate', () => {
 
       await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
 
-      expect(encryptionPuts).toHaveLength(1);
-      expect(JSON.stringify(encryptionPuts[0])).toContain('"SSEAlgorithm":"AES256"');
+      expect(encryptionPuts).toEqual([]);
       expect(warnSpy).not.toHaveBeenCalled();
+      expect(copyInputs()[0]).not.toHaveProperty('ServerSideEncryption');
     });
 
-    it('writes AES-256 and names the remedy when the source cannot be read', async () => {
-      planWithSourceEncryption(() => Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+    it('keeps a DSSE-KMS default a concurrent creator set on the new bucket (us-east-1 200)', async () => {
+      encryptionPuts.length = 0;
+      const listing = () => ({ Contents: [{ Key: 'cdkd/StackA/us-east-1/state.json' }] });
+      const dsse = () => ({
+        ServerSideEncryptionConfiguration: {
+          Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms:dsse', KMSMasterKeyID: KEY } }],
+        },
+      });
+      const sseKms = () => ({
+        ServerSideEncryptionConfiguration: {
+          Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: KEY } }],
+        },
+      });
+      planS3({
+        HeadBucketCommand: [() => ({}), () => Object.assign(new Error('NotFound'), { name: 'NotFound' })],
+        ListObjectsV2Command: [listing],
+        // Source SSE-KMS, then the just-created bucket already DSSE-KMS.
+        GetBucketEncryptionCommand: [sseKms, dsse],
+        CreateBucketCommand: [() => ({})],
+        PutBucketVersioningCommand: [() => ({})],
+        PutBucketPolicyCommand: [() => ({})],
+        CopyObjectCommand: [() => ({})],
+      });
 
       await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+      const sent = s3SendImpl.mock.calls.map((c) => c[0].constructor.name);
+      expect(sent).not.toContain('PutBucketEncryptionCommand');
+      expect(copyInputs()[0]).toMatchObject({ ServerSideEncryption: 'aws:kms:dsse', SSEKMSKeyId: KEY });
+    });
 
-      expect(JSON.stringify(encryptionPuts[0])).toContain('"SSEAlgorithm":"AES256"');
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/AccessDenied.*--state-kms-key/s));
+    it.each([
+      [
+        'protects less (SSE-KMS for a DSSE-KMS source)',
+        () => ({
+          ServerSideEncryptionConfiguration: {
+            Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: KEY } }],
+          },
+        }),
+        /set up concurrently, uses SSE-KMS instead of DSSE-KMS/,
+      ],
+      [
+        'cannot be read',
+        () => Object.assign(new Error('denied'), { name: 'AccessDenied' }),
+        /Created .* but could not read its default encryption \(AccessDenied\)/,
+      ],
+    ])('refuses to copy when the bucket it just created %s', async (_label, created, message) => {
+      encryptionPuts.length = 0;
+      const listing = () => ({ Contents: [{ Key: 'cdkd/StackA/us-east-1/state.json' }] });
+      planS3({
+        HeadBucketCommand: [() => ({}), () => Object.assign(new Error('NotFound'), { name: 'NotFound' })],
+        ListObjectsV2Command: [listing],
+        GetBucketEncryptionCommand: [
+          () => ({
+            ServerSideEncryptionConfiguration: {
+              Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms:dsse', KMSMasterKeyID: KEY } }],
+            },
+          }),
+          created,
+        ],
+        CreateBucketCommand: [() => ({})],
+        PutBucketVersioningCommand: [() => ({})],
+        PutBucketEncryptionCommand: [() => ({})],
+        PutBucketPolicyCommand: [() => ({})],
+        CopyObjectCommand: [() => ({})],
+      });
+
+      await expect(runMigrate(['migrate', '--region', 'us-east-1', '--yes'])).rejects.toThrow(
+        'process.exit-mock'
+      );
+      expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toMatch(message);
+      const sent = s3SendImpl.mock.calls.map((c) => c[0].constructor.name);
+      expect(sent).not.toContain('CopyObjectCommand');
+      expect(sent).not.toContain('PutBucketEncryptionCommand');
+      // Hardened before the refusal, so a re-run reuses a bucket that is
+      // already versioned and account-only.
+      expect(sent).toContain('PutBucketVersioningCommand');
+      expect(sent).toContain('PutBucketPolicyCommand');
+    });
+
+    it('refuses before creating or copying anything when the source cannot be read', async () => {
+      planWithSourceEncryption(() => Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+
+      await expect(
+        runMigrate(['migrate', '--region', 'us-east-1', '--yes', '--remove-legacy'])
+      ).rejects.toThrow('process.exit-mock');
+      expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toMatch(
+        /AccessDenied.*s3:GetEncryptionConfiguration/s
+      );
+
+      const sent = s3SendImpl.mock.calls.map((c) => c[0].constructor.name);
+      expect(sent).not.toContain('CreateBucketCommand');
+      expect(sent).not.toContain('CopyObjectCommand');
+      expect(sent).not.toContain('DeleteBucketCommand');
+      expect(encryptionPuts).toEqual([]);
+    });
+
+    it('carries DSSE-KMS without a Bucket Key, and an SSE-KMS Bucket Key that was off', async () => {
+      planWithSourceEncryption(() => ({
+        ServerSideEncryptionConfiguration: {
+          Rules: [
+            {
+              ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms:dsse', KMSMasterKeyID: KEY },
+              BucketKeyEnabled: true,
+            },
+          ],
+        },
+      }));
+      await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+      expect(JSON.stringify(encryptionPuts[0])).toContain('"SSEAlgorithm":"aws:kms:dsse"');
+      expect(JSON.stringify(encryptionPuts[0])).not.toContain('BucketKeyEnabled');
+
+      planWithSourceEncryption(() => ({
+        ServerSideEncryptionConfiguration: {
+          Rules: [
+            {
+              ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: KEY },
+              BucketKeyEnabled: false,
+            },
+          ],
+        },
+      }));
+      await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+      expect(JSON.stringify(encryptionPuts[0])).toContain('"BucketKeyEnabled":false');
+    });
+
+    describe('an existing destination', () => {
+      const kmsRule = {
+        ServerSideEncryptionConfiguration: {
+          Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: KEY } }],
+        },
+      };
+      const sseS3Rule = {
+        ServerSideEncryptionConfiguration: {
+          Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } }],
+        },
+      };
+
+      /** Source answers its encryption first, the destination second. */
+      function planExisting(destination: () => unknown): void {
+        const listing = () => ({ Contents: [{ Key: 'cdkd/StackA/us-east-1/state.json' }] });
+        planS3({
+          HeadBucketCommand: [() => ({})],
+          ListObjectsV2Command: [listing],
+          GetBucketEncryptionCommand: [() => kmsRule, destination],
+          CopyObjectCommand: [() => ({})],
+        });
+      }
+
+      it.each([
+        ['does not use a KMS key', () => sseS3Rule, /does not use a KMS key/],
+        [
+          'names the aws/s3 alias',
+          () => ({
+            ServerSideEncryptionConfiguration: {
+              Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: 'alias/aws/s3' } }],
+            },
+          }),
+          /AWS managed aws\/s3 key/,
+        ],
+        [
+          'uses the AWS managed key',
+          () => ({
+            ServerSideEncryptionConfiguration: {
+              Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms' } }],
+            },
+          }),
+          /AWS managed aws\/s3 key instead of a customer managed one/,
+        ],
+        ['cannot be read', () => Object.assign(new Error('denied'), { name: 'AccessDenied' }), /could not be read \(AccessDenied\)/],
+      ])('refuses a KMS source when the destination %s, before copying', async (_label, destination, message) => {
+        planExisting(destination);
+
+        await expect(runMigrate(['migrate', '--region', 'us-east-1', '--yes'])).rejects.toThrow(
+          'process.exit-mock'
+        );
+        expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toMatch(message);
+        expect(s3SendImpl.mock.calls.map((c) => c[0].constructor.name)).not.toContain('CopyObjectCommand');
+      });
+
+      it('copies into a destination that uses a KMS key, without reconfiguring it', async () => {
+        planExisting(() => kmsRule);
+
+        await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+        const sent = s3SendImpl.mock.calls.map((c) => c[0].constructor.name);
+        expect(sent).toContain('CopyObjectCommand');
+        expect(sent).not.toContain('PutBucketEncryptionCommand');
+        // The two reads went to the source and to the destination bucket.
+        const reads = s3SendImpl.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.constructor.name === 'GetBucketEncryptionCommand')
+          .map((c) => (c as { input: { Bucket?: string } }).input.Bucket);
+        expect(reads).toHaveLength(2);
+        expect(reads[0]).not.toBe(reads[1]);
+        // Each copy pins the checked KMS default rather than trusting it to stay.
+        expect(copyInputs()[0]).toMatchObject({ ServerSideEncryption: 'aws:kms', SSEKMSKeyId: KEY });
+      });
+
+      it('prints no key note when the destination names the same key by its bare id', async () => {
+        planExisting(() => ({
+          ServerSideEncryptionConfiguration: {
+            Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: 'abcd' } }],
+          },
+        }));
+
+        await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+        expect(infoSpy).not.toHaveBeenCalledWith(expect.stringMatching(/the copies take the destination's key/));
+      });
+
+      it('pins the destination key, and says so, when it differs from the source key', async () => {
+        const otherKey = KEY.replace('abcd', 'ef01');
+        planExisting(() => ({
+          ServerSideEncryptionConfiguration: {
+            Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: otherKey } }],
+          },
+        }));
+
+        await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+        expect(copyInputs()[0]).toMatchObject({ SSEKMSKeyId: otherKey, BucketKeyEnabled: false });
+        expect(infoSpy).toHaveBeenCalledWith(expect.stringMatching(/the copies take the destination's key/));
+      });
+
+      it('copies an aws/s3 source into an aws/s3 destination', async () => {
+        const awsManaged = () => ({
+          ServerSideEncryptionConfiguration: {
+            Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms' } }],
+          },
+        });
+        const listing = () => ({ Contents: [{ Key: 'cdkd/StackA/us-east-1/state.json' }] });
+        planS3({
+          HeadBucketCommand: [() => ({})],
+          ListObjectsV2Command: [listing],
+          GetBucketEncryptionCommand: [awsManaged, awsManaged],
+          CopyObjectCommand: [() => ({})],
+        });
+
+        await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+        expect(errorSpy).not.toHaveBeenCalled();
+        expect(copyInputs()[0]).toMatchObject({ ServerSideEncryption: 'aws:kms' });
+        expect(copyInputs()[0]).not.toHaveProperty('SSEKMSKeyId');
+      });
+
+      it('refuses a DSSE-KMS source into an SSE-KMS destination', async () => {
+        const listing = () => ({ Contents: [{ Key: 'cdkd/StackA/us-east-1/state.json' }] });
+        planS3({
+          HeadBucketCommand: [() => ({})],
+          ListObjectsV2Command: [listing],
+          GetBucketEncryptionCommand: [
+            () => ({
+              ServerSideEncryptionConfiguration: {
+                Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms:dsse', KMSMasterKeyID: KEY } }],
+              },
+            }),
+            () => kmsRule,
+          ],
+          CopyObjectCommand: [() => ({})],
+        });
+
+        await expect(runMigrate(['migrate', '--region', 'us-east-1', '--yes'])).rejects.toThrow(
+          'process.exit-mock'
+        );
+        expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toMatch(/SSE-KMS instead of DSSE-KMS/);
+        expect(s3SendImpl.mock.calls.map((c) => c[0].constructor.name)).not.toContain('CopyObjectCommand');
+      });
     });
   });
 
