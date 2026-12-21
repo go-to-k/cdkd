@@ -107,8 +107,15 @@ async function drift(
   return { report: liveEnabled === recordedEnabled ? 'clean' : 'drifted', liveEnabled };
 }
 
-const SEED = Number(process.env['CDKD_PBT_SEED'] ?? 8786);
-const RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 1000);
+function intFromEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value)) throw new Error(`${name} must be an integer, got '${raw}'`);
+  return value;
+}
+const SEED = intFromEnv('CDKD_PBT_SEED', 8786);
+const RUNS = intFromEnv('CDKD_PBT_RUNS', 1000);
 
 describe('KMS pending deletion properties (go-to-k/cdkd#8786)', () => {
   it('NoSilentPending and NoStuckDestroy hold over every event sequence', async () => {
