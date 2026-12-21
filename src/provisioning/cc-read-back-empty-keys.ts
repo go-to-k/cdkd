@@ -15,6 +15,9 @@ import type { JsonPatchOp } from './json-patch-generator.js';
  *   satisfy min_items 1`). Its other empty read-backs (`Tags: {}`,
  *   `SecurityGroupIds: []`, `Logging.S3Logs: {}`) were measured to update
  *   fine, so they are not listed.
+ * - `AWS::ImageBuilder::ImagePipeline` `ImageTags`: an untagged pipeline
+ *   reads back `"ImageTags": {}`. UpdateImagePipeline requires at least
+ *   one entry when that map is present (#8779).
  * - `AWS::DataSync::Task` `Schedule` and `Name`: a task created without them
  *   (the CDK default) reads back `"Schedule": {}` and `"Name": ""`.
  *   `UpdateTask` refuses the null expression the first becomes (`Value null
@@ -44,6 +47,7 @@ import type { JsonPatchOp } from './json-patch-generator.js';
  */
 export const CC_READ_BACK_EMPTY_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::DataSync::Task': ['Name', 'Schedule'],
+  'AWS::ImageBuilder::ImagePipeline': ['ImageTags'],
   'AWS::ImageBuilder::InfrastructureConfiguration': ['ResourceTags'],
   'AWS::KinesisVideo::SignalingChannel': ['Tags'],
   'AWS::KinesisVideo::Stream': ['Tags'],

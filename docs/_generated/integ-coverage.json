@@ -15214,6 +15214,8 @@
     "AWS::IAM::VirtualMFADevice",
     "AWS::IVSChat::Room",
     "AWS::ImageBuilder::DistributionConfiguration",
+    "AWS::ImageBuilder::ImagePipeline",
+    "AWS::ImageBuilder::ImageRecipe",
     "AWS::ImageBuilder::InfrastructureConfiguration",
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",

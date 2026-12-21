@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # verify.sh -- cdkd AWS::ImageBuilder::InfrastructureConfiguration update and
 # drift revert without `ResourceTags` (#6569), and DistributionConfiguration
-# updates with an untagged AMI next to a tagged one (#8219).
+# updates with an untagged AMI next to a tagged one (#8219). A disabled
+# image pipeline omits ImageTags on both deploy and drift replay (#8779).
 #
 # The type has no SDK provider, so it goes through Cloud Control, whose read
 # model for a configuration created without `ResourceTags` carries
@@ -24,7 +25,8 @@
 #      the configuration drifted, then `cdkd drift --revert` restores
 #      t3.small + t3.medium. Also drop one distribution and check both
 #      regions and their AMI tags after restoring the whole list.
-#   4. Destroy. Assert the configuration, the instance profile, the role and
+#      Remove Pipeline.Description on its own and verify the pipeline in place.
+#   4. Destroy. Assert the pipeline, recipe, configurations, profile, role and
 #      the state file are gone.
 #
 # Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
@@ -119,6 +121,27 @@ cleanup() {
   LEFT_BY_PREFIX=""
   case "${STACK}" in
     CdkdImageBuilder?*)
+      for kind in pipeline recipe; do
+        case "${kind}" in
+          pipeline) list_key=imagePipelineList; arn_flag=--image-pipeline-arn ;;
+          recipe) list_key=imageRecipeSummaryList; arn_flag=--image-recipe-arn ;;
+        esac
+        if SWEPT_IMAGES="$(aws imagebuilder "list-image-${kind}s" --region "${REGION}" \
+          --query "${list_key}[?name=='${STACK}-${kind}'].arn" --output text 2>&1)"; then
+          for arn in ${SWEPT_IMAGES}; do
+            [ "${arn}" = "None" ] && continue
+            if [ "${PRE_RUN}" = "1" ]; then
+              LEFT_BY_PREFIX="${LEFT_BY_PREFIX} image-${kind}:${arn}"
+            else
+              aws imagebuilder "delete-image-${kind}" "${arn_flag}" "${arn}" \
+                --region "${REGION}" >/dev/null 2>&1 || echo "WARN: could not delete ${arn}" >&2
+            fi
+          done
+        else
+          echo "WARN: could not list image ${kind}s: ${SWEPT_IMAGES}" >&2
+          [ "${PRE_RUN}" = "0" ] || exit 1
+        fi
+      done
       if SWEPT_DIST="$(aws imagebuilder list-distribution-configurations --region "${REGION}" \
         --query "distributionConfigurationSummaryList[?name=='${STACK}-distribution'].arn" --output text 2>&1)"; then
         for arn in ${SWEPT_DIST}; do
@@ -277,6 +300,25 @@ assert_empty_resource_tags_premise() { # $1 = phase label
 }
 assert_empty_resource_tags_premise "after the create"
 
+PIPELINE_ARN="$(read_state "s['resources']['Pipeline']['physicalId']")"
+RECIPE_ARN="$(read_state "s['resources']['Recipe']['physicalId']")"
+[ "$(read_state "s['resources']['Pipeline']['provisionedBy']")" = cc-api ]
+assert_pipeline() {
+  aws imagebuilder get-image-pipeline --image-pipeline-arn "${PIPELINE_ARN}" --region "${REGION}" --output json |
+    jq -e --arg description "$1" --arg created "${PIPELINE_CREATED}" '
+      .imagePipeline | (.description // "") == $description and .status == "DISABLED" and
+      (.imageTags // {}) == {} and .dateCreated == $created
+    ' >/dev/null || { echo "FAIL: pipeline description, tags, status or identity changed unexpectedly (#8779)" >&2; exit 1; }
+  aws cloudcontrol get-resource --type-name AWS::ImageBuilder::ImagePipeline \
+    --identifier "${PIPELINE_ARN}" --region "${REGION}" --query 'ResourceDescription.Properties' --output text |
+    jq -e '.ImageTags == {}' >/dev/null ||
+    { echo "FAIL: expected an empty read-back ImageTags (#8779)" >&2; exit 1; }
+}
+PIPELINE_CREATED="$(aws imagebuilder get-image-pipeline --image-pipeline-arn "${PIPELINE_ARN}" \
+  --region "${REGION}" --query 'imagePipeline.dateCreated' --output text)"
+[ -n "${PIPELINE_CREATED}" ] && [ "${PIPELINE_CREATED}" != None ] || exit 1
+assert_pipeline "initial pipeline"
+
 # Check the service independently of the Cloud Control model. Region, not
 # the ordering of the response, identifies each distribution.
 DIST_ARN="$(read_state "s['resources']['Distribution']['physicalId']")"
@@ -303,6 +345,7 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${S
 
 TYPES_AFTER="$(infra_types)"
 assert_distribution ""
+assert_pipeline "updated pipeline"
 TERMINATE_AFTER="$(infra_field terminateInstanceOnFailure)"
 DESCRIPTION_AFTER="$(infra_field description)"
 CREATED_AFTER="$(infra_field dateCreated)"
@@ -336,6 +379,11 @@ TYPES_OOB="$(infra_types)"
   { echo "FAIL: the out-of-band update did not set instanceTypes to t3.large, got '${TYPES_OOB}'" >&2; exit 1; }
 assert_empty_resource_tags_premise "after the out-of-band update"
 
+aws imagebuilder update-image-pipeline --region "${REGION}" --image-pipeline-arn "${PIPELINE_ARN}" \
+  --infrastructure-configuration-arn "${INFRA_ARN}" --image-recipe-arn "${RECIPE_ARN}" \
+  --status DISABLED --description "out of band" >/dev/null
+assert_pipeline "out of band"
+
 # Shorten the list so the revert must restore the untagged region from
 # the saved read model, without forwarding its invalid empty map (#8219).
 aws imagebuilder update-distribution-configuration --region "${REGION}" \
@@ -359,13 +407,16 @@ echo "    drift reports ${INFRA_LOGICAL} drifted"
 
 grep -qF "~ Distribution (AWS::ImageBuilder::DistributionConfiguration)" "${DRIFT_OUT}" ||
   { echo "FAIL: drift did not report the missing distribution" >&2; exit 1; }
-revert_identity_snapshot "${REVERT_PFX}.ids-before" "${STACK}" "${INFRA_LOGICAL}" Distribution || exit 1
+grep -qF "~ Pipeline (AWS::ImageBuilder::ImagePipeline)" "${DRIFT_OUT}" ||
+  { echo "FAIL: drift did not report the changed pipeline description" >&2; exit 1; }
+revert_identity_snapshot "${REVERT_PFX}.ids-before" "${STACK}" "${INFRA_LOGICAL}" Distribution Pipeline || exit 1
 REVERT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes >"${REVERT_PFX}.log" 2>&1 || REVERT_RC=$?
 cat "${REVERT_PFX}.log"
-revert_identity_verify "${REVERT_PFX}.ids-before" "${REVERT_PFX}.ids-after" 2 "${REVERT_PFX}.log" || exit 1
+revert_identity_verify "${REVERT_PFX}.ids-before" "${REVERT_PFX}.ids-after" 3 "${REVERT_PFX}.log" || exit 1
 [ "${REVERT_RC}" -eq 0 ] || { echo "FAIL: cdkd drift --revert failed" >&2; exit 1; }
 assert_distribution ""
+assert_pipeline "updated pipeline"
 TYPES_REVERT="$(infra_types)"
 [ "${TYPES_REVERT}" = "t3.medium t3.small" ] ||
   { echo "FAIL: drift --revert left instanceTypes '${TYPES_REVERT}', expected 't3.medium t3.small' (go-to-k/cdkd#6569)" >&2; exit 1; }
@@ -388,10 +439,19 @@ grep -qF "${STACK}" "${DRIFT_OUT}" ||
   { cat "${DRIFT_OUT}"; echo "FAIL: the drift after the revert printed no report for ${STACK}" >&2; exit 1; }
 echo "    drift --revert restored t3.small + t3.medium; drift no longer reports ${INFRA_LOGICAL}"
 
+# Reproduce #8779 with no other change to the pipeline.
+echo "==> Remove only Pipeline.Description without declaring ImageTags"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_pipeline ""
+
 # --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
+assert_gone "image pipeline still exists after destroy" \
+  aws imagebuilder get-image-pipeline --image-pipeline-arn "${PIPELINE_ARN}" --region "${REGION}"
+assert_gone "image recipe still exists after destroy" \
+  aws imagebuilder get-image-recipe --image-recipe-arn "${RECIPE_ARN}" --region "${REGION}"
 assert_gone "distribution configuration ${DIST_ARN} still exists after destroy" \
   aws imagebuilder get-distribution-configuration --distribution-configuration-arn "${DIST_ARN}" --region "${REGION}"
 assert_gone "infrastructure configuration ${INFRA_ARN} still exists after destroy" \
@@ -405,4 +465,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — an infrastructure configuration without resourceTags updated in place, drift --revert restored it, destroy left nothing"
+echo "[verify] PASS — Image Builder updates, drift replay and pipeline description removal passed, destroy left nothing"

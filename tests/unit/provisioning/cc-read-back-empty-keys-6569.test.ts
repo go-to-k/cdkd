@@ -250,6 +250,41 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6569)', () => {
   const getResourceCalls = (): number =>
     mockCcSend.mock.calls.filter(([c]) => c instanceof GetResourceCommand).length;
 
+  // #8779: exercise the request for both Image Builder tag maps. A deploy
+  // omits the map, while drift replay can carry the read handler's empty map.
+  describe.each([
+    [TYPE, 'ResourceTags'],
+    ['AWS::ImageBuilder::ImagePipeline', 'ImageTags'],
+  ])('%s empty tag map', (type, key) => {
+    it.each([
+      { replay: false, tags: {} },
+      { replay: true, tags: {} },
+      { replay: false, tags: { Project: 'keep' } },
+      { replay: false, tags: undefined },
+    ])('replay=$replay live=$tags', async ({ replay, tags }) => {
+      const current = { Name: 'example', Description: 'before', [key]: tags };
+      mockCcSend.mockResolvedValueOnce({
+        ResourceDescription: { Properties: JSON.stringify(current) },
+      });
+      const previous = replay ? current : { Name: 'example', Description: 'before' };
+      await expect(
+        new CloudControlProvider().update(
+          'Example',
+          'example',
+          type,
+          { ...previous, Description: 'after' },
+          previous,
+          { desiredFromAwsReadback: replay }
+        )
+      ).rejects.toThrow('stop after UpdateResource');
+      expect(getResourceCalls()).toBe(1);
+      expect(sentPatch).toEqual([
+        { op: 'add', path: '/Description', value: 'after' },
+        ...(tags && Object.keys(tags).length === 0 ? [{ op: 'remove', path: '/' + key }] : []),
+      ]);
+    });
+  });
+
   it('reads the live model for a listed type and sends the remove', async () => {
     await new CloudControlProvider()
       .update(

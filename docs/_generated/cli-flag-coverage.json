@@ -4469,6 +4469,8 @@
     "--image-manifest",
     "--image-name",
     "--image-override",
+    "--image-pipeline-arn",
+    "--image-recipe-arn",
     "--image-tag",
     "--image-version",
     "--include",
