@@ -266,7 +266,9 @@ export class FakeAws {
           this.refuse('propPolicy', awsSdkError('Not authorized to perform DescribeSecurityGroups', 'InvalidInputException'));
         }
         // The window's FIRST refusal names no role (#8803, Ground Station's
-        // Kinesis telemetry sink); later ones Lambda's own wording.
+        // Kinesis telemetry sink); later ones Lambda's own wording. A window
+        // that reaches its policy stage sends both, so the R-8534 and R-8803
+        // witnesses each fail when EITHER row is deleted, not only their own.
         const window = `${producer!.physicalId}@${producer!.propFrom}`;
         if (producer!.stale !== true && !this.unnamedSent.has(window)) {
           this.unnamedSent.add(window);

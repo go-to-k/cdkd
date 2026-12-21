@@ -52,10 +52,7 @@ cleanup() {
   set +eu
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >/dev/null 2>&1
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  fi
-  if [ -n "${STATE_BUCKET:-}" ]; then
-    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}" --yes >/dev/null 2>&1
   fi
   set -eu
 }
@@ -67,6 +64,10 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
+# A record the cleanup could not remove would deploy against an older role
+# and pass without the fix: start only from an empty state.
+assert_gone "state ${STATE_KEY} survived the pre-run cleanup" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 # The race needs a role this deploy CREATES: a leftover role would already be
 # propagated and the run would pass without the fix.
@@ -74,9 +75,11 @@ echo "==> Deploy (fresh stack: the role and its telemetry-sink Config in one dep
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
-CONFIG_ARN="$(jq -r '.resources[] | select(.resourceType == "AWS::GroundStation::Config") | .physicalId' <<<"${STATE}")"
-ROLE_NAME="$(jq -r '.resources[] | select(.resourceType == "AWS::IAM::Role") | .physicalId' <<<"${STATE}")"
-STREAM_NAME="$(jq -r '.resources[] | select(.resourceType == "AWS::Kinesis::Stream") | .physicalId' <<<"${STATE}")"
+CONFIG_ARN="$(jq -r '.resources.TelemetrySink.physicalId // empty' <<<"${STATE}")"
+ROLE_NAME="$(jq -r '.resources.KinesisRole.physicalId // empty' <<<"${STATE}")"
+STREAM_NAME="$(jq -r '.resources.Stream.physicalId // empty' <<<"${STATE}")"
+[ -n "${ROLE_NAME}" ] && [ -n "${STREAM_NAME}" ] \
+  || { echo "FAIL: state lacks the KinesisRole / Stream records" >&2; exit 1; }
 case "${CONFIG_ARN}" in
   arn:*:groundstation:*:config/telemetry-sink/?*) ;;
   *) echo "FAIL: unexpected Config physical id: ${CONFIG_ARN}" >&2; exit 1 ;;
