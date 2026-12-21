@@ -12045,6 +12045,7 @@
         "propagation-races-2",
         "recreate-nested-logical-id-collision",
         "recreate-via-cc-api",
+        "redshift-cluster-getatt",
         "removal-delete-failure-kept",
         "retain-orphan-redeploy",
         "rollback-command",
@@ -12305,6 +12306,9 @@
         ],
         "recreate-via-cc-api": [
           "l1"
+        ],
+        "redshift-cluster-getatt": [
+          "l2"
         ],
         "removal-delete-failure-kept": [
           "l2"
