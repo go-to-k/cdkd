@@ -42,7 +42,10 @@ import {
   FRESH_PRINCIPAL_OPAQUE_MAX_RETRIES,
   FRESH_PRINCIPAL_OPAQUE_WINDOW_MS,
   isOpaqueHandlerFailure,
+  isFreshPrincipalRefusal,
 } from './retryable-errors/fresh-principal-provenance.js';
+import { isNeverClearingRoleRefusal } from './retryable-errors/fresh-role-patterns.js';
+import { isNameCollisionError } from './retryable-errors/name-collision.js';
 
 export interface RetryLogger {
   debug(message: string): void;
@@ -268,6 +271,14 @@ export interface WithRetryOptions {
    * `FRESH_PRINCIPAL_OPAQUE_MAX_RETRIES` times. Not a schedule knob.
    */
   freshPrincipalWrittenAtMs?: number;
+  /**
+   * go-to-k/cdkd#8803: when (epoch ms) this deploy last wrote an IAM principal
+   * it CREATED that the wrapped write references. Set only by the deploy
+   * engine. Any refusal is then retried as IAM propagation (the dense grid)
+   * while that principal is younger than `FRESH_PRINCIPAL_OPAQUE_WINDOW_MS`,
+   * whatever its wording; the exclusions are `freshPrincipalRefused`'s.
+   */
+  freshPrincipalCreatedAtMs?: number;
   /** Clock override for the fresh-principal window (tests). */
   now?: () => number;
 }
@@ -540,14 +551,35 @@ export async function withRetry<T>(
         throw settle(error);
       }
 
-      const retryable =
+      const wordingRetryable =
         (opts.isRetryable
           ? opts.isRetryable(classifyText, error)
           : isRetryableTransientError(error, classifyText)) ||
         (opts.replayAmbiguousSocketError === true && isAmbiguousSocketError(error));
+      // go-to-k/cdkd#8803 (recurrence of #8059 and #8534): decided on
+      // PROVENANCE, not wording -- the write references a principal this deploy
+      // CREATED seconds ago. Reverses #8106's "an informative refusal fails at
+      // once" for that case (fresh-principal-provenance.ts: the decision and
+      // its trade-off). Never a refusal time does not lift, a collision, or
+      // one whose replay could leave a second resource behind.
+      const freshPrincipalRefused =
+        !wordingRetryable &&
+        opts.freshPrincipalCreatedAtMs !== undefined &&
+        now() - opts.freshPrincipalCreatedAtMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS &&
+        !isNeverClearingRoleRefusal(classifyText) &&
+        !isNameCollisionError(classifyText) &&
+        !hasCreatedBeforeFailure(error) &&
+        !isAuxiliaryFailure(error) &&
+        !hasReplayMayCollide(error) &&
+        // An opaque failure keeps #8106's own, longer schedule below.
+        !isOpaqueHandlerFailure(error) &&
+        isFreshPrincipalRefusal(error);
+      const retryable = wordingRetryable || freshPrincipalRefused;
       const propagation =
         defaultSchedule &&
-        (isIamPropagationError(classifyText) || isFreshRoleRefusalError(classifyText));
+        (freshPrincipalRefused ||
+          isIamPropagationError(classifyText) ||
+          isFreshRoleRefusalError(classifyText));
       if (propagation) {
         sawPropagation = true;
       }
@@ -565,7 +597,7 @@ export async function withRetry<T>(
       // principal is past the window, so a genuinely broken create against a
       // fresh role fails within it.
       const freshPrincipalOpaque =
-        !retryable &&
+        !wordingRetryable &&
         opts.freshPrincipalWrittenAtMs !== undefined &&
         freshPrincipalRetries < FRESH_PRINCIPAL_OPAQUE_MAX_RETRIES &&
         now() - opts.freshPrincipalWrittenAtMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS &&

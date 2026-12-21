@@ -209,6 +209,22 @@ this deploy created or updated less than 120 seconds earlier. No retry starts
 once that principal is older. It runs only inside `cdkd deploy`: deletes,
 `cdkd destroy` and rollback replays do not get it.
 
+**Any refusal against a principal created in this deploy**
+([#8803](https://github.com/go-to-k/cdkd/issues/8803)) widens that rule past
+opaque text: when the role, instance profile or policy the write references
+was CREATED (not only updated) by this deploy less than 120 seconds earlier,
+including a replacement's new copy,
+an AWS refusal of the create or update is retried on the IAM-propagation
+schedule whatever it says. The wording table missed one service sentence per
+audit (Ground Station's `Unable to validate provided Kinesis Data Stream.` was
+the third). The cost: a create that is genuinely broken and references such a
+role fails after that budget, not at once. Never retried this way: a message
+naming an explicit deny or an `ExternalId`, a name collision, cdkd's own
+refusals and server faults, an operation whose wait cdkd abandoned, and a
+Cloud Control create that may have made a resource (no remnant identifier and a code other than `InvalidRequest`,
+`AccessDenied`, `InvalidCredentials` or `NotFound`). The same scope applies:
+`cdkd deploy` only.
+
 **Name cooldown** covers `QueueDeletedRecently`, Step Functions'
 `StateMachineDeleting` and S3's `conflicting conditional operation`. It is a
 separate class because SQS's own message names a 60-second window, and a 47s

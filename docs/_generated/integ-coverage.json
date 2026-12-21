@@ -8848,6 +8848,7 @@
         "getatt-iam-waf-s3vectors-evaluator",
         "getatt-rds-docdb-attributes",
         "glue-update-hardening",
+        "groundstation-telemetry-sink",
         "held-key-rename",
         "iam-managed-policy",
         "iam-managed-policy-outside-principal",
@@ -9209,6 +9210,9 @@
         ],
         "glue-update-hardening": [
           "l2"
+        ],
+        "groundstation-telemetry-sink": [
+          "l1"
         ],
         "held-key-rename": [
           "l2"
@@ -9912,6 +9916,7 @@
         "firehose-kinesis-source-replace",
         "getatt-cache-kinesis-lambda-ec2",
         "globaltable-stream-view-type",
+        "groundstation-telemetry-sink",
         "kinesis-esm-filter",
         "kinesis-stream-mode-switch",
         "log-pipeline",
@@ -9956,6 +9961,9 @@
         ],
         "globaltable-stream-view-type": [
           "l2"
+        ],
+        "groundstation-telemetry-sink": [
+          "l1"
         ],
         "kinesis-esm-filter": [
           "l2"
@@ -15210,6 +15218,7 @@
     "AWS::Glue::DataQualityRuleset",
     "AWS::Glue::Registry",
     "AWS::Glue::Schema",
+    "AWS::GroundStation::Config",
     "AWS::GuardDuty::Detector",
     "AWS::HealthImaging::Datastore",
     "AWS::IAM::GroupPolicy",

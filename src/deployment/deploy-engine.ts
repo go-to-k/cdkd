@@ -780,9 +780,24 @@ export class DeployEngine {
    * type is recorded; the predicate reads only the IAM types' records.
    */
   /** @internal */
-  recordInlinePolicyWrite(logicalId: string, write: InlinePolicyWrite): void {
+  recordInlinePolicyWrite(
+    logicalId: string,
+    write: InlinePolicyWrite,
+    // #8803: whether the provider created the principal; differs from `write`
+    // when an in-place update replaced it.
+    provenance: InlinePolicyWrite = write
+  ): void {
     this.inlinePolicyWriters.set(logicalId, write);
-    this.freshPrincipalWrites.noteWrite(this.deployChanges, logicalId);
+    this.freshPrincipalWrites.noteWrite(this.deployChanges, logicalId, provenance);
+  }
+
+  /**
+   * go-to-k/cdkd#8803: a principal the provider created without a completed
+   * write to claim (an in-place update that replaced it, then ended partial).
+   */
+  /** @internal */
+  noteFreshPrincipalCreate(logicalId: string): void {
+    this.freshPrincipalWrites.noteWrite(this.deployChanges, logicalId, 'create');
   }
 
   /** @internal */
@@ -874,9 +889,17 @@ export class DeployEngine {
       this.deployChanges,
       logicalId
     );
+    // go-to-k/cdkd#8803: and ANY refusal while a principal it references was
+    // CREATED by this deploy.
+    const freshPrincipalCreatedAtMs = this.freshPrincipalWrites.writtenAtReferencedBy(
+      this.deployChanges,
+      logicalId,
+      true
+    );
     return withRetry(operation, logicalId, {
       ...(maxRetries !== undefined && { maxRetries }),
       ...(freshPrincipalWrittenAtMs !== undefined && { freshPrincipalWrittenAtMs }),
+      ...(freshPrincipalCreatedAtMs !== undefined && { freshPrincipalCreatedAtMs }),
       ...(initialDelayMs !== undefined && { initialDelayMs }),
       ...(replaysAmbiguousCreate(provider, createOfType) && { replayAmbiguousSocketError: true }),
       logger: this.maskingRetryLogger(logicalId),

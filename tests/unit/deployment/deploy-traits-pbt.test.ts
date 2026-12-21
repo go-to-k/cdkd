@@ -264,6 +264,11 @@ describe('cdkd under AWS timing traits (specs/tla/traits/CdkdTraits.tla)', () =>
         )
       )
     ).toBe(true);
+    // The propagation window's other wordings: #8534's policy stage, #8803's role-less first refusal.
+    expect(transient(awsSdkError('Not authorized to perform DescribeSecurityGroups', 'InvalidInputException'))).toBe(true);
+    expect(
+      transient(awsSdkError('Unable to validate provided Kinesis Data Stream.', 'InvalidRequestException'))
+    ).toBe(true);
     expect(transient(awsSdkError('DependencyViolation: resource x has a dependent object', 'DependencyViolation'))).toBe(
       true
     );

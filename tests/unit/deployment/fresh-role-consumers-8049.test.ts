@@ -389,7 +389,8 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::Glue::TableOptimizer', paths: 'TableOptimizerConfiguration.RoleArn', refusals: [`The provided IAM role: ${ARN} does not have the correct trust policies and is unable to be assumed by our service (Service: glue, Status Code: 403)`] },
   // #8241 (reached through the spec): `OrganizationRoleName` unmeasured.
   { type: 'AWS::Grafana::Workspace', paths: 'OrganizationRoleName RoleArn SamlConfiguration.AssertionAttributes.Role' },
-  { type: 'AWS::GroundStation::Config', paths: 'ConfigData.S3RecordingConfig.RoleArn ConfigData.TelemetrySinkConfig.TelemetrySinkData.KinesisDataStreamData.KinesisRoleArn', refusals: [`Unable to create new S3 endpoint config - unable to get location of bucket. Ensure that Ground Station has s3:GetBucketLocation permissions on the bucket. (Service: GroundStation, Status Code: 431)`] },
+  // #8803: the TelemetrySinkConfig path, measured after the S3RecordingConfig one.
+  { type: 'AWS::GroundStation::Config', paths: 'ConfigData.S3RecordingConfig.RoleArn ConfigData.TelemetrySinkConfig.TelemetrySinkData.KinesisDataStreamData.KinesisRoleArn', refusals: [`Unable to create new S3 endpoint config - unable to get location of bucket. Ensure that Ground Station has s3:GetBucketLocation permissions on the bucket. (Service: GroundStation, Status Code: 431)`, `Unable to validate provided Kinesis Data Stream. (Service: GroundStation, Status Code: 431)`] },
   { type: 'AWS::GroundStation::DataflowEndpointGroup', paths: 'EndpointDetails[].SecurityDetails.RoleArn' },
   { type: 'AWS::GroundStation::MissionProfile', paths: 'StreamsKmsRole', refusals: [`Unable to access provided IAM Role. Ensure that Ground Station has sts:AssumeRole permissions in the Trust Policy for the given role. (Service: GroundStation, Status Code: 431)`] },
   { type: 'AWS::IAM::InstanceProfile', paths: 'Roles[]' },
@@ -881,6 +882,7 @@ describe('fresh-role consumer ledger (#8049)', () => {
   // fails on the first attempt.
   const ccFailure = (code: string, text: string): Error =>
     Object.assign(new Error(`CREATE failed for R: ${text}`), {
+      name: 'CloudControlOperationFailedError',
       ccOperation: 'CREATE',
       ccErrorCode: code,
       physicalId: 'r-remnant',

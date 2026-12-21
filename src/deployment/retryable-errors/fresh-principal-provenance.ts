@@ -23,8 +23,28 @@
  * (`Property validation failure: ...`) fails at once, and an opaque failure
  * against an older role fails at once.
  *
+ * go-to-k/cdkd#8803 (recurrence of #8059 and #8534) widens this, by the
+ * maintainer's decision, to ANY refusal of a create / update that references
+ * an IAM principal this deploy CREATED (not merely updated): the wording
+ * table had missed one service sentence per audit (Ground Station's
+ * "Unable to validate provided Kinesis Data Stream." the third), and each miss
+ * failed a first deploy that CloudFormation's latency hides. It reverses the
+ * #8106 rule "an informative refusal against a fresh role fails at once" for
+ * that case. Trade-off: a create that is genuinely broken AND references a
+ * role created in the same deploy now surfaces its error after the
+ * IAM-propagation budget (47.75 s of backoff) instead of at once. Still
+ * terminal at once: an explicit deny or `ExternalId` refusal, a name
+ * collision, and a failure after which a replay could leave a second resource
+ * ({@link isFreshPrincipalRefusal}; the auxiliary and created-before-failure marks
+ * are read in `retry.ts`). The wording table stays: the rollback replay and
+ * `cdkd destroy` carry no provenance, a role created by an EARLIER stack of the
+ * same run is not this deploy's, and the table picks the dense grid for a
+ * caller that is not the deploy engine.
+ *
  * A LEAF like the rest of `retryable-errors/`: the template walk is injected.
  */
+
+import { MAX_CAUSE_CHAIN_DEPTH } from './marks.js';
 
 /**
  * The principal-bearing IAM types whose write makes a principal fresh. A
@@ -95,6 +115,11 @@ export interface ProvenanceChange {
  */
 export class FreshPrincipalWrites {
   private readonly writes = new Map<string, number>();
+  /**
+   * #8803: when this deploy's provider CREATED a principal (a create, or a
+   * replacement's new copy). Never moved by a later write or attachment.
+   */
+  private readonly created = new Map<string, number>();
   private changes: ReadonlyMap<string, ProvenanceChange> | undefined;
 
   /** The template's reference walk (`TemplateParser.extractReferences`). */
@@ -110,16 +135,25 @@ export class FreshPrincipalWrites {
     if (changes !== this.changes) {
       this.changes = changes;
       this.writes.clear();
+      this.created.clear();
     }
   }
 
-  /** Record that the provider write of `logicalId` completed in this deploy. */
-  noteWrite(changes: ReadonlyMap<string, ProvenanceChange>, logicalId: string): void {
+  /**
+   * Record that the provider write of `logicalId` completed in this deploy;
+   * `kind` says whether the provider created it (#8803) or updated it.
+   */
+  noteWrite(
+    changes: ReadonlyMap<string, ProvenanceChange>,
+    logicalId: string,
+    kind: 'create' | 'update' = 'update'
+  ): void {
     this.bind(changes);
     const change = changes.get(logicalId);
     if (change === undefined || !FRESH_PRINCIPAL_TYPES.has(change.resourceType)) return;
     const at = this.now();
     this.writes.set(logicalId, at);
+    if (kind === 'create' && !this.created.has(logicalId)) this.created.set(logicalId, at);
     const props = change.desiredProperties;
     for (const key of PRINCIPAL_ATTACHMENT_KEYS[change.resourceType] ?? []) {
       if (props === undefined || !Object.prototype.hasOwnProperty.call(props, key)) continue;
@@ -132,14 +166,18 @@ export class FreshPrincipalWrites {
   /**
    * When the newest principal write that `logicalId`'s create / update
    * references happened, or `undefined` when it references none this deploy
-   * wrote (or it is no create / update, or an excluded type).
+   * wrote (or it is no create / update, or an excluded type). With
+   * `createdOnly` (#8803): the newest time this deploy's provider CREATED a
+   * principal it references (a replacement's new copy included).
    */
   writtenAtReferencedBy(
     changes: ReadonlyMap<string, ProvenanceChange>,
-    logicalId: string
+    logicalId: string,
+    createdOnly = false
   ): number | undefined {
     this.bind(changes);
-    if (this.writes.size === 0) return undefined;
+    const times = createdOnly ? this.created : this.writes;
+    if (times.size === 0) return undefined;
     const change = changes.get(logicalId);
     if (
       change === undefined ||
@@ -152,7 +190,7 @@ export class FreshPrincipalWrites {
     let newest: number | undefined;
     for (const ref of this.references(change.desiredProperties)) {
       if (ref === logicalId) continue;
-      const at = this.writes.get(ref);
+      const at = times.get(ref);
       if (at !== undefined && (newest === undefined || at > newest)) newest = at;
     }
     return newest;
@@ -217,6 +255,9 @@ const OPAQUE_WORDS: ReadonlySet<string> = new Set([
 function opaqueCandidateText(link: Record<string, unknown>): string | undefined {
   const op = link['ccOperation'];
   if (op !== 'CREATE' && op !== 'UPDATE') return undefined;
+  // #8803: an operation that reached FAILED. An abandoned wait carries the
+  // same fields, but AWS may still apply it: a replay could make a second one.
+  if (link['name'] !== 'CloudControlOperationFailedError') return undefined;
   const code = link['ccErrorCode'];
   if (code !== undefined && !(typeof code === 'string' && OPAQUE_HANDLER_ERROR_CODES.has(code))) {
     return undefined;
@@ -267,4 +308,64 @@ export function isOpaqueHandlerFailure(error: unknown): boolean {
     current = next;
   }
   return false;
+}
+
+/**
+ * Cloud Control handler codes that refuse a request before the handler made
+ * anything, so a create replayed after one cannot leave a second resource.
+ */
+const REFUSED_BEFORE_CREATE_CODES: ReadonlySet<string> = new Set([
+  'InvalidRequest',
+  'AccessDenied',
+  'InvalidCredentials',
+  'NotFound',
+]);
+
+/**
+ * go-to-k/cdkd#8803: whether `error` is an AWS service's REFUSAL of a create /
+ * update, one a replay cannot turn into a second resource. Walks a bounded
+ * `cause` chain:
+ *
+ *  - a Cloud Control operation that reached FAILED
+ *    (`CloudControlOperationFailedError`): an UPDATE; or a CREATE refused with
+ *    a code in {@link REFUSED_BEFORE_CREATE_CODES}, or one whose FAILED event
+ *    named the remnant the provider deletes before the retry (never under
+ *    `AlreadyExists` / `ResourceConflict`: that remnant is kept, it may not be
+ *    ours). Any other CREATE, every DELETE, and any other Cloud Control link
+ *    (an abandoned wait: AWS may still apply it) is not;
+ *  - otherwise an AWS SDK client fault (`$metadata.httpStatusCode` 4xx): an SDK
+ *    provider's own call, refused. `retry.ts` reads the created-before-failure
+ *    and auxiliary marks a provider sets when its call made something first.
+ *
+ * Anything else -- cdkd's own refusal (a pre-flight, a validation), a server
+ * fault, a network error -- is not: it is no AWS answer about the role.
+ */
+export function isFreshPrincipalRefusal(error: unknown): boolean {
+  let sdkClientFault = false;
+  let current: unknown = error;
+  // The marker walks `retry.ts` reads stop at the same depth: a link past
+  // them could carry a created-before-failure mark nobody saw.
+  for (
+    let depth = 0;
+    depth < MAX_CAUSE_CHAIN_DEPTH && current !== null && typeof current === 'object';
+    depth++
+  ) {
+    const link = current as Record<string, unknown>;
+    const op = link['ccOperation'];
+    if (op !== undefined) {
+      if (link['name'] !== 'CloudControlOperationFailedError') return false;
+      if (op === 'UPDATE') return true;
+      if (op !== 'CREATE') return false;
+      const code = link['ccErrorCode'];
+      if (typeof code === 'string' && REFUSED_BEFORE_CREATE_CODES.has(code)) return true;
+      if (code === 'AlreadyExists' || code === 'ResourceConflict') return false;
+      return typeof link['physicalId'] === 'string' && link['physicalId'] !== '';
+    }
+    const status = (link['$metadata'] as { httpStatusCode?: unknown } | undefined)?.httpStatusCode;
+    if (typeof status === 'number' && status >= 400 && status < 500) sdkClientFault = true;
+    const next = (current as { cause?: unknown }).cause;
+    if (next === current) break;
+    current = next;
+  }
+  return sdkClientFault;
 }

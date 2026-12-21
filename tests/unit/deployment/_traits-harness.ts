@@ -217,6 +217,8 @@ export class FakeAws {
 
   /** Every refusal fired, across commands (the MBT tests' code-side coverage). */
   everRefused: string[] = [];
+  /** Producer windows whose first refusal was already sent in a wording naming no role (#8803). */
+  private readonly unnamedSent = new Set<string>();
 
   /** Every provider call's outcome, by logical id, in order: `ok` or the refusal (MBT). */
   opLog: Array<{ res: string; op: string; out: string }> = [];
@@ -262,6 +264,15 @@ export class FakeAws {
         // not yet (#8534, CodeBuild's VPC-permission check), in its own wording.
         if (producer!.stale !== true && this.clock >= (producer!.propFrom + producer!.propUntil) / 2) {
           this.refuse('propPolicy', awsSdkError('Not authorized to perform DescribeSecurityGroups', 'InvalidInputException'));
+        }
+        // The window's FIRST refusal names no role (#8803, Ground Station's
+        // Kinesis telemetry sink); later ones Lambda's own wording. A window
+        // that reaches its policy stage sends both, so the R-8534 and R-8803
+        // witnesses each fail when EITHER row is deleted, not only their own.
+        const window = `${producer!.physicalId}@${producer!.propFrom}`;
+        if (producer!.stale !== true && !this.unnamedSent.has(window)) {
+          this.unnamedSent.add(window);
+          this.refuse('prop', awsSdkError('Unable to validate provided Kinesis Data Stream.', 'InvalidRequestException'));
         }
         this.refuse(
           producer!.stale === true ? 'staleOld' : 'prop',

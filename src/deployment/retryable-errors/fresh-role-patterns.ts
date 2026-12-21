@@ -149,6 +149,16 @@ export const FRESH_ROLE_UNNAMED_REFUSALS: readonly string[] = [
   // failed; the same bucket, bucket policy and role policy with a role about 75
   // seconds old succeeded). Names no role either.
   'Unable to create new S3 endpoint config - unable to get location of bucket',
+  // The same type's `TelemetrySinkConfig` validates its Kinesis stream as
+  // `KinesisRoleArn` and, seconds after the role's create, refuses with
+  // "Unable to validate provided Kinesis Data Stream." (HTTP 431, issue
+  // #8803: 3 of 3 fresh-role deploys failed; a fresh stream beside an older
+  // role succeeded, and CloudFormation, whose role handler completes about
+  // 16 s after the create, deploys the same template). A deploy retries it on
+  // provenance whatever its wording (`fresh-principal-provenance.ts`); the row
+  // serves what carries none: the rollback replay re-creating the role, and a
+  // role an earlier stack of the same run created.
+  'Unable to validate provided Kinesis Data Stream',
   // Personalize `CreateDatasetImportJob` (`AWS::Personalize::Dataset`) and
   // `CreateMetricAttribution` refuse a seconds-old role with "Insufficient
   // privileges for accessing data in S3. Please look at <doc url> and ensure
@@ -177,12 +187,19 @@ export const FRESH_ROLE_UNNAMED_REFUSALS: readonly string[] = [
  * `ExternalId` mismatch.
  */
 export function hasFreshRoleRefusalShape(message: string): boolean {
-  if (/\bexplicit(?:ly)?\s+den(?:y|ied)\b/i.test(message)) return false;
-  // An external id the trust policy requires and the caller did not send is
-  // refused in the same "unable to assume" words, and never clears.
-  if (/\bExternalId\b/i.test(message)) return false;
+  if (isNeverClearingRoleRefusal(message)) return false;
   return (
     FRESH_ROLE_REFUSAL_SHAPES.some((shape) => shape.test(message)) ||
     FRESH_ROLE_UNNAMED_REFUSALS.some((anchor) => message.includes(anchor))
   );
+}
+
+/**
+ * A role refusal time does not lift: an explicit `Deny` statement, or an
+ * `ExternalId` the trust policy requires and the caller did not send (refused
+ * in the same "unable to assume" words). Never retried as propagation, by
+ * wording or by provenance (#8803).
+ */
+export function isNeverClearingRoleRefusal(message: string): boolean {
+  return /\bexplicit(?:ly)?\s+den(?:y|ied)\b/i.test(message) || /\bExternalId\b/i.test(message);
 }
