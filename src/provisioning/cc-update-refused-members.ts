@@ -498,8 +498,8 @@ export function ccUpdateRefusedMemberBlockingReason(hit: CcUpdateRefusedMemberHi
  * Why `cdkd drift --revert` refuses a Cloud Control routed revert of this
  * resource, or `undefined`. A revert is an in-place Cloud Control update whose
  * desired bag is the record (`recorded`), sent over what AWS holds now: `live`,
- * the drift read, where it has a key, else the record, since the read model
- * never holds a write-only member (go-to-k/cdkd#8754). A type whose every such
+ * the drift read, plus the record's top-level write-only keys, which no read
+ * returns (go-to-k/cdkd#8754). A type whose every such
  * update fails is refused whatever the bags hold. The remedy is not the row's
  * `nextStep`: after a drift the template still matches the record, so a deploy
  * (with `--replace-resource` too) changes nothing (go-to-k/cdkd#7360).
@@ -509,13 +509,29 @@ export function ccUpdateRefusedRevertReason(
   recorded: Record<string, unknown>,
   live: Record<string, unknown>
 ): string | undefined {
-  const current = { ...recorded, ...live };
+  // What AWS holds: the read's value of each key, and the record's only for
+  // a key write-only at the top level, which no read returns.
+  const writeOnly = new Set(
+    (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? [])
+      .filter((path) => path.length === 1)
+      .map((path) => path[0]!)
+  );
+  const current: Record<string, unknown> = {};
+  for (const key of Object.keys(recorded)) {
+    if (Object.hasOwn(live, key)) current[key] = live[key];
+    else if (writeOnly.has(key)) current[key] = recorded[key];
+  }
+  for (const key of Object.keys(live)) if (!Object.hasOwn(current, key)) current[key] = live[key];
+  // A row's path ends at a write-only member the read never returns: AWS
+  // still holds it while it holds the object around it.
+  const held = (path: readonly string[]): boolean =>
+    path.length === 1 ? holdsValueAt(current, path) : holdsValueAt(current, path.slice(0, -1));
   const hits = ccUpdateRefusedRows(resourceType).filter(
     (row) =>
       row.kind === 'refused' &&
       (row.appliesWhen !== undefined
         ? row.appliesWhen(recorded, current)
-        : row.paths.some((path) => holdsValueAt(recorded, path) && holdsValueAt(current, path)))
+        : row.paths.some((path) => holdsValueAt(recorded, path) && held(path)))
   );
   if (hits.length === 0) return undefined;
   return (

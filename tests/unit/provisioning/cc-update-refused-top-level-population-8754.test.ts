@@ -265,9 +265,36 @@ describe('drift --revert judges a listed #8140 row against the live values (#875
     ).toBeUndefined();
   });
 
-  it('reads a member the live read lacks from the record', () => {
-    expect(ccUpdateRefusedRevertReason(TYPE, withAttachment('a.txt'), {})).toContain(
-      'MessageTemplateAttachments is declared'
-    );
+  it('leaves a revert alone when every attachment was deleted out of band', () => {
+    expect(ccUpdateRefusedRevertReason(TYPE, withAttachment('a.txt'), {})).toBeUndefined();
+  });
+
+  it('refuses an EMR Kerberos revert: the read keeps the object, never the password', () => {
+    const kerberos = (attrs: Record<string, unknown>): Record<string, unknown> => ({
+      KerberosAttributes: { Realm: 'R', ...attrs },
+    });
+    expect(
+      ccUpdateRefusedRevertReason(
+        'AWS::EMR::Cluster',
+        kerberos({ KdcAdminPassword: 'p' }),
+        kerberos({})
+      )
+    ).toContain('is declared');
+    expect(
+      ccUpdateRefusedRevertReason('AWS::EMR::Cluster', kerberos({ KdcAdminPassword: 'p' }), {})
+    ).toBeUndefined();
+  });
+
+  it('refuses an AmplifyGen3 revert keeping a source production branch', () => {
+    const source = (branch: Record<string, unknown>): Record<string, unknown> => ({
+      SourceConfig: { GitHubSource: { Repository: 'r', ...branch } },
+    });
+    expect(
+      ccUpdateRefusedRevertReason(
+        'AWS::AmplifyGen3::App',
+        source({ ProductionBranch: 'main' }),
+        source({})
+      )
+    ).toContain('SourceConfig is declared');
   });
 });
