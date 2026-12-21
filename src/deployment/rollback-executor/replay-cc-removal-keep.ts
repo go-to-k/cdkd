@@ -256,6 +256,28 @@ export function classifyCcRemovals(
     if (!decision.refused) continue;
     sort(property);
   }
+  // go-to-k/cdkd#8184: a key the type's read model omits, by #8171's
+  // provenance on the record the revert removes it from. The decision skips
+  // write-only, measured and required-decided keys itself. Judged on the
+  // provenance record itself: a key it does not hold (one only a failed op's
+  // attempted bag adds) is neither proven nor unproven, as the plan check
+  // never asks about a key the record lacks.
+  if (provenance !== undefined) {
+    for (const property of Object.keys(removedFrom)) {
+      if (keep.includes(property) || secret.includes(property)) continue;
+      if (restoredHolds(property)) continue;
+      if (holdsNothing(removedFrom[property])) continue;
+      if (provenance.properties?.[property] === undefined) continue;
+      if (superseded(property)) continue;
+      const decision = decideCcReadbackOmittedRemoval(resourceType, property, provenance);
+      if (decision.refused) {
+        readbackOmitted.push(property);
+        sort(property);
+      } else if (decision.warned) {
+        unproven.push(property);
+      }
+    }
+  }
   // go-to-k/cdkd#8811: an unmeasured removal of a block whose read-only
   // member the provenance record's read model holds, which Cloud Control
   // refuses and the plan check refuses forward (#8797). A measured row (any
@@ -265,6 +287,7 @@ export function classifyCcRemovals(
   for (const property of Object.keys(removedFrom)) {
     if (Object.hasOwn(measured, property)) continue;
     if (topLevelRequiredDecides(resourceType, property)) continue;
+    if (unproven.includes(property)) continue;
     if (keep.includes(property) || secret.includes(property)) continue;
     if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
@@ -280,27 +303,6 @@ export function classifyCcRemovals(
     }
     readOnlyProven[property] = refusal;
     sort(property);
-  }
-  // go-to-k/cdkd#8184: a key the type's read model omits, by #8171's
-  // provenance on the record the revert removes it from. The decision skips
-  // write-only, measured and required-decided keys itself. Judged on the
-  // provenance record itself: a key it does not hold (one only a failed op's
-  // attempted bag adds) is neither proven nor unproven, as the plan check
-  // never asks about a key the record lacks.
-  if (provenance === undefined) return out;
-  for (const property of Object.keys(removedFrom)) {
-    if (keep.includes(property) || secret.includes(property)) continue;
-    if (restoredHolds(property)) continue;
-    if (holdsNothing(removedFrom[property])) continue;
-    if (provenance.properties?.[property] === undefined) continue;
-    if (superseded(property)) continue;
-    const decision = decideCcReadbackOmittedRemoval(resourceType, property, provenance);
-    if (decision.refused) {
-      readbackOmitted.push(property);
-      sort(property);
-    } else if (decision.warned) {
-      unproven.push(property);
-    }
   }
   return out;
 }

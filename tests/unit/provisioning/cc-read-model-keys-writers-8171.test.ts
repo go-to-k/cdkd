@@ -46,6 +46,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
   'src/deployment/ssm-slashed-name-heal.ts': 'respells one value of the same bag',
   'src/deployment/unsettled-convergence.ts':
     'a revert proof copying one restored snapshot member for a removal it kept unsettled; never on a Cloud Control record, which the proof skips (go-to-k/cdkd#8464)',
+  'src/deployment/rollback-executor/replay-cc-removal-keep.ts':
+    'copies the read model of a kept proven read-only block into a restored record that already holds one (go-to-k/cdkd#8811); the key list is carried only by withCarriedReadbackProof',
   'src/deployment/stack-records-scope.ts':
     'drops sibling-owned members from the drift baseline; the own-write key list is separate',
   'src/deployment/deploy-engine/observed-capture-expected.ts':
