@@ -49,6 +49,7 @@ import {
   CC_READ_MODEL_OMITTED_ENABLERS,
   measuredFeatureKeysNeedingModel,
 } from '../../../src/provisioning/cc-read-model-omitted-enablers.js';
+import { withOffFeatureSettingsGuard } from '../../../src/provisioning/cc-read-model-omitted-enablers.js';
 import { absentDeclaredKeyResender } from '../../../src/provisioning/cloud-control/update-absent-declared-keys.js';
 import { confirmLateApplyRevert } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import {
@@ -339,31 +340,63 @@ describe('the #8181 re-send and the #8098 re-send keep the measured keys (go-to-
       name: 'ValidationException',
     });
 
-  it("every send after #8181's re-send recomputes the removal from that re-send's fresh read", async () => {
+  // The guard (outer) and the #8181 resender (inner) over ONE read function, as update.ts wires them.
+  function wired(row: Row, models: Array<Record<string, unknown>>) {
+    const desired = { NodeType: 'dc2.large', [OTHER]: 'b' };
+    const sends: JsonPatchOp[][] = [];
+    let reads = 0;
+    const read = (): Promise<Record<string, unknown> | undefined> =>
+      Promise.resolve(models[Math.min(reads++, models.length - 1)]);
+    const inner = absentDeclaredKeyResender({
+      desired,
+      previous: { NodeType: 'dc2.large', [OTHER]: 'a' },
+      writeOnly: new Set(),
+      schema: () => Promise.resolve({ createOnly: [], readOnly: [] }),
+      readLiveModel: read,
+      onResend: () => undefined,
+      resourceType: row.type,
+      send: (ops) => {
+        sends.push([...ops]);
+        return sends.length === 1 ? Promise.reject(missing()) : Promise.resolve('ok');
+      },
+    });
+    const outer = withOffFeatureSettingsGuard(
+      { resourceType: row.type, desired, send: inner, readLiveModel: read },
+      true
+    );
+    return { outer, sends };
+  }
+  const patch: JsonPatchOp[] = [{ op: 'replace', path: `/${OTHER}`, value: 'b' }];
+  const NODE = { op: 'add', path: '/NodeType', value: 'dc2.large' };
+
+  it('the latest read, the guard\'s or #8181\'s, decides every later send, in both directions', async () => {
     for (const row of ROWS.filter((r) => r.kind === 'off-feature')) {
-      const desired = { NodeType: 'dc2.large', [OTHER]: 'b' };
-      const sends: JsonPatchOp[][] = [];
-      const send = absentDeclaredKeyResender({
-        desired,
-        previous: { NodeType: 'dc2.large', [OTHER]: 'a' },
-        writeOnly: new Set(),
-        schema: () => Promise.resolve({ createOnly: [], readOnly: [] }),
-        // Logging was turned on before the re-send's fresh read.
-        readLiveModel: () => Promise.resolve({ [OTHER]: 'a', [row.key]: SETTING }),
-        onResend: () => undefined,
-        resourceType: row.type,
-        send: (ops) => {
-          sends.push([...ops]);
-          return sends.length === 1 ? Promise.reject(missing()) : Promise.resolve('ok');
-        },
-      });
-      const patch: JsonPatchOp[] = [{ op: 'replace', path: `/${OTHER}`, value: 'b' }];
-      await send(patch);
-      // A later retry (#8145) rebuilds its patch from the earlier read, without the removal.
-      await send(patch);
-      expect(sends[1], row.type).toContainEqual(correction(row));
-      expect(sends[2], row.type).toContainEqual(correction(row));
-      expect(sends[2], row.type).toContainEqual({ op: 'add', path: '/NodeType', value: 'dc2.large' });
+      const held = { [OTHER]: 'a', [row.key]: SETTING };
+      const absent = { [OTHER]: 'a' };
+      const never = { [OTHER]: 'a', [row.key]: { LogExports: [] } };
+      // Logging turned on before #8181's read; a later retry (#8145) rebuilds its patch.
+      let w = wired(row, [never, held]);
+      await w.outer.readLiveModel();
+      await w.outer.send(patch);
+      await w.outer.send(patch);
+      expect(w.sends[1], `${row.type} re-send`).toEqual(expect.arrayContaining([NODE, correction(row)]));
+      expect(w.sends[2], `${row.type} later`).toContainEqual(correction(row));
+      // #8181 read no key, a later re-read holds a setting: the later send removes it.
+      w = wired(row, [never, absent, held]);
+      await w.outer.readLiveModel();
+      await w.outer.send(patch);
+      expect(w.sends[1], `${row.type} re-send`).not.toContainEqual(correction(row));
+      await w.outer.readLiveModel();
+      await w.outer.send(patch);
+      expect(w.sends[2], `${row.type} after re-read`).toContainEqual(correction(row));
+      // #8181 read a setting, a later re-read no longer holds the key: the later send drops it.
+      w = wired(row, [never, held, absent]);
+      await w.outer.readLiveModel();
+      await w.outer.send(patch);
+      expect(w.sends[1], `${row.type} re-send`).toContainEqual(correction(row));
+      await w.outer.readLiveModel();
+      await w.outer.send([...patch, correction(row)]);
+      expect(w.sends[2], `${row.type} after re-read`).not.toContainEqual(correction(row));
     }
   });
 

@@ -40,7 +40,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { displayIdent } from '../../utils/display-safe.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { parsePointer, toPointer } from '../cc-patch-model.js';
-import { offFeatureRemovalsFor } from '../cc-read-model-omitted-enablers.js';
+import {
+  latestModelReadThrough,
+  offFeatureRemovalsFor,
+  readRecordingLatest,
+} from '../cc-read-model-omitted-enablers.js';
 
 /** `#: required key [K] not found`, top level only (`#/A: ...` is a member). */
 const REQUIRED_TOP_LEVEL_KEY = /(?:^|[^/\w])#: required key \[([A-Za-z0-9_]+)\] not found/g;
@@ -161,11 +165,15 @@ export function absentDeclaredKeyResender<T>(args: {
 }): (patch: readonly JsonPatchOp[]) => Promise<T> {
   const budget = args.budget ?? { used: false, learned: [] };
   const topKey = (op: JsonPatchOp): string | undefined => parsePointer(op.path)?.[0];
-  // #8814: the re-send's fresh read decides the off-feature removal of every later send too
-  // (a #8145 retry rebuilds its patch from the earlier read).
-  let fresh: Record<string, unknown> | undefined;
+  // #8814: the LATEST model read through `readLiveModel`, this re-send's or a later retry's,
+  // decides the off-feature removal of every send (a #8145 retry rebuilds from an older read).
   const recomputed = (ops: readonly JsonPatchOp[]): JsonPatchOp[] => [
-    ...offFeatureRemovalsFor(args.resourceType, ops, args.desired, fresh),
+    ...offFeatureRemovalsFor(
+      args.resourceType,
+      ops,
+      args.desired,
+      latestModelReadThrough(args.readLiveModel)
+    ),
   ];
   return async (patch) => {
     const written = new Set(patch.map(topKey));
@@ -179,7 +187,10 @@ export function absentDeclaredKeyResender<T>(args: {
       let live: Record<string, unknown> | undefined;
       let schema: AbsentKeySchema | undefined;
       try {
-        [live, schema] = await Promise.all([args.readLiveModel(), args.schema()]);
+        [live, schema] = await Promise.all([
+          readRecordingLatest(args.readLiveModel),
+          args.schema(),
+        ]);
       } catch {
         throw error;
       }
@@ -195,7 +206,6 @@ export function absentDeclaredKeyResender<T>(args: {
       budget.used = true;
       budget.learned = adds;
       args.onResend(keys);
-      fresh = live;
       return args.send(recomputed([...out, ...adds]));
     }
   };

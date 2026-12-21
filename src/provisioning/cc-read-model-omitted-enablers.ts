@@ -194,6 +194,28 @@ export function withMeasuredFeatureKeysAsDeclared(
  * re-run will not clear gets here. Every other type, or a non-template bag,
  * gets `args` back.
  */
+type ModelRead = () => Promise<Record<string, unknown> | undefined>;
+const latestModels = new WeakMap<ModelRead, Record<string, unknown>>();
+
+/**
+ * go-to-k/cdkd#8814 review: `read`, recording each model it returns as the
+ * latest one read through it. The guard below and the #8181 re-send
+ * (`update-absent-declared-keys.ts`) get the same `read` from one update, so
+ * whichever read last decides every later send of both.
+ */
+export async function readRecordingLatest(
+  read: ModelRead
+): Promise<Record<string, unknown> | undefined> {
+  const model = await read();
+  if (model !== undefined) latestModels.set(read, model);
+  return model;
+}
+
+/** The latest model {@link readRecordingLatest} returned for `read`, if any. */
+export function latestModelReadThrough(read: ModelRead): Record<string, unknown> | undefined {
+  return latestModels.get(read);
+}
+
 export function withOffFeatureSettingsGuard<
   A extends {
     resourceType?: string | undefined;
@@ -206,16 +228,14 @@ export function withOffFeatureSettingsGuard<
   const type = args.resourceType;
   if (!templateBag || type === undefined) return args;
   if (!Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, type)) return args;
-  let latest: Record<string, unknown> | undefined;
+  const read = args.readLiveModel;
   return {
     ...args,
-    readLiveModel: async () => {
-      const model = await args.readLiveModel();
-      if (model !== undefined) latest = model;
-      return model;
-    },
+    readLiveModel: () => readRecordingLatest(read),
     send: (patch: readonly JsonPatchOp[]) =>
-      args.send([...offFeatureRemovalsFor(type, patch, args.desired, latest)]),
+      args.send([
+        ...offFeatureRemovalsFor(type, patch, args.desired, latestModelReadThrough(read)),
+      ]),
   };
 }
 
