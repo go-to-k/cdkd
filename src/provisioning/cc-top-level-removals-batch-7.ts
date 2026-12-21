@@ -5,11 +5,10 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts)
  */
-import { KEPT_13, RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
+import { KEPT_13, RESET_13, kept8797, refused13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
-import { kept8797 } from './cc-top-level-removals-8797.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_7 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
