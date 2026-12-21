@@ -20,6 +20,8 @@ import type { Construct } from 'constructs';
  *
  * covers: AWS::ImageBuilder::InfrastructureConfiguration
  * covers: AWS::ImageBuilder::DistributionConfiguration
+ * covers: AWS::ImageBuilder::ImagePipeline
+ * covers: AWS::ImageBuilder::ImageRecipe
  * covers: AWS::IAM::InstanceProfile
  */
 export class ImageBuilderInfraUpdateStack extends cdk.Stack {
@@ -45,6 +47,22 @@ export class ImageBuilderInfraUpdateStack extends cdk.Stack {
       instanceTypes: updating ? ['t3.small', 't3.medium'] : ['t3.micro'],
       terminateInstanceOnFailure: !updating,
       ...(updating ? {} : { description: 'cdkd integ #6569' }),
+    });
+
+    // #8779: UpdateImagePipeline rejects the empty ImageTags map that
+    // Cloud Control reads for this pipeline. No build is scheduled or run.
+    const recipe = new imagebuilder.CfnImageRecipe(this, 'Recipe', {
+      name: `${this.stackName}-recipe`,
+      version: '1.0.0',
+      parentImage: `arn:${this.partition}:imagebuilder:${this.region}:aws:image/amazon-linux-2023-x86/x.x.x`,
+      components: [{ componentArn: `arn:${this.partition}:imagebuilder:${this.region}:aws:component/update-linux/x.x.x` }],
+    });
+    new imagebuilder.CfnImagePipeline(this, 'Pipeline', {
+      name: `${this.stackName}-pipeline`,
+      imageRecipeArn: recipe.attrArn,
+      infrastructureConfigurationArn: infra.attrArn,
+      status: 'DISABLED',
+      description: updating ? 'updated pipeline' : 'initial pipeline',
     });
 
     // #8219: only one distribution has AMI tags. The other reads back

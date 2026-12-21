@@ -1,8 +1,8 @@
 {
   "summary": {
-    "types": 347,
+    "types": 348,
     "clean": 256,
-    "refuses": 38,
+    "refuses": 39,
     "no-mutable-property": 43,
     "not-measured": 0,
     "excluded": 10
@@ -1649,6 +1649,15 @@
       "note": "Image Builder rejects the empty AmiTags map on update. Restoring the list also fails on empty TargetAccountIds, FastLaunchConfigurations and LaunchTemplateConfigurations."
     },
     {
+      "type": "AWS::ImageBuilder::ImagePipeline",
+      "probe": "Description (UpdateImagePipeline)",
+      "result": "refuses",
+      "fix": "cc-read-back-empty-keys",
+      "issue": 8779,
+      "measured": "2026-12-21",
+      "note": "Image Builder rejects the empty ImageTags map returned for an untagged pipeline."
+    },
+    {
       "type": "AWS::ImageBuilder::InfrastructureConfiguration",
       "probe": "Description (UpdateInfrastructureConfiguration)",
       "result": "refuses",
@@ -2557,7 +2566,7 @@
   ],
   "population": {
     "types": 1864,
-    "measured": 337,
+    "measured": 338,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
       "AWS::ACMPCA::Permission",
@@ -2902,6 +2911,6 @@
       "AWS::WorkspacesInstances::WorkspaceInstance"
     ],
     "notYetMeasured": [],
-    "unmeasuredBaseline": 1176
+    "unmeasuredBaseline": 1175
   }
 }

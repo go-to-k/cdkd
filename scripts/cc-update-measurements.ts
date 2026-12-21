@@ -1725,6 +1725,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     note: 'Image Builder rejects the empty AmiTags map on update. Restoring the list also fails on empty TargetAccountIds, FastLaunchConfigurations and LaunchTemplateConfigurations.',
   },
   {
+    type: 'AWS::ImageBuilder::ImagePipeline',
+    probe: 'Description (UpdateImagePipeline)',
+    result: 'refuses',
+    fix: 'cc-read-back-empty-keys',
+    issue: 8779,
+    measured: '2026-12-21',
+    note: 'Image Builder rejects the empty ImageTags map returned for an untagged pipeline.',
+  },
+  {
     type: 'AWS::ImageBuilder::InfrastructureConfiguration',
     probe: 'Description (UpdateInfrastructureConfiguration)',
     result: 'refuses',
