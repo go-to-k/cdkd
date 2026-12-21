@@ -1,0 +1,88 @@
+/**
+ * go-to-k/cdkd#8797: a Cloud Control `remove /<Property>` also removes every
+ * read-only member AWS holds under it, and Cloud Control refuses any patch
+ * that changes a read-only path (`Invalid patch update: readOnlyProperties
+ * [/properties/Networking/MonthlyTransfer/GbPerMonthAllocated] cannot be
+ * updated`). A MEASURED removal of such a property is delivered by its
+ * `CC_TOP_LEVEL_REMOVALS` row: kept by CloudFormation, it names no op
+ * (`omitRemoval`); reset, it is written as the measured shape
+ * (`REMOVED_OBJECT_CARRY`). No shape follows from the schema alone: `{}`
+ * plus the read-only members failed or diverged from CloudFormation on five
+ * of six measured blocks.
+ *
+ * An UNMEASURED one is refused before any AWS call only on PROOF that Cloud
+ * Control will reject it: the record's observed model (the read after
+ * cdkd's own write) holds a value at one of the property's read-only member
+ * paths. Without that proof the `remove` goes out as before, since AWS may
+ * hold no such member. A member under an array (`*`) is not checked: the
+ * measured rows with only such members were applied by Cloud Control.
+ */
+import { READ_ONLY_PATHS_SNAPSHOT } from './read-only-snapshot.generated.js';
+import { removedObjectEntries } from './cc-nested-create-only-patch.js';
+import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
+import type { ResourceState } from '../types/state.js';
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The read-only member paths (below the property, outside arrays) of a
+ * top-level `property` of `resourceType`, from the committed snapshot. Empty
+ * when the property is itself read-only or holds no such member.
+ */
+export function readOnlyMembersUnder(resourceType: string, property: string): string[][] {
+  const paths = Object.hasOwn(Object.prototype, resourceType)
+    ? undefined
+    : READ_ONLY_PATHS_SNAPSHOT.get(resourceType);
+  if (paths === undefined) return [];
+  if (paths.some((path) => path.length === 1 && path[0] === property)) return [];
+  return paths
+    .filter((path) => path.length > 1 && path[0] === property && !path.includes('*'))
+    .map((path) => path.slice(1));
+}
+
+/** The value at `path` under `root`, through plain objects only. */
+function valueAt(root: unknown, path: readonly string[]): unknown {
+  let node = root;
+  for (const segment of path) {
+    if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return undefined;
+    node = node[segment];
+  }
+  return node;
+}
+
+/**
+ * The refusal of an unmeasured removal of `property` whose read-only member
+ * the record's observed model proves AWS holds, or `undefined`. A property
+ * {@link removedObjectEntries} writes as a measured shape is never refused.
+ * The caller decides that the property is unmeasured, removed and routed
+ * through Cloud Control.
+ */
+export function provenReadOnlyRemovalRefusal(
+  resourceType: string,
+  property: string,
+  record: Pick<ResourceState, 'observedProperties'>
+): CcRemovalMeasurement | undefined {
+  if (Object.hasOwn(removedObjectEntries(resourceType), property)) return undefined;
+  const observed = record.observedProperties;
+  if (observed === undefined || !Object.hasOwn(observed, property)) return undefined;
+  const member = readOnlyMembersUnder(resourceType, property).find((path) => {
+    const value = valueAt(observed[property], path);
+    return value !== undefined && value !== null;
+  });
+  if (member === undefined) return undefined;
+  const memberName = [property, ...member].join('.');
+  return {
+    verdict: 'refuse-cc-cannot',
+    measuredOn: '2026-12-21',
+    evidence: '#8797',
+    onlyViaCloudControl: true,
+    cause:
+      `Cloud Control would also remove the read-only ${memberName} AWS holds, which it refuses, ` +
+      `and cdkd has not measured what CloudFormation does with this removal`,
+    nextStep:
+      `keep ${property} in the template, or report the removal at ` +
+      `https://github.com/go-to-k/cdkd/issues so it can be measured`,
+  };
+}

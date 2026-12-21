@@ -22,8 +22,8 @@
  * declared it, as an Athena workgroup's `EngineVersion`: go-to-k/cdkd#6561),
  * the whole live object is carried, so the patch leaves it as AWS holds it.
  * One the previous properties hold was REMOVED by the template: for a
- * MEASURED path only ({@link REMOVED_BLOCK_LEAF_CARRY}), the object is sent
- * as the measured writable defaults plus the live read-only leaf, the state
+ * MEASURED object only ({@link REMOVED_OBJECT_CARRY}), the object is sent
+ * as the measured writable defaults plus the live read-only leaves, the state
  * CloudFormation leaves; no removed value is written back.
  *
  * Only create-only members the DESIRED object omits are carried, and only
@@ -117,61 +117,88 @@ function firstAbsentIndex(root: Record<string, unknown>, path: readonly string[]
 }
 
 /**
- * Nested read-only leaves (dotted, top-level key first) carried when the
- * template REMOVED the object holding them, each with the WRITABLE defaults
- * that object is sent with. Cloud Control refuses the op unless the
- * AWS-owned leaf survives, and the type's handler may refuse an object
- * holding the leaf alone, so neither part is knowable from the schema: an
- * entry joins only after a CloudFormation A/B measurement of BOTH the leaf
- * and the defaults, which make the op write the state CloudFormation leaves.
+ * Objects (dotted, top-level key first) whose REMOVAL Cloud Control refuses
+ * because a read-only member lives under them, each with the WRITABLE
+ * defaults the removed object is sent as. {@link nestedReadOnlyGaps} then
+ * carries every live read-only member under it into the op, so the patch
+ * changes no read-only path. Neither part is knowable from the schema: an
+ * object joins only after a CloudFormation A/B measurement of the removal
+ * and of the shape below, which writes the state CloudFormation leaves.
+ * A top-level entry turns the `remove /<Key>` into a `replace` with the
+ * defaults ({@link withMeasuredRemovedObjects}); its `CC_TOP_LEVEL_REMOVALS`
+ * row is `reset`. A removal CloudFormation KEEPS is a `kept-cfn-parity` row
+ * with `omitRemoval` instead: no op names it. go-to-k/cdkd#8797 measured
+ * that `{}` plus the read-only members is no general substitute: Cloud
+ * Control's model validation, the handler, or a silent keep each diverged
+ * from CloudFormation on five of six blocks.
  *
- * Athena (go-to-k/cdkd#6561, measured, not inferred): after removing a
- * declared `EngineVersion`, CloudFormation leaves
- * `{ SelectedEngineVersion: 'AUTO', EffectiveEngineVersion: <unchanged> }`;
- * the leaf alone was refused (`The selected engine version is not valid`).
+ * - Athena (go-to-k/cdkd#6561): after removing a declared `EngineVersion`,
+ *   CloudFormation leaves `{ SelectedEngineVersion: 'AUTO',
+ *   EffectiveEngineVersion: <unchanged> }`; the leaf alone was refused
+ *   (`The selected engine version is not valid`).
+ * - Route 53 (go-to-k/cdkd#6690) applied `HostedZoneFeatures` holding only
+ *   the live `ChangeHistory`, disabling the change guardrails, as
+ *   CloudFormation does. MediaTailor (#8240): the live
+ *   `ManifestEndpointPrefix` alone restores the DASH defaults and preserves
+ *   the HLS endpoint, as CloudFormation does.
+ * - Lightsail (#8797): an instance's `Hardware` needs `Disks: []` (without
+ *   it the handler fails on a null disk set) and detaches the extra disk; a
+ *   container service's `EcrImagePullerRole` needs `IsActive: false` (without
+ *   it the role stays active), as CloudFormation leaves them.
  */
-export const REMOVED_BLOCK_LEAF_CARRY: Readonly<
+export const REMOVED_OBJECT_CARRY: Readonly<
   Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
 > = {
   'AWS::Athena::WorkGroup': {
-    'WorkGroupConfiguration.EngineVersion.EffectiveEngineVersion': {
-      SelectedEngineVersion: 'AUTO',
-    },
+    'WorkGroupConfiguration.EngineVersion': { SelectedEngineVersion: 'AUTO' },
   },
+  'AWS::Lightsail::Container': {
+    PrivateRegistryAccess: { EcrImagePullerRole: { IsActive: false } },
+  },
+  'AWS::Lightsail::Instance': { Hardware: { Disks: [] } },
+  'AWS::MediaTailor::PlaybackConfiguration': { DashConfiguration: {}, HlsConfiguration: {} },
+  'AWS::Route53::HostedZone': { HostedZoneFeatures: {} },
 };
 
-/** The measured removed-block entries of `resourceType`, by own key only. */
-function removedBlockEntries(
+/** The measured removed-object entries of `resourceType`, by own key only. */
+export function removedObjectEntries(
   resourceType: string | undefined
 ): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
   // Own keys only: a template `Type` such as `constructor` must not read the
   // prototype.
-  return resourceType !== undefined && Object.hasOwn(REMOVED_BLOCK_LEAF_CARRY, resourceType)
-    ? REMOVED_BLOCK_LEAF_CARRY[resourceType]!
+  return resourceType !== undefined && Object.hasOwn(REMOVED_OBJECT_CARRY, resourceType)
+    ? REMOVED_OBJECT_CARRY[resourceType]!
     : {};
 }
 
 /**
- * `patch` with the measured writable defaults
- * ({@link REMOVED_BLOCK_LEAF_CARRY}) set as the object holding each listed
- * leaf, where an op writes that leaf's top-level key without the object
- * and `previous` holds it (the template removed it). Run on the patch the
- * gaps were found in, before {@link withCarriedCreateOnlyMembers} adds the
- * live leaf into the object. The ops are copied, never mutated.
+ * `patch` with each measured removed object ({@link REMOVED_OBJECT_CARRY})
+ * written as its writable defaults: a top-level `remove /<Key>` becomes a
+ * `replace` with them, and an op writing a top-level key without a nested
+ * listed object that `previous` holds (the template removed it) gets them
+ * set there. {@link nestedReadOnlyGaps} then lists each live read-only member
+ * under the object for {@link withCarriedCreateOnlyMembers}. The ops and the
+ * table are copied, never mutated.
  */
-export function withRemovedBlockDefaults(
+export function withMeasuredRemovedObjects(
   patch: readonly JsonPatchOp[],
   previous: Record<string, unknown>,
   resourceType: string
 ): JsonPatchOp[] {
-  const entries = Object.entries(removedBlockEntries(resourceType));
+  const entries = Object.entries(removedObjectEntries(resourceType));
   if (entries.length === 0) return [...patch];
   return patch.map((op) => {
+    if (op.op === 'remove') {
+      const entry = entries.find(([object]) => !object.includes('.') && op.path === `/${object}`);
+      return entry === undefined
+        ? op
+        : { op: 'replace', path: op.path, value: structuredClone(entry[1]) };
+    }
     const key = topLevelKeyOf(op);
     if (key === undefined || !isPlainObject(op.value)) return op;
     let value: Record<string, unknown> | undefined;
-    for (const [leaf, defaults] of entries) {
-      const object = leaf.split('.').slice(0, -1);
+    for (const [dotted, defaults] of entries) {
+      const object = dotted.split('.');
       if (object.length < 2 || object[0] !== key) continue;
       if (valueAt(previous, object) === undefined) continue;
       if (firstAbsentIndex(value ?? op.value, object.slice(1)) === -1) continue;
@@ -189,44 +216,6 @@ export function withRemovedBlockDefaults(
 }
 
 /**
- * Top-level properties, per type, whose REMOVAL Cloud Control refuses
- * because a read-only member lives directly under them. Replacing each
- * object with only its live read-only members matches CloudFormation. Each entry is
- * MEASURED: Route 53 (go-to-k/cdkd#6690, us-east-1) refused
- * `remove /HostedZoneFeatures` and a `replace` without `ChangeHistory`
- * (`readOnlyProperties [/properties/HostedZoneFeatures/ChangeHistory] cannot
- * be updated`), and applied `replace /HostedZoneFeatures` holding only the
- * live `ChangeHistory`, disabling the change guardrails it had enabled.
- * MediaTailor (#8240) likewise needs the live ManifestEndpointPrefix
- * under both blocks. Sending just that prefix restores the DASH defaults
- * and preserves the HLS endpoint, as CloudFormation does.
- */
-export const REMOVED_TOP_LEVEL_AS_EMPTY: Readonly<Record<string, readonly string[]>> = {
-  'AWS::MediaTailor::PlaybackConfiguration': ['DashConfiguration', 'HlsConfiguration'],
-  'AWS::Route53::HostedZone': ['HostedZoneFeatures'],
-};
-
-/**
- * `patch` with each measured top-level `remove` ({@link REMOVED_TOP_LEVEL_AS_EMPTY})
- * sent as `replace` with an empty object, so {@link nestedReadOnlyGaps}
- * carries the live read-only member into it. The ops are copied, never mutated.
- */
-export function withMeasuredRemovalsAsEmpty(
-  patch: readonly JsonPatchOp[],
-  resourceType: string
-): JsonPatchOp[] {
-  const keys = Object.hasOwn(REMOVED_TOP_LEVEL_AS_EMPTY, resourceType)
-    ? REMOVED_TOP_LEVEL_AS_EMPTY[resourceType]!
-    : [];
-  if (keys.length === 0) return [...patch];
-  return patch.map((op) =>
-    op.op === 'remove' && keys.some((key) => op.path === `/${key}`)
-      ? { op: 'replace', path: op.path, value: {} }
-      : op
-  );
-}
-
-/**
  * The paths a whole-object `add` / `replace` op of `patch` must carry from
  * the live model for each nested READ-ONLY path (go-to-k/cdkd#6553):
  *
@@ -241,11 +230,10 @@ export function withMeasuredRemovalsAsEmpty(
  *   template asked for.
  *
  * - an object above the leaf is absent from the op's value but present in
- *   `previous`: the template REMOVED it. For a `resourceType` + leaf listed
- *   in {@link REMOVED_BLOCK_LEAF_CARRY}, the leaf itself, carried into the
- *   object {@link withRemovedBlockDefaults} writes with the measured
- *   defaults; for any other, nothing (#6554), and Cloud Control refuses the
- *   op loudly.
+ *   `previous`: the template REMOVED it. For a leaf under an object of
+ *   `resourceType` listed in {@link REMOVED_OBJECT_CARRY}, the leaf itself,
+ *   carried into the defaults {@link withMeasuredRemovedObjects} writes; for
+ *   any other, nothing (#6554), and Cloud Control refuses the op loudly.
  *
  * Without `previous` only the first rule applies. Each path is listed once.
  */
@@ -255,7 +243,7 @@ export function nestedReadOnlyGaps(
   previous?: Record<string, unknown>,
   resourceType?: string
 ): string[][] {
-  const measured = new Set(Object.keys(removedBlockEntries(resourceType)));
+  const measured = Object.keys(removedObjectEntries(resourceType)).map((object) => `${object}.`);
   const gaps: string[][] = [];
   const listed = new Set<string>();
   const list = (gap: string[]): void => {
@@ -285,7 +273,7 @@ export function nestedReadOnlyGaps(
       if (previous === undefined) continue;
       const object = path.slice(0, absent + 2);
       if (valueAt(previous, object) === undefined) list(object);
-      else if (measured.has(path.join('.'))) list([...path]);
+      else if (measured.some((object) => path.join('.').startsWith(object))) list([...path]);
     }
   }
   return gaps;

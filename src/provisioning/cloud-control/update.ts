@@ -70,8 +70,7 @@ import {
   nestedCreateOnlyGaps,
   nestedReadOnlyGaps,
   withCarriedCreateOnlyMembers,
-  withMeasuredRemovalsAsEmpty,
-  withRemovedBlockDefaults,
+  withMeasuredRemovedObjects,
   writesTopLevelObject,
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
@@ -570,12 +569,10 @@ export async function applyUpdateInIdLogScope(
     // go-to-k/cdkd#6561: an object above such a member that neither side
     // declares (an Athena workgroup's `EngineVersion`) is carried whole from
     // the live model; under one the previous side holds (removed), only a
-    // measured leaf is carried, inside its measured writable defaults
-    // (`REMOVED_BLOCK_LEAF_CARRY`).
-    // go-to-k/cdkd#6690: a measured top-level removal Cloud Control refuses
-    // over a read-only member is sent as an empty object, which the carry
-    // below completes with that member.
-    patch = withMeasuredRemovalsAsEmpty(patch, resourceType);
+    // measured object is written, as its measured writable defaults plus the
+    // live read-only members (`REMOVED_OBJECT_CARRY`, go-to-k/cdkd#6690,
+    // #8797), a top-level `remove` included.
+    patch = withMeasuredRemovedObjects(patch, cleanPreviousProperties, resourceType);
     if (writesTopLevelObject(patch)) {
       const [createOnlyPaths, readOnlyPaths] = await Promise.all([
         getCreateOnlyPropertyPaths(resourceType),
@@ -603,7 +600,6 @@ export async function applyUpdateInIdLogScope(
         ),
       ];
       if (gaps.length > 0) {
-        patch = withRemovedBlockDefaults(patch, cleanPreviousProperties, resourceType);
         const liveModel = await live.readRequired(carryPurpose(gaps));
         if (liveModel !== undefined) {
           patch = withCarriedCreateOnlyMembers(patch, gaps, liveModel);

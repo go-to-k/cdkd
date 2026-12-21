@@ -9,6 +9,7 @@ import { KEPT_13, RESET_13, refused13 } from './cc-top-level-removals-batch-13.j
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
+import { kept8797 } from './cc-top-level-removals-8797.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_7 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
@@ -167,7 +168,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   ['AWS::Config::StoredQuery', { QueryDescription: KEPT, Tags: RESET }],
   [
     'AWS::CustomerProfiles::Domain',
-    { DeadLetterQueueUrl: KEPT_13, DefaultEncryptionKey: KEPT_13, Matching: KEPT_13, Tags: RESET },
+    {
+      // #8797: a Cloud Control remove drags the read-only Readiness / Status;
+      // CloudFormation keeps each block enabled.
+      DataStore: kept8797('a Cloud Control remove drags the read-only Readiness'),
+      DeadLetterQueueUrl: KEPT_13,
+      DefaultEncryptionKey: KEPT_13,
+      Matching: KEPT_13,
+      RuleBasedMatching: kept8797('a Cloud Control remove drags the read-only Status'),
+      Tags: RESET,
+    },
   ],
   [
     'AWS::CustomerProfiles::ObjectType',

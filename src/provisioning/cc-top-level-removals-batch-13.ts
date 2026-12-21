@@ -7,6 +7,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts)
  */
+import { RESET_8797, kept8797 } from './cc-top-level-removals-8797.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_13 = { measuredOn: '2026-12-21', evidence: '#8040' } as const;
@@ -131,6 +132,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     {
       AllowedTools: KEPT_13,
       AuthorizerConfiguration: RESET_13,
+      // #8797: a Cloud Control remove drags the read-only runtime ARN, ID and name.
+      Environment: kept8797(
+        'a Cloud Control remove drags the read-only runtime ARN, ID and name, while ' +
+          'CloudFormation keeps the environment'
+      ),
       EnvironmentVariables: KEPT_13,
       MaxIterations: KEPT_13,
       MaxTokens: KEPT_13,
@@ -384,7 +390,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   ['AWS::Lightsail::Certificate', { Tags: RESET_13 }],
   [
     'AWS::Lightsail::Container',
-    { ContainerServiceDeployment: KEPT_13, IsDisabled: RESET_13, Tags: RESET_13 },
+    {
+      ContainerServiceDeployment: KEPT_13,
+      IsDisabled: RESET_13,
+      // #8797: sent as its measured carry shape.
+      PrivateRegistryAccess: RESET_8797,
+      Tags: RESET_13,
+    },
   ],
   [
     'AWS::Lightsail::Database',
@@ -409,7 +421,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     },
   ],
   ['AWS::Lightsail::Domain', { DomainEntries: RESET_13, Tags: RESET_13 }],
-  ['AWS::Lightsail::Instance', { AddOns: RESET_13, KeyPairName: KEPT_13, Tags: RESET_13 }],
+  [
+    'AWS::Lightsail::Instance',
+    {
+      AddOns: RESET_13,
+      // #8797: sent as its measured carry shape.
+      Hardware: RESET_8797,
+      KeyPairName: KEPT_13,
+      Networking: kept8797(
+        'a Cloud Control remove drags the read-only monthly transfer allowance and a ' +
+          'replace must re-send Ports, while CloudFormation keeps the open ports'
+      ),
+      Tags: RESET_13,
+    },
+  ],
   ['AWS::Lightsail::InstanceSnapshot', { Tags: RESET_13 }],
   ['AWS::Lightsail::KeyPair', { Tags: RESET_13 }],
   [

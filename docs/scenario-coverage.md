@@ -201,6 +201,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`cc-read-back-empty-lists`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-read-back-empty-lists/)
 - [`cc-read-back-resends`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-read-back-resends/)
 - [`cc-read-masked-members`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-read-masked-members/)
+- [`cc-read-only-block-removals`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-read-only-block-removals/)
 - [`cc-readback-omitted-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-readback-omitted-removal/)
 - [`cc-removal-lifted-refusals`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-removal-lifted-refusals/)
 - [`cc-removal-read-back-groups`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-removal-read-back-groups/)

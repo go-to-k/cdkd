@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 // `EngineVersion.EffectiveEngineVersion` and the update is refused. An object
 // absent from BOTH the previous and the desired properties is carried whole
 // from the live model; under one the template removed, only a MEASURED
-// read-only leaf's chain is carried (`REMOVED_BLOCK_LEAF_CARRY`; for Athena,
+// read-only leaf's chain is carried (`REMOVED_OBJECT_CARRY`; for Athena,
 // CloudFormation resets the removed writable member to its default and keeps
 // the read-only leaf), and any other path is carried nowhere (#6554).
 
@@ -38,7 +38,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import {
   nestedReadOnlyGaps,
-  withRemovedBlockDefaults,
+  withMeasuredRemovedObjects,
 } from '../../../src/provisioning/cc-nested-create-only-patch.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
@@ -62,7 +62,7 @@ describe('nestedReadOnlyGaps: an object above the leaf absent from both sides (g
     ]);
   });
 
-  it('lists only a MEASURED leaf under an object the template removed (the previous properties hold it)', () => {
+  it('lists only a leaf under a MEASURED object the template removed (the previous properties hold it)', () => {
     const removed = {
       WorkGroupConfiguration: { EngineVersion: { SelectedEngineVersion: 'AUTO' } },
     };
@@ -77,11 +77,15 @@ describe('nestedReadOnlyGaps: an object above the leaf absent from both sides (g
     for (const type of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
       expect(nestedReadOnlyGaps(patch, [EFFECTIVE], removed, type)).toEqual([]);
     }
+    // #8797: every read-only leaf under the measured object is carried.
+    const other = ['WorkGroupConfiguration', 'EngineVersion', 'Other'];
+    expect(nestedReadOnlyGaps(patch, [other], removed, 'AWS::Athena::WorkGroup')).toEqual([other]);
+    // A removed object the list does not name: nothing.
     expect(
       nestedReadOnlyGaps(
         patch,
-        [['WorkGroupConfiguration', 'EngineVersion', 'Other']],
-        removed,
+        [['WorkGroupConfiguration', 'Unmeasured', 'Leaf']],
+        { WorkGroupConfiguration: { Unmeasured: { Writable: 'old' } } },
         'AWS::Athena::WorkGroup'
       )
     ).toEqual([]);
@@ -121,7 +125,7 @@ describe('nestedReadOnlyGaps: an object above the leaf absent from both sides (g
   });
 });
 
-describe('withRemovedBlockDefaults (go-to-k/cdkd#6561)', () => {
+describe('withMeasuredRemovedObjects on a nested object (go-to-k/cdkd#6561)', () => {
   const TYPE = 'AWS::Athena::WorkGroup';
   const REMOVED = {
     WorkGroupConfiguration: { EngineVersion: { SelectedEngineVersion: 'Athena engine version 3' } },
@@ -130,7 +134,7 @@ describe('withRemovedBlockDefaults (go-to-k/cdkd#6561)', () => {
 
   it('writes the removed object as its measured writable defaults, on a copy', () => {
     const value = { EnforceWorkGroupConfiguration: true };
-    expect(withRemovedBlockDefaults(op(value), REMOVED, TYPE)).toEqual(
+    expect(withMeasuredRemovedObjects(op(value), REMOVED, TYPE)).toEqual(
       op({ EnforceWorkGroupConfiguration: true, EngineVersion: { SelectedEngineVersion: 'AUTO' } })
     );
     expect(value).toEqual({ EnforceWorkGroupConfiguration: true });
@@ -138,15 +142,15 @@ describe('withRemovedBlockDefaults (go-to-k/cdkd#6561)', () => {
 
   it('leaves the op alone when the template still declares the object or never did', () => {
     const declared = op({ EngineVersion: { SelectedEngineVersion: 'Athena engine version 3' } });
-    expect(withRemovedBlockDefaults(declared, REMOVED, TYPE)).toEqual(declared);
+    expect(withMeasuredRemovedObjects(declared, REMOVED, TYPE)).toEqual(declared);
     const never = op({ EnforceWorkGroupConfiguration: true });
-    expect(withRemovedBlockDefaults(never, { WorkGroupConfiguration: {} }, TYPE)).toEqual(never);
+    expect(withMeasuredRemovedObjects(never, { WorkGroupConfiguration: {} }, TYPE)).toEqual(never);
   });
 
   it('writes nothing for a type the list does not name, prototype keys included', () => {
     const patch = op({ EnforceWorkGroupConfiguration: true });
     for (const type of ['AWS::Other::Type', 'constructor', 'toString', '__proto__']) {
-      expect(withRemovedBlockDefaults(patch, REMOVED, type)).toEqual(patch);
+      expect(withMeasuredRemovedObjects(patch, REMOVED, type)).toEqual(patch);
     }
   });
 });
