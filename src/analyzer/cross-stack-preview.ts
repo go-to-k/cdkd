@@ -420,11 +420,13 @@ function readsNonLiteralCrossStackName(value: unknown): boolean {
   for (const [key, arg] of Object.entries(value as Record<string, unknown>)) {
     if (key === 'Fn::ImportValue' && typeof arg !== 'string') return true;
     if (key === 'Fn::GetStackOutput' && arg !== null && typeof arg === 'object') {
-      const { StackName, OutputName, Region } = arg as Record<string, unknown>;
+      const { StackName, OutputName, Region, RoleArn } = arg as Record<string, unknown>;
+      // A cross-account read never consults the preview.
       if (
-        typeof StackName !== 'string' ||
-        typeof OutputName !== 'string' ||
-        (Region !== undefined && typeof Region !== 'string')
+        RoleArn === undefined &&
+        (typeof StackName !== 'string' ||
+          typeof OutputName !== 'string' ||
+          (Region !== undefined && typeof Region !== 'string'))
       ) {
         return true;
       }

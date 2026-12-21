@@ -231,6 +231,16 @@ describe('previewProducerValues', () => {
     // CONTROL: nothing in this run is unknown, so the failed output stays out.
     expect(await reExport('none')).toBeUndefined();
     expect(await reExport('none', computedRegion)).toBeUndefined();
+    // CONTROL: a cross-account read never consults the preview.
+    const crossAccount = {
+      'Fn::GetStackOutput': {
+        StackName: 'A',
+        OutputName: 'X',
+        Region: { Ref: 'ProducerRegion' },
+        RoleArn: 'arn:aws:iam::111111111111:role/r',
+      },
+    };
+    expect(await reExport('unknown', crossAccount)).toBeUndefined();
   });
 
   it('previews an output of a nested stack the deploy updates as unknown', () => {
