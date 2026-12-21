@@ -230,20 +230,19 @@ export function withMeasuredRemovedObjects(
  *   template asked for.
  *
  * - an object above the leaf is absent from the op's value but present in
- *   `previous`: the template REMOVED it. For a leaf under an object of
- *   `resourceType` listed in {@link REMOVED_OBJECT_CARRY}, the leaf itself,
- *   carried into the defaults {@link withMeasuredRemovedObjects} writes; for
- *   any other, nothing (#6554), and Cloud Control refuses the op loudly.
+ *   `previous`: the template REMOVED it, and nothing is listed (#6554):
+ *   Cloud Control refuses the op loudly. A removal measured in
+ *   {@link REMOVED_OBJECT_CARRY} never reaches this rule:
+ *   {@link withMeasuredRemovedObjects} has already written the object as its
+ *   defaults, so the first rule lists the leaf.
  *
  * Without `previous` only the first rule applies. Each path is listed once.
  */
 export function nestedReadOnlyGaps(
   patch: readonly JsonPatchOp[],
   readOnlyPaths: ReadonlyArray<readonly string[]>,
-  previous?: Record<string, unknown>,
-  resourceType?: string
+  previous?: Record<string, unknown>
 ): string[][] {
-  const measured = Object.keys(removedObjectEntries(resourceType)).map((object) => `${object}.`);
   const gaps: string[][] = [];
   const listed = new Set<string>();
   const list = (gap: string[]): void => {
@@ -273,7 +272,6 @@ export function nestedReadOnlyGaps(
       if (previous === undefined) continue;
       const object = path.slice(0, absent + 2);
       if (valueAt(previous, object) === undefined) list(object);
-      else if (measured.some((object) => path.join('.').startsWith(object))) list([...path]);
     }
   }
   return gaps;

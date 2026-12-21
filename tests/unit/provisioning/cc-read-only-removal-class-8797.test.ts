@@ -187,11 +187,13 @@ describe('a Cloud Control removal never drags a read-only member (go-to-k/cdkd#8
       const paths = READ_ONLY_PATHS_SNAPSHOT.get(type)!;
       const result = withCarriedCreateOnlyMembers(
         written,
-        nestedReadOnlyGaps(written, paths, previous, type),
+        nestedReadOnlyGaps(written, paths, previous),
         live
       );
       expect(result).toHaveLength(1);
       expect(result[0]!.op).toBe('replace');
+      // The measured writable defaults go out with the members.
+      expect(result[0]!.value).toMatchObject(REMOVED_OBJECT_CARRY[type]![property]!);
       for (const member of topmost(members)) expect(valueAt(result[0]!.value, member)).toBe('live');
       expect(refusalsFor(type, property, live)).toEqual([]);
       return;
@@ -213,12 +215,38 @@ describe('a Cloud Control removal never drags a read-only member (go-to-k/cdkd#8
     ).toBe(true);
   });
 
-  it('writes every measured removal shape only for a measured row', () => {
+  it('writes every measured removal shape only for a measured row that sends it', () => {
     for (const [type, entries] of Object.entries(REMOVED_OBJECT_CARRY)) {
       for (const object of Object.keys(entries).filter((key) => !key.includes('.'))) {
-        expect(CC_TOP_LEVEL_REMOVALS.get(type)?.[object], `${type}.${object}`).toBeDefined();
+        // A kept row names no op; a carry entry would turn it into a write.
+        const row = CC_TOP_LEVEL_REMOVALS.get(type)?.[object];
+        expect(row, `${type}.${object}`).toBeDefined();
+        if (row!.verdict !== 'reset') expect(row!.omitRemoval, `${type}.${object}`).toBeUndefined();
       }
     }
+  });
+
+  it('sends the measured Lightsail shapes (#8797)', () => {
+    const send = (type: string, property: string, live: Record<string, unknown>) => {
+      const previous = { [property]: { Writable: 'old' } };
+      const written = withMeasuredRemovedObjects([{ op: 'remove', path: `/${property}` }], previous, type);
+      const paths = READ_ONLY_PATHS_SNAPSHOT.get(type)!;
+      return withCarriedCreateOnlyMembers(written, nestedReadOnlyGaps(written, paths, previous), live);
+    };
+    expect(
+      send('AWS::Lightsail::Instance', 'Hardware', { Hardware: { CpuCount: 2, RamSizeInGb: 1, Disks: [{}] } })
+    ).toEqual([{ op: 'replace', path: '/Hardware', value: { CpuCount: 2, RamSizeInGb: 1, Disks: [] } }]);
+    expect(
+      send('AWS::Lightsail::Container', 'PrivateRegistryAccess', {
+        PrivateRegistryAccess: { EcrImagePullerRole: { PrincipalArn: 'arn', IsActive: true } },
+      })
+    ).toEqual([
+      {
+        op: 'replace',
+        path: '/PrivateRegistryAccess',
+        value: { EcrImagePullerRole: { IsActive: false, PrincipalArn: 'arn' } },
+      },
+    ]);
   });
 
   it('lists no exemption the population does not hold', () => {

@@ -595,8 +595,7 @@ export async function applyUpdateInIdLogScope(
         ...nestedReadOnlyGaps(
           patch,
           (readOnlyPaths ?? []).map((path) => path.split('.')),
-          cleanPreviousProperties,
-          resourceType
+          cleanPreviousProperties
         ),
       ];
       if (gaps.length > 0) {

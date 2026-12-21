@@ -75,6 +75,7 @@ export function provenReadOnlyRemovalRefusal(
   const memberName = [property, ...member].join('.');
   return {
     verdict: 'refuse-cc-cannot',
+    // The class's evidence (#8797's measurement), not a measurement of this pair.
     measuredOn: '2026-12-21',
     evidence: '#8797',
     onlyViaCloudControl: true,

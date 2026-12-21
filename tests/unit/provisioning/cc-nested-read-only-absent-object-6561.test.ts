@@ -62,32 +62,34 @@ describe('nestedReadOnlyGaps: an object above the leaf absent from both sides (g
     ]);
   });
 
-  it('lists only a leaf under a MEASURED object the template removed (the previous properties hold it)', () => {
+  it('lists a leaf under a MEASURED removed object once its defaults are written, else nothing', () => {
     const removed = {
       WorkGroupConfiguration: { EngineVersion: { SelectedEngineVersion: 'AUTO' } },
     };
     const patch = op({ EnforceWorkGroupConfiguration: true });
-    expect(nestedReadOnlyGaps(patch, [EFFECTIVE], removed, 'AWS::Athena::WorkGroup')).toEqual([
-      EFFECTIVE,
-    ]);
-    // The same shape on a type or a leaf the list does not name: nothing (#6554).
-    expect(nestedReadOnlyGaps(patch, [EFFECTIVE], removed, 'AWS::Other::Type')).toEqual([]);
-    expect(nestedReadOnlyGaps(patch, [EFFECTIVE], removed)).toEqual([]);
-    // A type named like an Object.prototype key reads no prototype member.
-    for (const type of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
-      expect(nestedReadOnlyGaps(patch, [EFFECTIVE], removed, type)).toEqual([]);
-    }
-    // #8797: every read-only leaf under the measured object is carried.
     const other = ['WorkGroupConfiguration', 'EngineVersion', 'Other'];
-    expect(nestedReadOnlyGaps(patch, [other], removed, 'AWS::Athena::WorkGroup')).toEqual([other]);
-    // A removed object the list does not name: nothing.
+    const written = withMeasuredRemovedObjects(patch, removed, 'AWS::Athena::WorkGroup');
+    // #8797: every read-only leaf under the measured object is carried.
+    expect(nestedReadOnlyGaps(written, [EFFECTIVE, other], removed)).toEqual([EFFECTIVE, other]);
+    // The removed object without its defaults (any other type, or a
+    // prototype-named one): nothing (#6554), and Cloud Control refuses loudly.
+    for (const type of ['AWS::Other::Type', 'constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const unwritten = withMeasuredRemovedObjects(patch, removed, type);
+      expect(nestedReadOnlyGaps(unwritten, [EFFECTIVE], removed)).toEqual([]);
+    }
+    expect(nestedReadOnlyGaps(patch, [EFFECTIVE], removed)).toEqual([]);
+  });
+
+  it('carries nothing into a measured top-level block the template empties but keeps', () => {
+    // #8797 review: `PrivateRegistryAccess: {}` is declared, not removed, so no
+    // measured defaults (`IsActive: false`) are written; carrying the leaf
+    // alone would leave the role active, which a silent keep would hide.
+    const previous = { PrivateRegistryAccess: { EcrImagePullerRole: { IsActive: true } } };
+    const emptied: JsonPatchOp[] = [{ op: 'add', path: '/PrivateRegistryAccess', value: {} }];
+    const written = withMeasuredRemovedObjects(emptied, previous, 'AWS::Lightsail::Container');
+    expect(written).toEqual(emptied);
     expect(
-      nestedReadOnlyGaps(
-        patch,
-        [['WorkGroupConfiguration', 'Unmeasured', 'Leaf']],
-        { WorkGroupConfiguration: { Unmeasured: { Writable: 'old' } } },
-        'AWS::Athena::WorkGroup'
-      )
+      nestedReadOnlyGaps(written, [['PrivateRegistryAccess', 'EcrImagePullerRole', 'PrincipalArn']], previous)
     ).toEqual([]);
   });
 

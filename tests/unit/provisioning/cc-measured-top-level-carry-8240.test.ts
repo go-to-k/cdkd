@@ -118,7 +118,7 @@ describe('measured top-level block removals (#8240)', () => {
       const patch = [{ op: 'remove', path }] as const;
       const written = withMeasuredRemovedObjects(patch, previous, type);
       expect(written).toEqual([{ op: 'replace', path, value: entries[key] }]);
-      const gaps = nestedReadOnlyGaps(written, paths, previous, type);
+      const gaps = nestedReadOnlyGaps(written, paths, previous);
       expect(gaps).toEqual(leaves);
       const result = withCarriedCreateOnlyMembers(written, gaps, live);
       expect(result).toEqual([{ op: 'replace', path, value: expected }]);
