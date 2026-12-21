@@ -8,6 +8,7 @@
  * four characters; the API's public `ApiId` and every other identifier render
  * unchanged. CloudFormation itself still receives the real value.
  */
+import { inspect } from 'node:util';
 import { afterEach, describe, it, expect, vi } from 'vite-plus/test';
 
 import { submitImportChangeSet } from '../../../src/cli/commands/export.js';
@@ -106,7 +107,16 @@ describe('IMPORT failure text masks a credential identifier CloudFormation quote
       sent
     );
     await submitImportChangeSet(client, 'S', { Resources: {} }, [KEY_IMPORT], []).catch(() => {});
-    expect(sent[0]?.['ResourcesToImport']).toEqual([KEY_IMPORT]);
+    // Against the independent constants: masking the submitted object in place
+    // would change KEY_IMPORT too, and a comparison with it would still pass.
+    expect(sent[0]?.['ResourcesToImport']).toEqual([
+      {
+        ResourceType: 'AWS::AppSync::ApiKey',
+        LogicalResourceId: 'Key',
+        ResourceIdentifier: { ApiId: API_ID, ApiKeyId: 'da2-0123456789abcdefghijklmn' },
+      },
+    ]);
+    expect(KEY_IMPORT.ResourceIdentifier.ApiKeyId).toBe(KEY);
   });
 
   it('the changeset-creation StatusReason', async () => {
@@ -164,8 +174,39 @@ describe('IMPORT failure text masks a credential identifier CloudFormation quote
       []
     ).catch((e: unknown) => e as Error);
     expect(error).toBeInstanceOf(Error);
+    // The waiter's own diagnostic survives, with the key masked inside it.
+    expect(error?.message).toContain(`Resource with identifier ${MASKED} could not be found`);
     expect(error?.message).not.toContain(KEY);
     expect(error?.stack ?? '').not.toContain(KEY);
+    // Printing an Error prints its own properties too (the waiter's `reason`).
+    expect(inspect(error, { depth: 10 })).not.toContain(KEY);
+  });
+
+  it("a raw SDK error's own properties, rethrown when no failure summary exists", async () => {
+    const client = cfn({
+      CreateChangeSetCommand: () => ({}),
+      DescribeChangeSetCommand: () => ({ Status: 'CREATE_COMPLETE', ExecutionStatus: 'AVAILABLE' }),
+      ExecuteChangeSetCommand: () => {
+        // An SDK service error carries fields beside its message, and printing
+        // an Error prints them.
+        throw Object.assign(new Error('ValidationError'), {
+          name: 'ValidationError',
+          detail: { reason: QUOTING },
+        });
+      },
+      DescribeStackEventsCommand: () => ({ StackEvents: [] }),
+      DeleteChangeSetCommand: () => ({}),
+    });
+    const error = await submitImportChangeSet(
+      client,
+      'S',
+      { Resources: {} },
+      [KEY_IMPORT],
+      []
+    ).catch((e: unknown) => e as Error & { detail?: { reason?: string } });
+    expect(error?.message).toBe('ValidationError');
+    expect(error?.detail?.reason).toBe(`Resource with identifier ${MASKED} could not be found`);
+    expect(inspect(error, { depth: 10 })).not.toContain(KEY);
   });
 
   it('each per-resource ResourceStatusReason in the execute-failure summary', async () => {
@@ -205,5 +246,6 @@ describe('IMPORT failure text masks a credential identifier CloudFormation quote
     expect(cause).toBeInstanceOf(Error);
     expect(cause?.message).toContain(MASKED);
     expect(cause?.message).not.toContain(KEY);
+    expect(inspect(error, { depth: 10 })).not.toContain(KEY);
   });
 });

@@ -436,14 +436,20 @@ export async function submitImportChangeSet(
 }
 
 /**
- * `err` with every `secrets` value masked in its `message` and `stack`, in
- * place. An SDK waiter's error carries the last response it polled, whose
- * reason can quote a submitted import identifier (#8816).
+ * `err` with every `secrets` value masked in its `message`, `stack` and every
+ * other own property, in place. An SDK waiter's error carries the last
+ * response it polled (in its message and its `reason`), whose reason can quote
+ * a submitted import identifier, and printing an Error prints its own
+ * properties too (#8816).
  */
 function withSecretsMasked(err: unknown, secrets: readonly string[]): unknown {
   if (secrets.length === 0 || !(err instanceof Error)) return err;
   err.message = maskSecretSegmentsDeep(err.message, secrets);
   if (typeof err.stack === 'string') err.stack = maskSecretSegmentsDeep(err.stack, secrets);
+  const fields = err as unknown as Record<string, unknown>;
+  for (const key of Object.keys(fields)) {
+    fields[key] = maskSecretSegmentsDeep(fields[key], secrets);
+  }
   return err;
 }
 
