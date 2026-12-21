@@ -104,10 +104,14 @@ cleanup() {
     sleep 10
   done
   aws customer-profiles delete-domain --domain-name "${DOMAIN}" --region "${REGION}" >/dev/null 2>&1 || true
-  local name mem
+  local name mem mems="${MEMORY_ID} ${RB_MEMORY_ID}"
   for name in "${HARNESS_NAME}" "${RB_HARNESS_NAME}"; do
     id="$(harness_id "${name}" 2>/dev/null)"
     if [ -n "${id}" ]; then
+      # Its managed memory too, even when the run stopped before recording it.
+      mem="$(aws bedrock-agentcore-control get-harness --harness-id "${id}" --region "${REGION}" \
+        --query 'harness.memory.managedMemoryConfiguration.arn' --output text 2>/dev/null)"
+      [ -n "${mem}" ] && [ "${mem}" != "None" ] && mems="${mems} ${mem##*/}"
       aws bedrock-agentcore-control delete-harness --harness-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
       # Wait it out, so a rerun's create does not meet a harness still deleting.
       for i in $(seq 1 24); do
@@ -116,8 +120,8 @@ cleanup() {
       done
     fi
   done
-  for mem in "${MEMORY_ID}" "${RB_MEMORY_ID}"; do
-    [ -n "${mem}" ] && aws bedrock-agentcore-control delete-memory --memory-id "${mem}" --region "${REGION}" >/dev/null 2>&1
+  for mem in ${mems}; do
+    aws bedrock-agentcore-control delete-memory --memory-id "${mem}" --region "${REGION}" >/dev/null 2>&1
   done
   for p in $(aws iam list-role-policies --role-name "${ROLE}" --query 'PolicyNames' --output text 2>/dev/null); do
     aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${p}" >/dev/null 2>&1 || true
@@ -280,12 +284,17 @@ RC=$?
 set -e
 mask <"${LOG}"
 [ "${RC}" != "0" ] || { echo "FAIL: phase 4 deploy exited 0; the failing queue did not fail" >&2; exit 1; }
-for needle in "RollbackHarness (AWS::BedrockAgentCore::Harness): Memory is kept, not removed" \
+# The queue's failed CREATE is what rolled the deploy back.
+for needle in "FailingQueue (AWS::SQS::Queue): the failed CREATE recorded no physical id" \
+  "RollbackHarness (AWS::BedrockAgentCore::Harness): Memory is kept, not removed" \
   "Cloud Control would also remove the read-only Memory.ManagedMemoryConfiguration.Arn" \
   "RollbackHarness restored successfully"; do
   grep -qF "${needle}" "${LOG}" || { echo "FAIL: phase 4 output lacks '${needle}'" >&2; exit 1; }
 done
-RB_READ="$(aws bedrock-agentcore-control get-harness --harness-id "${RB_HID}" --region "${REGION}" --output json)" || exit 1
+RB_READ="$(aws bedrock-agentcore-control get-harness --harness-id "${RB_HID}" --region "${REGION}" --output json 2>&1)" || {
+  echo "FAIL: reading harness ${RB_HID} failed: $(mask <<<"${RB_READ}")" >&2
+  exit 1
+}
 RB_MEMORY_ARN="$(jq -r '.harness.memory.managedMemoryConfiguration.arn // empty' <<<"${RB_READ}")"
 RB_MEMORY_ID="${RB_MEMORY_ARN##*/}"
 [ -n "${RB_MEMORY_ARN}" ] || { echo "FAIL: the rollback harness holds no managed memory after the rollback" >&2; exit 1; }
