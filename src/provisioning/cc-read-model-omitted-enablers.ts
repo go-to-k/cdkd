@@ -181,19 +181,6 @@ export function withMeasuredFeatureKeysAsDeclared(
   );
 }
 
-/**
- * go-to-k/cdkd#8800 review: `args` with every send of a template bag passed
- * through {@link offFeatureRemovalsFor} against the LATEST read model any of
- * its reads returned: a re-send adds the removal when that model holds a
- * setting, and drops an undeclared key's `remove` when it no longer holds the
- * key (Cloud Control refuses a `remove` of an absent path). With no model read
- * (the read failed, throttled or not: `UpdateLiveModel.read` answers
- * `undefined` for both), the send goes as generated, as #6294 decided: on a
- * Cloud Control update a still-throttled read has already refused before this
- * runs (`requireFeatureKeysModel`, go-to-k/cdkd#8814), so only a failure a
- * re-run will not clear gets here. Every other type, or a non-template bag,
- * gets `args` back.
- */
 type ModelRead = () => Promise<Record<string, unknown> | undefined>;
 const latestModels = new WeakMap<ModelRead, Record<string, unknown>>();
 
@@ -216,6 +203,19 @@ export function latestModelReadThrough(read: ModelRead): Record<string, unknown>
   return latestModels.get(read);
 }
 
+/**
+ * go-to-k/cdkd#8800 review: `args` with every send of a template bag passed
+ * through {@link offFeatureRemovalsFor} against the LATEST read model any of
+ * its reads returned: a re-send adds the removal when that model holds a
+ * setting, and drops an undeclared key's `remove` when it no longer holds the
+ * key (Cloud Control refuses a `remove` of an absent path). With no model read
+ * (the read failed, throttled or not: `UpdateLiveModel.read` answers
+ * `undefined` for both), the send goes as generated, as #6294 decided: on a
+ * Cloud Control update a still-throttled read has already refused before this
+ * runs (`requireFeatureKeysModel`, go-to-k/cdkd#8814), so only a failure a
+ * re-run will not clear gets here. Every other type, or a non-template bag,
+ * gets `args` back.
+ */
 export function withOffFeatureSettingsGuard<
   A extends {
     resourceType?: string | undefined;

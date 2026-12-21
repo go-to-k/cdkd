@@ -165,8 +165,8 @@ export function absentDeclaredKeyResender<T>(args: {
 }): (patch: readonly JsonPatchOp[]) => Promise<T> {
   const budget = args.budget ?? { used: false, learned: [] };
   const topKey = (op: JsonPatchOp): string | undefined => parsePointer(op.path)?.[0];
-  // #8814: the LATEST model read through `readLiveModel`, this re-send's or a later retry's,
-  // decides the off-feature removal of every send (a #8145 retry rebuilds from an older read).
+  // #8814: the re-send's removal follows the LATEST model read through `readLiveModel`; the
+  // guard around this sender recomputes every other send from the same model.
   const recomputed = (ops: readonly JsonPatchOp[]): JsonPatchOp[] => [
     ...offFeatureRemovalsFor(
       args.resourceType,
@@ -179,7 +179,7 @@ export function absentDeclaredKeyResender<T>(args: {
     const written = new Set(patch.map(topKey));
     const out = [...patch, ...budget.learned.filter((op) => !written.has(topKey(op)))];
     try {
-      return await args.send(recomputed(out));
+      return await args.send(out);
     } catch (error) {
       if (budget.used) throw error;
       const keys = requiredTopLevelKeysNamedIn(error);
