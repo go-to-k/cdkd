@@ -13,6 +13,11 @@
 
 set -euo pipefail
 
+# An ARN printed names the account: mask it, on every stderr line too (an AWS
+# CLI error quotes the ARN it was given).
+mask() { sed -E 's/:[0-9]{12}:/:<ACCOUNT_ID>:/g'; }
+exec 2> >(mask >&2)
+
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
 # A destroy/leak assertion must distinguish "not found" from any other probe
 # failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
@@ -60,8 +65,6 @@ LOG=""
 MEMORY_ID=""
 RB_MEMORY_ID=""
 
-# An ARN printed in a failure names the account: mask it.
-mask() { sed -E 's/:[0-9]{12}:/:<ACCOUNT_ID>:/g'; }
 
 # Every page of ListHarnesses, then the id of the named harness (default: the
 # first one; empty when none). A failed call fails the run rather than reading
@@ -82,54 +85,70 @@ wait_for() {
     [ "${got}" = "${want}" ] && return 0
     sleep 5
   done
-  echo "FAIL: ${desc}: got '${got}', expected '${want}'" >&2
+  echo "FAIL: ${desc}: got '$(mask <<<"${got}")', expected '${want}'" >&2
   exit 1
 }
 
+# The cleanup deletes only what this stack's state records or this run read:
+# never a fixed name alone, so another run's resources of the same names stay.
 cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -n "${LOG}" ] && rm -f "${LOG}"
-  [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  local i out id
-  aws lightsail delete-instance --instance-name "${INSTANCE}" --region "${REGION}" >/dev/null 2>&1 || true
-  # An attached disk cannot be deleted; retry while the instance goes away.
-  for i in $(seq 1 18); do
-    out="$(aws lightsail delete-disk --disk-name "${DISK}" --region "${REGION}" 2>&1)" && break
-    grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" && break
-    sleep 10
+  local st instance disk domain role harnesses mems i out id mem
+  st="$(aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - 2>/dev/null)"
+  owned() { jq -r --arg id "$1" '.resources[$id].physicalId // empty' <<<"${st}" 2>/dev/null; }
+  instance="$(owned Instance)"
+  disk="$(owned ExtraDisk)"
+  domain="$(owned Domain)"
+  role="$(owned HarnessRoleB55BF37F)"
+  harnesses="${HID:-} ${RB_HID:-}"
+  for id in "$(owned Harness)" "$(owned RollbackHarness)"; do
+    [ -n "${id}" ] && harnesses="${harnesses} ${id##*/}"
   done
-  for i in $(seq 1 18); do
-    out="$(aws lightsail get-disk --disk-name "${DISK}" --region "${REGION}" 2>&1)" || break
-    sleep 10
+  mems="${MEMORY_ID} ${RB_MEMORY_ID} $(jq -r '[.resources.Harness, .resources.RollbackHarness]
+    | map(.observedProperties.Memory.ManagedMemoryConfiguration.Arn // empty) | map(split("/") | last) | join(" ")' \
+    <<<"${st}" 2>/dev/null)"
+  [ -n "${st}" ] && [ -f "${LOCAL_DIST}" ] &&
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  [ -n "${instance}" ] && aws lightsail delete-instance --instance-name "${instance}" --region "${REGION}" >/dev/null 2>&1
+  if [ -n "${disk}" ]; then
+    # An attached disk cannot be deleted; retry while the instance goes away.
+    for i in $(seq 1 18); do
+      out="$(aws lightsail delete-disk --disk-name "${disk}" --region "${REGION}" 2>&1)" && break
+      grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" && break
+      sleep 10
+    done
+    for i in $(seq 1 18); do
+      out="$(aws lightsail get-disk --disk-name "${disk}" --region "${REGION}" 2>&1)" || break
+      sleep 10
+    done
+  fi
+  [ -n "${domain}" ] && aws customer-profiles delete-domain --domain-name "${domain}" --region "${REGION}" >/dev/null 2>&1
+  for id in $(tr ' ' '\n' <<<"${harnesses}" | sort -u); do
+    # Its managed memory too, even when the run stopped before recording it.
+    mem="$(aws bedrock-agentcore-control get-harness --harness-id "${id}" --region "${REGION}" \
+      --query 'harness.memory.managedMemoryConfiguration.arn' --output text 2>/dev/null)"
+    [ -n "${mem}" ] && [ "${mem}" != "None" ] && mems="${mems} ${mem##*/}"
+    aws bedrock-agentcore-control delete-harness --harness-id "${id}" --region "${REGION}" >/dev/null 2>&1
+    # Wait it out, so a rerun's create does not meet a harness still deleting.
+    for i in $(seq 1 24); do
+      out="$(aws bedrock-agentcore-control get-harness --harness-id "${id}" --region "${REGION}" 2>&1)" || break
+      sleep 5
+    done
   done
-  aws customer-profiles delete-domain --domain-name "${DOMAIN}" --region "${REGION}" >/dev/null 2>&1 || true
-  local name mem mems="${MEMORY_ID} ${RB_MEMORY_ID}"
-  for name in "${HARNESS_NAME}" "${RB_HARNESS_NAME}"; do
-    id="$(harness_id "${name}" 2>/dev/null)"
-    if [ -n "${id}" ]; then
-      # Its managed memory too, even when the run stopped before recording it.
-      mem="$(aws bedrock-agentcore-control get-harness --harness-id "${id}" --region "${REGION}" \
-        --query 'harness.memory.managedMemoryConfiguration.arn' --output text 2>/dev/null)"
-      [ -n "${mem}" ] && [ "${mem}" != "None" ] && mems="${mems} ${mem##*/}"
-      aws bedrock-agentcore-control delete-harness --harness-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
-      # Wait it out, so a rerun's create does not meet a harness still deleting.
-      for i in $(seq 1 24); do
-        [ -z "$(harness_id "${name}" 2>/dev/null)" ] && break
-        sleep 5
-      done
-    fi
-  done
-  for mem in ${mems}; do
+  for mem in $(tr ' ' '\n' <<<"${mems}" | sort -u); do
     aws bedrock-agentcore-control delete-memory --memory-id "${mem}" --region "${REGION}" >/dev/null 2>&1
   done
-  for p in $(aws iam list-role-policies --role-name "${ROLE}" --query 'PolicyNames' --output text 2>/dev/null); do
-    aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${p}" >/dev/null 2>&1 || true
-  done
-  aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
-  if [ -n "${STATE_BUCKET:-}" ]; then
-    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
-    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+  if [ -n "${role}" ]; then
+    for p in $(aws iam list-role-policies --role-name "${role}" --query 'PolicyNames' --output text 2>/dev/null); do
+      aws iam delete-role-policy --role-name "${role}" --policy-name "${p}" >/dev/null 2>&1
+    done
+    aws iam delete-role --role-name "${role}" >/dev/null 2>&1
+  fi
+  if [ -n "${st}" ]; then
+    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
   fi
   set -eu
 }
@@ -137,7 +156,9 @@ cleanup() {
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
 # The traps come only now, so a missing bucket or build above exits before
-# the cleanup deletes any of this fixture's fixed-name resources.
+# the cleanup runs. A leftover of an earlier run is swept only when this
+# stack's state records it; one no state records makes the deploy fail on the
+# fixed name instead of being deleted.
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
