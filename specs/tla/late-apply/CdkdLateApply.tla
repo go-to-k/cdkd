@@ -172,7 +172,7 @@
    snapshot held the previous record's value, and the read still shows that
    snapshot and not d (observed-capture.ts:344; observed-capture-unapplied.ts:120,
    :167).  A P the provider reports in transition is left unnamed
-   (`hide`, observed-capture-unapplied.ts:200).  A dropped write is modelled
+   (`hide`, observed-capture-unapplied.ts:205).  A dropped write is modelled
    on the success path only: a failure saves no snapshot, so drift compares
    live against the record itself.  DR.cfg (an SDK route, no lag) holds
    RecordTruthful; DR-prefix.cfg (DrainMark FALSE) violates it: the update
