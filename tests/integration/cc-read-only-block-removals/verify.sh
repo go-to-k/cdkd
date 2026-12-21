@@ -6,7 +6,10 @@
 # is detached, the ports stay) and a measured KEPT one (Customer Profiles
 # RuleBasedMatching: no op, matching stays enabled). Phase 3 removes an
 # UNMEASURED block whose read-only member the record holds (AgentCore harness
-# Memory with a managed memory ARN): refused at plan, AWS untouched.
+# Memory with a managed memory ARN): refused at plan, AWS untouched. Phase 4
+# (#8811) adds Memory to a second harness beside a queue that fails to create:
+# the rollback keeps the block rather than failing on Cloud Control's refusal,
+# and phase 5, without it, is refused at plan.
 
 set -euo pipefail
 
@@ -50,20 +53,23 @@ INSTANCE="cdkd-rorb-instance"
 DISK="cdkd-rorb-disk"
 DOMAIN="cdkd_rorb_domain"
 HARNESS_NAME="cdkd_rorb_harness"
+RB_HARNESS_NAME="cdkd_rorb_rb_harness"
 ROLE="cdkd-rorb-harness-role"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG=""
 MEMORY_ID=""
+RB_MEMORY_ID=""
 
 # An ARN printed in a failure names the account: mask it.
 mask() { sed -E 's/:[0-9]{12}:/:<ACCOUNT_ID>:/g'; }
 
-# Every page of ListHarnesses, then the id of the harness this fixture names
-# (empty when none). A failed call fails the run rather than reading as "gone".
-harness_id() {
-  local out
+# Every page of ListHarnesses, then the id of the named harness (default: the
+# first one; empty when none). A failed call fails the run rather than reading
+# as "gone".
+harness_id() { # usage: harness_id [name]
+  local out name="${1:-${HARNESS_NAME}}"
   out="$(aws bedrock-agentcore-control list-harnesses --region "${REGION}" --output json)" || return 1
-  jq -r --arg n "${HARNESS_NAME}" '[.harnesses[] | select(.harnessName == $n) | .harnessId][0] // empty' <<<"${out}"
+  jq -r --arg n "${name}" '[.harnesses[] | select(.harnessName == $n) | .harnessId][0] // empty' <<<"${out}"
 }
 
 # wait_for <description> <expected> <command...>: re-read until the command
@@ -98,18 +104,21 @@ cleanup() {
     sleep 10
   done
   aws customer-profiles delete-domain --domain-name "${DOMAIN}" --region "${REGION}" >/dev/null 2>&1 || true
-  id="$(harness_id 2>/dev/null)"
-  if [ -n "${id}" ]; then
-    aws bedrock-agentcore-control delete-harness --harness-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
-    # Wait it out, so a rerun's create does not meet a harness still deleting.
-    for i in $(seq 1 24); do
-      [ -z "$(harness_id 2>/dev/null)" ] && break
-      sleep 5
-    done
-  fi
-  if [ -n "${MEMORY_ID}" ]; then
-    aws bedrock-agentcore-control delete-memory --memory-id "${MEMORY_ID}" --region "${REGION}" >/dev/null 2>&1 || true
-  fi
+  local name mem
+  for name in "${HARNESS_NAME}" "${RB_HARNESS_NAME}"; do
+    id="$(harness_id "${name}" 2>/dev/null)"
+    if [ -n "${id}" ]; then
+      aws bedrock-agentcore-control delete-harness --harness-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
+      # Wait it out, so a rerun's create does not meet a harness still deleting.
+      for i in $(seq 1 24); do
+        [ -z "$(harness_id "${name}" 2>/dev/null)" ] && break
+        sleep 5
+      done
+    fi
+  done
+  for mem in "${MEMORY_ID}" "${RB_MEMORY_ID}"; do
+    [ -n "${mem}" ] && aws bedrock-agentcore-control delete-memory --memory-id "${mem}" --region "${REGION}" >/dev/null 2>&1
+  done
   for p in $(aws iam list-role-policies --role-name "${ROLE}" --query 'PolicyNames' --output text 2>/dev/null); do
     aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${p}" >/dev/null 2>&1 || true
   done
@@ -262,6 +271,51 @@ jq -e --arg arn "${MEMORY_ARN}" '.s == "READY" and .m.managedMemoryConfiguration
 }
 echo "    OK: refused at plan with the cause; harness and record untouched"
 
+echo "==> Phase 4: add the rollback harness Memory beside a failing queue: the rollback keeps it"
+RB_HID="$(harness_id "${RB_HARNESS_NAME}")" || exit 1
+[ -n "${RB_HID}" ] || { echo "FAIL: harness ${RB_HARNESS_NAME} not listed" >&2; exit 1; }
+set +e
+deploy 4 >"${LOG}" 2>&1
+RC=$?
+set -e
+mask <"${LOG}"
+[ "${RC}" != "0" ] || { echo "FAIL: phase 4 deploy exited 0; the failing queue did not fail" >&2; exit 1; }
+for needle in "RollbackHarness (AWS::BedrockAgentCore::Harness): Memory is kept, not removed" \
+  "Cloud Control would also remove the read-only Memory.ManagedMemoryConfiguration.Arn" \
+  "RollbackHarness restored successfully"; do
+  grep -qF "${needle}" "${LOG}" || { echo "FAIL: phase 4 output lacks '${needle}'" >&2; exit 1; }
+done
+RB_READ="$(aws bedrock-agentcore-control get-harness --harness-id "${RB_HID}" --region "${REGION}" --output json)" || exit 1
+RB_MEMORY_ARN="$(jq -r '.harness.memory.managedMemoryConfiguration.arn // empty' <<<"${RB_READ}")"
+RB_MEMORY_ID="${RB_MEMORY_ARN##*/}"
+[ -n "${RB_MEMORY_ARN}" ] || { echo "FAIL: the rollback harness holds no managed memory after the rollback" >&2; exit 1; }
+STATE="$(state_json)"
+jq -e '.resources.RollbackHarness.provisionedBy == "cc-api" and
+    (.resources.RollbackHarness.properties.Memory.ManagedMemoryConfiguration.EventExpiryDuration == 30) and
+    (.resources | has("FailingQueue") | not)' >/dev/null <<<"${STATE}" || {
+  echo "FAIL: the RollbackHarness record does not keep Memory, or the queue was recorded" >&2
+  exit 1
+}
+echo "    OK: rollback kept the Memory block (managed memory ${RB_MEMORY_ID}), harness restored, record keeps it"
+RB_RECORD_BEFORE="$(jq -cS '.resources.RollbackHarness' <<<"${STATE}")"
+
+echo "==> Phase 5: the template without the kept Memory: refused at plan"
+set +e
+deploy 5 >"${LOG}" 2>&1
+RC=$?
+set -e
+mask <"${LOG}"
+[ "${RC}" != "0" ] || { echo "FAIL: phase 5 deploy exited 0; the kept Memory removal was not refused" >&2; exit 1; }
+for needle in "Refusing to deploy" "No resource was changed" "RollbackHarness" \
+  "Cloud Control would also remove the read-only Memory.ManagedMemoryConfiguration.Arn"; do
+  grep -qF "${needle}" "${LOG}" || { echo "FAIL: phase 5 output lacks '${needle}'" >&2; exit 1; }
+done
+[ "$(state_json | jq -cS '.resources.RollbackHarness')" = "${RB_RECORD_BEFORE}" ] || {
+  echo "FAIL: the RollbackHarness record changed after the refused deploy" >&2
+  exit 1
+}
+echo "    OK: refused at plan; record untouched"
+
 echo "==> Destroy"
 RORB_PHASE=2 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -290,8 +344,20 @@ for _ in $(seq 1 36); do
   sleep 5
 done
 [ -z "${GONE}" ] && { echo "FAIL: managed memory ${MEMORY_ID} still exists after destroy" >&2; exit 1; }
+GONE=""
+for _ in $(seq 1 36); do
+  if gone_probe aws bedrock-agentcore-control get-harness --harness-id "${RB_HID}" --region "${REGION}"; then GONE=1; break; fi
+  sleep 5
+done
+[ -z "${GONE}" ] && { echo "FAIL: harness ${RB_HID} still exists after destroy" >&2; exit 1; }
+GONE=""
+for _ in $(seq 1 36); do
+  if gone_probe aws bedrock-agentcore-control get-memory --memory-id "${RB_MEMORY_ID}" --region "${REGION}"; then GONE=1; break; fi
+  sleep 5
+done
+[ -z "${GONE}" ] && { echo "FAIL: managed memory ${RB_MEMORY_ID} still exists after destroy" >&2; exit 1; }
 assert_gone "role ${ROLE} still exists after destroy" aws iam get-role --role-name "${ROLE}"
-echo "    OK: instance, disk, domain, harness, its managed memory and role gone"
+echo "    OK: instance, disk, domain, both harnesses, their managed memories and role gone"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state gone"
 trap - EXIT INT TERM
