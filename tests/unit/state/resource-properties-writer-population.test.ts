@@ -114,16 +114,6 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'transient',
     why: 'A comparison record for the rollback plan, never saved.',
   },
-  'src/deployment/rollback-executor/replay-cc-removal-keep.ts#keepRecordedCcRemovals': {
-    sites: 1,
-    kind: 'transient',
-    why: 'A proof record of the forward record and the read-back (go-to-k/cdkd#8811), never saved.',
-  },
-  'src/deployment/rollback-executor/replay-cc-removal-keep.ts#keepLiveCcRemovals': {
-    sites: 1,
-    kind: 'transient',
-    why: 'A proof record of the attempted bag and the readback (go-to-k/cdkd#8811), never saved.',
-  },
   'src/deployment/rollback-executor/replay-cc-removal-keep.ts#withProperties': {
     sites: 1,
     kind: 'readback',

@@ -119,10 +119,26 @@ export function provenReadOnlyRemovalRefusal(
   property: string,
   record: Pick<ResourceState, 'observedProperties' | 'properties'>
 ): CcRemovalMeasurement | undefined {
-  if (!readOnlyRemovalNeedsProof(resourceType, property, record.properties?.[property])) {
-    return undefined;
-  }
-  const observed = record.observedProperties;
+  return readOnlyRemovalRefusalOn(
+    resourceType,
+    property,
+    record.properties?.[property],
+    record.observedProperties
+  );
+}
+
+/**
+ * {@link provenReadOnlyRemovalRefusal} on a recorded value and a read model
+ * given apart: a rollback proves it on AWS's read-back (go-to-k/cdkd#8811),
+ * which is never written into a record.
+ */
+export function readOnlyRemovalRefusalOn(
+  resourceType: string,
+  property: string,
+  recorded: unknown,
+  observed: Record<string, unknown> | undefined
+): CcRemovalMeasurement | undefined {
+  if (!readOnlyRemovalNeedsProof(resourceType, property, recorded)) return undefined;
   if (observed === undefined || !Object.hasOwn(observed, property)) return undefined;
   const member = readOnlyMembersUnder(resourceType, property).find((path) => {
     const value = valueAt(observed[property], path);

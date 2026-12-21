@@ -88,6 +88,7 @@ import { supersedingAlternative } from '../../provisioning/cc-write-only-alterna
 import {
   provenReadOnlyRemovalRefusal,
   readOnlyRemovalNeedsProof,
+  readOnlyRemovalRefusalOn,
 } from '../../provisioning/cc-read-only-removal-proof.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
@@ -507,10 +508,12 @@ export function keepRecordedCcRemovals(input: {
       continue;
     }
     if (input.readback === undefined) continue;
-    const refusal = provenReadOnlyRemovalRefusal(input.resourceType, property, {
-      properties: currentProps,
-      observedProperties: input.readback,
-    });
+    const refusal = readOnlyRemovalRefusalOn(
+      input.resourceType,
+      property,
+      currentProps?.[property],
+      input.readback
+    );
     if (refusal === undefined) continue;
     readOnlyProven[property] = refusal;
     const isSecret =
@@ -540,14 +543,10 @@ export function keepRecordedCcRemovals(input: {
   // SDK-provisioned previous record) is not kept: the next deploy would drop
   // it silently anyway, so it is warned about like an unproven one.
   const build = (keys: readonly string[]): ResourceState =>
-    withCarriedReadOnlyProof(
-      withCarriedReadbackProof(
-        withProperties(input.restored, new Map(keys.map((p) => [p, currentProps![p]]))),
-        input.current,
-        keys.filter(omitted)
-      ),
-      input.current.observedProperties,
-      keys.filter((p) => Object.hasOwn(readOnlyProven, p))
+    withCarriedReadbackProof(
+      withProperties(input.restored, new Map(keys.map((p) => [p, currentProps![p]]))),
+      input.current,
+      keys.filter(omitted)
     );
   const trial = build(kept);
   const unrefused = kept.filter(
@@ -610,29 +609,6 @@ function unreadReadOnlyBlockWarning(
     `AWS holds them; if it does, Cloud Control refuses the removal. Check ${name} in AWS ` +
     `afterwards, and keep it in the template if it stayed`
   );
-}
-
-/**
- * go-to-k/cdkd#8811: `restored` with the read model `observed` holds for each
- * kept proven read-only block, so the next deploy without it is refused at
- * plan time (#8797) even when the revert's observed refresh is skipped. Only
- * into a record that already holds a read model: never minted.
- */
-export function withCarriedReadOnlyProof(
-  restored: ResourceState,
-  observed: Record<string, unknown> | undefined,
-  keys: readonly string[]
-): ResourceState {
-  if (restored.observedProperties === undefined || observed === undefined) return restored;
-  const carried = keys.filter((key) => observed[key] !== undefined);
-  if (carried.length === 0) return restored;
-  return {
-    ...restored,
-    observedProperties: {
-      ...restored.observedProperties,
-      ...Object.fromEntries(carried.map((key) => [key, observed[key]])),
-    },
-  };
 }
 
 /**
@@ -799,10 +775,12 @@ export async function keepLiveCcRemovals(
   // readback, as the plan check proves it on a record's read model.
   const liveProven: Record<string, CcRemovalMeasurement> = {};
   for (const property of classified.readOnlyCandidates) {
-    const refusal = provenReadOnlyRemovalRefusal(resourceType, property, {
-      properties: options.removedFrom ?? {},
-      observedProperties: live,
-    });
+    const refusal = readOnlyRemovalRefusalOn(
+      resourceType,
+      property,
+      options.removedFrom?.[property],
+      live
+    );
     if (refusal === undefined) continue;
     liveProven[property] = refusal;
   }
@@ -839,10 +817,9 @@ export async function keepLiveCcRemovals(
   options.held?.push(...held);
   if (held.length === 0) return restored;
   // #8724: a value read from AWS, not declared by a template.
-  return withCarriedReadOnlyProof(
-    withAwsReadRecordedKeys(withProperties(restored, new Map(held.map((p) => [p, live[p]]))), held),
-    live,
-    held.filter((p) => Object.hasOwn(classified.readOnlyProven, p) || Object.hasOwn(liveProven, p))
+  return withAwsReadRecordedKeys(
+    withProperties(restored, new Map(held.map((p) => [p, live[p]]))),
+    held
   );
 }
 

@@ -224,7 +224,7 @@ describe('completed op revert through Cloud Control (#8811)', () => {
     expect(run.readCurrentState).not.toHaveBeenCalled();
   });
 
-  it('the carried read model makes the next deploy without the block REFUSE at plan', async () => {
+  it('no read model is copied: without the observed refresh the warning says Cloud Control refuses', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
       current: { ...BASE, Memory: MEMORY },
@@ -232,18 +232,9 @@ describe('completed op revert through Cloud Control (#8811)', () => {
       restoredExtra: { observedProperties: { ...BASE } },
       captureObservedState: false,
     });
-    // No observed refresh ran: the restored record's own read model must hold
-    // the member for the plan check to prove it.
     expect(run.readCurrentState).not.toHaveBeenCalled();
-    expect(forwardRefuses(run.record!, 'Memory')).toBe(true);
-    // A record with no read model of its own is never given one.
-    const bare = await runArm('revert', {
-      restored: { ...BASE },
-      current: { ...BASE, Memory: MEMORY },
-      currentExtra: PROVEN,
-      captureObservedState: false,
-    });
-    expect(bare.record?.observedProperties).toBeUndefined();
+    expect(run.record?.observedProperties).toEqual({ ...BASE });
+    expect(run.warned).toContain('else by Cloud Control');
   });
 
   it('a secrecy marker on the record keeps a proven block out of the record', async () => {

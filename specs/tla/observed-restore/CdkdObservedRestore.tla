@@ -224,8 +224,8 @@
             `--revert-failed` it is only warned, never read nor sent.  So is
             an unmeasured block whose read-only member AWS holds (#8811,
             refused forward by #8797's plan check), proven by the forward
-            record's read model (carried) or else one read-back (not
-            copied; the refresh re-reads it): kept; on `--revert-failed` the
+            record's read model or else one read-back: kept, its read model
+            left to the post-revert refresh; on `--revert-failed` the
             read-back is the kept value, as for the other keeps.
             BlindRollbackReset = TRUE: main before #7513, Default.
           LegacyLevelLess = TRUE adds the record a binary before #7712 left
