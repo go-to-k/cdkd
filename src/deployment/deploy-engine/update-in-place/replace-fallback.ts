@@ -34,7 +34,10 @@ import type {
 } from '../../../types/resource.js';
 import { type ResourceState } from '../../../types/state.js';
 import { mayReadAsAlreadyDeleted } from '../../already-deleted.js';
-import { messageReadsAsAlreadyDeleted } from '../../../provisioning/already-deleted-message.js';
+import {
+  messageReadsAsAlreadyDeleted,
+  REPLACEMENT_FALLBACK_NEEDLES,
+} from '../../../provisioning/already-deleted-message.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
@@ -495,10 +498,10 @@ export async function replaceFallbackFor(
       // made safe; any needle can appear in a user-chosen name.
       //
       // The typed guards are its siblings' (`mayReadAsAlreadyDeleted`,
-      // go-to-k/cdkd#8790), the needles theirs plus a bare `NotFound`.
+      // go-to-k/cdkd#8790); the needles are its own narrower set.
       if (
         mayReadAsAlreadyDeleted(deleteError) &&
-        (messageReadsAsAlreadyDeleted(deleteMsg) || deleteMsg.includes('NotFound'))
+        messageReadsAsAlreadyDeleted(deleteMsg, REPLACEMENT_FALLBACK_NEEDLES)
       ) {
         engine.logger.debug(
           safeMsg`Old resource ${logicalId} already gone, proceeding with CREATE`

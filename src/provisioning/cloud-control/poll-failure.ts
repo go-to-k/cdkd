@@ -1,6 +1,9 @@
 import { isThrottlingError, isTransientServerError } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { messageReadsAsAlreadyDeleted } from '../already-deleted-message.js';
+import {
+  messageReadsAsAlreadyDeleted,
+  REPLACEMENT_FALLBACK_NEEDLES,
+} from '../already-deleted-message.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { markNotGone } from '../not-gone.js';
 import { CloudControlOperationFailedError } from './shared.js';
@@ -292,9 +295,9 @@ export function markNotGoneOnNeedle(error: unknown): unknown {
   const message = error.message;
   if (
     !isWaitAbandonedError(error) &&
-    // Every needle the gone readers act on, plus the bare `NotFound` of an
-    // error name some services put in the text.
-    (messageReadsAsAlreadyDeleted(message) || message.includes('NotFound'))
+    // Every needle a gone reader acts on, the fallback's included.
+    (messageReadsAsAlreadyDeleted(message) ||
+      messageReadsAsAlreadyDeleted(message, REPLACEMENT_FALLBACK_NEEDLES))
   ) {
     return markNotGone(error);
   }

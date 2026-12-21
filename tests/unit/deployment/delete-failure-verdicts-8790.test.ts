@@ -30,6 +30,7 @@ import {
 import {
   ALREADY_DELETED_NEEDLES,
   messageReadsAsAlreadyDeleted,
+  REPLACEMENT_FALLBACK_NEEDLES,
 } from '../../../src/provisioning/already-deleted-message.js';
 import { markNotGoneOnNeedle } from '../../../src/provisioning/cloud-control/poll-failure.js';
 import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
@@ -75,10 +76,15 @@ describe('one "already gone" verdict for every delete path (go-to-k/cdkd#8790)',
     expect([...ALREADY_DELETED_NEEDLES].sort()).toEqual(
       ['No policy found', 'NoSuchEntity', 'NotFoundException', 'does not exist', 'not found'].sort()
     );
+    // The update-failure fallback CREATES beside the old resource on "gone",
+    // so it never gains `NoSuchEntity` / `No policy found`.
+    expect([...REPLACEMENT_FALLBACK_NEEDLES].sort()).toEqual(
+      ['NotFound', 'does not exist', 'not found'].sort()
+    );
   });
 
   it("marks every failure the gone readers would act on when the CC poll says it is not the resource's", () => {
-    for (const needle of ALREADY_DELETED_NEEDLES) {
+    for (const needle of [...ALREADY_DELETED_NEEDLES, ...REPLACEMENT_FALLBACK_NEEDLES]) {
       const marked = markNotGoneOnNeedle(new Error(`the parent ${needle} here`));
       expect(isMarkedNotGone(marked), needle).toBe(true);
       expect(messageReadsAsAlreadyDeleted(`the parent ${needle} here`)).toBe(true);

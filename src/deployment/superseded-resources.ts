@@ -37,6 +37,7 @@ import type { RecordedSecretValues } from './secret-redaction.js';
 import { deleteSkipReason } from './delete-outcome.js';
 import { readsNoEchoDeleteValues } from './noecho-delete-reresolution.js';
 import { isMarkedNonRetryable } from './retryable-errors.js';
+import { runDeleteAttempt } from '../provisioning/providers/deletion-protection-compensation/flip-record.js';
 import { equalIdNamesDifferentResources } from './type-change-guard.js';
 
 /**
@@ -649,7 +650,14 @@ export async function deleteSupersededEntry(
           }),
         }
       );
-    result = input.once === true ? await send() : await retryWhileInUse(send, input.stop);
+    // Under `--remove-protection` every attempt is FINAL to the provider's
+    // flip compensation (go-to-k/cdkd#8790): `isTerminalDeleteFailure`
+    // predicts `cdkd destroy`'s loop, which re-sends throttles and 5xx this
+    // one does not, so a failure it read as "will be re-sent" ended the
+    // delete with the protection left off. A re-sent in-use attempt flips it
+    // off again.
+    const attempt = input.removeProtection === true ? () => runDeleteAttempt(true, send) : send;
+    result = input.once === true ? await attempt() : await retryWhileInUse(attempt, input.stop);
   } catch (error) {
     return failed(error);
   }

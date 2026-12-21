@@ -222,7 +222,7 @@ function candidateExpressions(
  * each governed site has one — and a fence trying to model argument
  * correctness would be re-implementing the type checker.
  */
-function callsGuard(expressionText: string): boolean {
+function callsGuard(expressionText: string, guard: string = REQUIRED_GUARD): boolean {
   // Wrapped so the fragment parses as an expression statement rather than a
   // possibly-invalid standalone program.
   const sf = ts.createSourceFile(
@@ -236,7 +236,7 @@ function callsGuard(expressionText: string): boolean {
     if (
       ts.isCallExpression(n) &&
       ts.isIdentifier(n.expression) &&
-      n.expression.text === REQUIRED_GUARD
+      n.expression.text === guard
     ) {
       found = true;
       return;
@@ -366,7 +366,7 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
         const rel = file.slice(SRC_ROOT.length + 1);
         readers.push(rel);
         expect(
-          callsGuard(c.text) || c.text.includes(`${SHARED_GUARD}(`),
+          callsGuard(c.text) || callsGuard(c.text, SHARED_GUARD),
           `${rel}:${c.line} reads the shared needles without testing ${REQUIRED_GUARD} or ${SHARED_GUARD}`
         ).toBe(true);
       }
