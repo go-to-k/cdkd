@@ -54,7 +54,7 @@
          names P (`leftUnsettled`, update.ts:884), and the record marks it
          (update-in-place.ts:702, :905; replay-retry.ts:569).
        - an already-unsettled P stays unsettled unless a read after the
-         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:469;
+         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:472;
          update-in-place.ts:689; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
@@ -142,7 +142,7 @@
    route), re-sender or confirmation (`MarkUnsettled`, `Resend`, `Confirm`
    FALSE).  `ProveRemoval` = TRUE (main): a removed
    unsettled P stays unsettled unless the read shows it gone (the provider's
-   removal verdict, unsettled-convergence.ts:568); FALSE: main before the fix,
+   removal verdict, unsettled-convergence.ts:571); FALSE: main before the fix,
    which skipped a name the template omits.
      SettledShown  right after a deploy's update of an unsettled P (`fresh`;
                    the proof runs only then), a record naming P settled
