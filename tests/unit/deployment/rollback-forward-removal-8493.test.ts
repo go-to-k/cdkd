@@ -207,6 +207,19 @@ describe('withForwardRemovals (go-to-k/cdkd#8493)', () => {
     expect(withForwardRemovals({}, sdk, BASE, 'cc-api').restoredReadModelKeys).toBeUndefined();
   });
 
+  it('never names a removal the forward update did not send (a measured omitRemoval row, go-to-k/cdkd#8797)', () => {
+    // Lightsail Instance `Networking`: kept by CloudFormation, left out of the forward patch.
+    const restored: ResourceState = {
+      ...rec({ InstanceName: 'i', Networking: { Ports: [{ FromPort: 22, ToPort: 22, Protocol: 'tcp' }] }, Note: 'n' }),
+      resourceType: 'AWS::Lightsail::Instance',
+    };
+    const out = withForwardRemovals({}, restored, { InstanceName: 'i' }, 'cc-api');
+    expect(out.unsettledProperties).toEqual(new Set(['Note']));
+    // Only the unsent removal: nothing to confirm, the context is unchanged.
+    const onlyUnsent = { ...restored, properties: { InstanceName: 'i', Networking: { Ports: [] } } };
+    expect(withForwardRemovals({}, onlyUnsent, { InstanceName: 'i' }, 'cc-api')).toEqual({});
+  });
+
   it('adds each name the restored record declares and the forward bag omits, Cloud Control only', () => {
     expect(withForwardRemovals({}, rec(WITH), BASE, 'cc-api').unsettledProperties).toEqual(new Set(['Note']));
     expect(withForwardRemovals({}, rec(WITH), BASE, 'sdk')).toEqual({});

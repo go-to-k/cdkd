@@ -8,13 +8,16 @@
  * template never declared: the previous record declared the key, this one does
  * not, and the read still holds a value. A deploy re-adding such a key
  * confirms it (`update-in-place/pending-removal-readds.ts`). Left out: a
- * measured `kept-cfn-parity` removal (AWS keeps that value for good) and a
- * read at the type's schema default (what a resetting removal leaves).
+ * measured `kept-cfn-parity` removal (AWS keeps that value for good), a
+ * read at the type's schema default (what a resetting removal leaves) and a
+ * read at a measured removal's written shape (`showsMeasuredRemovedShape`,
+ * go-to-k/cdkd#8797), the same test the late-apply confirmation applies.
  */
 import type { ResourceState } from '../../types/state.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../provisioning/cc-top-level-removals.js';
 import { TOP_LEVEL_DEFAULTS } from '../../provisioning/top-level-required.generated.js';
 import { sameUncutValue } from '../../provisioning/cloud-control/unapplied-update.js';
+import { showsMeasuredRemovedShape } from '../../provisioning/cc-read-only-removal-proof.js';
 
 /** Whether `value` holds something: not absent, `null`, `''`, `[]` or `{}`. */
 function holdsSomething(value: unknown): boolean {
@@ -45,6 +48,7 @@ export function stampRemovalShownKeys(
         after[name] == null &&
         holdsSomething(observed[name]) &&
         !(Object.hasOwn(defaults, name) && sameUncutValue(defaults[name], observed[name])) &&
+        !showsMeasuredRemovedShape(target.resourceType, name, observed[name]) &&
         kept[name]?.verdict !== 'kept-cfn-parity'
     )
     .sort();
