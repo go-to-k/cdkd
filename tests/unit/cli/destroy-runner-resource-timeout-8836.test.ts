@@ -46,7 +46,13 @@ const dependencyViolation = (): Error =>
     name: 'DependencyViolation',
   });
 
-function run(timeoutMs: number, attemptMs = 150, logicalId = 'Sg', removeProtection = false) {
+function run(
+  timeoutMs: number,
+  attemptMs = 150,
+  logicalId = 'Sg',
+  removeProtection = false,
+  asks = true
+) {
   // Each attempt takes `attemptMs` and is refused with a retryable refusal;
   // `terminal` records what the `--remove-protection` compensation would ask
   // of it (is this the loop's last attempt?).
@@ -61,7 +67,7 @@ function run(timeoutMs: number, attemptMs = 150, logicalId = 'Sg', removeProtect
       const error = Object.assign(dependencyViolation(), {
         message: `Failed to delete SecurityGroup ${logicalId}: DependencyViolation: resource sg-1 has a dependent object`,
       });
-      terminal.push(isTerminalDeleteFailure(error));
+      if (asks) terminal.push(isTerminalDeleteFailure(error));
       return new Promise((_resolve, reject) => setTimeout(() => reject(error), attemptMs));
     }),
   };
@@ -237,6 +243,35 @@ describe('destroy runner: no new delete attempt after --resource-timeout (#8836)
       // The second attempt's refusal is final: its compensation restores.
       expect(terminal).toEqual([false, true]);
       expect(provider.delete).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a stall past the margin under --remove-protection, on a type with no compensation: no attempt after the deadline fired', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      stallDuringBackoff();
+      const { provider, done } = run(7_000, 1, 'Sg', true, false);
+      await vi.waitFor(() => expect(provider.delete).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(40_000);
+      await done;
+      expect(provider.delete).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a margin: no retry whose start would land within a second of the deadline', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      // 5.5 s leaves room for the 5 s backoff but not for it plus the margin.
+      const { provider, terminal, done } = run(5_500, 1);
+      await vi.waitFor(() => expect(provider.delete).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(40_000);
+      await done;
+      expect(terminal).toEqual([true]);
+      expect(provider.delete).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

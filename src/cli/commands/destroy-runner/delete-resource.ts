@@ -456,8 +456,9 @@ export async function deleteStackResource(
         for (let attempt = 0; attempt <= maxAttempts; attempt++) {
           const delay = 5000 * Math.pow(2, attempt);
           // go-to-k/cdkd#8836: no further attempt unless it can START before
-          // the per-resource deadline fires. Asked once per attempt, when the
-          // failure is classified, and kept: a `--remove-protection`
+          // the per-resource deadline fires. Asked once per attempt -- by the
+          // compensation during it, else when the failure is classified --
+          // and kept, the backoff end fixed at that moment: a `--remove-protection`
           // compensation told "a re-entry comes" leaves the guard off for it,
           // so the loop then backs off to the end fixed here and SENDS that
           // attempt; told "final", it puts the guard back and the loop stops.
@@ -582,6 +583,9 @@ export async function deleteStackResource(
             const classify = retryClassificationText(retryError);
             const isRetryable = isRetryableDeleteFailure(retryError, classify);
             if (!isRetryable) break;
+            // Asked already, the answer came from a `--remove-protection`
+            // compensation during the attempt: what it was told is a promise.
+            const promised = finalAnswer !== undefined;
             if (isFinal()) {
               if (attempt < maxAttempts) {
                 // Stopped by the deadline, not the budget: the refusal never
@@ -599,11 +603,12 @@ export async function deleteStackResource(
             await sleepUntil(backoffEndMs);
             // The margin normally keeps the deadline from firing during that
             // backoff; an event loop stalled past it can still let it fire.
-            // Then no new attempt goes out -- unless `--remove-protection`
-            // was told one would, and left the guard off for it: the
-            // promised attempt is what puts the guard back on a refusal, and
-            // a live resource with its guard stripped is the worse outcome.
-            if (enclosingDeadlineExpired() && ctx.removeProtection !== true) {
+            // Then no new attempt goes out -- unless a `--remove-protection`
+            // compensation was told one would, and left the guard off for
+            // it: the promised attempt is what puts the guard back on a
+            // refusal, and a live resource with its guard stripped is the
+            // worse outcome.
+            if (enclosingDeadlineExpired() && !(promised && ctx.removeProtection === true)) {
               lastDeleteError = markNotGone(retryError);
               break;
             }

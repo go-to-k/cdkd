@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   sleepWithinDeadline,
   withResourceDeadline,
@@ -48,6 +48,8 @@ async function underExpiringDeadline<T>(start: () => Promise<T>): Promise<{ inne
 describe('withRetry under an expired --resource-timeout (#8836)', () => {
   it('starts no new attempt after the deadline fired during an attempt', async () => {
     let calls = 0;
+    let sleeps = 0;
+    const debug = vi.fn();
     const { inner } = await underExpiringDeadline(() =>
       withRetry(
         async () => {
@@ -56,15 +58,25 @@ describe('withRetry under an expired --resource-timeout (#8836)', () => {
           throw dependencyViolation();
         },
         'Sg1',
-        { stopAtResourceDeadline: true, sleep: async () => {} }
+        {
+          stopAtResourceDeadline: true,
+          logger: { debug, warn: vi.fn() },
+          sleep: async () => {
+            sleeps++;
+          },
+        }
       )
     );
     await expect(inner).rejects.toThrow('dependent object');
     expect(calls).toBe(1);
+    // Stopped before the backoff: not even one slice of it was slept.
+    expect(sleeps).toBe(0);
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining('not retrying - its --resource-timeout has passed'));
   });
 
   it('stops during the backoff when the deadline passes mid-sleep', async () => {
     let calls = 0;
+    let slices = 0;
     const { inner } = await underExpiringDeadline(() =>
       withRetry(
         async () => {
@@ -72,13 +84,23 @@ describe('withRetry under an expired --resource-timeout (#8836)', () => {
           throw dependencyViolation();
         },
         'Sg1',
-        { stopAtResourceDeadline: true, initialDelayMs: 5_000, maxRetries: 3, sleep: (ms) => delay(Math.min(ms, 20)) }
+        {
+          stopAtResourceDeadline: true,
+          initialDelayMs: 5_000,
+          maxRetries: 3,
+          sleep: (ms) => {
+            slices++;
+            return delay(Math.min(ms, 20));
+          },
+        }
       )
     );
     await expect(inner).rejects.toThrow('dependent object');
     // The first backoff (5 s, five 1 s slices each slept as 20 ms) outlives the
     // 30 ms deadline, so the check inside the backoff ends it.
     expect(calls).toBe(1);
+    // ...after the slice the deadline fired in, not after all five.
+    expect(slices).toBeLessThan(5);
   });
 
   it('keeps retrying while the deadline has not passed', async () => {

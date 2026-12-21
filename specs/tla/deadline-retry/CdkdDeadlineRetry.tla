@@ -15,6 +15,12 @@
    on a live resource. So the loop answers "final" once per attempt, from its
    budget AND the deadline, and keeps to that answer.
 
+   Scope: the one-loop shape with that shared answer is the destroy loop's.
+   `withRetry` and the in-use retry keep no compensation; they only stop once
+   the deadline fired, before, during or after a backoff (the Fix = FALSE
+   arm's sends are what they no longer make), and `deadline-retry-pbt`
+   exercises `withRetry` itself.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/retry.ts
      src/cli/commands/destroy-runner/delete-resource.ts

@@ -86,8 +86,8 @@ reaches stdout, so the payload is the LAST stdout line. Contract in
   is `Promise.race`-style — the provider call keeps running after the timer
   fires; a retry loop the deadline times starts no new attempt after it
   (`withRetry`'s `stopAtResourceDeadline`, engine call sites only;
-  `sleepWithinDeadline`), marks the refusal it stops on `markNotGone`, and a
-  rollback runs outside it (#8836). Helper `src/deployment/resource-deadline.ts`.
+  `sleepWithinDeadline`); the timeout error and a provider loop's stopped
+  refusal carry `markNotGone`, and a rollback runs outside it (#8836). Helper `src/deployment/resource-deadline.ts`.
 
 ## Confirmation prompts
 
