@@ -1,4 +1,5 @@
 import type { JsonPatchOp } from '../json-patch-generator.js';
+import { withMeasuredOffFeatureSettingsRemoved } from '../cc-read-model-omitted-enablers.js';
 import type { ResourceUpdateResult } from '../../types/resource.js';
 import { sameUncutValue } from './unapplied-update.js';
 
@@ -264,7 +265,13 @@ async function settleCore(input: SettleInput): Promise<SettleOutcome> {
   input.budget.used = true;
   let outcome: { stillLost: string[]; live: Readonly<Record<string, unknown>> | undefined };
   try {
-    outcome = await resendClearedSiblings(keys, input.desired, input.send, input.carried);
+    // go-to-k/cdkd#8800: this send also goes on top of the read model, so it drops
+    // the undeclared settings the main update removed, as that update's did.
+    const send = (ops: JsonPatchOp[]) =>
+      input.send([
+        ...withMeasuredOffFeatureSettingsRemoved(input.resourceType, ops, input.desired, fresh),
+      ]);
+    outcome = await resendClearedSiblings(keys, input.desired, send, input.carried);
   } catch (error) {
     const code = (error as { ccErrorCode?: unknown } | undefined)?.ccErrorCode;
     const name =

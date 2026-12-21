@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { sendWithEmptyKeyRetry } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import {
   CC_READ_MODEL_OFF_FEATURE_SETTINGS,
   withMeasuredOffFeatureSettingsRemoved,
 } from '../../../src/provisioning/cc-read-model-omitted-enablers.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
+import { settleClearedSiblings } from '../../../src/provisioning/cloud-control/cleared-sibling-resend.js';
 
 /**
  * go-to-k/cdkd#8800: a Redshift cluster's read model keeps
@@ -94,6 +95,61 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
     ];
     expect(out).toEqual([TAGS, ...added]);
     expect(reported).toEqual([added]);
+  });
+
+  it('keeps the removal on the re-send after an empty-member refusal (#7799)', async () => {
+    // The read model's empty, undeclared Tags is refused; the retry removes it.
+    const live = { ClusterIdentifier: 'c', LoggingProperties: LOGGED, Tags: [] };
+    const window: JsonPatchOp = { op: 'replace', path: '/PreferredMaintenanceWindow', value: 'w' };
+    const sends: (readonly JsonPatchOp[])[] = [];
+    await sendWithEmptyKeyRetry({
+      patch: [window],
+      desired: { ClusterIdentifier: 'c', PreferredMaintenanceWindow: 'w' },
+      resourceType: RS,
+      removable: () => Promise.resolve(() => false),
+      retryNamedUndeclaredMembers: true,
+      send: (patch) => {
+        sends.push(patch);
+        if (sends.length === 1) {
+          const refusal = 'Model validation failed (#/Tags: expected minimum item count: 1, found: 0)';
+          return Promise.reject(Object.assign(new Error(refusal), { name: 'ValidationException' }));
+        }
+        return Promise.resolve('ok');
+      },
+      readLiveModel: () => Promise.resolve(live),
+      onRetry: () => undefined,
+    });
+    expect(sends).toHaveLength(2);
+    expect(sends[1]).toContainEqual({ op: 'remove', path: '/Tags' });
+    for (const patch of sends) expect(patch).toContainEqual({ op: 'remove', path: '/LoggingProperties' });
+  });
+
+  it("removes it from #8175's cleared-sibling re-send too, which goes on top of the read model", async () => {
+    const window = 'sun:05:00-sun:05:30';
+    const send = vi.fn().mockResolvedValue({ PreferredMaintenanceWindow: window });
+    const fresh = { ClusterIdentifier: 'c', LoggingProperties: LOGGED };
+    const settle = (resourceType: string) =>
+      settleClearedSiblings({
+        logicalId: 'C',
+        resourceType,
+        previous: { PreferredMaintenanceWindow: window, NodeType: 'ra3.large' },
+        desired: { PreferredMaintenanceWindow: window, NodeType: 'ra3.xlplus' },
+        observedBefore: { PreferredMaintenanceWindow: window, NodeType: 'ra3.large' },
+        live: fresh,
+        sent: ['NodeType'],
+        writeOnly: new Set<string>(),
+        budget: { used: false, restored: [], pending: [], refused: [] },
+        reread: () => Promise.resolve(fresh),
+        send,
+        warn: vi.fn(),
+        info: vi.fn(),
+        debug: vi.fn(),
+      } as Parameters<typeof settleClearedSiblings>[0]);
+    const add = { op: 'add', path: '/PreferredMaintenanceWindow', value: window };
+    await settle(RS);
+    expect(send).toHaveBeenLastCalledWith([add, { op: 'remove', path: '/LoggingProperties' }]);
+    await settle('AWS::CloudFormation::StackSet');
+    expect(send).toHaveBeenLastCalledWith([add]);
   });
 
   it('decides every row from declared / held / written, over every read-back shape, exhaustively', () => {

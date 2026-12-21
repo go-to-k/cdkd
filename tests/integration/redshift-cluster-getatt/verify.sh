@@ -56,6 +56,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp -t rsc-deploy.XXXXXX)"
 CLUSTER_ID="cdkdredshift-getatt"
+DEPLOY_STARTED=0
 LOG_BUCKET="cdkd-rs-getatt-logs-$(aws sts get-caller-identity --query Account --output text)-${REGION}"
 
 export AWS_RETRY_MODE=adaptive
@@ -65,15 +66,20 @@ cleanup() {
   local rc=$?
   echo "==> Cleanup (errors tolerated)"
   set +e
-  # Audit logs (step 2c on) would keep the bucket, and so the state, from being destroyed.
-  aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
+  # Audit logs (step 2c on) would keep the bucket, and so the state, from being
+  # destroyed. Only once this run deployed: the name is fixed per account and region.
+  if [ "${DEPLOY_STARTED}" = "1" ]; then
+    aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
+  fi
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
   fi
   aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
-  aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
-  aws s3api delete-bucket --bucket "${LOG_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
+  if [ "${DEPLOY_STARTED}" = "1" ]; then
+    aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
+    aws s3api delete-bucket --bucket "${LOG_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
   set -e
   exit "${rc}"
@@ -97,6 +103,11 @@ aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 
 aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
 
 echo "==> Step 1: deploy (Redshift Cluster via Cloud Control)"
+if aws s3api head-bucket --bucket "${LOG_BUCKET}" >/dev/null 2>&1; then
+  echo "FAIL: log bucket ${LOG_BUCKET} already exists — clean up first." >&2
+  exit 1
+fi
+DEPLOY_STARTED=1
 set +e
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
