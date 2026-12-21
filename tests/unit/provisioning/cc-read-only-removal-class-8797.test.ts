@@ -24,7 +24,7 @@
  * `FirewallRules`) were applied as `reset` by Cloud Control with the members
  * present.
  */
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   CC_TOP_LEVEL_REMOVALS,
   ccKeptRemovalKeysToOmit,
@@ -34,7 +34,10 @@ import {
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
-import { showsRemoved } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
+import {
+  confirmLateApplyRevert,
+  showsRemoved,
+} from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import {
   REMOVED_OBJECT_CARRY,
   nestedReadOnlyGaps,
@@ -299,6 +302,46 @@ describe('a Cloud Control removal never drags a read-only member (go-to-k/cdkd#8
       })
     ).toBe(false);
     expect(shown(instance, 'Networking', { Ports: [] })).toBe(false);
+  });
+
+  it.each([
+    ['a deploy', false],
+    ['a rollback revert', true],
+  ])('%s re-adding a removed measured block is not confirmed by a read at the removed shape', async (_arm, replaying) => {
+    const type = 'AWS::Lightsail::Instance';
+    const sent = { Disks: [{ DiskName: 'd', Path: '/dev/xvdf', AttachedTo: 'i' }] };
+    let clock = 0;
+    const input = {
+      logicalId: 'I',
+      resourceType: type,
+      physicalId: 'i',
+      desired: { InstanceName: 'i', Hardware: sent },
+      previous: { InstanceName: 'i' },
+      context: { replayingState: replaying, unsettledProperties: new Set(['Hardware']) },
+      first: { physicalId: 'i', wasReplaced: false },
+      // The read omits the emptied Disks: the removed shape, not the re-add.
+      read: async () => ({ InstanceName: 'i', Hardware: { CpuCount: 2, RamSizeInGb: 1 } }),
+      resend: vi.fn(async () => ({ physicalId: 'i', wasReplaced: false })),
+      sleep: async () => undefined,
+      pause: async (ms: number) => {
+        clock += ms;
+        return true;
+      },
+      now: () => clock,
+      debug: vi.fn(),
+      warn: vi.fn(),
+    } as Parameters<typeof confirmLateApplyRevert>[0];
+    const outcome = await confirmLateApplyRevert(input).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error: String(error) })
+    );
+    expect(input.resend).toHaveBeenCalled();
+    if (replaying) expect('error' in outcome && outcome.error).toMatch(/did not hold the sent Hardware/);
+    else expect(input.warn).toHaveBeenCalled();
+    // The same read confirms a sent value of the removed shape.
+    const removedShape = { ...input, desired: { InstanceName: 'i', Hardware: { Disks: [] } }, resend: vi.fn() };
+    await expect(confirmLateApplyRevert(removedShape)).resolves.toBeDefined();
+    expect(removedShape.resend).not.toHaveBeenCalled();
   });
 
   it('lists no exemption the population does not hold', () => {

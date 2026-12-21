@@ -43,7 +43,7 @@
          patch gets an add of it, of its declared leaves when the read holds
          members beside them (resender, unapplied-update.ts:248,
          update.ts:259).  The previous side itself is left as it is.
-       - the read-back right after the call (update.ts:784) may lag
+       - the read-back right after the call (update.ts:785) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
          keeps the previous side's value (withPreviousAtPaths,
@@ -51,7 +51,7 @@
          value rather than the read (recordedPreviousOf,
          unapplied-update.ts:179, #8724; a value the record copied from
          an AWS read keeps the read: assumption A8).  MarkUnsettled = TRUE (main): the result
-         names P (`leftUnsettled`, update.ts:883), and the record marks it
+         names P (`leftUnsettled`, update.ts:884), and the record marks it
          (update-in-place.ts:702, :905; replay-retry.ts:569).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:457;

@@ -186,8 +186,14 @@ export function showsRemoved(
  * - on a rollback revert, shown when the read equals the restored snapshot's
  *   value, a read respelling the sent value (a YAML document read back as
  *   JSON) included. Never on a deploy, whose snapshot is the value before it.
+ *
+ * A read at a measured removal's written shape (`showsMeasuredRemovedShape`,
+ * go-to-k/cdkd#8797) shows only a sent value of that same shape: the read
+ * may omit the emptied member (`Hardware` without `Disks`), which the
+ * members-both-hold cut of {@link showsDesired} would read as shown.
  */
 function showsSent(
+  resourceType: string,
   name: string,
   sent: unknown,
   live: Record<string, unknown>,
@@ -205,6 +211,12 @@ function showsSent(
     ) {
       return true;
     }
+  }
+  if (
+    showsMeasuredRemovedShape(resourceType, name, live[name]) &&
+    !showsMeasuredRemovedShape(resourceType, name, sent)
+  ) {
+    return false;
   }
   return showsDesired(sent, live[name]);
 }
@@ -280,7 +292,7 @@ export async function confirmLateApplyRevert(
               ? !segmentTagsHeld(previous?.[name], desired[name], live[name])
               : removals.has(name)
                 ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsSent(name, desired[name], live, context)
+                : !showsSent(input.resourceType, name, desired[name], live, context)
           );
     const t = now();
     if (off.length === 0) {

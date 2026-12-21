@@ -218,6 +218,11 @@ echo "    OK: the record follows the template"
 # What the read model returns for the removed Hardware: the late-apply
 # confirmation and ccRemovalShownKeys read `{ Disks: [] }` (or no Disks) plus
 # read-only members as removed (showsMeasuredRemovedShape); measure it.
+# The read must have been captured: no read model would pass both checks below.
+jq -e '.resources.Instance | (.observedCaptureMissed != true) and (.observedProperties | type == "object")' >/dev/null <<<"${STATE}" || {
+  echo "FAIL: the Instance record holds no read model after phase 2" >&2
+  exit 1
+}
 OBSERVED_HARDWARE="$(jq -c '.resources.Instance.observedProperties.Hardware // "<absent>"' <<<"${STATE}")"
 echo "    read model Hardware after the removal: ${OBSERVED_HARDWARE}"
 jq -e '(.resources.Instance.observedProperties.Hardware.Disks // []) == []' >/dev/null <<<"${STATE}" || {
