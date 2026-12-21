@@ -76,7 +76,7 @@ describe("the deploy's unapplied-key check (#8834)", () => {
 });
 
 describe("a rollback revert's settle check over a restored snapshot (#8834)", () => {
-  const settle = (live: Bag, restoredObserved: Bag = byId('use1-az1'), forwardProperties: Bag = byId('use1-az2')) =>
+  const settle = (live: Bag, restoredObserved: Bag = byName('us-east-1a'), forwardProperties: Bag = byId('use1-az2')) =>
     unsettledAfterUpdate({
       provider: { readCurrentState: async () => live } as never,
       logicalId: 'Vol',
