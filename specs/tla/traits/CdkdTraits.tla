@@ -157,6 +157,11 @@
             FRESH_ROLE_UNNAMED_REFUSALS).  ClassifyPolicyWording TRUE on
             main; FALSE = main before #8534, the `R-8534-prefix` witness:
             the retry classifies that wording as nothing and surfaces it.
+            ClassifyFreshWording: the same for the EARLIER ticks (pc > 1),
+            a service whose only refusal names no role (#8803: Ground
+            Station's "Unable to validate provided Kinesis Data Stream",
+            FRESH_ROLE_UNNAMED_REFUSALS).  TRUE on main; FALSE = main
+            before #8803, the `R-8803-prefix` witness.
      asyncC/asyncP  a delete returns, the resource stays "deleting" Bound
             ticks, holding its name and its reference to P            trait 2
      pend   P is "pending" Bound ticks after create; C refused        trait 3
@@ -188,7 +193,7 @@ CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
           DelFirstOldBudget, DelFirstNewBudget, PreFlight, PreFlightReads,
           RefuseRead, RetryConflict, ConflictBudget, RepointReaders,
           RepointRecreated, SettleLost, LateArm, HeldFromSweep,
-          ClassifyPolicyWording
+          ClassifyPolicyWording, ClassifyFreshWording
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
@@ -236,7 +241,7 @@ TickAws ==
 
 \* Outcome of one attempt of op o: "ok", "transient" (clears on its own within
 \* Bound ticks), "unmatched" (the same, in a wording the retry does not
-\* classify: #8534's pre-fix witness), or "perm".
+\* classify: #8534's and #8803's pre-fix witnesses), or "perm".
 AwsOutcome(o) ==
   LET r == o.r IN
   CASE o.k = "cr" /\ r = "F" -> IF fFails THEN "perm" ELSE "ok"
@@ -246,7 +251,8 @@ AwsOutcome(o) ==
     [] o.k \in {"cr", "crLate", "upd", "rp"} /\ r = "C" ->
          IF aws["P"] = "pending" THEN "transient"                    \* trait 3
          ELSE IF ~Exists("P") THEN "perm"
-         ELSE IF pc > 1 THEN "transient"                             \* trait 1
+         ELSE IF pc > 1 THEN IF ClassifyFreshWording THEN "transient" \* trait 1
+                             ELSE "unmatched"
          ELSE IF pc = 1 THEN IF ClassifyPolicyWording THEN "transient" \* its policy stage
                              ELSE "unmatched"
          ELSE "ok"
