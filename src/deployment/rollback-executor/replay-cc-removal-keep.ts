@@ -473,11 +473,6 @@ function withProperties(
   };
 }
 
-/**
- * A COMPLETED op's revert: `restored` with each kept property set to the
- * value `current` (the record the forward op wrote) holds, warned once per
- * property. `restored` itself when nothing is kept.
- */
 /** A COMPLETED op's revert classification, for {@link keepRecordedCcRemovals}. */
 export function classifyRevert(input: {
   resourceType: string;
@@ -497,6 +492,11 @@ export function classifyRevert(input: {
   );
 }
 
+/**
+ * A COMPLETED op's revert: `restored` with each kept property set to the
+ * value `current` (the record the forward op wrote) holds, warned once per
+ * property. `restored` itself when nothing is kept.
+ */
 export function keepRecordedCcRemovals(input: {
   logicalId: string;
   resourceType: string;

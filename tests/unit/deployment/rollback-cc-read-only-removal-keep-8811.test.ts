@@ -24,6 +24,7 @@ import {
   keepLiveCcRemovals,
   keepRecordedCcRemovals,
   maskChanges,
+  readOnlyProofReadback,
   refuseKeptPlaintextSecrets,
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -496,6 +497,9 @@ describe('failed op revert through Cloud Control (#8811)', () => {
       attempted: { ...BASE, Memory: MEMORY },
       live: { ...BASE, Memory: OBSERVED_MEMORY },
       ownUnsettled: ['Memory'],
+      // A real Cloud Control provider: the converged-removal refusal runs, and
+      // passes a block the keep put back on the sent side.
+      ccInstance: true,
     });
     expect(run.warned).toContain('Memory is kept, not removed');
     const calls = run.update.mock.calls;
@@ -514,6 +518,15 @@ describe('failed op revert through Cloud Control (#8811)', () => {
   });
 
   it('a resource gone from AWS is not refused for its read-only block: its own not-found path decides', async () => {
+    // The completed-op arm: a not-found answer proves nothing and is never refused.
+    const proof = await readOnlyProofReadback(
+      { readCurrentState: async () => RESOURCE_NOT_FOUND } as unknown as ResourceProvider,
+      { logicalId: 'R', resourceType: HARNESS },
+      'p',
+      res(HARNESS, { ...BASE }),
+      ['Memory']
+    );
+    expect(proof).toBeUndefined();
     for (const arm of ['revert', 'revert-failed'] as const) {
       const run = await runArm(arm, {
         restored: { ...BASE },
