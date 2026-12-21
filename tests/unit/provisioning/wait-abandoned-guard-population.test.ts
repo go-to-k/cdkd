@@ -107,9 +107,10 @@ const EXEMPT: { file: string; sites: number; reason: string }[] = [
   { file: 'provisioning/providers/s3-vectors-provider.ts', sites: 1, reason: SDK_PROVIDER_REASON },
   {
     file: 'provisioning/already-deleted-message.ts',
-    sites: 1,
+    sites: 2,
     reason:
-      'the shared needle list itself (go-to-k/cdkd#8790), with no error in scope. The fence ' +
+      'the shared needle lists themselves (ALREADY_DELETED_NEEDLES and the update-failure ' +
+      "fallback's REPLACEMENT_FALLBACK_NEEDLES, go-to-k/cdkd#8790), with no error in scope. The fence " +
       'follows it to its readers: every expression calling messageReadsAsAlreadyDeleted must ' +
       'test the guard ("the shared needles are read only behind the guard" below).',
   },

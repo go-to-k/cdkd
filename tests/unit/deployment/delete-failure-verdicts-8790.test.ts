@@ -84,10 +84,12 @@ describe('one "already gone" verdict for every delete path (go-to-k/cdkd#8790)',
   });
 
   it("marks every failure the gone readers would act on when the CC poll says it is not the resource's", () => {
-    for (const needle of [...ALREADY_DELETED_NEEDLES, ...REPLACEMENT_FALLBACK_NEEDLES]) {
-      const marked = markNotGoneOnNeedle(new Error(`the parent ${needle} here`));
-      expect(isMarkedNotGone(marked), needle).toBe(true);
-      expect(messageReadsAsAlreadyDeleted(`the parent ${needle} here`)).toBe(true);
+    for (const needles of [ALREADY_DELETED_NEEDLES, REPLACEMENT_FALLBACK_NEEDLES]) {
+      for (const needle of needles) {
+        const marked = markNotGoneOnNeedle(new Error(`the parent ${needle} here`));
+        expect(isMarkedNotGone(marked), needle).toBe(true);
+        expect(messageReadsAsAlreadyDeleted(`the parent ${needle} here`, needles)).toBe(true);
+      }
     }
   });
 
