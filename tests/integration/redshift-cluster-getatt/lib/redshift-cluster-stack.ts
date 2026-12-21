@@ -94,7 +94,11 @@ export class RedshiftClusterStack extends cdk.Stack {
       // holds the bucket, and pre-fix the Tags-only phase 5 turned logging back on.
       loggingProperties:
         phase === 3 ? { bucketName: logBucket.bucketName, s3KeyPrefix: 'rs/' } : undefined,
-      tags: phase === 5 ? [{ key: 'cdkd-phase', value: '5' }] : undefined,
+      tags: phase >= 5 ? [{ key: 'cdkd-phase', value: '5' }] : undefined,
+      // go-to-k/cdkd#8807: a declared window that phase 6's drift --revert restores.
+      // Pre-fix the revert's read-back bag carried LoggingProperties and the
+      // handler turned logging back on.
+      preferredMaintenanceWindow: phase >= 6 ? 'sun:08:00-sun:08:30' : undefined,
     });
     cluster.addDependency(subnetGroup);
     cluster.addDependency(logBucket.policy!.node.defaultChild as cdk.CfnResource);

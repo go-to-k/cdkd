@@ -4743,6 +4743,7 @@
     "--port",
     "--portfolio-id",
     "--prefer-offline",
+    "--preferred-maintenance-window",
     "--prefix",
     "--prefix-list-id",
     "--prefix-list-ids",

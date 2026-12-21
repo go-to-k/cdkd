@@ -65,23 +65,36 @@ export CDKD_TEST_LOG_BUCKET="${LOG_BUCKET}"
 export AWS_RETRY_MODE=adaptive
 export AWS_MAX_ATTEMPTS=10
 
+# The verbose log names ARNs; a failure dump masks the account id (12 digits).
+masked_log() { tail -n "$1" "${DEPLOY_LOG}" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g'; }
+
 cleanup() {
   local rc=$?
   echo "==> Cleanup (errors tolerated)"
   set +e
   # Audit logs (step 2c on) would keep the bucket, and so the state, from being
   # destroyed. Only once this run deployed: before that, nothing of this run's is there.
+  # The stack name and SSM names are fixed: before this run deployed (a
+  # pre-flight abort), they may be another run's, so nothing is touched.
   if [ "${DEPLOY_STARTED}" = "1" ]; then
     aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
+    if [ -x "${LOCAL_DIST}" ]; then
+      node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
+    fi
+    aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
+    aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  if [ -x "${LOCAL_DIST}" ]; then
+  if [ "${DEPLOY_STARTED}" = "1" ] && [ -x "${LOCAL_DIST}" ]; then
+    # A late log object can refill the bucket and fail the destroy above. Empty
+    # it again and destroy once more: state destroy deletes what remains and
+    # drops what is gone. The record is never deleted by hand: it also tracks
+    # the VPC, subnets, security group and subnet group (a Redshift ENI can
+    # hold them for minutes), and a re-run's destroy needs it to find them.
+    aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
     node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
-  fi
-  aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
-  aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
-  if [ "${DEPLOY_STARTED}" = "1" ]; then
-    aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
-    aws s3api delete-bucket --bucket "${LOG_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
+    if aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" >/dev/null 2>&1; then
+      echo "    state record kept: ${STACK} still lists resources; re-run cdkd state destroy ${STACK} --region ${REGION} --state-bucket ${STATE_BUCKET:-} --yes" >&2
+    fi
   fi
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
   set -e
@@ -102,8 +115,6 @@ if aws s3 ls "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1; then
   echo "FAIL: state already exists at ${STATE_KEY} — clean up first." >&2
   exit 1
 fi
-aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
-aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
 
 echo "==> Step 1: deploy (Redshift Cluster via Cloud Control)"
 # Only HeadBucket's explicit 404 counts as absent: otherwise this run would
@@ -116,6 +127,9 @@ if [ "${HEAD_RC}" -eq 0 ] || ! grep -q '(404)' <<<"${HEAD_OUT}"; then
   echo "FAIL: log bucket ${LOG_BUCKET} exists or its absence is unconfirmed (${HEAD_OUT:-exists}) — clean up first." >&2
   exit 1
 fi
+# Stale SSM parameters only once every pre-flight check passed.
+aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
+aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
 DEPLOY_STARTED=1
 set +e
 node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -127,9 +141,9 @@ if [ "${DEPLOY_RC}" -ne 0 ]; then
   # Surface the actual CREATE-failure reason first — a verbose rollback can
   # push it out of a plain `tail`, forcing a manual diagnostic re-deploy.
   echo "--- CREATE failure reason(s) ---" >&2
-  grep -iE "Failed to create|CREATE failed for|Invalid|ValidationException|not valid|not authorized|exceeded|quota" "${DEPLOY_LOG}" >&2 || true
+  grep -iE "Failed to create|CREATE failed for|Invalid|ValidationException|not valid|not authorized|exceeded|quota" "${DEPLOY_LOG}" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2 || true
   echo "--- deploy log tail ---" >&2
-  tail -60 "${DEPLOY_LOG}" >&2
+  masked_log 60 >&2
   exit 1
 fi
 echo "    OK: deploy exited 0"
@@ -176,8 +190,8 @@ UPDATE_RC=$?
 set -e
 if [ "${UPDATE_RC}" -ne 0 ]; then
   echo "FAIL: the retention update exited ${UPDATE_RC} (go-to-k/cdkd#8579: CloudFormation applies it)" >&2
-  grep -iE "Failed to update|UPDATE failed for|No S3 bucket" "${DEPLOY_LOG}" >&2 || true
-  tail -40 "${DEPLOY_LOG}" >&2
+  grep -iE "Failed to update|UPDATE failed for|No S3 bucket" "${DEPLOY_LOG}" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2 || true
+  masked_log 40 >&2
   exit 1
 fi
 COPY_STATUS=$(aws redshift describe-clusters --cluster-identifier cdkdredshift-getatt --region "${REGION}" \
@@ -204,8 +218,8 @@ deploy_phase() {
   set -e
   if [ "${rc}" -ne 0 ]; then
     echo "FAIL: phase $1 deploy exited ${rc}" >&2
-    grep -iE "Failed to update|UPDATE failed for" "${DEPLOY_LOG}" >&2 || true
-    tail -40 "${DEPLOY_LOG}" >&2
+    grep -iE "Failed to update|UPDATE failed for" "${DEPLOY_LOG}" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2 || true
+    masked_log 40 >&2
     exit 1
   fi
 }
@@ -254,6 +268,51 @@ if ! grep -q 'remove /LoggingProperties goes out as the template has it' "${DEPL
 fi
 echo "    OK: the Tags-only update applied and logging stayed off"
 
+echo "==> Step 2f (LOAD-BEARING, go-to-k/cdkd#8807): drift --revert of a window keeps logging off"
+# Phase 6 declares the maintenance window; an out-of-band change to it is then
+# reverted. The revert's bag comes from the read model, which still holds the
+# bucket: pre-fix the revert carried it and the handler turned logging back on.
+deploy_phase 6
+if [ "$(logging_enabled)" != "False" ]; then
+  echo "FAIL: audit logging is on after the phase 6 deploy, before the revert (go-to-k/cdkd#8800)" >&2
+  exit 1
+fi
+aws redshift modify-cluster --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
+  --preferred-maintenance-window 'tue:06:00-tue:06:30' >/dev/null
+aws redshift wait cluster-available --cluster-identifier "${CLUSTER_ID}" --region "${REGION}"
+WINDOW=$(aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
+  --query 'Clusters[0].PreferredMaintenanceWindow' --output text)
+if [ "${WINDOW}" != "tue:06:00-tue:06:30" ]; then
+  echo "FAIL: the out-of-band window change did not apply ('${WINDOW}'); nothing to revert" >&2
+  exit 1
+fi
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_PHASE=6 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose > "${DEPLOY_LOG}" 2>&1
+REVERT_RC=$?
+set -e
+if [ "${REVERT_RC}" -ne 0 ]; then
+  echo "FAIL: drift --revert exited ${REVERT_RC}" >&2
+  masked_log 40 >&2
+  exit 1
+fi
+WINDOW=$(aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
+  --query 'Clusters[0].PreferredMaintenanceWindow' --output text)
+if [ "${WINDOW}" != "sun:08:00-sun:08:30" ]; then
+  echo "FAIL: maintenance window is '${WINDOW}' after drift --revert, expected sun:08:00-sun:08:30" >&2
+  exit 1
+fi
+LOGGING=$(logging_enabled)
+if [ "${LOGGING}" != "False" ]; then
+  echo "FAIL: audit logging is '${LOGGING}' after drift --revert; the template declares none (go-to-k/cdkd#8807)" >&2
+  exit 1
+fi
+if ! grep -q 'LoggingProperties goes out removed' "${DEPLOY_LOG}"; then
+  echo "FAIL: the revert did not send the read model's kept LoggingProperties removed (go-to-k/cdkd#8807)" >&2
+  exit 1
+fi
+echo "    OK: drift --revert restored the window and logging stayed off"
+
 echo "==> Step 3: destroy"
 # Redshift wrote audit logs during step 2c; a non-empty bucket cannot be
 # deleted. A log object delivered late can refill it: only that refusal
@@ -269,13 +328,13 @@ destroy_once() {
 destroy_once
 if [ "${DESTROY_RC}" -ne 0 ] && grep -q 'BucketNotEmpty' "${DEPLOY_LOG}"; then
   echo "    destroy hit BucketNotEmpty (a late log object); its log follows, then one retry"
-  tail -20 "${DEPLOY_LOG}"
+  masked_log 20
   sleep 60
   destroy_once
 fi
 if [ "${DESTROY_RC}" -ne 0 ]; then
   echo "FAIL: destroy exited ${DESTROY_RC}" >&2
-  tail -60 "${DEPLOY_LOG}" >&2
+  masked_log 60 >&2
   exit 1
 fi
 echo "    OK: destroy exited 0"

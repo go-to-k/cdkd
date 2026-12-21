@@ -243,3 +243,22 @@ export function offFeatureRemovalsFor(
   const kept = filtered.length === 0 ? patch : filtered; // never an empty request
   return withMeasuredOffFeatureSettingsRemoved(resourceType, kept, desired, liveModel);
 }
+
+/**
+ * go-to-k/cdkd#8807: the measured keys of `resourceType`
+ * ({@link CC_READ_MODEL_OFF_FEATURE_SETTINGS}) that `desired` (a
+ * `drift --revert` read-back bag) holds a setting under and `template` (the
+ * recorded template properties) does not: absent, null, or holding nothing
+ * (`{LogExports: []}`). The revert asks the feature's API about each
+ * (`cli/commands/drift/revert-off-feature-settings.ts`).
+ */
+export function undeclaredOffFeatureSettingKeys(
+  resourceType: string,
+  desired: Record<string, unknown>,
+  template: Record<string, unknown>
+): readonly string[] {
+  if (!Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, resourceType)) return [];
+  return CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType]!.filter(
+    (k) => holdsSetting(desired[k]) && !holdsSetting(template[k])
+  );
+}

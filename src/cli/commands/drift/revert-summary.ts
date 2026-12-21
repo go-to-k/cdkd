@@ -31,7 +31,9 @@ export function finishRevertRun(
     tally;
   const unappliedRefused = tally.totalUnappliedRefused ?? 0;
   const deletedRefRefused = tally.totalDeletedRefRefused ?? 0;
-  const refused = totalUnresolvable + totalSiblingRefused + unappliedRefused + deletedRefRefused;
+  const statusUnread = tally.totalFeatureStatusUnread ?? 0;
+  const refused =
+    totalUnresolvable + totalSiblingRefused + unappliedRefused + deletedRefRefused + statusUnread;
   const resourceErrors = totalFailed + totalUnsupported + refused;
   const summaryParts = [`${totalSucceeded} reverted`];
   if (totalNotApplied > 0) summaryParts.push(`${totalNotApplied} not applied by AWS`);
@@ -45,6 +47,7 @@ export function finishRevertRun(
   if (unappliedRefused > 0) summaryParts.push(`${unappliedRefused} unapplied-write refused`);
   if (deletedRefRefused > 0)
     summaryParts.push(`${deletedRefRefused} naming a resource deleted outside cdkd`);
+  if (statusUnread > 0) summaryParts.push(`${statusUnread} feature status unreadable`);
   if (totalFailed > 0) summaryParts.push(`${totalFailed} failed`);
   if (writeAheadFailedStacks.length > 0) {
     summaryParts.push(`${writeAheadFailedStacks.length} stack(s) not reverted`);

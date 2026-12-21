@@ -83,6 +83,21 @@ email-OTP MFA to `OFF` by an older cdkd release still holds its
 revert sends no email block beside `OFF`, which AWS refuses, and clears the
 factor with `SetUserPoolMfaConfig` `OFF` instead.
 
+On a Cloud Control-routed Redshift cluster, the read model keeps
+`LoggingProperties` (the log bucket) after audit logging is turned off, and
+sending it back would turn logging on. When the template sets no logging
+and the read-back holds a bucket, the revert makes one extra read,
+`DescribeLoggingStatus`:
+
+- Logging off: `LoggingProperties` goes out removed. The line
+  `<stack>/<id>: LoggingProperties goes out removed: ...` says so.
+- Logging on, turned on outside cdkd or accepted: it goes out as read, so it
+  stays on.
+- The read fails: no update is sent (`feature status unreadable` below).
+
+The read needs `redshift:DescribeLoggingStatus`, which Cloud Control's update
+handler for the type already requires.
+
 cdkd reverts several resources at once. `--concurrency <n>` sets how many, and
 the default is `4`. A failure on one resource does not stop the others.
 
@@ -107,9 +122,11 @@ the resource:
 | --- | --- |
 | `reverted` | AWS accepted the update. |
 | `not applied by AWS` | AWS accepted the update, but the re-read still shows the drift on a property the revert sent, and AWS does not hold the value sent there. Also counted in `reverted`. |
+| `withheld by cdkd` | The re-read still differs where cdkd left a value out on purpose (a Redshift cluster's `LoggingProperties` while logging is off, among others); the line names why. Also counted in `reverted`. |
 | `not verified` | The re-read could not compare the resource. Also counted in `reverted`; does not change the exit code. |
 | `differ where nothing drifted before` | The re-read differs from cdkd state on a property that did not drift before the revert: a value the revert sent that AWS stores differently, or a change made outside cdkd meanwhile. Also counted in `reverted`; does not change the exit code. |
 | `failed` | The AWS update call failed. |
+| `feature status unreadable` | cdkd could not read whether a feature the update could turn back on is on (a Redshift cluster's audit logging), so no update was sent. |
 | `update-not-supported` | The type cannot be updated in place. |
 | `possible sibling writer` | Another resource, in this stack or in another stack of the same state bucket and region, may manage a property the update would change, or another stack's state could not be read. |
 | `reference-unresolvable` | cdkd could not work out a secret value to send. |
@@ -120,6 +137,10 @@ What to do for each:
 
 - **`failed`** is printed on a line starting with `✗`. Read the AWS error on
   that line, fix the cause, and run `--revert` again.
+- **`feature status unreadable`** is printed as
+  `⊘ <stack>/<id> (<type>): could not revert — cdkd could not read whether the feature ... is on ...`.
+  Nothing was sent. If access was denied, grant the action the line names,
+  then run `--revert` again.
 - **`not applied by AWS`** is printed as
   `✗ <stack>/<id> (<type>): not applied by AWS — ...`, naming the properties
   that still differ. The service ignored the value it was sent, so running

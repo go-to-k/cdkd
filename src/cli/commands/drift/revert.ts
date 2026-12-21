@@ -918,6 +918,8 @@ export interface RevertTally {
   totalUnappliedRefused?: number;
   /** go-to-k/cdkd#8655: resources whose revert names a resource deleted outside cdkd. */
   totalDeletedRefRefused?: number;
+  /** go-to-k/cdkd#8807: resources whose feature status could not be read; no update was sent. */
+  totalFeatureStatusUnread?: number;
   /**
    * go-to-k/cdkd#7025 step 6: every resource counted in `totalSucceeded`, with
    * the drifted paths its revert sent, for the post-revert verification.
