@@ -124,24 +124,26 @@ The user provides a kebab-case test name (e.g., `ses-email-identity`,
      Never `trap cleanup EXIT INT TERM`: a bash signal handler returns to the
      interrupted point, so the script resumes and can `exit 0`, reporting PASS
      while resources leak. The `(exit N)` seed matters too: in a handler `$?` is
-     the interrupted command's, so a `cleanup` opening with `rc=$?` would see 0,
-     skipping teardown. Disarm: `trap - EXIT INT TERM`.
+     the interrupted command's, so unseeded, a `cleanup` opening with `rc=$?`
+     sees 0 and skips teardown. Disarm: `trap - EXIT INT TERM`.
      Enforced by `tests/unit/scripts/integ-verify-signal-traps.test.ts` (#1097).
 
-     cleanup must `node "${LOCAL_DIST}" state destroy`, delete
-     only the AWS resources this stack's state records (and ids read from
-     them) or whose names derive from its stack and region (a fixed name alone
-     matches another run's, #8822), remove the `state.json` + `lock.json`,
+     cleanup must `node "${LOCAL_DIST}" state destroy`, delete only what this
+     stack created: what its state records (and ids read from it) or names
+     derived from its stack and region (a fixed name alone matches another
+     run's, #8822), remove the `state.json` + `lock.json`,
      and **sweep `/aws/lambda/${STACK}*` log groups** (Lambda creates them on
-     invoke and neither CFn nor cdkd deletes them, so they count as orphans; a Lambda logging to an explicit LogGroup takes an explicit role
+     invoke and neither CFn nor cdkd deletes them; one left behind is an orphan; a
+     Lambda logging to an explicit LogGroup takes an explicit role
      granting only `logs:CreateLogStream` / `logs:PutLogEvents` on that group,
      since the default role's `logs:CreateLogGroup` lets a late Delete-invocation
      delivery re-create it after destroy, #6309). **Any sweep that DELETES what a `${VAR}`-filtered listing returns
      needs a scope guard that DOMINATES it** — either the sweep sits inside the
      non-catch-all arm, or it sits after an `esac` whose catch-all leaves via
      `exit` / `return`; a `case` that merely warns and falls through stops
-     nothing. An empty variable matches everything; under `set +eu` with `|| true`
-     deletes, the run would wipe unrelated resources and still exit 0. Accepting arm first, a pattern that
+     nothing. An empty variable makes the filter match everything; under `set +eu`
+     with `|| true` deletes, the run wipes unrelated resources yet
+     exits 0. Accepting arm first, a pattern that
      cannot match empty, and a WARN containing `teardown sweep refused`.
      **Write YOUR OWN scope's shortest literal prefix plus `?*`** — `Cdkd?*` is
      NOT a house pattern: copied into a fixture whose stack name does not start

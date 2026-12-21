@@ -38,18 +38,18 @@
   forbidden (SKILL.md "Launch mode"): confirm the PR is MERGED and clear the tree
   only by LEAVING the lane branch (§9's IN-PLACE arm).
 - **AWS credentials expiring mid-run PAUSE the run**: ask the maintainer to run
-  `aws-relogin` (never `aws login` or written credentials) and arm a background
-  until-loop on the probe below to resume. Expiry (or a session past ~12 h) may
-  refuse only Cloud Control, CloudFormation (describe answers), SSM
-  instance associations and calls a service forwards (ACM's KMS `CreateGrant`
-  under an ELB listener: bare `AccessDenied`; an `iam:CreateServiceLinkedRole`
-  denial the policy simulator calls allowed), not STS/EC2/S3/Logs. On a token refusal or any of these, run
+  `aws-relogin` (never `aws login` or written keys) and arm a background
+  until-loop on the probe below. Expiry (or a session over ~12 h) may refuse
+  only Cloud Control, CloudFormation (describe answers), SSM instance
+  associations and calls a service forwards (an ELB listener's ACM certificate:
+  bare `AccessDenied`, CloudTrail shows ACM's KMS `CreateGrant`; a denied
+  `iam:CreateServiceLinkedRole` the policy simulator allows), not
+  STS/EC2/S3/Logs. On a token or caller-credential refusal, or any of these, run
   `aws cloudcontrol list-resources --type-name AWS::EC2::PlacementGroup
-  --region us-east-1` first (#7132). The PARENT
-  runs it before DISPATCHING any AWS lane and before its OWN first CC
-  measurement — `sts get-caller-identity` passes on expiry (#8105). A lane
-  brief carries it before EACH phase, and a stop on "security token invalid"
-  (#7538).
+  --region us-east-1` first (#7132); the PARENT before DISPATCHING any AWS lane
+  and its OWN first CC measurement — `sts get-caller-identity` passes on expiry
+  (#8105); a lane brief before EACH phase, with a stop on "security token
+  invalid" (#7538).
 - **A usage-limit interruption need not end the run: leave a one-shot checkpoint
   at the reset time**, scheduled when the limit is ANNOUNCED.
 - **Qualify every published issue/PR reference as `owner/repo#N`** — a bare `#N`
