@@ -51,11 +51,23 @@ export const OFF_FEATURE_LIVE_STATE: Readonly<
   },
 };
 
+/** What {@link revertBagWithoutOffFeatureSettings} decided for one revert bag. */
+export type OffFeatureRevertBag =
+  | {
+      readonly kind: 'bag';
+      readonly desired: Record<string, unknown>;
+      readonly dropped: readonly string[];
+    }
+  /** The feature's state could not be read: the revert sends no update (`refusal` is the reason, AWS's wire class only). */
+  | { readonly kind: 'unreadable'; readonly refusal: string; readonly detail: string };
+
 /**
  * `desired` without each measured key the template does not set whose feature
- * is OFF, and the keys dropped. Throws, naming the key and the cause, when the
- * feature's state cannot be read: sending the key could turn the feature on,
- * and dropping it could turn it off, so nothing is sent.
+ * is OFF, and the keys dropped; or, when the feature's state cannot be read,
+ * the refusal: sending the key could turn the feature on and dropping it could
+ * turn it off, so the revert sends no update. The refusal carries AWS's wire
+ * class only ({@link describeAwsFailure}'s `summary`): an access denial's text
+ * names the caller's ARN; `detail` (the full message) is for the debug log.
  */
 export async function revertBagWithoutOffFeatureSettings(args: {
   readonly resourceType: string;
@@ -64,9 +76,9 @@ export async function revertBagWithoutOffFeatureSettings(args: {
   readonly desired: Record<string, unknown>;
   readonly template: Record<string, unknown>;
   readonly liveState?: typeof OFF_FEATURE_LIVE_STATE;
-}): Promise<{ desired: Record<string, unknown>; dropped: readonly string[] }> {
+}): Promise<OffFeatureRevertBag> {
   const keys = undeclaredOffFeatureSettingKeys(args.resourceType, args.desired, args.template);
-  if (keys.length === 0) return { desired: args.desired, dropped: [] };
+  if (keys.length === 0) return { kind: 'bag', desired: args.desired, dropped: [] };
   const readers = (args.liveState ?? OFF_FEATURE_LIVE_STATE)[args.resourceType] ?? {};
   const dropped: string[] = [];
   for (const key of keys) {
@@ -76,19 +88,38 @@ export async function revertBagWithoutOffFeatureSettings(args: {
       if (reader === undefined) throw new Error('no reader is registered for it');
       on = await reader(args.physicalId, args.region);
     } catch (error) {
-      throw new Error(
-        `${args.resourceType}: cdkd could not read whether the feature ${key} configures is on ` +
-          `(${describeAwsFailure(error).detail}), so this revert sent no update. Cloud Control's read model keeps ` +
-          `${key} after the feature is turned off: sending it could turn the feature on, and leaving it out could turn it off (go-to-k/cdkd#8807). ` +
-          `If access was denied, grant ${OFF_FEATURE_READ_ACTION[args.resourceType] ?? 'the read'}; then re-run the revert.`
-      );
+      const action = OFF_FEATURE_READ_ACTION[args.resourceType] ?? 'the read';
+      return {
+        kind: 'unreadable',
+        refusal:
+          `cdkd could not read whether the feature ${key} configures is on (${describeAwsFailure(error).summary}, ` +
+          `${action}), so nothing was sent. Cloud Control's read model keeps ${key} after the feature is turned off: ` +
+          `sending it could turn the feature on, and leaving it out could turn it off (go-to-k/cdkd#8807). ` +
+          `If access was denied, grant ${action}; then re-run the revert.`,
+        detail: describeAwsFailure(error).detail,
+      };
     }
     if (!on) dropped.push(key);
   }
-  if (dropped.length === 0) return { desired: args.desired, dropped };
+  if (dropped.length === 0) return { kind: 'bag', desired: args.desired, dropped };
   const out = { ...args.desired };
   for (const key of dropped) delete out[key];
-  return { desired: out, dropped };
+  return { kind: 'bag', desired: out, dropped };
+}
+
+/**
+ * The `withheld` entry for each dropped key (go-to-k/cdkd#8807): the revert
+ * baseline may hold a drifted value for it that the revert left out on
+ * purpose, so the post-revert check reports it as withheld by cdkd, not as an
+ * update AWS failed to apply.
+ */
+export function offFeatureWithheld(dropped: readonly string[]): { path: string; reason: string }[] {
+  return dropped.map((path) => ({
+    path,
+    reason:
+      `cdkd left ${path} out because its feature is off and Cloud Control's read model keeps the setting; ` +
+      `sending it would turn the feature back on (go-to-k/cdkd#8807). Declare it in the template to set it.`,
+  }));
 }
 
 /** Every table type has a reader for every key (the test's ratchet reads this). */

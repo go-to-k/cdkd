@@ -219,6 +219,12 @@ has two sets: Set A, which every deploy needs, and Set B, the actions of the
 services in your template. The four cases below need permissions that neither
 set shows.
 
+One read that a command adds is already covered. `cdkd drift --revert` of a
+Cloud Control-routed Redshift cluster can call
+`redshift:DescribeLoggingStatus` before its update (#8807). That action is in
+Cloud Control's update handler for `AWS::Redshift::Cluster`, so Set B covers
+it.
+
 ### A `NoEcho` parameter
 
 A stack with a `NoEcho: true` parameter calls `kms:GenerateMac` on the key

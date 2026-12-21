@@ -6,6 +6,6 @@
   The read model looks the same whether logging is on or off. When the template sets no logging, the revert now asks Redshift `DescribeLoggingStatus`:
   - Logging off: the revert sends `LoggingProperties` removed, as a deploy has since #8800.
   - Logging on (turned on outside cdkd, or accepted): the revert leaves it on.
-  - Status unreadable: the revert of that cluster fails and sends nothing.
+  - Status unreadable: that cluster is not reverted and nothing is sent. The summary counts it as `feature status unreadable`; the read needs `redshift:DescribeLoggingStatus`.
 
   The change is in `src/cli/commands/drift/revert-off-feature-settings.ts` and `src/cli/commands/drift/revert-apply.ts`.

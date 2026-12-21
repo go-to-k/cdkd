@@ -823,6 +823,22 @@ while non-drifted properties carry their AWS-current values on both sides, so
 a diff-based `update()` (SNS, IAM Role) sees `newVal === oldVal` for them and
 does not touch AWS for those keys.
 
+One readback key is no witness of the value AWS holds (issue
+[#8807](https://github.com/go-to-k/cdkd/issues/8807)). The Cloud Control
+read model of `AWS::Redshift::Cluster` keeps `LoggingProperties` after audit
+logging is turned off, and looks the same whether logging is on or off
+(`CC_READ_MODEL_OFF_FEATURE_SETTINGS`). On a Cloud Control route, cdkd
+checks each such key that the bag holds a setting under and the template
+sets none. For each one it reads the feature's own API
+(`DescribeLoggingStatus`) before the update:
+
+- Off: the key leaves the desired side, so the patch removes it as a
+  deploy's does (#8800). The post-revert check reports it as withheld,
+  not as a value AWS failed to apply.
+- On: it stays as read.
+- Unreadable: the resource is counted `feature status unreadable`, and no
+  update is sent.
+
 Some readbacks omit a top-level property while it is at its default, so a
 baseline captured then has no such key. A provider names those keys
 (`getDriftAbsentMeansDefaultKeys`, issue

@@ -59,7 +59,10 @@ import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { sentDiffPaths } from './revert-verify.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { withWriteOnlyGapsFilled, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
-import { revertBagWithoutOffFeatureSettings } from './revert-off-feature-settings.js';
+import {
+  offFeatureWithheld,
+  revertBagWithoutOffFeatureSettings,
+} from './revert-off-feature-settings.js';
 import { unappliedMarkKeys, withUnappliedMarksKept } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
@@ -203,6 +206,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // LoggingProperties), and the update would turn the feature back on. Where
     // the template sets none and the feature's own API says it is off, the
     // revert sends it removed; on, it goes as read.
+    let offFeatureDropped: readonly string[] = [];
     if (args.routedThroughCloudControl === true) {
       const off = await revertBagWithoutOffFeatureSettings({
         resourceType: outcome.resourceType,
@@ -211,9 +215,21 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         desired: sentProperties,
         template: stateResource.properties ?? {},
       });
-      sentProperties = off.desired;
-      if (off.dropped.length > 0) {
+      if (off.kind === 'unreadable') {
+        // Not an AWS update failure: no update was sent (go-to-k/cdkd#8807).
+        tally.totalFeatureStatusUnread = (tally.totalFeatureStatusUnread ?? 0) + 1;
         logger.debug(
+          safeMsg`  ${report.stackName}/${outcome.logicalId}: the feature-status read failed: ${maskSecretsInText(off.detail, secrets)}`
+        );
+        logger.warn(
+          safeMsg`  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${off.refusal}`
+        );
+        return;
+      }
+      sentProperties = off.desired;
+      offFeatureDropped = off.dropped;
+      if (off.dropped.length > 0) {
+        logger.info(
           safeMsg`  ${report.stackName}/${outcome.logicalId}: ${off.dropped.join(', ')} goes out removed: its feature is off and Cloud Control's read model keeps the setting (go-to-k/cdkd#8807)`
         );
       }
@@ -635,7 +651,9 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       resourceType: outcome.resourceType,
       paths: verifiedPaths,
       driftedBefore: outcome.changes.map((change) => change.path),
-      ...(updateResult?.withheld !== undefined && { withheld: updateResult.withheld }),
+      ...((updateResult?.withheld !== undefined || offFeatureDropped.length > 0) && {
+        withheld: [...(updateResult?.withheld ?? []), ...offFeatureWithheld(offFeatureDropped)],
+      }),
       differsFromSent: (live) =>
         sentDiffPaths(
           newProperties,

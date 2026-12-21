@@ -65,6 +65,9 @@ export CDKD_TEST_LOG_BUCKET="${LOG_BUCKET}"
 export AWS_RETRY_MODE=adaptive
 export AWS_MAX_ATTEMPTS=10
 
+# The verbose log names ARNs; a failure dump masks the account id (12 digits).
+masked_log() { tail -n "$1" "${DEPLOY_LOG}" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g'; }
+
 cleanup() {
   local rc=$?
   echo "==> Cleanup (errors tolerated)"
@@ -79,18 +82,16 @@ cleanup() {
   fi
   aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
-  if [ "${DEPLOY_STARTED}" = "1" ]; then
+  if [ "${DEPLOY_STARTED}" = "1" ] && [ -x "${LOCAL_DIST}" ]; then
+    # A late log object can refill the bucket and fail the destroy above. Empty
+    # it again and destroy once more: state destroy deletes what remains and
+    # drops what is gone. The record is never deleted by hand: it also tracks
+    # the VPC, subnets, security group and subnet group (a Redshift ENI can
+    # hold them for minutes), and a re-run's destroy needs it to find them.
     aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
-    aws s3api delete-bucket --bucket "${LOG_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
-    # A late log object can keep state destroy from deleting the bucket, and
-    # the record then outlives the bucket deleted above: the next run's
-    # pre-flight would abort on it. Once the cluster (deleted before the
-    # bucket, its dependency) is gone, the record goes too; while it stands,
-    # the record is kept so a re-run can still destroy it.
-    if aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" 2>&1 \
-      | grep -q ClusterNotFound; then
-      aws s3 rm "s3://${STATE_BUCKET:-}/${STATE_KEY}" >/dev/null 2>&1 || true
-      aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
+    if aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" >/dev/null 2>&1; then
+      echo "    state record kept: ${STACK} still lists resources; re-run cdkd state destroy ${STACK} --region ${REGION} --yes" >&2
     fi
   fi
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
@@ -139,7 +140,7 @@ if [ "${DEPLOY_RC}" -ne 0 ]; then
   echo "--- CREATE failure reason(s) ---" >&2
   grep -iE "Failed to create|CREATE failed for|Invalid|ValidationException|not valid|not authorized|exceeded|quota" "${DEPLOY_LOG}" >&2 || true
   echo "--- deploy log tail ---" >&2
-  tail -60 "${DEPLOY_LOG}" >&2
+  masked_log 60 >&2
   exit 1
 fi
 echo "    OK: deploy exited 0"
@@ -186,8 +187,8 @@ UPDATE_RC=$?
 set -e
 if [ "${UPDATE_RC}" -ne 0 ]; then
   echo "FAIL: the retention update exited ${UPDATE_RC} (go-to-k/cdkd#8579: CloudFormation applies it)" >&2
-  grep -iE "Failed to update|UPDATE failed for|No S3 bucket" "${DEPLOY_LOG}" >&2 || true
-  tail -40 "${DEPLOY_LOG}" >&2
+  grep -iE "Failed to update|UPDATE failed for|No S3 bucket" "${DEPLOY_LOG}" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2 || true
+  masked_log 40 >&2
   exit 1
 fi
 COPY_STATUS=$(aws redshift describe-clusters --cluster-identifier cdkdredshift-getatt --region "${REGION}" \
@@ -214,8 +215,8 @@ deploy_phase() {
   set -e
   if [ "${rc}" -ne 0 ]; then
     echo "FAIL: phase $1 deploy exited ${rc}" >&2
-    grep -iE "Failed to update|UPDATE failed for" "${DEPLOY_LOG}" >&2 || true
-    tail -40 "${DEPLOY_LOG}" >&2
+    grep -iE "Failed to update|UPDATE failed for" "${DEPLOY_LOG}" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2 || true
+    masked_log 40 >&2
     exit 1
   fi
 }
@@ -289,7 +290,7 @@ REVERT_RC=$?
 set -e
 if [ "${REVERT_RC}" -ne 0 ]; then
   echo "FAIL: drift --revert exited ${REVERT_RC}" >&2
-  tail -40 "${DEPLOY_LOG}" >&2
+  masked_log 40 >&2
   exit 1
 fi
 WINDOW=$(aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
@@ -324,13 +325,13 @@ destroy_once() {
 destroy_once
 if [ "${DESTROY_RC}" -ne 0 ] && grep -q 'BucketNotEmpty' "${DEPLOY_LOG}"; then
   echo "    destroy hit BucketNotEmpty (a late log object); its log follows, then one retry"
-  tail -20 "${DEPLOY_LOG}"
+  masked_log 20
   sleep 60
   destroy_once
 fi
 if [ "${DESTROY_RC}" -ne 0 ]; then
   echo "FAIL: destroy exited ${DESTROY_RC}" >&2
-  tail -60 "${DEPLOY_LOG}" >&2
+  masked_log 60 >&2
   exit 1
 fi
 echo "    OK: destroy exited 0"

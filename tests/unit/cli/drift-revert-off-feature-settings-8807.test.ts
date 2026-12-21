@@ -23,6 +23,7 @@ import type {
   RevertTally,
 } from '../../../src/cli/commands/drift/revert.js';
 import { DriftSecretResolvers } from '../../../src/cli/commands/drift/secret-resolution.js';
+import { finishRevertRun } from '../../../src/cli/commands/drift/revert-summary.js';
 import { ConsoleLogger } from '../../../src/utils/logger.js';
 import {
   offFeatureKeysWithoutReader,
@@ -71,8 +72,9 @@ async function revert(opts: {
     LoggingProperties: opts.aws,
   };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
-  const tally = {
+  const tally: RevertTally = {
     totalFailed: 0,
+    totalSiblingRefused: 0,
     totalUnsupported: 0,
     totalSucceeded: 0,
     totalUnresolvable: 0,
@@ -130,9 +132,14 @@ describe('drift --revert and a setting the read model keeps for an off feature (
     expect(r.desired).not.toHaveProperty('LoggingProperties');
     expect(r.desired?.['PreferredMaintenanceWindow']).toBe(WINDOW);
     expect(r.previous?.['LoggingProperties']).toEqual(LOGGED);
-    expect(r.logger.debug.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+    // Info, so a run without --verbose says what the revert left out.
+    expect(r.logger.info.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
       'LoggingProperties goes out removed'
     );
+    // The post-revert check reports a key left out on purpose as withheld, not as AWS's failure.
+    expect(r.tally.reverted[0]!.withheld).toEqual([
+      expect.objectContaining({ path: 'LoggingProperties' }),
+    ]);
   });
 
   it('keeps it as read when logging is on (enabled outside cdkd, or accepted): the revert leaves it on', async () => {
@@ -141,19 +148,29 @@ describe('drift --revert and a setting the read model keeps for an off feature (
     expect(r.desired?.['LoggingProperties']).toEqual(LOGGED);
   });
 
-  it('sends nothing and fails the resource, naming the permission, when the logging status cannot be read', async () => {
+  it('sends nothing and reports its own outcome, naming the permission, when the logging status cannot be read', async () => {
+    const arn = 'arn:aws:iam::123456789012:user/someone';
     for (const answer of [
-      Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' }),
+      Object.assign(new Error(`User: ${arn} is not authorized to perform: redshift:DescribeLoggingStatus`), {
+        name: 'AccessDeniedException',
+        $fault: 'client',
+        $metadata: { httpStatusCode: 403 },
+      }),
       undefined, // a successful answer without LoggingEnabled
     ]) {
       loggingStatus(answer);
       const r = await revert({ template, aws: LOGGED });
       expect(r.update).not.toHaveBeenCalled();
-      expect(r.tally.totalFailed).toBe(1);
-      const said = [...r.logger.warn.mock.calls, ...r.logger.error.mock.calls]
-        .map((c) => String(c[0]))
-        .join('\n');
-      expect(said).toContain('redshift:DescribeLoggingStatus');
+      // Not `failed` (the AWS update call failed): no update was sent.
+      expect(r.tally.totalFailed).toBe(0);
+      expect(r.tally.totalFeatureStatusUnread).toBe(1);
+      expect(r.logger.error).not.toHaveBeenCalled();
+      const warned = r.logger.warn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(warned).toContain('could not revert — cdkd could not read whether the feature LoggingProperties');
+      expect(warned).toContain('redshift:DescribeLoggingStatus');
+      expect(warned).not.toContain('AWS update failed');
+      // AWS's text names the caller's ARN: only the debug log carries it.
+      expect(warned).not.toContain('123456789012');
       vi.restoreAllMocks();
     }
   });
@@ -265,6 +282,28 @@ describe('drift --revert and a setting the read model keeps for an off feature (
     }
   });
 
+  it('counts an unreadable status in the summary and exits non-zero', () => {
+    const info = vi.fn();
+    const logger = { info, warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as ConsoleLogger;
+    expect(() =>
+      finishRevertRun(
+        {
+          totalFailed: 0,
+          totalSiblingRefused: 0,
+          totalUnsupported: 0,
+          totalSucceeded: 0,
+          totalUnresolvable: 0,
+          totalFeatureStatusUnread: 1,
+          reverted: [],
+        },
+        { totalNotApplied: 0, totalWithheld: 0, totalUnverified: 0, totalIntroduced: 0 },
+        [],
+        logger
+      )
+    ).toThrow();
+    expect(String(info.mock.calls.at(-1)?.[0])).toContain('1 feature status unreadable');
+  });
+
   it('decides the asked keys from bag and template, over every shape', () => {
     const shapes: [unknown, boolean][] = [
       [undefined, false],
@@ -302,6 +341,9 @@ describe('drift --revert and a setting the read model keeps for an off feature (
         template: {},
         liveState: {},
       })
-    ).rejects.toThrow(/could not read whether the feature LoggingProperties configures is on.*#8807/);
+    ).resolves.toMatchObject({
+      kind: 'unreadable',
+      refusal: expect.stringMatching(/could not read whether the feature LoggingProperties configures is on.*#8807/),
+    });
   });
 });
