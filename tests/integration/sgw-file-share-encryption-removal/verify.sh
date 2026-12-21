@@ -89,17 +89,22 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" --region "${REGION}"
   fi
   # A torn run can leave the activated gateway, which no stack resource names.
-  # An Activation still running when the run was torn may finish later, so
-  # then watch for ActivationFn's whole timeout (15 minutes); else check once.
+  # Retry a failed listing or delete. Stop once the gateway is deleted, or
+  # (Activation finished) once a listing shows none; while Activation may
+  # still be running it can appear later, so watch its whole timeout.
   local rounds=48
-  [ "${activated}" = 1 ] && rounds=1
+  [ "${activated}" = 1 ] && rounds=6
   for _ in $(seq 1 "${rounds}"); do
-    # A failed listing retries within the remaining rounds.
-    gw="$(gateway_arn)" || { echo "WARN: cannot list gateways to sweep ${STACK}" >&2; gw=""; }
-    if [ -n "${gw}" ]; then
-      aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null && break
+    if gw="$(gateway_arn)"; then
+      if [ -n "${gw}" ]; then
+        aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null && break
+      elif [ "${activated}" = 1 ]; then
+        break
+      fi
+    else
+      echo "WARN: cannot list gateways to sweep ${STACK}" >&2
     fi
-    [ "${rounds}" = 1 ] || sleep 20
+    sleep 20
   done
   # Safe on a failed run: the CURRENT state.json a later `cdkd state destroy`
   # may need survives.
