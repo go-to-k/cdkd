@@ -392,7 +392,7 @@
     "AWS::CodeConnections::Host": {"Tags":["Key","Value"],"VpcConfiguration":["SecurityGroupIds","SubnetIds","VpcId"]},
     "AWS::CodeDeploy::Application": {"Tags":["Key","Value"]},
     "AWS::CodeDeploy::DeploymentConfig": {"MinimumHealthyHosts":["Type","Value"],"TrafficRoutingConfig":["Type"],"TrafficRoutingConfig.TimeBasedCanary":["CanaryInterval","CanaryPercentage"],"TrafficRoutingConfig.TimeBasedLinear":["LinearInterval","LinearPercentage"],"ZonalConfig.MinimumHealthyHostsPerZone":["Type","Value"]},
-    "AWS::CodeDeploy::DeploymentGroup": {"Deployment":["Revision"],"Deployment.Revision.GitHubLocation":["CommitId","Repository"],"Deployment.Revision.S3Location":["Bucket","Key"],"ECSServices":["ClusterName","ServiceName"],"Tags":["Key","Value"]},
+    "AWS::CodeDeploy::DeploymentGroup": {"Deployment":["Revision"],"Deployment.Revision.GitHubLocation":["CommitId","Repository"],"Deployment.Revision.S3Location":["Bucket","Key"],"DeploymentQueue":["Status"],"ECSServices":["ClusterName","ServiceName"],"Tags":["Key","Value"]},
     "AWS::CodeGuruProfiler::ProfilingGroup": {"AgentPermissions":["Principals"],"AnomalyDetectionNotificationConfiguration":["channelUri"],"Tags":["Key","Value"]},
     "AWS::CodeGuruReviewer::RepositoryAssociation": {"Tags":["Key","Value"]},
     "AWS::CodePipeline::CustomActionType": {"ConfigurationProperties":["Key","Name","Required","Secret"],"InputArtifactDetails":["MaximumCount","MinimumCount"],"OutputArtifactDetails":["MaximumCount","MinimumCount"],"Tags":["Key","Value"]},

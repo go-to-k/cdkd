@@ -9952,6 +9952,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'Deployment',
       'DeploymentConfigName',
       'DeploymentGroupName',
+      'DeploymentQueue',
       'DeploymentStyle',
       'ECSServices',
       'Ec2DeploymentOptions',
