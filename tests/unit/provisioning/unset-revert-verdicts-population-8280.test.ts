@@ -66,9 +66,11 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8040 batch 11: -163 cc-api pairs measured to reset on removal.
 // #8040 batch 12: -124 resets, +2 MediaPackage V2 HLS resets withdrawn.
 // #8040 batch 13: -225 cc-api pairs measured to reset on removal.
-const BASELINE_PAIRS = 11496;
+// #8820: +1 cc-api CodeDeploy DeploymentGroup DeploymentQueue, a schema refresh added it
+// beside unmeasured siblings.
+const BASELINE_PAIRS = 11497;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = 'a3d3b39dc693561ffdabf79f398159b3023ac0f8208ebb93f37ec0f671062f32';
+const BASELINE_DIGEST = '79d2137965e1e3e968621066c216e145c6805df785c27a5af7ece429a7c4bb3f';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
