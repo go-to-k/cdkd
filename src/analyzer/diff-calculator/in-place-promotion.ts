@@ -461,8 +461,9 @@ export function hasComputedGetAtt(value: unknown): boolean {
  * Extract `Fn::GetAtt` / `Fn::Sub`-`${X.Attr}` references from a property value
  * as a map of `referencedLogicalId -> set of referenced attribute names`.
  * A plain `Ref` (and a dot-less `${X}`) is recorded under the
- * {@link REF_READ} name, which only the custom-resource and fresh-parameter
- * arms of the in-place pass read (go-to-k/cdkd#3717 / #3722). Recurses into arrays / objects so
+ * {@link REF_READ} name, which only the custom-resource, fresh-parameter and
+ * revision-ARN arms of the in-place pass read (go-to-k/cdkd#3717 / #3722 /
+ * #7285). Recurses into arrays / objects so
  * intrinsics nested inside `Fn::Sub`'s variable map / `Fn::Join` etc. are seen.
  */
 export function extractGetAttRefs(value: unknown): Map<string, Set<string>> {
