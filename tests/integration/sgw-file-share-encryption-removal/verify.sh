@@ -41,12 +41,10 @@ cd "$(dirname "$0")"
 # KMSKey removal after KMSEncrypted left the template resets the share to
 # SSE-S3, as under CloudFormation (Cloud Control's read model still held
 # KMSEncrypted, so AWS refused the update).
-# KeyFetch runs in a VPC with no NAT and answers through an S3 gateway
-# endpoint, so the state bucket (which signs the custom resource response URL)
-# must be in REGION.
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-fail() { echo "FAIL: $*" >&2; exit 1; }
+# Failure output quotes ARNs: mask the account ID in them.
+fail() { echo "FAIL: $*" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2; exit 1; }
 [ -n "${STATE_BUCKET:-}" ] || fail "STATE_BUCKET required"
 [ -f "${LOCAL_DIST}" ] || fail "build dist first"
 export CDKD_INTEG_RUN_ID="$(openssl rand -hex 8)"
@@ -56,9 +54,7 @@ echo "==> Run ${STACK}"
 
 # The handlers' log groups are not stack resources.
 . ../cr-log-groups.sh
-# KeyFetch's response carries the activation key (single-use, spent by
-# Activation, expiring within 30 minutes): sweep the state prefix's object
-# versions all the same.
+# Sweep the state prefix's object versions on teardown.
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
 PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
@@ -87,7 +83,8 @@ cleanup() {
   # (an Activation still running when the run was torn may finish later).
   for n in 1 2 3; do
     gw="$(gateway_arn)" || { echo "WARN: cannot list gateways to sweep ${STACK}" >&2; break; }
-    [ -n "${gw}" ] && aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null
+    [ -n "${gw}" ] || break
+    aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null
     sleep 20
   done
   # Safe on a failed run: the CURRENT state.json a later `cdkd state destroy`
@@ -146,6 +143,8 @@ assert_encryption '["SseKms",true,true]'
 echo "==> Removing only KMSEncrypted keeps it, as under CloudFormation"
 CDKD_TEST_PHASE=kms-encrypted deploy
 assert_encryption '["SseKms",true,true]'
+state | jq -e '[.resources.Nfs, .resources.Smb] | all(.properties | has("KMSEncrypted") | not)' >/dev/null ||
+  fail "the record still declares KMSEncrypted"
 
 echo "==> #8801: removing EncryptionType and KMSKey resets the shares to SSE-S3"
 CDKD_TEST_PHASE=removed deploy
@@ -158,12 +157,18 @@ echo "==> Turning SSE-KMS back on over the reset read model"
 CDKD_TEST_PHASE=reenabled deploy
 assert_encryption '["SseKms",true,true]'
 
+echo "==> Turning it on with the deprecated KMSEncrypted over a read model holding SseS3"
+CDKD_TEST_PHASE=removed deploy
+assert_encryption '["SseS3",false,false]'
+CDKD_TEST_PHASE=kms-encrypted-on deploy
+assert_encryption '["SseKms",true,true]'
+
 echo "==> Destroy and verify cleanup"
 NFS="$(share_arn Nfs)"
 SMB="$(share_arn Smb)"
 INSTANCE="$(state | jq -er '.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::Instance") | .value.physicalId')"
 KEY="$(state | jq -er '.resources | to_entries[] | select(.value.resourceType == "AWS::KMS::Key") | .value.physicalId')"
-CDKD_TEST_PHASE=reenabled node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_PHASE=kms-encrypted-on node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 DESTROYED=1
 assert_gone "file share ${NFS} still exists" aws storagegateway describe-nfs-file-shares --file-share-arn-list "${NFS}" --region "${REGION}"
 assert_gone "file share ${SMB} still exists" aws storagegateway describe-smb-file-shares --file-share-arn-list "${SMB}" --region "${REGION}"
@@ -179,4 +184,4 @@ trap - EXIT INT TERM
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"
-echo "[verify] PASS — EncryptionType removal beside KMSKey refused, KMSKey removal reset both shares to SSE-S3, SSE-KMS re-enabled, clean destroy"
+echo "[verify] PASS — EncryptionType removal beside KMSKey refused, KMSKey removal reset both shares to SSE-S3, SSE-KMS re-enabled by both spellings, clean destroy"

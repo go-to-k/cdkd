@@ -13,22 +13,36 @@
  * plus `KMSKey`) was refused through Cloud Control ("EncryptionType is set to
  * SseKms or DsseKms but KMSEncrypted is set to false") and completed under
  * CloudFormation; with `remove /KMSEncrypted` in the same patch it completed
- * and AWS reads SseKms / true. The opposite direction (writing
- * `KMSEncrypted` beside a held `EncryptionType`) is unmeasured, so absent.
+ * and AWS reads SseKms / true. The opposite direction (`KMSEncrypted: true`
+ * plus `KMSKey` over a read model holding `EncryptionType: SseS3`) was
+ * refused the same way and completed under CloudFormation and with
+ * `remove /EncryptionType`.
  *
  * The removal of a key in such a pair is `removeReadBack` in
  * `CC_TOP_LEVEL_REMOVALS` (`cc-eni-allocation-removals.ts`); this table is its
- * twin for a write.
+ * twin for a write. A rollback that writes `KMSKey` back over the reset share
+ * also restores its companions (`withReplayCompanionsRestored`).
  */
+import type { UpdateContext } from '../types/resource/contexts.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
+
+const SGW_SSE_KMS = {
+  EncryptionType: (value: unknown) => value === 'SseKms' || value === 'DsseKms',
+  KMSEncrypted: (value: unknown) => value === true,
+};
+
+const SGW_ENCRYPTION_PAIRS = {
+  EncryptionType: ['KMSEncrypted'],
+  KMSEncrypted: ['EncryptionType'],
+} as const;
 
 /** Per type: written top-level key -> paired keys the read model still holds. */
 export const CC_PAIRED_SPELLING_WRITES: ReadonlyMap<
   string,
   Readonly<Record<string, readonly string[]>>
 > = new Map<string, Readonly<Record<string, readonly string[]>>>([
-  ['AWS::StorageGateway::NFSFileShare', { EncryptionType: ['KMSEncrypted'] }],
-  ['AWS::StorageGateway::SMBFileShare', { EncryptionType: ['KMSEncrypted'] }],
+  ['AWS::StorageGateway::NFSFileShare', SGW_ENCRYPTION_PAIRS],
+  ['AWS::StorageGateway::SMBFileShare', SGW_ENCRYPTION_PAIRS],
 ]);
 
 /** Whether the template declares `key` (Cloud Control strips nulls). */
@@ -39,8 +53,9 @@ function declared(desired: Readonly<Record<string, unknown>>, key: string): bool
 /**
  * `patch` plus a `remove` of each paired key of a written key that `desired`
  * (the template's properties) does not declare, no op touches, and the live
- * read holds. Reads only when such a key exists; an empty read sends the
- * patch as is, and AWS's refusal names the conflict.
+ * read holds. Reads only when such a key exists. A read that fails for good
+ * (`readRequired` without `requireModel`) sends the patch as is, and AWS's
+ * refusal names the conflict; a read still throttled fails the update.
  */
 export async function withPairedSpellingsCleared(
   resourceType: string,
@@ -65,4 +80,52 @@ export async function withPairedSpellingsCleared(
   return held.length === 0
     ? patch
     : [...patch, ...held.map((key) => ({ op: 'remove' as const, path: `/${key}` }))];
+}
+
+/**
+ * Per type: a written key that needs one of the given keys beside it, with
+ * the values that satisfy it. A Storage Gateway file share's `KMSKey` needs
+ * SSE-KMS (`EncryptionType: SseKms | DsseKms`, or `KMSEncrypted: true`).
+ */
+const CC_REPLAY_COMPANIONS: ReadonlyMap<
+  string,
+  Readonly<Record<string, Readonly<Record<string, (value: unknown) => boolean>>>>
+> = new Map([
+  ['AWS::StorageGateway::NFSFileShare', { KMSKey: SGW_SSE_KMS }],
+  ['AWS::StorageGateway::SMBFileShare', { KMSKey: SGW_SSE_KMS }],
+]);
+
+/**
+ * A rollback replay (`context.replayingState`) that writes such a key back
+ * while the restored template declares none of its companions: the failed
+ * deploy may have reset them (removing `KMSKey` resets a share to SSE-S3), and
+ * a record made before that reset held `KMSKey` alone while AWS held SSE-KMS.
+ * Put each companion back from `restoredObservedProperties` (what AWS held
+ * after the restored record's own write), when it is a valid value; without
+ * one the patch goes as is and AWS's refusal names the conflict.
+ */
+export function withReplayCompanionsRestored(
+  resourceType: string,
+  patch: JsonPatchOp[],
+  desired: Readonly<Record<string, unknown>>,
+  context: Pick<UpdateContext, 'replayingState' | 'restoredObservedProperties'> | undefined
+): JsonPatchOp[] {
+  const row = CC_REPLAY_COMPANIONS.get(resourceType);
+  const snapshot =
+    context?.replayingState === true ? context.restoredObservedProperties : undefined;
+  if (row === undefined || snapshot === undefined) return patch;
+  let result = patch;
+  for (const [written, companions] of Object.entries(row)) {
+    if (!patch.some((op) => (op.op === 'add' || op.op === 'replace') && op.path === `/${written}`))
+      continue;
+    const keys = Object.keys(companions);
+    if (keys.some((key) => declared(desired, key))) continue;
+    for (const key of keys) {
+      const value = snapshot[key];
+      const touched = result.some((op) => op.path === `/${key}` || op.path.startsWith(`/${key}/`));
+      if (!touched && companions[key]!(value))
+        result = [...result, { op: 'add', path: `/${key}`, value }];
+    }
+  }
+  return result;
 }

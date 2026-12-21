@@ -29,12 +29,18 @@ import type { Construct } from 'constructs';
  * - `reenabled`: declares `EncryptionType: SseKms` and `KMSKey` again, without
  *   `KMSEncrypted`, over the reset read model (which now holds
  *   `KMSEncrypted: false`): the shares must return to SSE-KMS.
+ * - `removed` again resets the shares, then `kms-encrypted-on` declares the
+ *   deprecated `KMSEncrypted: true` and `KMSKey` without `EncryptionType`, over
+ *   a read model holding `EncryptionType: SseS3`: SSE-KMS again, as under
+ *   CloudFormation.
  *
  * The file gateway is an EC2 appliance (the public Storage Gateway AMI) with a
- * cache volume. `KeyFetch` (in the VPC) reads its activation key over port 80
- * from the private address; `Activation` (outside it, for the public API)
- * activates it, adds the cache and a guest password for SMB, and deletes the
- * gateway on delete. The file shares read the gateway ARN from it.
+ * cache volume. `Activation` (a custom resource outside the VPC, for the
+ * public API) invokes `KeyFetchFn` (in the VPC), which reads the activation
+ * key over port 80 from the private address; it activates the gateway tagged
+ * with the stack name, adds the cache and a random SMB guest password, and
+ * deletes the gateway on delete (its role reaches only gateways carrying that
+ * tag). The file shares read the gateway ARN from it.
  * covers: AWS::StorageGateway::NFSFileShare, AWS::StorageGateway::SMBFileShare
  */
 export class SgwFileShareEncryptionRemovalStack extends Stack {
@@ -46,8 +52,6 @@ export class SgwFileShareEncryptionRemovalStack extends Stack {
       maxAzs: 1,
       natGateways: 0,
       subnetConfiguration: [{ name: 'public', subnetType: ec2.SubnetType.PUBLIC }],
-      // KeyFetch answers through the presigned S3 response URL, with no NAT.
-      gatewayEndpoints: { S3: { service: ec2.GatewayVpcEndpointAwsService.S3 } },
     });
     const fetcherSg = new ec2.SecurityGroup(this, 'FetcherSg', { vpc, allowAllOutbound: true });
     const gatewaySg = new ec2.SecurityGroup(this, 'GatewaySg', { vpc, allowAllOutbound: true });
@@ -66,18 +70,18 @@ export class SgwFileShareEncryptionRemovalStack extends Stack {
       ],
     });
 
+    // Not a custom resource: Activation invokes it and spends the key, so the
+    // key never reaches a custom resource response, property or record.
     const fetcher = new lambda.Function(this, 'KeyFetchFn', {
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'index.handler',
-      timeout: Duration.minutes(15),
+      timeout: Duration.minutes(10),
       vpc,
       vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
       allowPublicSubnet: true,
       securityGroups: [fetcherSg],
       code: lambda.Code.fromInline(`
 const http = require('http');
-const https = require('https');
-${RESPOND}
 const get = (url) => new Promise((resolve, reject) => {
   const req = http.get(url, { timeout: 10000 }, (res) => {
     let body = '';
@@ -88,51 +92,49 @@ const get = (url) => new Promise((resolve, reject) => {
   req.on('error', reject);
 });
 exports.handler = async (event, context) => {
-  if (event.RequestType === 'Delete') return respond(event, 'SUCCESS', {}, event.PhysicalResourceId);
-  const p = event.ResourceProperties;
-  const url = 'http://' + p.Ip + '/?gatewayType=FILE_S3&activationRegion=' + p.Region + '&no_redirect';
+  const url = 'http://' + event.Ip + '/?gatewayType=FILE_S3&activationRegion=' + event.Region + '&no_redirect';
   let last = '';
-  while (context.getRemainingTimeInMillis() > 60000) {
+  while (context.getRemainingTimeInMillis() > 30000) {
     try {
       const r = await get(url);
-      if (r.status === 200 && /^[A-Z0-9-]{20,}$/.test(r.body.trim())) {
-        return respond(event, 'SUCCESS', { ActivationKey: r.body.trim() }, 'key-' + p.Ip);
-      }
+      if (r.status === 200 && /^[A-Z0-9-]{20,}$/.test(r.body.trim())) return { key: r.body.trim() };
       last = 'HTTP ' + r.status;
     } catch (e) { last = String(e && e.message); }
     await new Promise((s) => setTimeout(s, 15000));
   }
-  return respond(event, 'FAILED', {}, 'key-' + p.Ip, 'no activation key from the appliance: ' + last);
+  throw new Error('no activation key from the appliance: ' + last);
 };`),
     });
-    // Not NoEcho: cdkd skips the Delete of a custom resource whose recorded
-    // properties hold a NoEcho mask, which would leave the gateway. The key
-    // is single-use (spent by Activation) and expires within 30 minutes.
-    const keyFetch = new CustomResource(this, 'KeyFetch', {
-      serviceToken: fetcher.functionArn,
-      properties: { Ip: appliance.instancePrivateIp, Region: this.region },
-    });
-    // Its Delete answers through the S3 endpoint too: keep the VPC (endpoint,
-    // routes) until KeyFetch is gone. CloudFormation deleted the endpoint
-    // first and never heard back.
-    keyFetch.node.addDependency(vpc);
 
+    const runTag = 'cdkd-integ-run';
+    // SMB guest access needs a password; nobody connects, so ActivationFn
+    // sets a random one.
     const activator = new lambda.Function(this, 'ActivationFn', {
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'index.handler',
       timeout: Duration.minutes(15),
       code: lambda.Code.fromInline(`
 const https = require('https');
+const crypto = require('crypto');
 const sg = require('@aws-sdk/client-storage-gateway');
+const lam = require('@aws-sdk/client-lambda');
 ${RESPOND}
 const client = new sg.StorageGatewayClient({});
 const sleep = (ms) => new Promise((s) => setTimeout(s, ms));
 async function until(context, what, check) {
   while (context.getRemainingTimeInMillis() > 60000) {
-    try { const v = await check(); if (v) return v; } catch (e) { /* not ready yet */ }
+    try { const v = await check(); if (v) return v; } catch (e) {}
     await sleep(10000);
   }
   throw new Error('timed out waiting for ' + what);
+}
+async function activationKey(p) {
+  const out = await new lam.LambdaClient({}).send(new lam.InvokeCommand({
+    FunctionName: p.FetchFn, Payload: JSON.stringify({ Ip: p.Ip, Region: p.Region }),
+  }));
+  const body = JSON.parse(Buffer.from(out.Payload || []).toString() || '{}');
+  if (out.FunctionError || !body.key) throw new Error('key fetch failed: ' + (body.errorMessage || out.FunctionError));
+  return body.key;
 }
 exports.handler = async (event, context) => {
   const p = event.ResourceProperties;
@@ -149,8 +151,8 @@ exports.handler = async (event, context) => {
       return respond(event, 'SUCCESS', { GatewayARN: event.PhysicalResourceId }, event.PhysicalResourceId);
     }
     const { GatewayARN } = await client.send(new sg.ActivateGatewayCommand({
-      ActivationKey: p.ActivationKey, GatewayName: p.Name, GatewayTimezone: 'GMT',
-      GatewayRegion: p.Region, GatewayType: 'FILE_S3',
+      ActivationKey: await activationKey(p), GatewayName: p.Name, GatewayTimezone: 'GMT',
+      GatewayRegion: p.Region, GatewayType: 'FILE_S3', Tags: [{ Key: p.TagKey, Value: p.Name }],
     }));
     try {
       await until(context, 'the gateway to run', async () =>
@@ -163,7 +165,8 @@ exports.handler = async (event, context) => {
       await client.send(new sg.AddCacheCommand({ GatewayARN, DiskIds: disks.map((d) => d.DiskId) }));
       await until(context, 'the cache', async () =>
         ((await client.send(new sg.DescribeCacheCommand({ GatewayARN }))).DiskIds || []).length > 0);
-      await client.send(new sg.SetSMBGuestPasswordCommand({ GatewayARN, Password: p.GuestPassword }));
+      const Password = 'G' + crypto.randomBytes(12).toString('hex');
+      await client.send(new sg.SetSMBGuestPasswordCommand({ GatewayARN, Password }));
     } catch (e) {
       await client.send(new sg.DeleteGatewayCommand({ GatewayARN })).catch(() => undefined);
       throw e;
@@ -174,10 +177,17 @@ exports.handler = async (event, context) => {
   }
 };`),
     });
+    fetcher.grantInvoke(activator);
+    activator.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['storagegateway:ActivateGateway', 'storagegateway:AddTagsToResource'],
+        resources: ['*'],
+      })
+    );
+    // Every call on a gateway, DeleteGateway included, only on this run's.
     activator.addToRolePolicy(
       new iam.PolicyStatement({
         actions: [
-          'storagegateway:ActivateGateway',
           'storagegateway:DescribeGatewayInformation',
           'storagegateway:ListLocalDisks',
           'storagegateway:AddCache',
@@ -186,17 +196,21 @@ exports.handler = async (event, context) => {
           'storagegateway:DeleteGateway',
         ],
         resources: ['*'],
+        conditions: { StringEquals: { [`aws:ResourceTag/${runTag}`]: this.stackName } },
       })
     );
     const activation = new CustomResource(this, 'Activation', {
       serviceToken: activator.functionArn,
       properties: {
-        ActivationKey: keyFetch.getAttString('ActivationKey'),
+        FetchFn: fetcher.functionName,
+        Ip: appliance.instancePrivateIp,
         Name: this.stackName,
         Region: this.region,
-        GuestPassword: 'cdkd-integ-guest',
+        TagKey: runTag,
       },
     });
+    // The fetcher reaches the appliance through the VPC's routes.
+    activation.node.addDependency(vpc);
     const gatewayArn = activation.getAttString('GatewayARN');
 
     const key = new kms.Key(this, 'Key', { removalPolicy: RemovalPolicy.DESTROY, pendingWindow: Duration.days(7) });
@@ -205,10 +219,11 @@ exports.handler = async (event, context) => {
     });
     key.grantEncryptDecrypt(role);
 
-    // Each phase's encryption keys: a later phase drops more, `reenabled` adds two back.
+    // Each phase's encryption keys (see the phase list above).
     const encryption = (): Record<string, unknown> => {
       if (phase === 'removed') return {};
       const kept: Record<string, unknown> = { kmsKey: key.keyArn };
+      if (phase === 'kms-encrypted-on') return { ...kept, kmsEncrypted: true };
       if (phase !== 'encryption-type') kept['encryptionType'] = 'SseKms';
       if (phase === 'reenabled') return kept;
       if (phase === 'base') kept['kmsEncrypted'] = true;
