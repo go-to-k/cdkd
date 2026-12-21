@@ -146,6 +146,10 @@ export async function unappliedSentKeys(args: {
           ignorePaths: cmp.ignorePaths,
           unorderedPaths: cmp.unorderedPaths,
           resourceType: cmp.resourceType,
+          // go-to-k/cdkd#8834: two reads, but a spelling fold keyed on the
+          // template (#8711's zone pair) must keep the declared spelling on
+          // both, or an `--accept`ed baseline holding only it reads as moved.
+          declaredProperties: current,
           unionWalkObjects: true,
         }
       );

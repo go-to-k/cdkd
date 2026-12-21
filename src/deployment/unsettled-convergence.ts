@@ -606,6 +606,12 @@ async function keptAfterUpdate(
                 ignorePaths,
                 unorderedPaths,
                 resourceType: args.resourceType,
+                // go-to-k/cdkd#8834: the spelling the forward template (the
+                // only one declaring the name here) chose, as in
+                // `unappliedSentKeys`' comparison of two reads.
+                ...(args.forwardProperties !== undefined && {
+                  declaredProperties: { ...args.forwardProperties },
+                }),
                 unionWalkObjects: true,
               }
             ).length === 0;
