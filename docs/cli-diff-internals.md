@@ -678,7 +678,8 @@ refusal is a warning instead when the deploy flag the diff does not take would
 lift it (`--allow-unsupported-types`, or `--prefer-sdk-route` for an undeclared
 key the SDK provider does not write: the check runs again as if the flag named
 every key), when the check accepts the resource under some value of a
-condition the diff could not settle (each value is tried), or when the
+condition the diff could not settle (every combination up to six
+conditions, past that all true and all false), or when the
 resource's own `Condition` is unsettled. A nested stack is checked only when
 the deploy runs it: a parent row it creates, or updates other than in its
 `DeletionPolicy` / `UpdateReplacePolicy`. Under a nested-stack row whose

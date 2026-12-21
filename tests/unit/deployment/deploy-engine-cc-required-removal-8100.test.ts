@@ -18,7 +18,9 @@ import {
   CC_TOP_LEVEL_REMOVALS,
   findCcTopLevelRemovalRefusals,
 } from '../../../src/provisioning/cc-top-level-removals.js';
-import { previewTypeAndServiceTokenRefusals } from '../../../src/cli/commands/diff-recursive/refusals.js';
+import { previewTemplatePreflightRefusals } from '../../../src/cli/commands/diff-recursive/preflight-refusals.js';
+import { registerAllProviders } from '../../../src/provisioning/register-providers.js';
+import * as providerClasses from '../../../src/provisioning/provider-classes.js';
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
@@ -73,6 +75,16 @@ const CONDITIONS = [{ Field: 'path-pattern', PathPatternConfig: { Values: ['/a']
 
 type Provider = Record<string, ReturnType<typeof vi.fn>>;
 type Backend = { getState: ReturnType<typeof vi.fn>; saveState: ReturnType<typeof vi.fn> };
+
+/** The registry `cdkd diff` hands its pre-flight preview (go-to-k/cdkd#8796). */
+function previewRegistry(): ProviderRegistry {
+  const registry = new ProviderRegistry();
+  registerAllProviders(registry, providerClasses);
+  return registry;
+}
+
+/** The deploy's top-level required refusal of `Rule`, as one line. */
+const MISSING_ACTIONS = `Rule (${'AWS::ElasticLoadBalancingV2::ListenerRule'}): missing required property Actions`;
 
 function realValidator(): ProviderRegistry['validateResourceProperties'] {
   const registry = new ProviderRegistry();
@@ -234,32 +246,37 @@ describe("cdkd diff's preview blocks on the same removal (#8100)", () => {
         },
       ],
     ]);
-  const blocking = (changes: Map<string, ResourceChange>) =>
-    previewTypeAndServiceTokenRefusals(changes, record(), (t) => t).blocking;
+  // Previewed through the deploy's own pre-flight list (go-to-k/cdkd#8796),
+  // over the template's resources: a DELETE row has none.
+  const blocking = async (changes: Map<string, ResourceChange>) => {
+    const row = changes.get('Rule')!;
+    const resources: CloudFormationTemplate['Resources'] =
+      row.changeType === 'DELETE' ? {} : { Rule: { Type: TYPE, Properties: row.desiredProperties ?? {} } };
+    return (
+      await previewTemplatePreflightRefusals({ Resources: resources }, record(), previewRegistry(), undefined, (t) => t)
+    ).blocking;
+  };
   const { Actions: _a, ...withoutActions } = FULL as Record<string, unknown>;
 
-  it('adds one blocking reason naming the property, never its value', () => {
-    const reasons = blocking(change(withoutActions));
+  it('adds one blocking reason naming the property, never its value', async () => {
+    const reasons = await blocking(change(withoutActions));
     expect(reasons).toHaveLength(1);
-    expect(reasons[0]).toBe(
-      `Rule (${TYPE}): missing required property Actions. CloudFormation refuses the same ` +
-        'template, and cdkd deploy refuses it before any AWS call; declare the property.'
-    );
+    expect(reasons[0]).toContain(MISSING_ACTIONS);
     expect(reasons[0]).not.toContain('fixed-response');
   });
 
-  it('blocks a property removed through AWS::NoValue, and an unchanged row missing one', () => {
-    expect(blocking(change({ ...FULL, Actions: { Ref: 'AWS::NoValue' } }))).toHaveLength(1);
-    expect(blocking(change(withoutActions, 'NO_CHANGE'))).toHaveLength(1);
-    expect(blocking(change(withoutActions, 'CREATE'))).toHaveLength(1);
+  it('blocks a property removed through AWS::NoValue, and an unchanged row missing one', async () => {
+    expect(await blocking(change({ ...FULL, Actions: { Ref: 'AWS::NoValue' } }))).toHaveLength(1);
+    expect(await blocking(change(withoutActions, 'NO_CHANGE'))).toHaveLength(1);
+    expect(await blocking(change(withoutActions, 'CREATE'))).toHaveLength(1);
   });
 
-  it('adds nothing while every required property is declared, for an Fn::If, or a DELETE', () => {
-    expect(blocking(change(FULL))).toEqual([]);
+  it('adds nothing while every required property is declared, for an Fn::If, or a DELETE', async () => {
+    expect(await blocking(change(FULL))).toEqual([]);
     expect(
-      blocking(change({ ...FULL, Actions: { 'Fn::If': ['C', ACTIONS, { Ref: 'AWS::NoValue' }] } }))
+      await blocking(change({ ...FULL, Actions: { 'Fn::If': ['C', ACTIONS, { Ref: 'AWS::NoValue' }] } }))
     ).toEqual([]);
-    expect(blocking(change(undefined, 'DELETE'))).toEqual([]);
+    expect(await blocking(change(undefined, 'DELETE'))).toEqual([]);
   });
 });
 
@@ -287,30 +304,23 @@ describe("a refusal on a row whose Condition the diff could not settle is a warn
       ],
     ]);
 
-  it('warns, hedged on the condition, when it is not settled', () => {
-    const { blocking, warnings } = previewTypeAndServiceTokenRefusals(
-      changes(),
-      records(),
-      (t) => t,
-      undefined,
-      { template: withCondition(withoutActions), conditions: { Gate: true }, stillUnknown: ['Gate'] }
-    );
+  const preview = (template: CloudFormationTemplate, stillUnknown: string[]) =>
+    previewTemplatePreflightRefusals(template, records(), previewRegistry(), { Gate: true }, (t) => t, {
+      template,
+      conditions: { Gate: true },
+      stillUnknown,
+    });
+
+  it('warns, hedged on the condition, when it is not settled', async () => {
+    const { blocking, warnings } = await preview(withCondition(withoutActions), ['Gate']);
     expect(blocking).toEqual([]);
-    expect(warnings).toEqual([
-      `If condition Gate holds on deploy: Rule (${TYPE}): missing required property Actions. ` +
-        'CloudFormation refuses the same template, and cdkd deploy refuses it before any AWS call; declare the property.',
-    ]);
+    expect(warnings).toEqual([expect.stringMatching(/^If condition Gate holds on deploy: /)]);
+    expect(warnings[0]).toContain(MISSING_ACTIONS);
   });
 
-  it('blocks when the condition is settled, or the row has none', () => {
+  it('blocks when the condition is settled, or the row has none', async () => {
     for (const t of [withCondition(withoutActions), template(withoutActions)]) {
-      const { blocking, warnings } = previewTypeAndServiceTokenRefusals(
-        changes(),
-        records(),
-        (t) => t,
-        undefined,
-        { template: t, conditions: { Gate: true }, stillUnknown: [] }
-      );
+      const { blocking, warnings } = await preview(t, []);
       expect(blocking).toHaveLength(1);
       expect(warnings).toEqual([]);
     }
@@ -342,16 +352,14 @@ describe('cdkd diff end to end: a template without a required property blocks (#
       REGION,
       STACK,
       { getState: async () => null } as never,
-      new DiffCalculator()
+      new DiffCalculator(),
+      { preflight: { registry: previewRegistry() } }
     );
 
   it('names the missing property in the blocking reasons', async () => {
     const { [`Actions`]: _gone, ...rest } = FULL as Record<string, unknown>;
     const result = await diff(rest);
-    expect(result.blocking).toEqual([
-      `Rule (${TYPE}): missing required property Actions. CloudFormation refuses the same ` +
-        'template, and cdkd deploy refuses it before any AWS call; declare the property.',
-    ]);
+    expect(result.blocking).toEqual([expect.stringContaining(MISSING_ACTIONS)]);
   });
 
   it('only warns for a resource on a condition the diff cannot settle (an unbound parameter)', async () => {
@@ -370,13 +378,15 @@ describe('cdkd diff end to end: a template without a required property blocks (#
       REGION,
       STACK,
       { getState: async () => null } as never,
-      new DiffCalculator()
+      new DiffCalculator(),
+      { preflight: { registry: previewRegistry() } }
     );
     expect(result.blocking).toEqual([]);
-    expect(warn.mock.calls.map(([m]) => String(m))).toContainEqual(
-      `If condition Gate holds on deploy: Rule (${TYPE}): missing required property Actions. ` +
-        'CloudFormation refuses the same template, and cdkd deploy refuses it before any AWS call; declare the property.'
-    );
+    expect(
+      warn.mock.calls
+        .map(([m]) => String(m))
+        .some((m) => m.startsWith('If condition Gate holds on deploy:') && m.includes(MISSING_ACTIONS))
+    ).toBe(true);
   });
 
   it('blocks nothing when the template declares it', async () => {

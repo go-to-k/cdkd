@@ -28,7 +28,7 @@ import {
   rewriteTemplateAssetReferences,
 } from '../../../assets/asset-redirect.js';
 import { createLegacyAssetParameterBinder } from '../../../assets/legacy-synthesizer-assets.js';
-import { setAwsClients, AwsClients } from '../../../utils/aws-clients.js';
+import { setAwsClients, AwsClients, runWithStackAwsClients } from '../../../utils/aws-clients.js';
 import { readDbInstanceAvailabilityZone } from '../../../provisioning/providers/rds/live-zone.js';
 import { applyRoleArnIfSet } from '../../../utils/role-arn.js';
 import {
@@ -163,6 +163,23 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
     ...(options.profile && { profile: options.profile }),
   });
   setAwsClients(awsClients);
+  // go-to-k/cdkd#8796: per-stack-region clients for the deploy pre-flight's
+  // reads the refusal preview below makes, as the deploy runs them.
+  const regionClients = new Map<string, AwsClients>();
+  const inRegion =
+    (scopeRegion: string) =>
+    <T>(run: () => Promise<T>): Promise<T> => {
+      if (scopeRegion === effectiveRegion.region) return run();
+      let clients = regionClients.get(scopeRegion);
+      if (clients === undefined) {
+        clients = new AwsClients({
+          region: scopeRegion,
+          ...(options.profile && { profile: options.profile }),
+        });
+        regionClients.set(scopeRegion, clients);
+      }
+      return runWithStackAwsClients(clients, run);
+    };
 
   try {
     logger.info(synthesisStatusMessage(app, 'Synthesizing CDK app...'));
@@ -328,6 +345,8 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
             // go-to-k/cdkd#7057: the deploy's zone read, in the stack's region.
             readLiveDbInstanceZone: (id) => readDbInstanceAvailabilityZone(id, stackRegion),
             refusalRecovery: recovery,
+            // go-to-k/cdkd#8796: the deploy's template pre-flight refuses too.
+            preflight: { registry, inStackRegion: inRegion(stackRegion) },
             inheritSecretBearingTemplate: false,
             previewMaskedInputs: true,
             ...(stackInfo.nestedTemplates && { nestedTemplates: stackInfo.nestedTemplates }),
@@ -510,6 +529,7 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
       safeMsg`\nAWS resources were not touched. Run ${proseQuoted(cdkdRemedy('cdkd diff'))} to confirm the renamed resources show no change.`
     );
   } finally {
+    for (const clients of regionClients.values()) clients.destroy();
     awsClients.destroy();
   }
 }

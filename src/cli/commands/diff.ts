@@ -733,12 +733,13 @@ async function runDiff(
             diffProviderRegistry.ccRouteUnavailableReason(resourceType),
           // go-to-k/cdkd#6437: a replacement's create route, as the deploy decides it.
           createRouteOf: (input) => diffProviderRegistry.getProviderFor(input),
-          // go-to-k/cdkd#8796: the deploy's template pre-flight, previewed.
-          // Its `DescribeType` reads run in the stack's region, as the deploy's do.
+          // go-to-k/cdkd#8796: the deploy's template pre-flight, in the stack's region.
           preflight: {
             registry: diffProviderRegistry,
-            inStackRegion: (run) =>
-              runWithStackAwsClients(stackRegionScope(stackRegion).clients, run),
+            ...(stackRegion !== region && {
+              inStackRegion: (run) =>
+                runWithStackAwsClients(stackRegionScope(stackRegion).clients, run),
+            }),
           },
           ...(assetRedirect && { assetRedirect }),
           // Issue #1697: the diff's best-effort resolvers honor the same

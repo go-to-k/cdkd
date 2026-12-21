@@ -67,6 +67,14 @@ export const allowUnsupportedTypesOption = new Option(
 const RESOURCE_PROPERTY_FORMAT = /^[A-Z][A-Za-z0-9]+(::[A-Z][A-Za-z0-9]+)+:[A-Z][A-Za-z0-9]*$/;
 
 /**
+ * Whether the route flags accept `token` (go-to-k/cdkd#8796: `cdkd diff` asks
+ * which keys `--prefer-sdk-route` could name). The parser below refuses the rest.
+ */
+export function isAcceptedRouteEntry(token: string): boolean {
+  return RESOURCE_PROPERTY_FORMAT.test(token) && !token.startsWith('Custom::');
+}
+
+/**
  * The flag the errors below name themselves after.
  *
  * Both spellings share one parser, so the message has to say which one the user

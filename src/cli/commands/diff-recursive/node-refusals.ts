@@ -101,7 +101,8 @@ export function childPreflight(
 ): NodePreflight {
   if (preflight.underCondition !== undefined) return preflight;
   const condition = template.Resources?.[logicalId]?.Condition;
-  return typeof condition === 'string' && knownConditions?.[condition] === undefined
+  return typeof condition === 'string' &&
+    (knownConditions === undefined || !Object.hasOwn(knownConditions, condition))
     ? { ...preflight, underCondition: condition }
     : preflight;
 }

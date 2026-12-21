@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 // Every live schema read answers "no properties": a key the template declares
@@ -294,6 +296,45 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
     expect(open.warnings).toEqual([expect.stringMatching(/^Depending on condition Maybe, /)]);
   });
 
+  it('blocks a refusal no condition touches, however many unsettled conditions the row names', async () => {
+    const names = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'];
+    const template: CloudFormationTemplate = {
+      Resources: {
+        Cr: {
+          Type: 'Custom::Probe',
+          Properties: {
+            ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:x',
+            Secret: '{{resolve:secretsmanager:s}}',
+            ...Object.fromEntries(names.map((n) => [n, { 'Fn::If': [n, 'a', 'b'] }])),
+          },
+        },
+      },
+    };
+    const preview = await previewTemplatePreflightRefusals(template, {}, registry(), undefined, identity, {
+      template,
+      conditions: undefined,
+      stillUnknown: names,
+    });
+    expect(preview.blocking).toHaveLength(1);
+    expect(preview.warnings).toEqual([]);
+  });
+
+  it('lifts only a key --prefer-sdk-route can spell: a lowercase one blocks', async () => {
+    const account = (key: string): CloudFormationTemplate => ({
+      Resources: {
+        A: {
+          Type: 'AWS::ApiGateway::Account',
+          Properties: { CloudWatchRoleArn: 'arn:aws:iam::123456789012:role/r', [key]: 'x' },
+        },
+      },
+    });
+    const spelled = await previewTemplatePreflightRefusals(account('Bogus'), {}, registry(), undefined, identity);
+    expect(spelled.warnings).toHaveLength(1);
+    const unspellable = await previewTemplatePreflightRefusals(account('bogus'), {}, registry(), undefined, identity);
+    expect(unspellable.blocking).toHaveLength(1);
+    expect(unspellable.warnings).toEqual([]);
+  });
+
   it('reads a check that crashes (no refusal the template earned) as no refusal', async () => {
     const broken = {} as ProviderRegistry;
     const preview = await previewTemplatePreflightRefusals(
@@ -342,5 +383,38 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
     });
     expect(preview.blocking).toHaveLength(1);
     expect(preview.warnings).toEqual([expect.stringMatching(/^If condition Maybe holds on deploy: /)]);
+  });
+});
+
+describe('every caller diffing a template previews the deploy pre-flight (go-to-k/cdkd#8796)', () => {
+  // Each call of computeStackDiff / buildDiffTree outside diff-recursive's
+  // own plumbing, and the one call there that needs none: a deleted subtree
+  // diffs an EMPTY template, which no pre-flight check reads.
+  const callers = execFileSync(
+    'git',
+    ['grep', '-nE', '(computeStackDiff|buildDiffTree)\\(', '--', 'src/'],
+    { encoding: 'utf8' }
+  )
+    .split('\n')
+    .filter((line) => line !== '' && !/export async function|function buildDiffTree/.test(line));
+
+  it('finds the callers (floor)', () => {
+    expect(callers.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('passes preflight at each, or is the empty-template deleted-subtree diff', () => {
+    const missing: string[] = [];
+    for (const line of callers) {
+      const [file, lineNo] = line.split(':');
+      const text = readFileSync(file!, 'utf8').split('\n');
+      // The call's own argument list: up to the line closing it.
+      const start = Number(lineNo) - 1;
+      let end = start;
+      while (end < text.length && !/^\s*\}?\)\)?;?,?$|^\s*\);?$/.test(text[end]!)) end++;
+      const call = text.slice(start, end + 1).join('\n');
+      if (/EMPTY_TEMPLATE/.test(call)) continue;
+      if (!/\bpreflight\b/.test(call)) missing.push(`${file}:${lineNo}`);
+    }
+    expect(missing).toEqual([]);
   });
 });

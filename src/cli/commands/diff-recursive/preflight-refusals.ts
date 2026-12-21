@@ -10,6 +10,7 @@ import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import { partitionByCondition, unsettledConditionOf, type ConditionScope } from './refusals.js';
 import { displayIdent } from '../../../utils/display-safe.js';
 import { injectiveKey } from '../../../state/record-keys.js';
+import { isAcceptedRouteEntry } from '../../options/provisioning-route.js';
 
 /** How `cdkd diff` previews one check of the deploy's template pre-flight. */
 export type PreflightDiffVerdict =
@@ -46,8 +47,11 @@ export const PREFLIGHT_DIFF_VERDICTS: Readonly<
     kind: 'lifted-by-flag',
     flag: '--prefer-sdk-route',
     lift: (resource) => ({
+      // Only a key the flag can spell: the CLI refuses any other token.
       allowedUnsupportedProperties: new Set(
-        Object.keys(resource.properties ?? {}).map((key) => `${resource.resourceType}:${key}`)
+        Object.keys(resource.properties ?? {})
+          .map((key) => `${resource.resourceType}:${key}`)
+          .filter(isAcceptedRouteEntry)
       ),
     }),
   },
@@ -129,7 +133,7 @@ function unsettledFnIfConditions(
   return found;
 }
 
-/** Past this many unsettled conditions on one row, the preview stops trying assignments. */
+/** Past this many unsettled conditions on one row, only the two uniform assignments are tried. */
 const MAX_ASSIGNED_CONDITIONS = 6;
 
 /**
@@ -144,8 +148,13 @@ async function conditionThatMayLiftIt(
   unsettled: readonly string[]
 ): Promise<string | undefined> {
   if (unsettled.length === 0) return undefined;
-  if (unsettled.length > MAX_ASSIGNED_CONDITIONS) return unsettled[0];
-  for (let bits = 0; bits < 1 << unsettled.length; bits++) {
+  // Every assignment up to the cap; past it, the two uniform ones only, so a
+  // refusal no condition touches still blocks.
+  const assignments =
+    unsettled.length > MAX_ASSIGNED_CONDITIONS
+      ? [0, -1]
+      : Array.from({ length: 1 << unsettled.length }, (_, bits) => bits);
+  for (const bits of assignments) {
     const conditions = { ...input.conditions };
     unsettled.forEach((name, i) => (conditions[name] = (bits & (1 << i)) !== 0));
     if ((await refusalOf(run, [resource], { ...input, conditions })) === undefined) {

@@ -15,7 +15,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { buildDiffTree, computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import type { ComputeStackDiffOptions } from '../../../src/cli/commands/diff-recursive/types.js';
@@ -357,59 +357,98 @@ describe('a nested child previews the deploy pre-flight only when its engine run
   });
 });
 
-describe('a nested child under an unsettled parent row condition warns (go-to-k/cdkd#8796)', () => {
-  it('turns the child pre-flight refusal into a warning naming the parent row condition', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cdkd-8796-child-'));
-    try {
-      writeFileSync(
-        join(dir, 'child.json'),
-        JSON.stringify({
-          Resources: {
-            Cr: {
-              Type: 'Custom::Probe',
-              Properties: {
-                ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:x',
-                Secret: '{{resolve:secretsmanager:probe-secret}}',
-              },
-            },
+describe('a nested child previews the pre-flight as the deploy reaches it (go-to-k/cdkd#8796)', () => {
+  const CR = {
+    Type: 'Custom::Probe',
+    Properties: {
+      ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:x',
+      Secret: '{{resolve:secretsmanager:probe-secret}}',
+    },
+  };
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'cdkd-8796-child-'));
+    writeFileSync(join(dir, 'child.json'), JSON.stringify({ Resources: { Cr: CR } }));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const run = (input: {
+    row: Record<string, unknown>;
+    conditions?: Record<string, unknown>;
+    parameters?: Record<string, unknown>;
+    states?: Record<string, StackState>;
+  }) =>
+    buildDiffTree({
+      stackName: 'S',
+      displayName: 'S',
+      region: REGION,
+      template: {
+        ...(input.parameters && { Parameters: input.parameters }),
+        ...(input.conditions && { Conditions: input.conditions }),
+        Resources: {
+          Child: {
+            Type: 'AWS::CloudFormation::Stack',
+            Metadata: { 'aws:asset:path': 'child.json' },
+            ...input.row,
           },
-        })
-      );
-      const run = async (settled: boolean) =>
-        buildDiffTree({
-          stackName: 'S',
-          displayName: 'S',
-          region: REGION,
-          template: {
-            Parameters: { Flag: { Type: 'String', ...(settled && { Default: 'on' }) } },
-            Conditions: { Gate: { 'Fn::Equals': [{ Ref: 'Flag' }, 'on'] } },
-            Resources: {
-              Child: {
-                Type: 'AWS::CloudFormation::Stack',
-                Condition: 'Gate',
-                Metadata: { 'aws:asset:path': 'child.json' },
-                Properties: {},
-              },
-            },
-          } as unknown as CloudFormationTemplate,
-          nestedTemplates: { Child: join(dir, 'child.json') },
-          recursive: true,
-          stateBackend: { getState: async () => null } as unknown as S3StateBackend,
-          diffCalculator: new DiffCalculator(),
-          isNestedChild: false,
-          preflight: { registry: preflightRegistry() },
-        });
-      const blockingOf = (node: { blocking: string[]; children?: Array<{ node?: unknown }> }): string =>
-        JSON.stringify(node);
+        },
+      } as unknown as CloudFormationTemplate,
+      nestedTemplates: { Child: join(dir, 'child.json') },
+      recursive: true,
+      stateBackend: {
+        getState: async (name: string) =>
+          input.states?.[name] ? { state: input.states[name], etag: 'e' } : null,
+      } as unknown as S3StateBackend,
+      diffCalculator: new DiffCalculator(),
+      isNestedChild: false,
+      preflight: { registry: preflightRegistry() },
+    });
+  const shows = (node: unknown) => JSON.stringify(node).includes('secure dynamic reference');
+
+  it.each(['Gate', 'constructor'])(
+    'warns, naming parent row condition %s the diff could not settle, and blocks once it is settled',
+    async (name) => {
+      const gated = (settled: boolean) => ({
+        row: { Condition: name, Properties: {} },
+        parameters: { Flag: { Type: 'String', ...(settled && { Default: 'on' }) } },
+        conditions: { [name]: { 'Fn::Equals': [{ Ref: 'Flag' }, 'on'] } },
+      });
       vi.clearAllMocks();
-      const unsettled = await run(false);
-      expect(blockingOf(unsettled as never)).not.toContain('secure dynamic reference');
-      expect(warns().join('\n')).toMatch(/If condition Gate holds on deploy: .*secure dynamic reference/);
-      const settled = await run(true);
-      expect(blockingOf(settled as never)).toContain('secure dynamic reference');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+      expect(shows(await run(gated(false)))).toBe(false);
+      expect(warns().join('\n')).toMatch(
+        new RegExp(`If condition ${name} holds on deploy: .*secure dynamic reference`)
+      );
+      expect(shows(await run(gated(true)))).toBe(true);
     }
+  );
+
+  it('previews a child whose parent row the deploy updates, not one it leaves alone', async () => {
+    const states = (recordedRow: Record<string, unknown>): Record<string, StackState> => ({
+      S: {
+        stackName: 'S',
+        region: REGION,
+        version: 10,
+        resources: { Child: rec('AWS::CloudFormation::Stack', recordedRow) },
+        outputs: {},
+        lastModified: 0,
+      } as StackState,
+      'S~Child': {
+        stackName: 'S~Child',
+        region: REGION,
+        version: 10,
+        resources: { Cr: rec('Custom::Probe', CR.Properties) },
+        outputs: {},
+        lastModified: 0,
+      } as StackState,
+    });
+    // NO_CHANGE parent row: no child engine runs, so no pre-flight either.
+    const unchanged = await run({ row: { Properties: {} }, states: states({}) });
+    expect([...unchanged.changes.values()].map((c) => c.changeType)).toEqual(['NO_CHANGE']);
+    expect(shows(unchanged)).toBe(false);
+    // A property UPDATE runs the child's engine and its pre-flight.
+    const updated = await run({ row: { Properties: { TimeoutInMinutes: 5 } }, states: states({}) });
+    expect([...updated.changes.values()].map((c) => c.changeType)).toEqual(['UPDATE']);
+    expect(shows(updated)).toBe(true);
   });
 });
 
