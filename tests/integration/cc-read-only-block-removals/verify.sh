@@ -59,10 +59,7 @@ MEMORY_ID=""
 # (empty when none). A failed call fails the run rather than reading as "gone".
 harness_id() {
   local out
-  out="$(aws bedrock-agentcore-control list-harnesses --region "${REGION}" --output json)" || {
-    echo "FAIL: list-harnesses failed" >&2
-    exit 1
-  }
+  out="$(aws bedrock-agentcore-control list-harnesses --region "${REGION}" --output json)" || return 1
   jq -r --arg n "${HARNESS_NAME}" '[.harnesses[] | select(.harnessName == $n) | .harnessId][0] // empty' <<<"${out}"
 }
 
