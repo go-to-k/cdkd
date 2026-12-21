@@ -54,8 +54,7 @@ is auto-deleted) and assert it first: `[ -n "$OLD" ] && git merge-base --is-ance
 **Ask whether the defect has SIBLING SITES; sweep them in THIS lane.**
 
 ```bash
-# Query the PRECONDITION minus the REMEDY: a grep for a MISSING thing returns
-# only the sites that already have it.
+# PRECONDITION minus REMEDY: grepping the remedy finds only fixed sites.
 grep -rln "validateDesiredProperties" src/provisioning/providers/   # WRONG
 for f in $(grep -rln "implements ResourceProvider" src/provisioning/providers/); do
   grep -q "validateDesiredProperties" "$f" || echo "NO VALIDATION: $f"
@@ -72,10 +71,8 @@ done                                                               # RIGHT
   UNGATED class (`unresolved`) included, asserted by the END STATE, not its
   verdict (#6928). A fix REMOVING
   a behaviour also counts the assertions that it happens (§8-d). A gate on a
-  PLANNED change (a plan-time refusal, a ceiling) counts every flag of the
-  change record (`src/types/state/changes.ts`) as a member, each settled as
-  sent-for-certain / maybe / not-sent before the first review: unsettled, each
-  round finds the next one (#7964, #8781).
+  PLANNED change (plan-time refusal, ceiling) settles every `PropertyChange`
+  flag as sent / maybe / not-sent before the first review (#8781).
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
   lane prompt NAMES each one (#5248).
@@ -97,8 +94,7 @@ done                                                               # RIGHT
      sites: a fence over all), in its own file, never the known instances
      alone; a broken mechanism must fail cases neither instance covered. Several
      entry points: drive EACH one's input selection, not the core (#7339).
-- A defect this lane is NOT fixing gets FILED (§5-f): a PR-body
-  note is never read again once merged (#6871).
+- A defect this lane is NOT fixing gets FILED (§5-f, #6871).
 
 ### 5-c. The fix itself
 
