@@ -2,7 +2,7 @@
   "_comment": ["Additional CREATE change sets, never executed. Recheck with scripts/measure-preflight-paths.ts.","shapes binds all other sorted [path,kind] pairs to one observed refusal verdict.","sites binds the remaining sorted [path,required members,closed] triples to zero validation events.","Each digest is SHA-256 over the JSON array. A combinator probe emptied just that path."],
   "region": "us-east-1",
   "measuredOn": "2026-12-16",
-  "evidence": "#8310, #8330, #8389, #8460, #8747",
+  "evidence": "#8310, #8330, #8389, #8460, #8747, #8820",
   "types": {
     "AWS::ApiGateway::ApiKey": {"shapes":{"count":3,"digest":"ef85d257411ef154dbd2da867a354137a6e3cdf252fb0b00ca5c0fb44634d576","refused":true}},
     "AWS::ApiGateway::Authorizer": {"shapes":{"count":8,"digest":"5cdcd413c46d5879dd6f36bbca6cec26b1f0fccacca6454eae1cd6349681ef84","refused":true}},
@@ -91,7 +91,7 @@
     "AWS::CodeCommit::Repository": {"shapes":{"count":7,"digest":"81a289dfff71b910af7ad96a7cb36f06b432962e4ed6468f5d38c9fe230ca4a7","refused":true}},
     "AWS::CodeDeploy::Application": {"shapes":{"count":1,"digest":"b4b29323506af894d3618e511af483dbac6f8d872b945a37ef5c6cf1eb9d9a8c","refused":true}},
     "AWS::CodeDeploy::DeploymentConfig": {"shapes":{"count":5,"digest":"981c406455598dab93c997b577036c248321d9593bf10fab49b152456f0bbbae","refused":true}},
-    "AWS::CodeDeploy::DeploymentGroup": {"shapes":{"count":50,"digest":"6fbb86895d0102f3c4593dfb49a5ea54f0bcf61a156e3474915425feab8df8ef","refused":true}},
+    "AWS::CodeDeploy::DeploymentGroup": {"shapes":{"count":51,"digest":"795259213270322cb47d0b85a6afaafc1a19ed4ceed95a4e4984108c425e697e","refused":true}},
     "AWS::CodeGuruProfiler::ProfilingGroup": {"shapes":{"count":5,"digest":"2f2b5ac81641a326af465debbdecc2cc3487e06f0e892333ab4e5408d16fc51a","refused":false}},
     "AWS::CodePipeline::CustomActionType": {"shapes":{"count":6,"digest":"6a9a27669ac4b488268f08a2146b08c9c96d3b7413753fe34d813dbab2da771e","refused":true}},
     "AWS::CodePipeline::Pipeline": {"shapes":{"count":82,"digest":"cec0b1abadf95bbc252acd9f54dcd5494c6510e07a1946b856193590c9c8f3d6","refused":true}},
