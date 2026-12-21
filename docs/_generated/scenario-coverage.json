@@ -2103,6 +2103,11 @@
       "scenarios": []
     },
     {
+      "name": "groundstation-telemetry-sink",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "guardduty-detector-update",
       "annotated": false,
       "scenarios": []
@@ -5305,6 +5310,7 @@
     "globaltable-stream-view-type",
     "globaltable-template-baseline-drift",
     "glue-securityconfig-replace",
+    "groundstation-telemetry-sink",
     "guardduty-detector-update",
     "healthimaging-stateful-update-fallback",
     "held-key-rename",
