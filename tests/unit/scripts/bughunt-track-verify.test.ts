@@ -97,7 +97,7 @@ describe('bughunt-track.sh verify', () => {
         const r = verify({ FAKE_LOGS_PREFIX: prefix, FAKE_LOGS: `${prefix}Handler-1a2b` });
         expect(r.status).toBe(1);
         expect(r.stderr).toContain(`STILL PRESENT: log groups under ${prefix}`);
-        expect(r.stderr).toContain('bash tests/integration/cr-log-groups.sh us-east-1 CdkdBughuntr1Fn');
+        expect(r.stderr).toContain('bash tests/integration/cr-log-groups.sh us-east-1 CdkdBughuntr1Fn\n');
       },
       SPAWN_TIMEOUT_MS
     );
@@ -112,7 +112,9 @@ describe('bughunt-track.sh verify', () => {
       const r = verify({ FAKE_LOGS_PREFIX: prefix, FAKE_LOGS: `${prefix}Handler-AbCdEf123456` });
       expect(r.status).toBe(1);
       expect(r.stderr).toContain(`STILL PRESENT: log groups under ${prefix}`);
-      expect(r.stderr).toContain(`bash tests/integration/cr-log-groups.sh us-east-1 ${stack.slice(0, 25)}`);
+      expect(r.stderr).toContain(
+        `bash tests/integration/cr-log-groups.sh us-east-1 ${stack.slice(0, 25)}, once no other stack name starts with '${stack.slice(0, 25)}'`
+      );
     },
     SPAWN_TIMEOUT_MS
   );

@@ -173,7 +173,7 @@ aws s3 ls s3://<bucket>/cdkd/ | grep "CdkdBughunt${RUN}"
 bash tests/integration/cr-log-groups.sh <region> <Stack>...  # Lambda's log groups; A/B <Stack:0:25> if unshared
 # sweep CdkdBughunt${RUN} + scenario orphans, and (A/B too) by family: a failed
 # create's remnant (#8063), what ANOTHER service made (Logs OpenSearch, #8232)
-.claude/skills/hunt-bugs/bughunt-track.sh verify   # state.json + full-name log groups gone
+.claude/skills/hunt-bugs/bughunt-track.sh verify   # state.json + log groups gone (A/B 25 chars too)
 .claude/skills/hunt-bugs/bughunt-track.sh clear    # only after orphan-zero
 ```
 If destroy failed or left orphans, **delete them by direct AWS API call before

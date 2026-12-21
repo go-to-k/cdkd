@@ -176,7 +176,9 @@ case "${cmd}" in
             echo "COULD NOT LIST log groups under ${prefix}: $(cat "${err_file}")" >&2
             fail=1
           elif [ -n "${left}" ] && [ "${left}" != "None" ]; then
-            echo "STILL PRESENT: log groups under ${prefix} — run: bash tests/integration/cr-log-groups.sh ${region} ${scope}" >&2
+            hint="run: bash tests/integration/cr-log-groups.sh ${region} ${scope}"
+            [ "${scope}" != "${stack}" ] && hint="${hint}, once no other stack name starts with '${scope}' (it may own them)"
+            echo "STILL PRESENT: log groups under ${prefix} — ${hint}" >&2
             fail=1
           fi
         done
