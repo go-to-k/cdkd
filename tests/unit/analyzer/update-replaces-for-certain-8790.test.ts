@@ -11,8 +11,10 @@ import type { PropertyChange, ResourceChange } from '../../../src/types/state.js
  * written out twice, by the deploy's live label and by `cdkd diff`'s routing
  * annotation. Both now ask `updateReplacesForCertain`. Over every combination
  * of the flags a row can carry, the shared test must equal the label's former
- * expression, so the move changed no verdict, and must agree with the diff's
- * destructive report (`isCertainReplacement`) on the property half.
+ * expression on every row without a prefix rename, so the move changed no
+ * verdict there, and must agree with the diff's destructive report
+ * (`isCertainReplacement`) on the property half. A prefix rename, which the
+ * dispatch always replaces, is now labelled `Replacing` too.
  */
 
 const FLAGS = ['requiresReplacement', 'inPlacePropagated', 'replacementPropagated'] as const;
@@ -93,6 +95,36 @@ describe('updateReplacesForCertain (go-to-k/cdkd#8790)', () => {
       expect({ row, verdict: updateReplacesForCertain(change, 'AWS::SQS::Queue') }).toEqual({
         row,
         verdict: isCertainReplacement(row),
+      });
+    }
+  });
+
+  it('never replaces on a NoEcho promotion, even one without its in-place flag', () => {
+    // go-to-k/cdkd#4043: a comparison the engine settles, never a replacement
+    // on its own word. No writer sets it alone today; this pins the verdict.
+    const change: ResourceChange = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SQS::Queue',
+      propertyChanges: [
+        { path: 'P', oldValue: 'a', newValue: 'b', requiresReplacement: true, noEchoPromoted: true },
+      ],
+    };
+    expect(updateReplacesForCertain(change, 'AWS::SQS::Queue')).toBe(false);
+  });
+
+  it('replaces a prefix rename whatever its rows say, as the dispatch does', () => {
+    for (const row of [undefined, ...rows]) {
+      const change: ResourceChange = {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SQS::Queue',
+        propertyChanges: row === undefined ? [] : [row],
+        prefixRename: 'drops-prefix',
+      };
+      expect({ row, verdict: updateReplacesForCertain(change, 'AWS::SQS::Queue') }).toEqual({
+        row,
+        verdict: true,
       });
     }
   });

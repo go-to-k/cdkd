@@ -68,7 +68,7 @@
 import { KEPT_10, RESET_10, refused10 } from './cc-top-level-removals-batch-10.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
-import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
+import { updateReplacesForCertain } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { LATER_REMOVAL_BATCHES } from './cc-removal-batches.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
@@ -906,10 +906,10 @@ export function findCcTopLevelRemovalRefusals(input: {
     if (measured === undefined) continue;
     if (!Object.hasOwn(input.stateResources, logicalId)) continue;
     const record = input.stateResources[logicalId];
-    if (record === undefined || record.resourceType !== change.resourceType) continue;
+    // A replaced row removes nothing (go-to-k/cdkd#8790's one replace test).
+    if (record === undefined || updateReplacesForCertain(change, record.resourceType)) continue;
     if (input.recreateTargetIds?.has(logicalId) === true) continue;
     const propertyChanges = change.propertyChanges ?? [];
-    if (propertyChanges.some(isCertainReplacement)) continue;
     for (const pc of propertyChanges) {
       if (!Object.hasOwn(measured, pc.path)) continue;
       const measurement = measured[pc.path]!;

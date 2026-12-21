@@ -36,17 +36,23 @@ export function hasReplacementCeiling(change: ResourceChange): boolean {
 /**
  * Whether the deploy replaces this row for certain before it resolves any
  * value: an `UPDATE` with a certain replacing row ({@link isCertainReplacement}),
- * or whose recorded type differs from the template's (issue #3036). The ONE
+ * whose recorded type differs from the template's (issue #3036), or that a
+ * prefix rename moves (`prefixRename`, replaced whatever its rows' flags say:
+ * `provision-update.ts`'s `propertyDrivenReplacement`). The ONE
  * test behind the deploy's live label (`deploy-engine/provision.ts`) and
- * `cdkd diff`'s routing annotation (`diff-recursive/routes.ts`), which must
- * agree (go-to-k/cdkd#8790). A `--recreate-via-*` target is the label's own
+ * `cdkd diff`'s routing annotation (`diff-recursive/routes.ts`), and of the
+ * plan-time Cloud Control removal checks, which skip a replaced row
+ * (go-to-k/cdkd#8790). A `--recreate-via-*` target is the label's own
  * half: `cdkd diff` takes no such flag.
  */
 export function updateReplacesForCertain(
-  change: Pick<ResourceChange, 'changeType' | 'resourceType' | 'propertyChanges'> | undefined,
+  change:
+    | Pick<ResourceChange, 'changeType' | 'resourceType' | 'propertyChanges' | 'prefixRename'>
+    | undefined,
   recordedType: string | undefined
 ): boolean {
   if (change?.changeType !== 'UPDATE') return false;
   if (recordedType !== undefined && recordedType !== change.resourceType) return true;
+  if (change.prefixRename !== undefined) return true;
   return (change.propertyChanges ?? []).some(isCertainReplacement);
 }
