@@ -82,6 +82,16 @@ cleanup() {
   if [ "${DEPLOY_STARTED}" = "1" ]; then
     aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
     aws s3api delete-bucket --bucket "${LOG_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
+    # A late log object can keep state destroy from deleting the bucket, and
+    # the record then outlives the bucket deleted above: the next run's
+    # pre-flight would abort on it. Once the cluster (deleted before the
+    # bucket, its dependency) is gone, the record goes too; while it stands,
+    # the record is kept so a re-run can still destroy it.
+    if aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" 2>&1 \
+      | grep -q ClusterNotFound; then
+      aws s3 rm "s3://${STATE_BUCKET:-}/${STATE_KEY}" >/dev/null 2>&1 || true
+      aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    fi
   fi
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
   set -e
