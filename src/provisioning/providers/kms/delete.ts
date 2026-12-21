@@ -30,7 +30,8 @@ export async function deleteKey(
     context?.expectedRegion,
     resourceType,
     logicalId,
-    physicalId
+    physicalId,
+    'pre-delete'
   );
 
   // go-to-k/cdkd#8651: an undeclared window is CloudFormation's 30 days.

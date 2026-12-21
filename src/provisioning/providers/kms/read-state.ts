@@ -43,7 +43,7 @@ function warnPendingDeletion(
       ? ` on ${deletionDate.toISOString()}`
       : '';
   provider.logger.warn(
-    safeMsg`KMS Key ${logicalId} (${keyId}) is scheduled for deletion${when}, so cdkd treats it as deleted, as CloudFormation does. To keep it, cancel the deletion and enable the key before then (KMS CancelKeyDeletion, then EnableKey).`
+    safeMsg`KMS Key ${logicalId} (${keyId}) is scheduled for deletion${when}, so cdkd treats it as deleted, as CloudFormation does. To keep it, cancel the deletion while the key is still pending and enable the key again (KMS CancelKeyDeletion, then EnableKey).`
   );
 }
 
