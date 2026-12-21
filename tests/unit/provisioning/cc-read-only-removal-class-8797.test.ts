@@ -112,14 +112,15 @@ function valueAt(root: unknown, path: readonly string[]): unknown {
 function refusalsFor(
   type: string,
   property: string,
-  observed: Record<string, unknown>,
-  recorded: unknown = { Writable: 'old' }
+  observed: Record<string, unknown> | undefined,
+  recorded: unknown = { Writable: 'old' },
+  viaCloudControl = true
 ) {
   const record = {
     physicalId: 'p',
     resourceType: type,
     properties: { [property]: recorded },
-    observedProperties: observed,
+    ...(observed !== undefined && { observedProperties: observed }),
     attributes: {},
     dependencies: [],
   } as ResourceState;
@@ -134,7 +135,7 @@ function refusalsFor(
   return findCcTopLevelRemovalRefusals({
     changes: new Map([['R', change]]),
     stateResources: { R: record },
-    routesToCloudControl: () => true,
+    routesToCloudControl: () => viaCloudControl,
   });
 }
 
@@ -188,6 +189,12 @@ describe('a Cloud Control removal never drags a read-only member (go-to-k/cdkd#8
       expect(refused.map((r) => r.property)).toEqual([property]);
       expect(refused[0]!.measurement.cause).toContain(`${property}.`);
       expect(refusalsFor(type, property, { [property]: { Writable: 'old' } })).toEqual([]);
+      // No read model at all, and the SDK route: nothing proves the member.
+      expect(refusalsFor(type, property, undefined)).toEqual([]);
+      expect(refusalsFor(type, property, live, undefined, false)).toEqual([]);
+      // Any one read-only member proves it, the last as well as the first.
+      const last = topmost(members).at(-1)!;
+      expect(refusalsFor(type, property, liveWith(property, [last])).map((r) => r.property)).toEqual([property]);
       return;
     }
     const previous = { [property]: { Writable: 'old' } };
@@ -275,6 +282,8 @@ describe('a Cloud Control removal never drags a read-only member (go-to-k/cdkd#8
       showsRemoved(type, name, live, undefined);
     const instance = 'AWS::Lightsail::Instance';
     expect(shown(instance, 'Hardware', { CpuCount: 2, RamSizeInGb: 1, Disks: [] })).toBe(true);
+    // A read omitting the empty Disks shows the same removal.
+    expect(shown(instance, 'Hardware', { CpuCount: 2, RamSizeInGb: 1 })).toBe(true);
     expect(
       shown(instance, 'Hardware', { CpuCount: 2, RamSizeInGb: 1, Disks: [{ DiskName: 'd' }] })
     ).toBe(false);

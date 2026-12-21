@@ -571,7 +571,10 @@ export async function applyUpdateInIdLogScope(
     // the live model; under one the previous side holds (removed), only a
     // measured object is written, as its measured writable defaults plus the
     // live read-only members (`REMOVED_OBJECT_CARRY`, go-to-k/cdkd#6690,
-    // #8797), a top-level `remove` included.
+    // #8797), a top-level `remove` included. The defaults are written before
+    // the gap check below, so a nested Athena removal sends them even when no
+    // read-only gap follows (it was gated on a gap before #8797): they are the
+    // measured shape of the removal either way, and the read stays gated.
     patch = withMeasuredRemovedObjects(patch, cleanPreviousProperties, resourceType);
     if (writesTopLevelObject(patch)) {
       const [createOnlyPaths, readOnlyPaths] = await Promise.all([

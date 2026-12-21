@@ -43,7 +43,7 @@
          patch gets an add of it, of its declared leaves when the read holds
          members beside them (resender, unapplied-update.ts:248,
          update.ts:259).  The previous side itself is left as it is.
-       - the read-back right after the call (update.ts:781) may lag
+       - the read-back right after the call (update.ts:784) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
          keeps the previous side's value (withPreviousAtPaths,
@@ -51,7 +51,7 @@
          value rather than the read (recordedPreviousOf,
          unapplied-update.ts:179, #8724; a value the record copied from
          an AWS read keeps the read: assumption A8).  MarkUnsettled = TRUE (main): the result
-         names P (`leftUnsettled`, update.ts:880), and the record marks it
+         names P (`leftUnsettled`, update.ts:883), and the record marks it
          (update-in-place.ts:702, :905; replay-retry.ts:569).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:457;
@@ -108,7 +108,7 @@
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
-         unapplied member (update.ts:870) instead of keeping it.
+         unapplied member (update.ts:873) instead of keeping it.
      A6  DetectRemoval stays FALSE in LA.cfg (main): #7099's detector leaves
          a removal out, as CloudFormation keeps some removed values by design.
          #8493 (revert) and #8509 (deploy) confirm the re-add instead.

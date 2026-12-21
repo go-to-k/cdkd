@@ -121,8 +121,10 @@ export function provenReadOnlyRemovalRefusal(
  * Whether the read model's `live` value of a REMOVED top-level `name` is the
  * state a measured removal leaves (#8797): its {@link removedObjectEntries}
  * defaults plus nothing but read-only members, which the removal carries.
- * The late-apply confirmation (`cloud-control/late-apply-settle.ts`) reads it
- * as removed; any other value is the old one.
+ * The late-apply confirmation (`cloud-control/late-apply-settle.ts`) and
+ * `ccRemovalShownKeys` read it as removed; any other value is the old one. A
+ * read may omit an empty member the shape writes (`Disks: []`), so a member
+ * holding nothing counts as absent on both sides.
  */
 export function showsMeasuredRemovedShape(
   resourceType: string,
@@ -131,5 +133,24 @@ export function showsMeasuredRemovedShape(
 ): boolean {
   const entries = removedObjectEntries(resourceType);
   if (!Object.hasOwn(entries, name) || !isPlainObject(live)) return false;
-  return isDeepStrictEqual(writablePart(resourceType, name, live) ?? {}, entries[name]);
+  return isDeepStrictEqual(
+    withoutEmptyMembers(writablePart(resourceType, name, live) ?? {}),
+    withoutEmptyMembers(entries[name])
+  );
+}
+
+/** `value` without the members holding nothing (`[]`, `{}`, `null`), at any depth. */
+function withoutEmptyMembers(value: unknown): unknown {
+  if (!isPlainObject(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, member] of Object.entries(value)) {
+    const kept = withoutEmptyMembers(member);
+    const empty =
+      kept === null ||
+      kept === undefined ||
+      (Array.isArray(kept) && kept.length === 0) ||
+      (isPlainObject(kept) && Object.keys(kept).length === 0);
+    if (!empty) out[key] = kept;
+  }
+  return out;
 }
