@@ -119,14 +119,14 @@ cc-api AWS::AppRunner::Service EncryptionConfiguration HealthCheckConfiguration 
 cc-api AWS::AppRunner::VpcConnector SecurityGroups Subnets VpcConnectorName
 cc-api AWS::AppRunner::VpcIngressConnection IngressVpcConfiguration ServiceArn VpcIngressConnectionName
 cc-api AWS::AppStream::AppBlock Description DisplayName Name PackagingType PostSetupScriptDetails SetupScriptDetails SourceS3Location
-cc-api AWS::AppStream::AppBlockBuilder AccessEndpoints Description DisableIMDSV1 DisplayName EnableDefaultInternetAccess IamRoleArn InstanceType Name Platform Tags VpcConfig
+cc-api AWS::AppStream::AppBlockBuilder Description DisableIMDSV1 DisplayName EnableDefaultInternetAccess InstanceType Name Platform VpcConfig
 cc-api AWS::AppStream::Application AppBlockArn Description DisplayName IconS3Location InstanceFamilies LaunchParameters LaunchPath Name Platforms Tags WorkingDirectory
 cc-api AWS::AppStream::ApplicationEntitlementAssociation ApplicationIdentifier EntitlementName StackName
 cc-api AWS::AppStream::ApplicationFleetAssociation ApplicationArn FleetName
 cc-api AWS::AppStream::DirectoryConfig CertificateBasedAuthProperties DirectoryName OrganizationalUnitDistinguishedNames ServiceAccountCredentials
 cc-api AWS::AppStream::Entitlement AppVisibility Attributes Description Name StackName
-cc-api AWS::AppStream::Fleet ComputeCapacity Description DisableIMDSV1 DisconnectTimeoutInSeconds DisplayName DomainJoinInfo EnableDefaultInternetAccess FleetType IamRoleArn IdleDisconnectTimeoutInSeconds ImageArn ImageName InstanceType MaxConcurrentSessions MaxSessionsPerInstance MaxUserDurationInSeconds Name Platform RootVolumeConfig SessionScriptS3Location StreamView Tags UsbDeviceFilterStrings VpcConfig
-cc-api AWS::AppStream::ImageBuilder AccessEndpoints AgentAccessConfig AppstreamAgentVersion Description DisableIMDSV1 DisplayName DomainJoinInfo EnableDefaultInternetAccess IamRoleArn ImageArn InstanceType Name RootVolumeConfig Tags VpcConfig
+cc-api AWS::AppStream::Fleet ComputeCapacity Description DisableIMDSV1 DisconnectTimeoutInSeconds DisplayName DomainJoinInfo EnableDefaultInternetAccess FleetType IamRoleArn IdleDisconnectTimeoutInSeconds ImageArn ImageName InstanceType MaxConcurrentSessions MaxSessionsPerInstance MaxUserDurationInSeconds Name Platform RootVolumeConfig SessionScriptS3Location StreamView UsbDeviceFilterStrings VpcConfig
+cc-api AWS::AppStream::ImageBuilder AccessEndpoints AgentAccessConfig AppstreamAgentVersion DisableIMDSV1 DomainJoinInfo EnableDefaultInternetAccess IamRoleArn ImageArn InstanceType Name RootVolumeConfig VpcConfig
 cc-api AWS::AppStream::Stack AccessEndpoints AgentAccessConfig ApplicationSettings ContentRedirection Description DisplayName EmbedHostDomains FeedbackURL Name RedirectURL StorageConnectorAuthentication StorageConnectors StreamingExperienceSettings UserSettings
 cc-api AWS::AppStream::StackFleetAssociation FleetName StackName
 cc-api AWS::AppStream::StackUserAssociation AuthenticationType SendEmailNotification StackName UserName
@@ -208,20 +208,20 @@ cc-api AWS::Bedrock::AgentAlias AgentAliasName AgentId Description RoutingConfig
 cc-api AWS::Bedrock::ApplicationInferenceProfile Description InferenceProfileName
 cc-api AWS::Bedrock::AutomatedReasoningPolicy Description Name
 cc-api AWS::Bedrock::AutomatedReasoningPolicyVersion PolicyArn Tags
-cc-api AWS::Bedrock::Blueprint BlueprintName KmsEncryptionContext KmsKeyId Schema Type
-cc-api AWS::Bedrock::DataAutomationLibrary EncryptionConfiguration LibraryDescription LibraryName Tags
-cc-api AWS::Bedrock::DataAutomationProject KmsEncryptionContext KmsKeyId ProjectName ProjectType StandardOutputConfiguration
-cc-api AWS::Bedrock::DataSource DataDeletionPolicy DataSourceConfiguration Description KnowledgeBaseId Name ServerSideEncryptionConfiguration VectorIngestionConfiguration
+cc-api AWS::Bedrock::Blueprint BlueprintName Schema Type
+cc-api AWS::Bedrock::DataAutomationLibrary EncryptionConfiguration LibraryDescription LibraryName
+cc-api AWS::Bedrock::DataAutomationProject ProjectName ProjectType StandardOutputConfiguration
+cc-api AWS::Bedrock::DataSource DataDeletionPolicy DataSourceConfiguration KnowledgeBaseId Name VectorIngestionConfiguration
 cc-api AWS::Bedrock::EnforcedGuardrailConfiguration GuardrailIdentifier GuardrailVersion ModelEnforcement SelectiveContentGuarding
-cc-api AWS::Bedrock::Flow CustomerEncryptionKeyArn Definition Description ExecutionRoleArn Name Tags TestAliasTags
-cc-api AWS::Bedrock::FlowAlias ConcurrencyConfiguration Description FlowArn Name RoutingConfiguration Tags
+cc-api AWS::Bedrock::Flow Definition ExecutionRoleArn Name
+cc-api AWS::Bedrock::FlowAlias FlowArn Name RoutingConfiguration
 cc-api AWS::Bedrock::FlowVersion Description FlowArn
-cc-api AWS::Bedrock::Guardrail AutomatedReasoningPolicyConfig BlockedInputMessaging BlockedOutputsMessaging KmsKeyArn Name
+cc-api AWS::Bedrock::Guardrail BlockedInputMessaging BlockedOutputsMessaging Name
 cc-api AWS::Bedrock::GuardrailVersion Description
 cc-api AWS::Bedrock::IntelligentPromptRouter Description FallbackModel Models PromptRouterName RoutingCriteria
-cc-api AWS::Bedrock::KnowledgeBase Description KnowledgeBaseConfiguration Name RoleArn StorageConfiguration Tags
+cc-api AWS::Bedrock::KnowledgeBase KnowledgeBaseConfiguration Name RoleArn StorageConfiguration
 cc-api AWS::Bedrock::KnowledgeBasePolicy KnowledgeBaseId PolicyDocument
-cc-api AWS::Bedrock::Prompt CustomerEncryptionKeyArn Name Variants
+cc-api AWS::Bedrock::Prompt Name Variants
 cc-api AWS::Bedrock::PromptVersion Description PromptArn Tags
 cc-api AWS::Bedrock::ResourcePolicy PolicyDocument ResourceArn
 cc-api AWS::Bedrock::RetrievalInstruction CustomerEncryptionKeyArn Instruction Name
@@ -234,24 +234,24 @@ cc-api AWS::BedrockAgentCore::CodeInterpreterCustom Certificates Description Exe
 cc-api AWS::BedrockAgentCore::ConfigurationBundle BundleName Components Description KmsKeyArn
 cc-api AWS::BedrockAgentCore::ConsentPortal Description ExecutionRoleArn IdpConfig Name Sources Tags
 cc-api AWS::BedrockAgentCore::Dataset DatasetName Description KmsKeyArn
-cc-api AWS::BedrockAgentCore::Evaluator Description EvaluatorConfig EvaluatorName KmsKeyArn Level Tags
-cc-api AWS::BedrockAgentCore::Gateway AuthorizerConfiguration AuthorizerType DomainOverride KmsKeyArn Name ProtocolType RoleArn Tags WafConfiguration WorkloadIdentityTemplateArn
-cc-api AWS::BedrockAgentCore::GatewayRateLimit Description DimensionKeys Entries GatewayIdentifier RateLimitId
+cc-api AWS::BedrockAgentCore::Evaluator Description EvaluatorConfig EvaluatorName KmsKeyArn Level
+cc-api AWS::BedrockAgentCore::Gateway AuthorizerConfiguration AuthorizerType DomainOverride KmsKeyArn Name RoleArn WafConfiguration WorkloadIdentityTemplateArn
+cc-api AWS::BedrockAgentCore::GatewayRateLimit DimensionKeys Entries GatewayIdentifier RateLimitId
 cc-api AWS::BedrockAgentCore::GatewayRule Actions Conditions Description GatewayIdentifier Priority
 cc-api AWS::BedrockAgentCore::GatewayTarget CertificateConfigurations CredentialProviderConfigurations GatewayIdentifier Name PrivateEndpoint TargetConfiguration
-cc-api AWS::BedrockAgentCore::Harness AllowedTools AuthorizerConfiguration Environment EnvironmentArtifact EnvironmentVariables ExecutionRoleArn HarnessName Hooks MaxIterations MaxTokens Memory Model Skills SystemPrompt Tags TimeoutSeconds Tools Truncation
-cc-api AWS::BedrockAgentCore::HarnessEndpoint Description EndpointName HarnessId Tags
+cc-api AWS::BedrockAgentCore::Harness AllowedTools Environment EnvironmentArtifact EnvironmentVariables ExecutionRoleArn HarnessName Hooks MaxIterations MaxTokens Memory Model Skills SystemPrompt TimeoutSeconds Tools Truncation
+cc-api AWS::BedrockAgentCore::HarnessEndpoint Description EndpointName HarnessId
 cc-api AWS::BedrockAgentCore::Memory Description EncryptionKeyArn EventExpiryDuration IndexedKeys MemoryExecutionRoleArn MemoryStrategies Name StreamDeliveryResources
 cc-api AWS::BedrockAgentCore::OAuth2CredentialProvider CredentialProviderVendor Name
 cc-api AWS::BedrockAgentCore::OnlineEvaluationConfig DataSourceConfig Description EvaluationExecutionRoleArn Evaluators ExecutionStatus Insights OnlineEvaluationConfigName OutputConfig Rule
 cc-api AWS::BedrockAgentCore::PaymentConnector ConnectorName ConnectorType CredentialProviderConfigurations Description PaymentManagerId
 cc-api AWS::BedrockAgentCore::PaymentCredentialProvider CredentialProviderVendor Name Tags
-cc-api AWS::BedrockAgentCore::PaymentManager AuthorizerConfiguration AuthorizerType Description Name RoleArn Tags
+cc-api AWS::BedrockAgentCore::PaymentManager AuthorizerConfiguration AuthorizerType Description Name RoleArn
 cc-api AWS::BedrockAgentCore::Policy Definition Name PolicyEngineId
 cc-api AWS::BedrockAgentCore::PolicyEngine Description EncryptionKeyArn Name PolicyInformationProviderConfiguration
 cc-api AWS::BedrockAgentCore::ResourcePolicy Policy ResourceArn
-cc-api AWS::BedrockAgentCore::Runtime AgentRuntimeArtifact AgentRuntimeName AuthorizerConfiguration CapacityProviderConfiguration CpuConfigurations Description EnvironmentVariables FilesystemConfigurations HooksConfiguration LifecycleConfiguration NetworkConfiguration PlatformVersion ProtocolConfiguration RequestHeaderConfiguration ResourceConfigurations RoleArn Tags WorkloadIdentityTemplateArn
-cc-api AWS::BedrockAgentCore::RuntimeEndpoint AgentRuntimeId Description Name Tags
+cc-api AWS::BedrockAgentCore::Runtime AgentRuntimeArtifact AgentRuntimeName CapacityProviderConfiguration CpuConfigurations FilesystemConfigurations HooksConfiguration NetworkConfiguration PlatformVersion ProtocolConfiguration ResourceConfigurations RoleArn WorkloadIdentityTemplateArn
+cc-api AWS::BedrockAgentCore::RuntimeEndpoint AgentRuntimeId Description Name
 cc-api AWS::BedrockAgentCore::WorkloadIdentity Name
 cc-api AWS::BedrockMantle::Project Name Tags
 cc-api AWS::Billing::BillingView DataFilterExpression Description Name SourceViews Tags
@@ -280,7 +280,7 @@ cc-api AWS::CertificateManager::AcmeDomainValidation AcmeEndpointArn DomainName 
 cc-api AWS::CertificateManager::AcmeEndpoint AuthorizationBehavior CertificateAuthority CertificateTags Contact Tags
 cc-api AWS::CertificateManager::AcmeExternalAccountBinding AcmeEndpointArn RoleArn Tags
 cc-api AWS::CertificateManager::Certificate CertificateAuthorityArn CertificateExport CertificateTransparencyLoggingPreference CertificateUsage DomainName DomainValidationOptions KeyAlgorithm RootHierarchyType SubjectAlternativeNames Tags
-cc-api AWS::Chatbot::CustomAction ActionName AliasName Attachments Definition Tags
+cc-api AWS::Chatbot::CustomAction ActionName AliasName Definition
 cc-api AWS::Chatbot::MicrosoftTeamsChannelConfiguration ConfigurationName CustomizationResourceArns GuardrailPolicies IamRoleArn LoggingLevel SnsTopicArns Tags TeamId TeamsChannelId TeamsChannelName TeamsTenantId UserRoleRequired
 cc-api AWS::Chatbot::SlackChannelConfiguration ConfigurationName CustomizationResourceArns GuardrailPolicies IamRoleArn LoggingLevel SlackChannelId SlackWorkspaceId SnsTopicArns Tags UserRoleRequired
 cc-api AWS::Chime::AppInstance Name
@@ -295,7 +295,7 @@ cc-api AWS::Chime::VoiceConnector AwsRegion Name NetworkType RequireEncryption T
 cc-api AWS::CleanRooms::AnalysisTemplate AnalysisParameters Description ErrorMessageConfiguration Format MembershipIdentifier Name Schema Source SourceMetadata SyntheticDataParameters
 cc-api AWS::CleanRooms::Collaboration AllowedResultRegions AnalyticsEngine AutoApprovedChangeTypes CreatorDisplayName CreatorMLMemberAbilities CreatorMemberAbilities CreatorPaymentConfiguration DataEncryptionMetadata Description IsMetricsEnabled JobLogStatus Members Name QueryLogStatus
 cc-api AWS::CleanRooms::ConfiguredTable AllowedColumns AnalysisMethod Description Name SelectedAnalysisMethods TableReference
-cc-api AWS::CleanRooms::ConfiguredTableAssociation ConfiguredTableAssociationAnalysisRules ConfiguredTableIdentifier Description MembershipIdentifier Name RoleArn Tags
+cc-api AWS::CleanRooms::ConfiguredTableAssociation ConfiguredTableIdentifier Description MembershipIdentifier Name RoleArn
 cc-api AWS::CleanRooms::IdMappingTable Description InputReferenceConfig KmsKeyArn MembershipIdentifier Name Tags
 cc-api AWS::CleanRooms::IdNamespaceAssociation Description IdMappingConfig InputReferenceConfig MembershipIdentifier Name Tags
 cc-api AWS::CleanRooms::IntermediateTable AnalysisRules Description KmsKeyArn MembershipIdentifier Name PopulationAnalysisConfiguration Tags
@@ -441,42 +441,42 @@ cc-api AWS::Config::StoredQuery QueryDescription QueryExpression QueryName
 cc-api AWS::Connect::AgentStatus Description DisplayOrder InstanceArn Name ResetOrderNumber State Type
 cc-api AWS::Connect::ApprovedOrigin InstanceId Origin
 cc-api AWS::Connect::ContactFlow Content Description InstanceArn Name State Type
-cc-api AWS::Connect::ContactFlowModule Content Description ExternalInvocationConfiguration InstanceArn Name Settings State Tags
+cc-api AWS::Connect::ContactFlowModule Content Description ExternalInvocationConfiguration InstanceArn Name Settings State
 cc-api AWS::Connect::ContactFlowModuleAlias ContactFlowModuleId ContactFlowModuleVersion Description Name
 cc-api AWS::Connect::ContactFlowModuleVersion ContactFlowModuleId Description
 cc-api AWS::Connect::ContactFlowVersion ContactFlowId Description
 cc-api AWS::Connect::DataLakeAssociation DataSetId InstanceId TargetAccountId
 cc-api AWS::Connect::DataTable InstanceArn Name Status TimeZone ValueLockLevel
-cc-api AWS::Connect::DataTableAttribute DataTableArn InstanceArn Name Primary ValueType
+cc-api AWS::Connect::DataTableAttribute DataTableArn InstanceArn Name ValueType
 cc-api AWS::Connect::DataTableRecord DataTableArn DataTableRecord InstanceArn
 cc-api AWS::Connect::EmailAddress AliasConfigurations Description DisplayName EmailAddress InstanceArn Tags
-cc-api AWS::Connect::EvaluationForm AIVersion AutoEvaluationConfiguration Description InstanceArn Items LanguageConfiguration ReviewConfiguration ScoringStrategy Status Tags TargetConfiguration Title
-cc-api AWS::Connect::HoursOfOperation ChildHoursOfOperations Config HoursOfOperationOverrides InstanceArn Name ParentHoursOfOperations TimeZone
+cc-api AWS::Connect::EvaluationForm AIVersion AutoEvaluationConfiguration Description InstanceArn Items ReviewConfiguration ScoringStrategy Status TargetConfiguration Title
+cc-api AWS::Connect::HoursOfOperation ChildHoursOfOperations Config HoursOfOperationOverrides InstanceArn Name TimeZone
 cc-api AWS::Connect::Instance Attributes IdentityManagementType InstanceAlias Tags
 cc-api AWS::Connect::InstanceStorageConfig InstanceArn KinesisFirehoseConfig KinesisStreamConfig KinesisVideoStreamConfig ResourceType S3Config StorageType
 cc-api AWS::Connect::IntegrationAssociation InstanceId IntegrationArn IntegrationType SourceApplicationName SourceApplicationUrl SourceType Tags
 cc-api AWS::Connect::Metric Description InstanceArn MetricCalculation Name PositiveTrendIndicator Status Tags Unit
-cc-api AWS::Connect::Notification Content ExpiresAt InstanceArn Priority Recipients Tags
-cc-api AWS::Connect::PhoneNumber CountryCode Description SourcePhoneNumberArn Tags TargetArn Type
-cc-api AWS::Connect::PredefinedAttribute AttributeConfiguration InstanceArn Name Purposes Values
-cc-api AWS::Connect::Prompt Description InstanceArn Name Tags
-cc-api AWS::Connect::Queue AdditionalEmailAddresses Description HoursOfOperationArn InstanceArn Name OutboundCallerConfig OutboundEmailConfig QuickConnectArns Status
+cc-api AWS::Connect::Notification Content ExpiresAt InstanceArn Priority Recipients
+cc-api AWS::Connect::PhoneNumber CountryCode SourcePhoneNumberArn TargetArn Type
+cc-api AWS::Connect::PredefinedAttribute InstanceArn Name Purposes Values
+cc-api AWS::Connect::Prompt Description InstanceArn Name
+cc-api AWS::Connect::Queue AdditionalEmailAddresses Description HoursOfOperationArn InstanceArn Name OutboundEmailConfig Status
 cc-api AWS::Connect::QuickConnect Description InstanceArn Name QuickConnectConfig
 cc-api AWS::Connect::RoutingProfile AgentAvailabilityTimer DefaultOutboundQueueArn Description InstanceArn MediaConcurrencies Name
 cc-api AWS::Connect::Rule Actions Function InstanceArn Name PreEvaluationFilters PublishStatus Tags TriggerEventSource
 cc-api AWS::Connect::SecurityKey InstanceId Key
 cc-api AWS::Connect::SecurityProfile AllowedAccessControlHierarchyGroupId AllowedAccessControlTags AllowedFlowModules Applications Description GranularAccessControlConfiguration HierarchyRestrictedResources InstanceArn Permissions SecurityProfileName TagRestrictedResources
-cc-api AWS::Connect::TaskTemplate ClientToken Constraints ContactFlowArn ContactHooks Defaults Description Fields InstanceArn Name SelfAssignContactFlowArn Status Tags
+cc-api AWS::Connect::TaskTemplate ClientToken Constraints ContactFlowArn Defaults Fields InstanceArn Name SelfAssignContactFlowArn Status
 cc-api AWS::Connect::TestCase Content Description EntryPoint InitializationData InstanceArn Name Status Tags
 cc-api AWS::Connect::TrafficDistributionGroup Description InstanceArn Name Tags
-cc-api AWS::Connect::UseCase InstanceId IntegrationAssociationId Tags UseCaseType
-cc-api AWS::Connect::User AfterContactWorkConfigs AutoAcceptConfigs DirectoryUserId HierarchyGroupArn IdentityInfo InstanceArn PersistentConnectionConfigs PhoneConfig PhoneNumberConfigs RoutingProfileArn SecurityProfileArns Tags UserProficiencies Username VoiceEnhancementConfigs
-cc-api AWS::Connect::UserHierarchyGroup InstanceArn Name ParentGroupArn Tags
+cc-api AWS::Connect::UseCase InstanceId IntegrationAssociationId UseCaseType
+cc-api AWS::Connect::User AfterContactWorkConfigs AutoAcceptConfigs DirectoryUserId IdentityInfo InstanceArn PersistentConnectionConfigs PhoneConfig PhoneNumberConfigs RoutingProfileArn SecurityProfileArns Username VoiceEnhancementConfigs
+cc-api AWS::Connect::UserHierarchyGroup InstanceArn Name ParentGroupArn
 cc-api AWS::Connect::UserHierarchyStructure InstanceArn UserHierarchyStructure
-cc-api AWS::Connect::View Actions Description InstanceArn Name Tags Template
+cc-api AWS::Connect::View Actions Description InstanceArn Name Template
 cc-api AWS::Connect::ViewVersion VersionDescription ViewArn ViewContentSha256
-cc-api AWS::Connect::Vocabulary Content InstanceId LanguageCode Tags VocabularyName
-cc-api AWS::Connect::Workspace Associations Description InstanceArn Media Name Pages Theme Title Visibility
+cc-api AWS::Connect::Vocabulary Content InstanceId LanguageCode VocabularyName
+cc-api AWS::Connect::Workspace Description InstanceArn Media Name Pages Theme Title Visibility
 cc-api AWS::ConnectCampaigns::Campaign ConnectInstanceArn DialerConfig Name OutboundCallConfig Tags
 cc-api AWS::ConnectCampaignsV2::Campaign ChannelSubtypeConfig CommunicationLimitsOverride CommunicationTimeConfig ConnectCampaignFlowArn ConnectInstanceId EntryLimitsConfig Name Schedule Source Tags Type
 cc-api AWS::ConnectCampaignsV2::InstanceIntegration ConnectInstanceId IntegrationArn IntegrationType ObjectTypeNames
@@ -490,15 +490,15 @@ cc-api AWS::CUR::ReportDefinition AdditionalArtifacts AdditionalSchemaElements B
 cc-api AWS::CustomerProfiles::CalculatedAttributeDefinition AttributeDetails CalculatedAttributeName Conditions Description DisplayName DomainName Filter Statistic Tags UseHistoricalData
 cc-api AWS::CustomerProfiles::Domain DataStore DeadLetterQueueUrl DefaultEncryptionKey DefaultExpirationDays DomainName Matching RuleBasedMatching
 cc-api AWS::CustomerProfiles::DomainObjectType Description DomainName EncryptionKey Fields ObjectTypeName Tags
-cc-api AWS::CustomerProfiles::EventStream DomainName EventStreamName Tags Uri
-cc-api AWS::CustomerProfiles::EventTrigger Description DomainName EventTriggerConditions EventTriggerLimits EventTriggerName IntentFilterDefinition ObjectTypeName SegmentFilter Tags
+cc-api AWS::CustomerProfiles::EventStream DomainName EventStreamName Uri
+cc-api AWS::CustomerProfiles::EventTrigger Description DomainName EventTriggerConditions EventTriggerLimits EventTriggerName IntentFilterDefinition ObjectTypeName SegmentFilter
 cc-api AWS::CustomerProfiles::Integration DomainName EventTriggerNames ObjectTypeName ObjectTypeNames Scope Tags Uri
 cc-api AWS::CustomerProfiles::IntentDefinition DomainName IntentDomain Intents Tags
-cc-api AWS::CustomerProfiles::ObjectType Description DomainName EncryptionKey Fields Keys ObjectTypeName SourceLastUpdatedTimestampFormat TemplateId
+cc-api AWS::CustomerProfiles::ObjectType Description DomainName Fields Keys ObjectTypeName TemplateId
 cc-api AWS::CustomerProfiles::Recommender Description DomainName RecommenderConfig RecommenderName RecommenderRecipeName Tags
 cc-api AWS::CustomerProfiles::RecommenderFilter Description DomainName RecommenderFilterExpression RecommenderFilterName RecommenderSchemaName Tags
 cc-api AWS::CustomerProfiles::RecommenderSchema DomainName Fields RecommenderSchemaName Tags
-cc-api AWS::CustomerProfiles::SegmentDefinition Description DisplayName DomainName SegmentDefinitionName SegmentGroups SegmentSort SegmentSqlQuery Tags
+cc-api AWS::CustomerProfiles::SegmentDefinition Description DisplayName DomainName SegmentDefinitionName SegmentGroups SegmentSort SegmentSqlQuery
 cc-api AWS::DataBrew::Dataset Format FormatOptions Input Name Source
 cc-api AWS::DataBrew::Job DatasetName EncryptionKeyArn LogSubscription Name OutputLocation ProfileConfiguration ProjectName Recipe RoleArn Type
 cc-api AWS::DataBrew::Project DatasetName Name RecipeName RoleArn
@@ -523,13 +523,13 @@ cc-api AWS::DataSync::LocationSMB AgentArns AuthenticationType CmkSecretConfig C
 cc-api AWS::DataSync::Task CloudWatchLogGroupArn DestinationLocationArn ManifestConfig Name Options SourceLocationArn TaskMode TaskReportConfig
 cc-api AWS::DataZone::Connection Description Name
 cc-api AWS::DataZone::DataSource Description EnableSetting Name PublishOnImport Recommendation Schedule Type
-cc-api AWS::DataZone::Domain Description DomainExecutionRole DomainVersion KmsKeyIdentifier Name SingleSignOn Tags
-cc-api AWS::DataZone::DomainUnit Description DomainIdentifier Name ParentDomainUnitIdentifier
+cc-api AWS::DataZone::Domain Description DomainExecutionRole DomainVersion KmsKeyIdentifier Name SingleSignOn
+cc-api AWS::DataZone::DomainUnit DomainIdentifier Name ParentDomainUnitIdentifier
 cc-api AWS::DataZone::Environment Description GlossaryTerms Name UserParameters
 cc-api AWS::DataZone::EnvironmentActions Description Name Parameters
 cc-api AWS::DataZone::EnvironmentBlueprintConfiguration EnabledRegions ManageAccessRoleArn ProvisioningRoleArn RegionalParameters
 cc-api AWS::DataZone::EnvironmentProfile AwsAccountId AwsAccountRegion Description Name UserParameters
-cc-api AWS::DataZone::FormType Description DomainIdentifier Model Name OwningProjectIdentifier Status
+cc-api AWS::DataZone::FormType DomainIdentifier Model Name OwningProjectIdentifier Status
 cc-api AWS::DataZone::GroupProfile Status
 cc-api AWS::DataZone::Owner DomainIdentifier EntityIdentifier EntityType
 cc-api AWS::DataZone::PolicyGrant Detail DomainIdentifier EntityIdentifier EntityType PolicyType Principal
@@ -573,7 +573,7 @@ cc-api AWS::DevOpsAgent::Trigger Action AgentSpaceId Condition Status Type
 cc-api AWS::DevOpsGuru::NotificationChannel Config
 cc-api AWS::DevOpsGuru::ResourceCollection ResourceCollectionFilter
 cc-api AWS::DirectConnect::Connection Bandwidth ConnectionName LagId Location ProviderName Tags
-cc-api AWS::DirectConnect::DirectConnectGateway AmazonSideAsn DirectConnectGatewayName Tags
+cc-api AWS::DirectConnect::DirectConnectGateway AmazonSideAsn DirectConnectGatewayName
 cc-api AWS::DirectConnect::DirectConnectGatewayAssociation AllowedPrefixesToDirectConnectGateway AssociatedGatewayId DirectConnectGatewayId
 cc-api AWS::DirectConnect::Lag ConnectionsBandwidth LagName Location MinimumLinks ProviderName Tags
 cc-api AWS::DirectConnect::PrivateVirtualInterface BgpPeers ConnectionId DirectConnectGatewayId EnableSiteLink Mtu RateLimit Tags VirtualGatewayId VirtualInterfaceName Vlan
@@ -586,7 +586,7 @@ cc-api AWS::DLM::LifecyclePolicy CopyTags CreateInterval CrossRegionCopyConfigur
 cc-api AWS::DMS::Certificate CertificateIdentifier
 cc-api AWS::DMS::DataMigration DataMigrationName DataMigrationSettings DataMigrationType MigrationProjectIdentifier ServiceAccessRoleArn SourceDataSettings Tags
 cc-api AWS::DMS::DataProvider DataProviderName Description Engine Settings Tags Virtual
-cc-api AWS::DMS::Endpoint CertificateArn DatabaseName DocDbSettings DynamoDbSettings ElasticsearchSettings EndpointIdentifier EndpointType EngineName GcpMySQLSettings IbmDb2Settings KafkaSettings KinesisSettings KmsKeyId MicrosoftSqlServerSettings MongoDbSettings MySqlSettings NeptuneSettings OracleSettings Port PostgreSqlSettings RedisSettings RedshiftSettings S3Settings ServerName SslMode SybaseSettings Username
+cc-api AWS::DMS::Endpoint DatabaseName DocDbSettings DynamoDbSettings ElasticsearchSettings EndpointIdentifier EndpointType EngineName GcpMySQLSettings IbmDb2Settings KafkaSettings KinesisSettings KmsKeyId MicrosoftSqlServerSettings MongoDbSettings MySqlSettings NeptuneSettings OracleSettings Port PostgreSqlSettings RedisSettings RedshiftSettings S3Settings ServerName SslMode SybaseSettings Username
 cc-api AWS::DMS::EventSubscription Enabled SnsTopicArn SourceIds SourceType SubscriptionName
 cc-api AWS::DMS::InstanceProfile AvailabilityZone Description InstanceProfileName KmsKeyArn NetworkType PubliclyAccessible SubnetGroupIdentifier Tags VpcSecurityGroups
 cc-api AWS::DMS::MigrationProject Description MigrationProjectName SchemaConversionApplicationAttributes SourceDataProviderDescriptors Tags TargetDataProviderDescriptors TransformationRules
@@ -631,8 +631,8 @@ cc-api AWS::EC2::FcaPolicyAssociation FcaPolicyId NetworkResourceId NetworkResou
 cc-api AWS::EC2::FlowLog DeliverCrossAccountRole DeliverLogsPermissionArn DestinationOptions LogDestination LogDestinationType LogFormat LogGroupName MaxAggregationInterval ResourceId ResourceType TagFieldSpecifications TrafficType
 cc-api AWS::EC2::FpgaImage Description Name Tags
 cc-api AWS::EC2::GatewayRouteTableAssociation GatewayId RouteTableId
-cc-api AWS::EC2::Host AssetId AutoPlacement AvailabilityZone HostMaintenance HostRecovery InstanceFamily InstanceType OutpostArn Tags
-cc-api AWS::EC2::Instance Affinity AvailabilityZone AvailabilityZoneId BlockDeviceMappings CpuOptions CreditSpecification DisableApiTermination EbsOptimized ElasticGpuSpecifications ElasticInferenceAccelerators EnclaveOptions HibernationOptions HostId HostResourceGroupArn ImageId InstanceInitiatedShutdownBehavior InstanceType KernelId KeyName MetadataOptions NetworkInterfaces PlacementGroupName PrivateDnsNameOptions PrivateIpAddress RamdiskId SecurityGroupIds SecurityGroups SsmAssociations SubnetId Tenancy Volumes
+cc-api AWS::EC2::Host AssetId AvailabilityZone InstanceFamily InstanceType OutpostArn
+cc-api AWS::EC2::Instance Affinity AvailabilityZone AvailabilityZoneId BlockDeviceMappings CpuOptions CreditSpecification DisableApiTermination EbsOptimized ElasticGpuSpecifications ElasticInferenceAccelerators EnclaveOptions HibernationOptions HostId HostResourceGroupArn ImageId InstanceInitiatedShutdownBehavior InstanceType KernelId KeyName MetadataOptions NetworkInterfaces PlacementGroupName PrivateDnsNameOptions PrivateIpAddress RamdiskId SecurityGroupIds SecurityGroups SsmAssociations SubnetId Tenancy
 cc-api AWS::EC2::InstanceConnectEndpoint PreserveClientIp SecurityGroupIds SubnetId
 cc-api AWS::EC2::InstanceEventWindow CronExpression Name TimeRanges
 cc-api AWS::EC2::IPAM DefaultResourceDiscoveryOrganizationalUnitExclusions Tier
@@ -714,7 +714,7 @@ cc-api AWS::EC2::TransitGatewayRouteTable TransitGatewayId
 cc-api AWS::EC2::TransitGatewayRouteTableAssociation TransitGatewayAttachmentId TransitGatewayRouteTableId
 cc-api AWS::EC2::TransitGatewayRouteTablePropagation TransitGatewayAttachmentId TransitGatewayRouteTableId
 cc-api AWS::EC2::TransitGatewayVpcAttachment Options SubnetIds TransitGatewayId VpcId
-cc-api AWS::EC2::VerifiedAccessEndpoint ApplicationDomain AttachmentType CidrOptions Description DomainCertificateArn EndpointDomainPrefix EndpointType LoadBalancerOptions NetworkInterfaceOptions PolicyDocument PolicyEnabled RdsOptions SecurityGroupIds SseSpecification VerifiedAccessGroupId
+cc-api AWS::EC2::VerifiedAccessEndpoint ApplicationDomain AttachmentType CidrOptions Description DomainCertificateArn EndpointDomainPrefix EndpointType LoadBalancerOptions NetworkInterfaceOptions PolicyEnabled RdsOptions SecurityGroupIds SseSpecification VerifiedAccessGroupId
 cc-api AWS::EC2::VerifiedAccessGroup Description PolicyDocument PolicyEnabled SseSpecification VerifiedAccessInstanceId
 cc-api AWS::EC2::VerifiedAccessInstance CidrEndpointsCustomSubDomain Description FipsEnabled VerifiedAccessTrustProviders
 cc-api AWS::EC2::VerifiedAccessTrustProvider Description DeviceOptions DeviceTrustProviderType NativeApplicationOidcOptions OidcOptions PolicyReferenceName SseSpecification TrustProviderType UserTrustProviderType
@@ -732,7 +732,7 @@ cc-api AWS::EC2::VPCEndpointService AcceptanceRequired PayerResponsibility Priva
 cc-api AWS::EC2::VPCEndpointServicePermissions ServiceId
 cc-api AWS::EC2::VPCGatewayAttachment InternetGatewayId VpcId VpnGatewayId
 cc-api AWS::EC2::VPCPeeringConnection PeerOwnerId PeerRegion PeerVpcId VpcId
-cc-api AWS::EC2::VPNConcentrator Tags TransitGatewayId Type
+cc-api AWS::EC2::VPNConcentrator TransitGatewayId Type
 cc-api AWS::EC2::VPNConnection CustomerGatewayId EnableAcceleration LocalIpv4NetworkCidr LocalIpv6NetworkCidr OutsideIpAddressType RemoteIpv4NetworkCidr RemoteIpv6NetworkCidr StaticRoutesOnly TransitGatewayId TransportTransitGatewayAttachmentId TunnelBandwidth TunnelInsideIpVersion Type VpnConcentratorId VpnGatewayId VpnTunnelOptionsSpecifications
 cc-api AWS::EC2::VPNConnectionRoute DestinationCidrBlock VpnConnectionId
 cc-api AWS::EC2::VPNGateway AmazonSideAsn Type
@@ -800,7 +800,7 @@ cc-api AWS::ElasticLoadBalancingV2::TrustStoreRevocation TrustStoreArn
 cc-api AWS::Elasticsearch::Domain AccessPolicies AdvancedOptions AdvancedSecurityOptions CognitoOptions DomainEndpointOptions DomainName EBSOptions ElasticsearchClusterConfig ElasticsearchVersion EncryptionAtRestOptions LogPublishingOptions NodeToNodeEncryptionOptions SnapshotOptions Tags VPCOptions
 cc-api AWS::ElementalInference::Dictionary Language Name Tags
 cc-api AWS::ElementalInference::Feed AccessRoleArn Name Outputs Tags
-cc-api AWS::EMR::Cluster Applications AutoScalingRole AutoTerminationPolicy Configurations CustomAmiId EbsRootVolumeIops EbsRootVolumeSize EbsRootVolumeThroughput Instances JobFlowRole KerberosAttributes LogUri ManagedScalingPolicy MonitoringConfiguration Name OSReleaseLabel PlacementGroupConfigs ReleaseLabel ScaleDownBehavior SecurityConfiguration ServiceRole SessionEnabled StepConcurrencyLevel Tags VisibleToAllUsers
+cc-api AWS::EMR::Cluster Applications AutoScalingRole Configurations CustomAmiId EbsRootVolumeIops EbsRootVolumeSize EbsRootVolumeThroughput Instances JobFlowRole KerberosAttributes LogUri MonitoringConfiguration Name OSReleaseLabel PlacementGroupConfigs ReleaseLabel ScaleDownBehavior SecurityConfiguration ServiceRole SessionEnabled StepConcurrencyLevel VisibleToAllUsers
 cc-api AWS::EMR::InstanceFleetConfig ClusterId InstanceFleetType InstanceTypeConfigs LaunchSpecifications Name ResizeSpecifications TargetOnDemandCapacity TargetSpotCapacity
 cc-api AWS::EMR::InstanceGroupConfig AutoScalingPolicy BidPrice Configurations CustomAmiId EbsConfiguration InstanceCount InstanceRole InstanceType JobFlowId Market Name
 cc-api AWS::EMR::SecurityConfiguration Name SecurityConfiguration
@@ -870,16 +870,16 @@ cc-api AWS::FSx::StorageVirtualMachine ActiveDirectoryConfiguration FileSystemId
 cc-api AWS::FSx::StorageVirtualMachinePeer Applications PeerClusterName PeerSvmAlias PeerSvmName StorageVirtualMachineId
 cc-api AWS::FSx::Volume Name OntapConfiguration OpenZFSConfiguration VolumeType
 cc-api AWS::GameLift::Alias Description Name RoutingStrategy
-cc-api AWS::GameLift::Build Name OperatingSystem ServerSdkVersion Tags Version
+cc-api AWS::GameLift::Build Name OperatingSystem ServerSdkVersion Version
 cc-api AWS::GameLift::ContainerFleet BillingType Description FleetRoleArn GameServerContainerGroupsPerInstance GameSessionCreationLimitPolicy InstanceConnectionPortRange InstanceInboundPermissions InstanceType Locations LogConfiguration MetricGroups NewGameSessionProtectionPolicy PlayerGatewayMode ScalingPolicies Tags
-cc-api AWS::GameLift::ContainerGroupDefinition ContainerGroupType GameServerContainerDefinition Name OperatingSystem SupportContainerDefinitions Tags TotalMemoryLimitMebibytes TotalVcpuLimit VersionDescription
+cc-api AWS::GameLift::ContainerGroupDefinition ContainerGroupType GameServerContainerDefinition Name OperatingSystem SupportContainerDefinitions TotalMemoryLimitMebibytes TotalVcpuLimit
 cc-api AWS::GameLift::Fleet AnywhereConfiguration BuildId CertificateConfiguration ComputeType Description DesiredEC2Instances EC2InboundPermissions EC2InstanceType FleetType InstanceRoleARN InstanceRoleCredentialsProvider Locations LogPaths MaxSize MetricGroups MinSize Name NewGameSessionProtectionPolicy PeerVpcAwsAccountId PeerVpcId PlayerGatewayConfiguration PlayerGatewayMode ResourceCreationLimitPolicy RuntimeConfiguration ScalingPolicies ScriptId ServerLaunchParameters ServerLaunchPath Tags
 cc-api AWS::GameLift::GameServerGroup BalancingStrategy GameServerGroupName GameServerProtectionPolicy InstanceDefinitions RoleArn Tags
-cc-api AWS::GameLift::GameSessionQueue CustomEventData Destinations FilterConfiguration LogConfiguration Name NotificationTarget PlayerLatencyPolicies PriorityConfiguration TimeoutInSeconds
+cc-api AWS::GameLift::GameSessionQueue CustomEventData Destinations FilterConfiguration Name NotificationTarget PlayerLatencyPolicies PriorityConfiguration TimeoutInSeconds
 cc-api AWS::GameLift::Location LocationName
 cc-api AWS::GameLift::MatchmakingConfiguration AcceptanceRequired AcceptanceTimeoutSeconds AdditionalPlayerCount BackfillMode CreationTime CustomEventData Description FlexMatchMode GameProperties GameSessionData GameSessionQueueArns Name NotificationTarget RequestTimeoutSeconds RuleSetArn RuleSetName
 cc-api AWS::GameLift::MatchmakingRuleSet Name RuleSetBody
-cc-api AWS::GameLift::Script Name NodeJsVersion StorageLocation Tags Version
+cc-api AWS::GameLift::Script Name NodeJsVersion StorageLocation Version
 cc-api AWS::GameLiftStreams::Application ApplicationLogOutputUri ApplicationLogPaths ApplicationSourceUri Description ExecutablePath RuntimeEnvironment Tags
 cc-api AWS::GameLiftStreams::StreamGroup DefaultApplication Description LocationConfigurations StreamClass Tags
 cc-api AWS::GlobalAccelerator::Accelerator Enabled FlowLogsS3Bucket FlowLogsS3Prefix IpAddressType IpAddresses Name
@@ -933,10 +933,10 @@ cc-api AWS::Greengrass::ResourceDefinitionVersion ResourceDefinitionId Resources
 cc-api AWS::Greengrass::SubscriptionDefinition InitialVersion Name Tags
 cc-api AWS::Greengrass::SubscriptionDefinitionVersion SubscriptionDefinitionId Subscriptions
 cc-api AWS::GreengrassV2::Deployment Components DeploymentName DeploymentPolicies IotJobConfiguration ParentTargetArn Tags TargetArn
-cc-api AWS::GroundStation::Config ConfigData Name Tags
-cc-api AWS::GroundStation::DataflowEndpointGroup ContactPostPassDurationSeconds ContactPrePassDurationSeconds EndpointDetails Tags
+cc-api AWS::GroundStation::Config ConfigData Name
+cc-api AWS::GroundStation::DataflowEndpointGroup ContactPostPassDurationSeconds ContactPrePassDurationSeconds EndpointDetails
 cc-api AWS::GroundStation::DataflowEndpointGroupV2 ContactPostPassDurationSeconds ContactPrePassDurationSeconds Tags
-cc-api AWS::GroundStation::MissionProfile ContactPostPassDurationSeconds ContactPrePassDurationSeconds DataflowEdges MinimumViableContactDurationSeconds Name StreamsKmsKey StreamsKmsRole Tags TelemetrySinkConfigArn TrackingConfigArn
+cc-api AWS::GroundStation::MissionProfile ContactPostPassDurationSeconds ContactPrePassDurationSeconds DataflowEdges MinimumViableContactDurationSeconds Name StreamsKmsKey StreamsKmsRole TelemetrySinkConfigArn TrackingConfigArn
 cc-api AWS::GuardDuty::CustomDetectionRuleAssociation Mode RuleId Tags
 cc-api AWS::GuardDuty::Detector DataSources Enable Features FindingPublishingFrequency Tags
 cc-api AWS::GuardDuty::Filter Action Description DetectorId FindingCriteria Name Rank Tags
@@ -997,7 +997,7 @@ cc-api AWS::Invoicing::ProcurementPortalPreference BuyerDomain BuyerIdentifier C
 cc-api AWS::IoT::AccountAuditConfiguration AccountId AuditCheckConfigurations AuditNotificationTargetConfigurations RoleArn
 cc-api AWS::IoT::Authorizer AuthorizerFunctionArn AuthorizerName EnableCachingForHttp SigningDisabled Status TokenKeyName TokenSigningPublicKeys
 cc-api AWS::IoT::BillingGroup BillingGroupName BillingGroupProperties
-cc-api AWS::IoT::CACertificate AutoRegistrationStatus CACertificatePem CertificateMode RegistrationConfig Status Tags
+cc-api AWS::IoT::CACertificate AutoRegistrationStatus CACertificatePem CertificateMode RegistrationConfig Status
 cc-api AWS::IoT::Certificate CertificateMode CertificatePem Status
 cc-api AWS::IoT::CertificateProvider AccountDefaultForOperations CertificateProviderName LambdaFunctionArn Tags
 cc-api AWS::IoT::Command CommandId CreatedAt Deprecated Description DisplayName MandatoryParameters Namespace Payload PayloadTemplate PendingDeletion Preprocessor RoleArn
@@ -1009,7 +1009,7 @@ cc-api AWS::IoT::FleetMetric AggregationField AggregationType Description IndexN
 cc-api AWS::IoT::Job AbortConfig Description DestinationPackageVersions DocumentParameters DocumentSource JobExecutionsRetryConfig JobExecutionsRolloutConfig JobId JobTemplateArn PresignedUrlConfig SchedulingConfig TargetSelection Targets TimeoutConfig
 cc-api AWS::IoT::JobTemplate Description JobTemplateId Tags
 cc-api AWS::IoT::Logging AccountId DefaultLogLevel EventConfigurations RoleArn
-cc-api AWS::IoT::MitigationAction ActionName ActionParams RoleArn Tags
+cc-api AWS::IoT::MitigationAction ActionName ActionParams RoleArn
 cc-api AWS::IoT::OTAUpdate AdditionalParameters AwsJobExecutionsRolloutConfig AwsJobPresignedUrlConfig Description Files OtaUpdateId Protocols Tags TargetSelection Targets
 cc-api AWS::IoT::Policy PolicyDocument PolicyName
 cc-api AWS::IoT::PolicyPrincipalAttachment PolicyName Principal
@@ -1024,7 +1024,7 @@ cc-api AWS::IoT::Stream Description Files RoleArn StreamId
 cc-api AWS::IoT::Thing AttributePayload ThingName
 cc-api AWS::IoT::ThingGroup ParentGroupName QueryString ThingGroupName
 cc-api AWS::IoT::ThingPrincipalAttachment Principal ThingName ThingPrincipalType
-cc-api AWS::IoT::ThingType DeprecateThingType ThingTypeName ThingTypeProperties
+cc-api AWS::IoT::ThingType ThingTypeName ThingTypeProperties
 cc-api AWS::IoT::TopicRule RuleName TopicRulePayload
 cc-api AWS::IoT::TopicRuleDestination HttpUrlProperties InfluxDBProperties Status VpcProperties
 cc-api AWS::IoTAnalytics::Channel ChannelName ChannelStorage RetentionPeriod Tags
@@ -1050,7 +1050,7 @@ cc-api AWS::IoTSiteWise::AccessPolicy AccessPolicyIdentity AccessPolicyPermissio
 cc-api AWS::IoTSiteWise::Application Description Name Tags WorkspaceName
 cc-api AWS::IoTSiteWise::Asset AssetExternalId AssetModelId AssetName
 cc-api AWS::IoTSiteWise::AssetModel AssetModelCompositeModels AssetModelDescription AssetModelExternalId AssetModelName AssetModelProperties AssetModelType
-cc-api AWS::IoTSiteWise::ComputationModel ComputationModelConfiguration ComputationModelDataBinding ComputationModelDescription ComputationModelName Tags
+cc-api AWS::IoTSiteWise::ComputationModel ComputationModelConfiguration ComputationModelDataBinding ComputationModelName
 cc-api AWS::IoTSiteWise::Dashboard DashboardDefinition DashboardDescription DashboardName ProjectId Tags
 cc-api AWS::IoTSiteWise::Dataset DatasetConfig DatasetDescription DatasetName DatasetSource DatasetType Tags WorkspaceName
 cc-api AWS::IoTSiteWise::Gateway GatewayCapabilitySummaries GatewayName GatewayPlatform GatewayVersion
@@ -1072,8 +1072,8 @@ cc-api AWS::IoTWireless::MulticastGroup AssociateWirelessDevice Description Disa
 cc-api AWS::IoTWireless::NetworkAnalyzerConfiguration Description Name TraceContent WirelessDevices WirelessGateways
 cc-api AWS::IoTWireless::PartnerAccount AccountLinked PartnerAccountId PartnerType SidewalkResponse Tags
 cc-api AWS::IoTWireless::ServiceProfile LoRaWAN Name
-cc-api AWS::IoTWireless::TaskDefinition AutoCreateTasks LoRaWANUpdateGatewayTaskEntry Name Tags TaskDefinitionType Update
-cc-api AWS::IoTWireless::WirelessDevice Description DestinationName LastUplinkReceivedAt LoRaWAN Name Positioning Tags ThingArn Type
+cc-api AWS::IoTWireless::TaskDefinition AutoCreateTasks LoRaWANUpdateGatewayTaskEntry Name TaskDefinitionType Update
+cc-api AWS::IoTWireless::WirelessDevice Description DestinationName LastUplinkReceivedAt LoRaWAN Name Positioning ThingArn Type
 cc-api AWS::IoTWireless::WirelessDeviceImportTask DestinationName Sidewalk Tags
 cc-api AWS::IoTWireless::WirelessGateway Description LastUplinkReceivedAt LoRaWAN Name ThingArn ThingName
 cc-api AWS::IVS::AdConfiguration MediaTailorPlaybackConfigurations Name PostRollConfiguration Tags
@@ -1155,27 +1155,27 @@ cc-api AWS::LicenseManager::Grant GrantName HomeRegion LicenseArn Tags
 cc-api AWS::LicenseManager::License Beneficiary ConsumptionConfiguration Entitlements HomeRegion Issuer LicenseMetadata LicenseName ProductName ProductSKU Status Tags Validity
 cc-api AWS::LicenseManager::LicenseAssetGroup AssociatedLicenseAssetRulesetARNs Description LicenseAssetGroupConfigurations Name Properties Tags
 cc-api AWS::LicenseManager::LicenseAssetRuleSet Description Name Rules Tags
-cc-api AWS::LicenseManager::LicenseConfiguration Description DisassociateWhenNotFound LicenseCount LicenseCountHardLimit LicenseCountingType LicenseExpiry LicenseRules Name ProductInformationList
-cc-api AWS::LicenseManager::ReportGenerator Description ReportContext ReportFrequency ReportGeneratorName ReportType Tags
+cc-api AWS::LicenseManager::LicenseConfiguration Description DisassociateWhenNotFound LicenseCount LicenseCountHardLimit LicenseCountingType LicenseRules Name ProductInformationList
+cc-api AWS::LicenseManager::ReportGenerator ReportContext ReportFrequency ReportGeneratorName ReportType
 cc-api AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider SecretArn SubscriptionProviderSource Tags
 cc-api AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint IdentityProviderArn Tags
-cc-api AWS::Lightsail::Alarm AlarmName ComparisonOperator ContactProtocols DatapointsToAlarm EvaluationPeriods MetricName MonitoredResourceName NotificationEnabled NotificationTriggers Threshold TreatMissingData
-cc-api AWS::Lightsail::Bucket AccessRules BucketName BundleId ObjectVersioning ReadOnlyAccessAccounts ResourcesReceivingAccess Tags
-cc-api AWS::Lightsail::Certificate CertificateName DomainName SubjectAlternativeNames Tags
+cc-api AWS::Lightsail::Alarm AlarmName ComparisonOperator ContactProtocols DatapointsToAlarm EvaluationPeriods MetricName MonitoredResourceName NotificationEnabled NotificationTriggers Threshold
+cc-api AWS::Lightsail::Bucket BucketName BundleId
+cc-api AWS::Lightsail::Certificate CertificateName DomainName SubjectAlternativeNames
 cc-api AWS::Lightsail::ContactMethod ContactEndpoint Protocol
-cc-api AWS::Lightsail::Container ContainerServiceDeployment IsDisabled Power PrivateRegistryAccess PublicDomainNames Scale ServiceName Tags
-cc-api AWS::Lightsail::Database AvailabilityZone BackupRetention CaCertificateIdentifier MasterDatabaseName MasterUsername PreferredBackupWindow PreferredMaintenanceWindow PubliclyAccessible RelationalDatabaseBlueprintId RelationalDatabaseBundleId RelationalDatabaseName Tags
-cc-api AWS::Lightsail::DatabaseSnapshot RelationalDatabaseName RelationalDatabaseSnapshotName Tags
-cc-api AWS::Lightsail::Disk AddOns AvailabilityZone DiskName Location SizeInGb Tags
-cc-api AWS::Lightsail::DiskSnapshot DiskName DiskSnapshotName Tags
-cc-api AWS::Lightsail::Distribution BundleId CacheBehaviorSettings CacheBehaviors CertificateName DefaultCacheBehavior DistributionName IpAddressType IsEnabled Origin Tags
-cc-api AWS::Lightsail::Domain DomainEntries DomainName Tags
-cc-api AWS::Lightsail::Instance AddOns AvailabilityZone BlueprintId BundleId Hardware InstanceName KeyPairName Location Networking State Tags
-cc-api AWS::Lightsail::InstanceSnapshot InstanceName InstanceSnapshotName Tags
-cc-api AWS::Lightsail::KeyPair KeyPairName Tags
-cc-api AWS::Lightsail::LoadBalancer AttachedInstances HealthCheckPath InstancePort IpAddressType LoadBalancerName SessionStickinessEnabled SessionStickinessLBCookieDurationSeconds Tags TlsPolicyName
+cc-api AWS::Lightsail::Container ContainerServiceDeployment Power PrivateRegistryAccess PublicDomainNames Scale ServiceName
+cc-api AWS::Lightsail::Database AvailabilityZone BackupRetention CaCertificateIdentifier MasterDatabaseName MasterUsername PreferredBackupWindow PreferredMaintenanceWindow PubliclyAccessible RelationalDatabaseBlueprintId RelationalDatabaseBundleId RelationalDatabaseName
+cc-api AWS::Lightsail::DatabaseSnapshot RelationalDatabaseName RelationalDatabaseSnapshotName
+cc-api AWS::Lightsail::Disk AvailabilityZone DiskName Location SizeInGb
+cc-api AWS::Lightsail::DiskSnapshot DiskName DiskSnapshotName
+cc-api AWS::Lightsail::Distribution BundleId CertificateName DefaultCacheBehavior DistributionName IpAddressType IsEnabled Origin
+cc-api AWS::Lightsail::Domain DomainName
+cc-api AWS::Lightsail::Instance AvailabilityZone BlueprintId BundleId Hardware InstanceName KeyPairName Location Networking State
+cc-api AWS::Lightsail::InstanceSnapshot InstanceName InstanceSnapshotName
+cc-api AWS::Lightsail::KeyPair KeyPairName
+cc-api AWS::Lightsail::LoadBalancer HealthCheckPath InstancePort IpAddressType LoadBalancerName SessionStickinessLBCookieDurationSeconds TlsPolicyName
 cc-api AWS::Lightsail::LoadBalancerTlsCertificate CertificateAlternativeNames CertificateDomainName CertificateName HttpsRedirectionEnabled IsAttached LoadBalancerName
-cc-api AWS::Lightsail::StaticIp AttachedTo StaticIpName
+cc-api AWS::Lightsail::StaticIp StaticIpName
 cc-api AWS::Location::APIKey Description ExpireTime KeyName Restrictions Tags
 cc-api AWS::Location::GeofenceCollection CollectionName Description KmsKeyId PricingPlan PricingPlanDataSource
 cc-api AWS::Location::Map Configuration Description MapName PricingPlan
@@ -1216,10 +1216,10 @@ cc-api AWS::MediaConnect::BridgeOutput BridgeArn Name NetworkOutput
 cc-api AWS::MediaConnect::BridgeSource BridgeArn FlowSource Name NetworkSource
 cc-api AWS::MediaConnect::DestinationEndpoint Configuration Description RegionName
 cc-api AWS::MediaConnect::Flow AvailabilityZone EncodingConfig FlowSize Maintenance MediaStreams Name NdiConfig Source SourceFailoverConfig VpcInterfaces
-cc-api AWS::MediaConnect::FlowEntitlement DataTransferSubscriberFeePercent Description Encryption EntitlementStatus FlowArn Name Subscribers Tags
+cc-api AWS::MediaConnect::FlowEntitlement DataTransferSubscriberFeePercent Description EntitlementStatus FlowArn Name Subscribers
 cc-api AWS::MediaConnect::FlowMediaStream Attributes ClockRate Description FlowArn MediaStreamId MediaStreamName MediaStreamType Tags VideoFormat
-cc-api AWS::MediaConnect::FlowOutput CidrAllowList Description Destination Encryption FlowArn MaxLatency MediaStreamOutputConfigurations MinLatency Name NdiAudioReferenceLevel NdiOutputTimecodeSource NdiProgramName NdiSpeedHqQuality OutputStatus Port Protocol RemoteId RouterIntegrationState RouterIntegrationTransitEncryption RtmpPushSettings SmoothingLatency StreamId VpcInterfaceAttachment
-cc-api AWS::MediaConnect::FlowSource Decryption Description EntitlementArn FlowArn GatewayBridgeSource IngestPort MaxBitrate MaxLatency MinLatency Name Protocol RtmpPushSettings SenderControlPort SenderIpAddress SourceListenerAddress SourceListenerPort StreamId Tags VpcInterfaceName WhitelistCidr
+cc-api AWS::MediaConnect::FlowOutput CidrAllowList Description Destination FlowArn MaxLatency MediaStreamOutputConfigurations MinLatency Name NdiAudioReferenceLevel NdiOutputTimecodeSource NdiProgramName NdiSpeedHqQuality OutputStatus Port Protocol RemoteId RouterIntegrationState RouterIntegrationTransitEncryption RtmpPushSettings SmoothingLatency StreamId VpcInterfaceAttachment
+cc-api AWS::MediaConnect::FlowSource Description EntitlementArn FlowArn GatewayBridgeSource IngestPort MaxBitrate MaxLatency MinLatency Name Protocol RtmpPushSettings SenderControlPort SenderIpAddress SourceListenerAddress SourceListenerPort StreamId VpcInterfaceName WhitelistCidr
 cc-api AWS::MediaConnect::FlowVpcInterface FlowArn Name RoleArn SecurityGroupIds SubnetId Tags
 cc-api AWS::MediaConnect::Gateway EgressCidrBlocks Name Networks
 cc-api AWS::MediaConnect::RouterInput AvailabilityZone Configuration ContentQualityAnalysisConfiguration MaintenanceConfiguration MaximumBitrate Name RegionName RoutingScope Tier TransitEncryption
@@ -1231,38 +1231,38 @@ cc-api AWS::MediaConvert::JobTemplate Name SettingsJson
 cc-api AWS::MediaConvert::Preset Name SettingsJson
 cc-api AWS::MediaConvert::Queue ConcurrentJobs MaximumConcurrentFeeds Name PricingPlan
 cc-api AWS::MediaLive::Channel AnywhereSettings CdiInputSpecification ChannelClass ChannelEngineVersion ChannelSecurityGroups Destinations DryRun EncoderSettings InferenceSettings InputAttachments InputSpecification JpegXsInputSpecification LinkedChannelSettings LogLevel Maintenance Name RoleArn Tags Vpc
-cc-api AWS::MediaLive::ChannelPlacementGroup ClusterId Name Nodes Tags
+cc-api AWS::MediaLive::ChannelPlacementGroup ClusterId Name Nodes
 cc-api AWS::MediaLive::CloudWatchAlarmTemplate ComparisonOperator DatapointsToAlarm Description EvaluationPeriods MetricName Name Period Statistic Tags TargetResourceType Threshold TreatMissingData
 cc-api AWS::MediaLive::CloudWatchAlarmTemplateGroup Description Name Tags
-cc-api AWS::MediaLive::Cluster ClusterType InstanceRoleArn Name NetworkSettings Tags
+cc-api AWS::MediaLive::Cluster ClusterType InstanceRoleArn Name NetworkSettings
 cc-api AWS::MediaLive::EventBridgeRuleTemplate Description EventType Name Tags
 cc-api AWS::MediaLive::EventBridgeRuleTemplateGroup Description Name Tags
-cc-api AWS::MediaLive::Input Destinations InputDevices InputNetworkLocation MediaConnectFlows MulticastSettings Name RoleArn RouterSettings SdiSources Smpte2110ReceiverGroupSettings Sources SrtSettings Type
+cc-api AWS::MediaLive::Input Destinations InputDevices InputNetworkLocation MediaConnectFlows MulticastSettings Name RoleArn RouterSettings SdiSources Sources SrtSettings Type
 cc-api AWS::MediaLive::InputSecurityGroup WhitelistRules
 cc-api AWS::MediaLive::Multiplex AvailabilityZones Destinations MultiplexSettings Name
 cc-api AWS::MediaLive::Multiplexprogram MultiplexId MultiplexProgramSettings PacketIdentifiersMap PipelineDetails ProgramName
 cc-api AWS::MediaLive::Network IpPools Name Routes
-cc-api AWS::MediaLive::Node ClusterId Name NodeInterfaceMappings Role SdiSourceMappings Tags
+cc-api AWS::MediaLive::Node ClusterId Name NodeInterfaceMappings Role SdiSourceMappings
 cc-api AWS::MediaLive::SdiSource Mode Name Type
 cc-api AWS::MediaLive::SignalMap Description DiscoveryEntryPointArn Name Tags
 cc-api AWS::MediaPackage::Asset EgressEndpoints Id PackagingGroupId ResourceId SourceArn SourceRoleArn Tags
 cc-api AWS::MediaPackage::Channel HlsIngest Id Tags
-cc-api AWS::MediaPackage::OriginEndpoint Authorization ChannelId CmafPackage DashPackage HlsPackage Id MssPackage
+cc-api AWS::MediaPackage::OriginEndpoint ChannelId CmafPackage DashPackage HlsPackage Id MssPackage
 cc-api AWS::MediaPackage::PackagingConfiguration CmafPackage DashPackage HlsPackage Id MssPackage PackagingGroupId Tags
-cc-api AWS::MediaPackage::PackagingGroup Authorization Id Tags
+cc-api AWS::MediaPackage::PackagingGroup Id Tags
 cc-api AWS::MediaPackageV2::Channel ChannelGroupName ChannelName InputType MultiviewConfiguration OutputLockingMode
 cc-api AWS::MediaPackageV2::ChannelGroup ChannelGroupName
 cc-api AWS::MediaPackageV2::ChannelPolicy ChannelGroupName ChannelName Policy
 cc-api AWS::MediaPackageV2::OriginEndpoint ChannelGroupName ChannelName ContainerType DashManifests HlsManifests LowLatencyHlsManifests MssManifests OriginEndpointName StreamNameOutputMode UriSeparator
 cc-api AWS::MediaPackageV2::OriginEndpointPolicy CdnAuthConfiguration ChannelGroupName ChannelName OriginEndpointName Policy
 cc-api AWS::MediaStore::Container AccessLoggingEnabled ContainerName CorsPolicy LifecyclePolicy MetricPolicy Policy Tags
-cc-api AWS::MediaTailor::Channel Audiences ChannelName FillerSlate Outputs PlaybackMode Tier TimeShiftConfiguration
+cc-api AWS::MediaTailor::Channel ChannelName FillerSlate Outputs PlaybackMode Tier
 cc-api AWS::MediaTailor::ChannelPolicy ChannelName Policy
 cc-api AWS::MediaTailor::Function AwsServiceRequestConfiguration ConcurrentExecutorConfiguration CustomOutputConfiguration FunctionId FunctionType HttpRequestConfiguration SequentialExecutorConfiguration VastRequestConfiguration
 cc-api AWS::MediaTailor::LiveSource HttpPackageConfigurations LiveSourceName SourceLocationName
-cc-api AWS::MediaTailor::PlaybackConfiguration AdDecisionServerUrl FunctionMapping HlsConfiguration LogConfiguration ManifestProcessingRules Name TranscodeProfileName VideoContentSourceUrl
-cc-api AWS::MediaTailor::PrefetchSchedule Consumption Name PlaybackConfigurationName RecurringPrefetchConfiguration Retrieval ScheduleType StreamId Tags
-cc-api AWS::MediaTailor::Program AdBreaks AudienceMedia ChannelName LiveSourceName ProgramName SourceLocationName VodSourceName
+cc-api AWS::MediaTailor::PlaybackConfiguration AdDecisionServerUrl HlsConfiguration LogConfiguration ManifestProcessingRules Name TranscodeProfileName VideoContentSourceUrl
+cc-api AWS::MediaTailor::PrefetchSchedule Consumption Name PlaybackConfigurationName RecurringPrefetchConfiguration Retrieval ScheduleType StreamId
+cc-api AWS::MediaTailor::Program AdBreaks ChannelName LiveSourceName ProgramName SourceLocationName VodSourceName
 cc-api AWS::MediaTailor::SourceLocation AccessConfiguration HttpConfiguration SourceLocationName
 cc-api AWS::MediaTailor::VodSource HttpPackageConfigurations SourceLocationName VodSourceName
 cc-api AWS::MemoryDB::ACL ACLName UserNames
@@ -1302,12 +1302,12 @@ cc-api AWS::NeptuneGraph::Graph DeletionProtection GraphName KmsKeyIdentifier Pr
 cc-api AWS::NeptuneGraph::GraphSnapshot GraphIdentifier SnapshotName Tags
 cc-api AWS::NeptuneGraph::PrivateGraphEndpoint GraphIdentifier SubnetIds VpcId
 cc-api AWS::NetworkFirewall::ContainerAssociation ContainerAssociationName ContainerMonitoringConfigurations Description Tags Type
-cc-api AWS::NetworkFirewall::Firewall AvailabilityZoneChangeProtection AvailabilityZoneMappings DeleteProtection Description EnabledAnalysisTypes FirewallName FirewallPolicyArn FirewallPolicyChangeProtection NatGatewayMappings NoSourcePreservation ProxySettings SubnetChangeProtection SubnetMappings Tags TransitGatewayId TransparentFilteringNatScope VpcEndpoint VpcId
+cc-api AWS::NetworkFirewall::Firewall AvailabilityZoneChangeProtection AvailabilityZoneMappings FirewallName FirewallPolicyArn NatGatewayMappings NoSourcePreservation ProxySettings SubnetMappings TransitGatewayId TransparentFilteringNatScope VpcEndpoint VpcId
 cc-api AWS::NetworkFirewall::FirewallPolicy FirewallPolicy FirewallPolicyName
 cc-api AWS::NetworkFirewall::LoggingConfiguration EnableMonitoringDashboard FirewallArn FirewallName LoggingConfiguration
 cc-api AWS::NetworkFirewall::RuleGroup Capacity RuleGroup RuleGroupName Type
 cc-api AWS::NetworkFirewall::TLSInspectionConfiguration Description TLSInspectionConfiguration TLSInspectionConfigurationName Tags
-cc-api AWS::NetworkFirewall::VpcEndpointAssociation Description FirewallArn SubnetMapping Tags VpcId
+cc-api AWS::NetworkFirewall::VpcEndpointAssociation Description FirewallArn SubnetMapping VpcId
 cc-api AWS::NetworkFlowMonitor::Monitor LocalResources MonitorName RemoteResources Tags
 cc-api AWS::NetworkFlowMonitor::PerformanceMonitor MonitorName Tags Targets
 cc-api AWS::NetworkFlowMonitor::Scope Tags Targets
@@ -1316,7 +1316,7 @@ cc-api AWS::NetworkManager::Connection ConnectedDeviceId ConnectedLinkId DeviceI
 cc-api AWS::NetworkManager::ConnectPeer ConnectAttachmentId InsideCidrBlocks PeerAddress Tags
 cc-api AWS::NetworkManager::ContextStore Description GlobalNetworkId
 cc-api AWS::NetworkManager::ContextStoreAssociation ContextStoreId ResourceArn
-cc-api AWS::NetworkManager::CoreNetwork Description GlobalNetworkId PolicyDocument Tags
+cc-api AWS::NetworkManager::CoreNetwork Description GlobalNetworkId PolicyDocument
 cc-api AWS::NetworkManager::CoreNetworkPrefixListAssociation CoreNetworkId PrefixListAlias PrefixListArn
 cc-api AWS::NetworkManager::CustomerGatewayAssociation CustomerGatewayArn DeviceId GlobalNetworkId LinkId
 cc-api AWS::NetworkManager::Device AWSLocation Description GlobalNetworkId Location Model SerialNumber SiteId Type Vendor
@@ -1369,7 +1369,7 @@ cc-api AWS::ODB::OdbPeeringConnection DisplayName Tags
 cc-api AWS::Omics::AnnotationStore Description Name Reference SseConfig StoreFormat StoreOptions Tags
 cc-api AWS::Omics::Configuration Description Name RunConfigurations Tags
 cc-api AWS::Omics::ReferenceStore Description Name SseConfig Tags
-cc-api AWS::Omics::RunCache CacheBehavior CacheBucketOwnerId Description Name Tags
+cc-api AWS::Omics::RunCache CacheBehavior CacheBucketOwnerId Description Name
 cc-api AWS::Omics::RunGroup MaxCpus MaxDuration MaxGpus MaxRuns Name
 cc-api AWS::Omics::SequenceStore AccessLogLocation Description ETagAlgorithmFamily FallbackLocation Name S3AccessPolicy SseConfig
 cc-api AWS::Omics::VariantStore Description Name Reference SseConfig Tags
@@ -1454,12 +1454,12 @@ cc-api AWS::Proton::EnvironmentTemplate Description DisplayName EncryptionKey Na
 cc-api AWS::Proton::ServiceTemplate Description DisplayName EncryptionKey Name PipelineProvisioning Tags
 cc-api AWS::QBusiness::Application AttachmentsConfiguration AutoSubscriptionConfiguration ClientIdsForOIDC Description DisplayName EncryptionConfiguration IamIdentityProviderArn IdentityType PersonalizationConfiguration QAppsConfiguration QuickSightConfiguration RoleArn
 cc-api AWS::QBusiness::DataAccessor ActionConfigurations ApplicationId AuthenticationDetail DisplayName Principal Tags
-cc-api AWS::QBusiness::DataSource ApplicationId Configuration Description DisplayName DocumentEnrichmentConfiguration IndexId MediaExtractionConfiguration RoleArn SyncSchedule Tags VpcConfiguration
-cc-api AWS::QBusiness::Index ApplicationId CapacityConfiguration Description DisplayName DocumentAttributeConfigurations Tags Type
+cc-api AWS::QBusiness::DataSource ApplicationId Configuration Description DisplayName DocumentEnrichmentConfiguration IndexId MediaExtractionConfiguration RoleArn VpcConfiguration
+cc-api AWS::QBusiness::Index ApplicationId CapacityConfiguration Description DisplayName DocumentAttributeConfigurations Type
 cc-api AWS::QBusiness::Permission Actions ApplicationId Conditions Principal StatementId
-cc-api AWS::QBusiness::Plugin ApplicationId AuthConfiguration CustomPluginConfiguration DisplayName ServerUrl State Tags Type
-cc-api AWS::QBusiness::Retriever ApplicationId Configuration DisplayName RoleArn Tags Type
-cc-api AWS::QBusiness::WebExperience ApplicationId BrowserExtensionConfiguration CustomizationConfiguration IdentityProviderConfiguration Origins RoleArn SamplePromptsControlMode Subtitle Tags Title WelcomeMessage
+cc-api AWS::QBusiness::Plugin ApplicationId AuthConfiguration CustomPluginConfiguration DisplayName ServerUrl State Type
+cc-api AWS::QBusiness::Retriever ApplicationId Configuration DisplayName RoleArn Type
+cc-api AWS::QBusiness::WebExperience ApplicationId BrowserExtensionConfiguration CustomizationConfiguration IdentityProviderConfiguration Origins RoleArn SamplePromptsControlMode Subtitle Title WelcomeMessage
 cc-api AWS::QLDB::Ledger DeletionProtection KmsKey Name PermissionsMode Tags
 cc-api AWS::QLDB::Stream ExclusiveEndTime InclusiveStartTime KinesisConfiguration LedgerName RoleArn StreamName Tags
 cc-api AWS::QuickSight::Account AccountName Edition NotificationEmail TerminationProtectionEnabled
@@ -1515,7 +1515,7 @@ cc-api AWS::RDS::EventSubscription SnsTopicArn SourceType SubscriptionName
 cc-api AWS::RDS::GlobalCluster DeletionProtection Engine EngineLifecycleSupport EngineVersion GlobalClusterIdentifier SourceDBClusterIdentifier StorageEncrypted
 cc-api AWS::RDS::Integration AdditionalEncryptionContext DataFilter DataRules Description IntegrationName KMSKeyId SourceArn TargetArn
 cc-api AWS::RDS::OptionGroup EngineName MajorEngineVersion OptionGroupDescription OptionGroupName
-cc-api AWS::Redshift::Cluster AllowVersionUpgrade AquaConfigurationStatus AutomatedSnapshotRetentionPeriod AvailabilityZone AvailabilityZoneRelocation AvailabilityZoneRelocationStatus ClusterIdentifier ClusterParameterGroupName ClusterSecurityGroups ClusterSubnetGroupName ClusterType ClusterVersion DBName DeferMaintenanceEndTime DeferMaintenanceStartTime DestinationRegion ElasticIp Encrypted Endpoint EnhancedVpcRouting HsmClientCertificateIdentifier HsmConfigurationIdentifier IamRoles KmsKeyId LoggingProperties MaintenanceTrackName ManualSnapshotRetentionPeriod MasterPasswordSecretKmsKeyId MasterUsername MultiAZ NamespaceResourcePolicy NodeType NumberOfNodes OwnerAccount Port PreferredMaintenanceWindow PubliclyAccessible ResourceAction RevisionTarget RotateEncryptionKey SnapshotClusterIdentifier SnapshotCopyGrantName SnapshotCopyManual SnapshotCopyRetentionPeriod Tags VpcSecurityGroupIds
+cc-api AWS::Redshift::Cluster AllowVersionUpgrade AquaConfigurationStatus AutomatedSnapshotRetentionPeriod AvailabilityZone AvailabilityZoneRelocation AvailabilityZoneRelocationStatus ClusterIdentifier ClusterParameterGroupName ClusterSecurityGroups ClusterSubnetGroupName ClusterType ClusterVersion DBName DeferMaintenanceEndTime DeferMaintenanceStartTime DestinationRegion ElasticIp Encrypted Endpoint EnhancedVpcRouting HsmClientCertificateIdentifier HsmConfigurationIdentifier KmsKeyId LoggingProperties MaintenanceTrackName ManualSnapshotRetentionPeriod MasterPasswordSecretKmsKeyId MasterUsername MultiAZ NamespaceResourcePolicy NodeType NumberOfNodes OwnerAccount Port PreferredMaintenanceWindow PubliclyAccessible ResourceAction RevisionTarget RotateEncryptionKey SnapshotClusterIdentifier SnapshotCopyGrantName SnapshotCopyManual SnapshotCopyRetentionPeriod VpcSecurityGroupIds
 cc-api AWS::Redshift::ClusterParameterGroup Description ParameterGroupFamily ParameterGroupName
 cc-api AWS::Redshift::ClusterSecurityGroup Description Tags
 cc-api AWS::Redshift::ClusterSecurityGroupIngress CIDRIP ClusterSecurityGroupName EC2SecurityGroupName EC2SecurityGroupOwnerId
@@ -1562,9 +1562,9 @@ cc-api AWS::RoboMaker::RobotApplication CurrentRevisionId Environment Name Robot
 cc-api AWS::RoboMaker::RobotApplicationVersion Application CurrentRevisionId
 cc-api AWS::RoboMaker::SimulationApplication CurrentRevisionId Environment Name RobotSoftwareSuite SimulationSoftwareSuite Tags
 cc-api AWS::RoboMaker::SimulationApplicationVersion Application CurrentRevisionId
-cc-api AWS::RolesAnywhere::CRL AliasName CrlData Enabled Name Tags TrustAnchorArn
-cc-api AWS::RolesAnywhere::Profile AcceptRoleSessionName AliasName AttributeMappings DurationSeconds Enabled ManagedPolicyArns Name RoleArns SessionPolicy Tags
-cc-api AWS::RolesAnywhere::TrustAnchor AliasName CrlDpRevocationEnabled Enabled Name NotificationSettings Source Tags
+cc-api AWS::RolesAnywhere::CRL CrlData Enabled Name TrustAnchorArn
+cc-api AWS::RolesAnywhere::Profile AcceptRoleSessionName AttributeMappings DurationSeconds Enabled ManagedPolicyArns Name RoleArns SessionPolicy
+cc-api AWS::RolesAnywhere::TrustAnchor CrlDpRevocationEnabled Enabled Name NotificationSettings Source
 cc-api AWS::Route53::CidrCollection Name
 cc-api AWS::Route53::DNSSEC HostedZoneId
 cc-api AWS::Route53::HealthCheck HealthCheckConfig
@@ -1578,12 +1578,12 @@ cc-api AWS::Route53::RecordSetProtection Comment HostedZoneId RecordName RecordT
 cc-api AWS::Route53::TrafficPolicy Document Name
 cc-api AWS::Route53::TrafficPolicyInstance HostedZoneId Name TTL TrafficPolicyId TrafficPolicyVersion
 cc-api AWS::Route53GlobalResolver::AccessSource Cidr CoreNetworkEndpointId DnsViewId IpAddressType Name Protocol Segment Tags
-cc-api AWS::Route53GlobalResolver::AccessToken DnsViewId ExpiresAt Name Tags
+cc-api AWS::Route53GlobalResolver::AccessToken DnsViewId ExpiresAt Name
 cc-api AWS::Route53GlobalResolver::CoreNetworkEndpoint CoreNetworkArn GlobalResolverId IpAddresses Name Tags
-cc-api AWS::Route53GlobalResolver::DnsView Description DnssecValidation EdnsClientSubnet FirewallRulesFailOpen GlobalResolverId Name Tags
-cc-api AWS::Route53GlobalResolver::FirewallDomainList Description GlobalResolverId Name Tags
+cc-api AWS::Route53GlobalResolver::DnsView Description DnssecValidation EdnsClientSubnet FirewallRulesFailOpen GlobalResolverId Name
+cc-api AWS::Route53GlobalResolver::FirewallDomainList Description GlobalResolverId Name
 cc-api AWS::Route53GlobalResolver::FirewallRule Action BlockOverrideDnsType BlockOverrideDomain BlockOverrideTtl BlockResponse ConfidenceThreshold Description DnsAdvancedProtection DnsViewId FirewallDomainListId Name Priority
-cc-api AWS::Route53GlobalResolver::GlobalResolver Description IpAddressType Name ObservabilityRegion PublicIpStatus Regions Tags
+cc-api AWS::Route53GlobalResolver::GlobalResolver Description IpAddressType Name ObservabilityRegion PublicIpStatus Regions
 cc-api AWS::Route53GlobalResolver::HostedZoneAssociation HostedZoneId Name ResourceArn
 cc-api AWS::Route53Profiles::Profile Name Tags
 cc-api AWS::Route53Profiles::ProfileAssociation Name Priority ProfileId ResourceId Tags
@@ -1603,7 +1603,7 @@ cc-api AWS::Route53Resolver::FirewallRuleGroupAssociation FirewallRuleGroupId Mu
 cc-api AWS::Route53Resolver::OutpostResolver InstanceCount Name OutpostArn PreferredInstanceType Tags
 cc-api AWS::Route53Resolver::ResolverConfig AutodefinedReverseFlag ResourceId
 cc-api AWS::Route53Resolver::ResolverDNSSECConfig ResourceId
-cc-api AWS::Route53Resolver::ResolverEndpoint Direction Dns64Enabled IpAddresses Ipv6InternetAccessEnabled Name OutpostArn PreferredInstanceType Protocols ResolverEndpointType RniEnhancedMetricsEnabled SecurityGroupIds Tags TargetNameServerMetricsEnabled
+cc-api AWS::Route53Resolver::ResolverEndpoint Direction Dns64Enabled IpAddresses Ipv6InternetAccessEnabled Name OutpostArn PreferredInstanceType Protocols ResolverEndpointType RniEnhancedMetricsEnabled SecurityGroupIds TargetNameServerMetricsEnabled
 cc-api AWS::Route53Resolver::ResolverQueryLoggingConfig DestinationArn Name Tags
 cc-api AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation ResolverQueryLogConfigId ResourceId
 cc-api AWS::Route53Resolver::ResolverRule DelegationRecord DomainName Name ResolverEndpointId RuleType TargetIps
@@ -1649,7 +1649,7 @@ cc-api AWS::S3Vectors::VectorBucket EncryptionConfiguration VectorBucketName
 cc-api AWS::S3Vectors::VectorBucketPolicy Policy VectorBucketArn
 cc-api AWS::SageMaker::Action ActionName ActionType Description MetadataProperties Source Status
 cc-api AWS::SageMaker::AIWorkloadConfig AIWorkloadConfigName AIWorkloadConfigs DatasetConfig
-cc-api AWS::SageMaker::Algorithm AlgorithmDescription AlgorithmName CertifyForMarketplace InferenceSpecification Tags TrainingSpecification
+cc-api AWS::SageMaker::Algorithm AlgorithmDescription AlgorithmName CertifyForMarketplace InferenceSpecification TrainingSpecification
 cc-api AWS::SageMaker::App AppName AppType DomainId RecoveryMode ResourceSpec Tags UserProfileName
 cc-api AWS::SageMaker::AppImageConfig AppImageConfigName CodeEditorAppImageConfig JupyterLabAppImageConfig KernelGatewayImageConfig
 cc-api AWS::SageMaker::Artifact ArtifactName ArtifactType MetadataProperties Source
@@ -1661,14 +1661,14 @@ cc-api AWS::SageMaker::Context ContextName ContextType Description Source
 cc-api AWS::SageMaker::DataQualityJobDefinition DataQualityAppSpecification DataQualityBaselineConfig DataQualityJobInput DataQualityJobOutputConfig JobDefinitionName JobResources NetworkConfig RoleArn StoppingCondition Tags
 cc-api AWS::SageMaker::Device Device DeviceFleetName Tags
 cc-api AWS::SageMaker::DeviceFleet Description DeviceFleetName OutputConfig RoleArn Tags
-cc-api AWS::SageMaker::Domain AppNetworkAccessType AppSecurityGroupManagement AuthMode DefaultSpaceSettings DefaultUserSettings DomainName DomainSettings HomeEfsFileSystemCreation KmsKeyId SubnetIds TagPropagation Tags VpcId
-cc-api AWS::SageMaker::Endpoint DeploymentConfig EndpointConfigName EndpointName Tags
-cc-api AWS::SageMaker::EndpointConfig AsyncInferenceConfig CrossRegionTrafficConfig DataCaptureConfig EnableNetworkIsolation EndpointConfigName ExecutionRoleArn ExplainerConfig KmsKeyId MetricsConfig ProductionVariants ShadowProductionVariants Tags VpcConfig
+cc-api AWS::SageMaker::Domain AppNetworkAccessType AppSecurityGroupManagement AuthMode DefaultSpaceSettings DefaultUserSettings DomainName DomainSettings HomeEfsFileSystemCreation KmsKeyId SubnetIds TagPropagation VpcId
+cc-api AWS::SageMaker::Endpoint DeploymentConfig EndpointConfigName EndpointName
+cc-api AWS::SageMaker::EndpointConfig AsyncInferenceConfig CrossRegionTrafficConfig DataCaptureConfig EnableNetworkIsolation EndpointConfigName ExecutionRoleArn ExplainerConfig KmsKeyId MetricsConfig ProductionVariants ShadowProductionVariants VpcConfig
 cc-api AWS::SageMaker::EndpointPolicy EndpointArn PolicyDocument
 cc-api AWS::SageMaker::Experiment Description DisplayName ExperimentName
 cc-api AWS::SageMaker::ExperimentTrialComponent DisplayName EndTime MetadataProperties StartTime Status Tags TrialComponentName
 cc-api AWS::SageMaker::Extension ClusterArn ConfigurationValues ExtensionName ExtensionVersion Tags
-cc-api AWS::SageMaker::FeatureGroup Description EventTimeFeatureName FeatureDefinitions FeatureGroupName OfflineStoreConfig OnlineStoreConfig RecordIdentifierFeatureName RoleArn Tags ThroughputConfig
+cc-api AWS::SageMaker::FeatureGroup Description EventTimeFeatureName FeatureDefinitions FeatureGroupName OfflineStoreConfig OnlineStoreConfig RecordIdentifierFeatureName RoleArn Tags
 cc-api AWS::SageMaker::Hub HubDescription HubDisplayName HubName HubSearchKeywords S3StorageConfig
 cc-api AWS::SageMaker::HumanTaskUi HumanTaskUiName Tags
 cc-api AWS::SageMaker::Image ImageName ImageRoleArn
@@ -1676,26 +1676,26 @@ cc-api AWS::SageMaker::ImageVersion BaseImage Horovod ImageName JobType MLFramew
 cc-api AWS::SageMaker::InferenceComponent EndpointArn EndpointName InferenceComponentName RuntimeConfig Specification Specifications Tags VariantName
 cc-api AWS::SageMaker::InferenceExperiment DataStorageConfig Description EndpointName KmsKey ModelVariants Name RoleArn ShadowModeConfig Tags Type
 cc-api AWS::SageMaker::InferenceRouter InferenceRouterName RoutingTargets Tags
-cc-api AWS::SageMaker::MlflowApp ArtifactStoreUri ModelRegistrationMode Name RoleArn Tags WeeklyMaintenanceWindowStart
-cc-api AWS::SageMaker::MlflowTrackingServer ArtifactStoreUri AutomaticModelRegistration MlflowVersion RoleArn Tags TrackingServerName TrackingServerSize WeeklyMaintenanceWindowStart
-cc-api AWS::SageMaker::Model Containers EnableNetworkIsolation ExecutionRoleArn InferenceExecutionConfig ModelName PrimaryContainer Tags VpcConfig
+cc-api AWS::SageMaker::MlflowApp ArtifactStoreUri ModelRegistrationMode Name RoleArn WeeklyMaintenanceWindowStart
+cc-api AWS::SageMaker::MlflowTrackingServer ArtifactStoreUri AutomaticModelRegistration MlflowVersion RoleArn TrackingServerName TrackingServerSize WeeklyMaintenanceWindowStart
+cc-api AWS::SageMaker::Model Containers EnableNetworkIsolation ExecutionRoleArn InferenceExecutionConfig ModelName PrimaryContainer VpcConfig
 cc-api AWS::SageMaker::ModelBiasJobDefinition JobDefinitionName JobResources ModelBiasAppSpecification ModelBiasBaselineConfig ModelBiasJobInput ModelBiasJobOutputConfig NetworkConfig RoleArn StoppingCondition Tags
 cc-api AWS::SageMaker::ModelCard Content CreatedBy LastModifiedBy ModelCardName ModelCardStatus SecurityConfig
 cc-api AWS::SageMaker::ModelExplainabilityJobDefinition JobDefinitionName JobResources ModelExplainabilityAppSpecification ModelExplainabilityBaselineConfig ModelExplainabilityJobInput ModelExplainabilityJobOutputConfig NetworkConfig RoleArn StoppingCondition Tags
 cc-api AWS::SageMaker::ModelPackage AdditionalInferenceSpecifications ApprovalDescription CertifyForMarketplace Domain DriftCheckBaselines InferenceSpecification MetadataProperties ModelApprovalStatus ModelCard ModelMetrics ModelPackageDescription ModelPackageGroupName ModelPackageName ModelPackageStatusDetails ModelPackageVersion SamplePayloadUrl SecurityConfig SkipModelValidation SourceAlgorithmSpecification SourceUri Tags Task ValidationSpecification
-cc-api AWS::SageMaker::ModelPackageGroup ModelPackageGroupDescription ModelPackageGroupName ModelPackageGroupPolicy
+cc-api AWS::SageMaker::ModelPackageGroup ModelPackageGroupDescription ModelPackageGroupName
 cc-api AWS::SageMaker::ModelQualityJobDefinition JobDefinitionName JobResources ModelQualityAppSpecification ModelQualityBaselineConfig ModelQualityJobInput ModelQualityJobOutputConfig NetworkConfig RoleArn StoppingCondition Tags
 cc-api AWS::SageMaker::MonitoringSchedule EndpointName FailureReason LastMonitoringExecutionSummary MonitoringScheduleConfig MonitoringScheduleName MonitoringScheduleStatus Tags
-cc-api AWS::SageMaker::NotebookInstance AcceleratorTypes AdditionalCodeRepositories DefaultCodeRepository DirectInternetAccess InstanceMetadataServiceConfiguration InstanceType KmsKeyId LifecycleConfigName NotebookInstanceName PlatformIdentifier RoleArn RootAccess SecurityGroupIds SubnetId Tags VolumeSizeInGB
+cc-api AWS::SageMaker::NotebookInstance AcceleratorTypes DirectInternetAccess InstanceMetadataServiceConfiguration InstanceType KmsKeyId NotebookInstanceName PlatformIdentifier RoleArn RootAccess SecurityGroupIds SubnetId VolumeSizeInGB
 cc-api AWS::SageMaker::NotebookInstanceLifecycleConfig NotebookInstanceLifecycleConfigName
 cc-api AWS::SageMaker::PartnerApp AppVersion ApplicationConfig AuthType EnableAutoMinorVersionUpgrade EnableIamSessionBasedIdentity ExecutionRoleArn KmsKeyId MaintenanceConfig Name Tags Tier Type
 cc-api AWS::SageMaker::Pipeline ParallelismConfiguration PipelineDefinition PipelineDescription PipelineDisplayName PipelineName RoleArn
 cc-api AWS::SageMaker::ProcessingJob AppSpecification Environment ExperimentConfig NetworkConfig ProcessingInputs ProcessingJobName ProcessingOutputConfig ProcessingResources RoleArn StoppingCondition Tags
 cc-api AWS::SageMaker::Project ProjectDescription ProjectName ServiceCatalogProvisionedProductDetails ServiceCatalogProvisioningDetails Tags TemplateProviderDetails
-cc-api AWS::SageMaker::Space DomainId OwnershipSettings SpaceDisplayName SpaceName SpaceSharingSettings Tags
+cc-api AWS::SageMaker::Space DomainId OwnershipSettings SpaceDisplayName SpaceName SpaceSharingSettings
 cc-api AWS::SageMaker::StudioLifecycleConfig StudioLifecycleConfigAppType StudioLifecycleConfigContent StudioLifecycleConfigName Tags
 cc-api AWS::SageMaker::TrialComponent DisplayName InputArtifacts MetadataProperties OutputArtifacts Parameters TrialComponentName
-cc-api AWS::SageMaker::UserProfile DomainId SingleSignOnUserIdentifier SingleSignOnUserValue Tags UserProfileName UserSettings
+cc-api AWS::SageMaker::UserProfile DomainId SingleSignOnUserIdentifier SingleSignOnUserValue UserProfileName UserSettings
 cc-api AWS::SageMaker::Workforce CognitoConfig IpAddressType OidcConfig SourceIpConfig Tags WorkforceName WorkforceVpcConfig
 cc-api AWS::SageMaker::Workteam Description MemberDefinitions NotificationConfiguration Tags WorkteamName
 cc-api AWS::Scheduler::Schedule Description EndDate FlexibleTimeWindow GroupName KmsKeyArn Name ScheduleExpression ScheduleExpressionTimezone StartDate State Target
@@ -1793,17 +1793,17 @@ cc-api AWS::Shield::ProtectionGroup Aggregation Members Pattern ProtectionGroupI
 cc-api AWS::Signer::ProfilePermission Action Principal ProfileName ProfileVersion StatementId
 cc-api AWS::Signer::SigningProfile PlatformId SignatureValidityPeriod
 cc-api AWS::SimSpaceWeaver::Simulation MaximumDuration Name RoleArn SchemaS3Location SnapshotS3Location
-cc-api AWS::SMSVOICE::ConfigurationSet ConfigurationSetName EventDestinations MessageFeedbackEnabled ProtectConfigurationId
-cc-api AWS::SMSVOICE::NotifyConfiguration DefaultTemplateId DeletionProtectionEnabled DisplayName EnabledChannels EnabledCountries PoolId Tags UseCase
+cc-api AWS::SMSVOICE::ConfigurationSet ConfigurationSetName MessageFeedbackEnabled
+cc-api AWS::SMSVOICE::NotifyConfiguration DisplayName EnabledChannels PoolId UseCase
 cc-api AWS::SMSVOICE::OptOutList OptOutListName
 cc-api AWS::SMSVOICE::PhoneNumber DeletionProtectionEnabled IsoCountryCode MandatoryKeywords NumberCapabilities NumberType OptOutListName OptionalKeywords SelfManagedOptOutsEnabled Tags TwoWay
 cc-api AWS::SMSVOICE::Pool DeletionProtectionEnabled MandatoryKeywords OptOutListName OptionalKeywords OriginationIdentities SelfManagedOptOutsEnabled SharedRoutesEnabled Tags TwoWay
-cc-api AWS::SMSVOICE::ProtectConfiguration CountryRuleSet DeletionProtectionEnabled
-cc-api AWS::SMSVOICE::RcsAgent DeletionProtectionEnabled OptOutListName SelfManagedOptOutsEnabled Tags TwoWayChannelArn TwoWayChannelRole TwoWayEnabled TwoWayMediaS3BucketName TwoWayMediaS3KeyPrefix TwoWayMediaS3Role TwoWayRcsEventsEnabled
-cc-api AWS::SMSVOICE::Registration RegistrationType Tags
+cc-api AWS::SMSVOICE::ProtectConfiguration DeletionProtectionEnabled
+cc-api AWS::SMSVOICE::RcsAgent OptOutListName TwoWayChannelArn TwoWayEnabled TwoWayMediaS3BucketName TwoWayMediaS3KeyPrefix TwoWayMediaS3Role
+cc-api AWS::SMSVOICE::Registration RegistrationType
 cc-api AWS::SMSVOICE::RegistrationAttachment Tags
 cc-api AWS::SMSVOICE::ResourcePolicy PolicyDocument ResourceArn
-cc-api AWS::SMSVOICE::SenderId DeletionProtectionEnabled IsoCountryCode SenderId Tags
+cc-api AWS::SMSVOICE::SenderId DeletionProtectionEnabled IsoCountryCode SenderId
 cc-api AWS::SMSVOICE::VerifiedDestinationNumber DestinationPhoneNumber Tags
 cc-api AWS::SNS::Subscription Endpoint FilterPolicyScope Protocol SubscriptionRoleArn TopicArn
 cc-api AWS::SNS::Topic DataProtectionPolicy FifoThroughputScope FifoTopic TopicName
@@ -1845,10 +1845,10 @@ cc-api AWS::StepFunctions::Activity EncryptionConfiguration Name
 cc-api AWS::StepFunctions::StateMachine DefinitionString EncryptionConfiguration LoggingConfiguration RoleArn StateMachineName StateMachineType TracingConfiguration
 cc-api AWS::StepFunctions::StateMachineAlias Description Name RoutingConfiguration StateMachineArn
 cc-api AWS::StepFunctions::StateMachineVersion Description StateMachineArn StateMachineRevisionId
-cc-api AWS::StorageGateway::NFSFileShare AuditDestinationARN BucketRegion CacheAttributes ClientList DefaultStorageClass EncryptionType FileShareName GatewayARN GuessMIMETypeEnabled KMSEncrypted KMSKey LocationARN NFSFileShareDefaults NotificationPolicy ObjectACL ReadOnly RequesterPays Role Squash Tags VPCEndpointDNSName
-cc-api AWS::StorageGateway::SMBFileShare AccessBasedEnumeration AdminUserList AuditDestinationARN Authentication BucketRegion CacheAttributes CaseSensitivity DefaultStorageClass EncryptionType FileShareName GatewayARN GuessMIMETypeEnabled InvalidUserList KMSEncrypted KMSKey LocationARN NotificationPolicy ObjectACL OplocksEnabled ReadOnly RequesterPays Role SMBACLEnabled Tags VPCEndpointDNSName ValidUserList
+cc-api AWS::StorageGateway::NFSFileShare AuditDestinationARN BucketRegion CacheAttributes ClientList EncryptionType FileShareName GatewayARN GuessMIMETypeEnabled KMSEncrypted KMSKey LocationARN NFSFileShareDefaults Role VPCEndpointDNSName
+cc-api AWS::StorageGateway::SMBFileShare AdminUserList AuditDestinationARN Authentication BucketRegion CacheAttributes EncryptionType FileShareName GatewayARN GuessMIMETypeEnabled InvalidUserList KMSEncrypted KMSKey LocationARN OplocksEnabled Role SMBACLEnabled VPCEndpointDNSName ValidUserList
 cc-api AWS::StorageGateway::Tape GatewayARN KMSKey PoolId Tags TapeBarcode TapeSizeInBytes Worm
-cc-api AWS::StorageGateway::TapePool PoolName RetentionLockTimeInDays RetentionLockType StorageClass Tags
+cc-api AWS::StorageGateway::TapePool PoolName RetentionLockTimeInDays RetentionLockType StorageClass
 cc-api AWS::StorageGateway::Volume GatewayARN KMSKey NetworkInterfaceId Tags TargetName VolumeSizeInBytes
 cc-api AWS::SupportApp::AccountAlias AccountAlias
 cc-api AWS::SupportApp::SlackChannelConfiguration ChannelId ChannelName ChannelRoleArn NotifyOnAddCorrespondenceToCase NotifyOnCaseSeverity NotifyOnCreateOrReopenCase NotifyOnResolveCase TeamId
@@ -1938,11 +1938,11 @@ cc-api AWS::Wisdom::AIAgent AssistantId Configuration Description Name Tags Type
 cc-api AWS::Wisdom::AIAgentVersion AIAgentId AssistantId ModifiedTimeSeconds
 cc-api AWS::Wisdom::AIGuardrail AssistantId BlockedInputMessaging BlockedOutputsMessaging ContentPolicyConfig ContextualGroundingPolicyConfig Description Name SensitiveInformationPolicyConfig Tags TopicPolicyConfig WordPolicyConfig
 cc-api AWS::Wisdom::AIGuardrailVersion AIGuardrailId AssistantId ModifiedTimeSeconds
-cc-api AWS::Wisdom::AIPrompt ApiFormat AssistantId Description InferenceConfiguration ModelId Name Tags TemplateConfiguration TemplateType Type
+cc-api AWS::Wisdom::AIPrompt ApiFormat AssistantId Description InferenceConfiguration ModelId Name TemplateConfiguration TemplateType Type
 cc-api AWS::Wisdom::AIPromptVersion AIPromptId AssistantId ModifiedTimeSeconds
 cc-api AWS::Wisdom::Assistant Description Name ServerSideEncryptionConfiguration Tags Type
 cc-api AWS::Wisdom::AssistantAssociation AssistantId Association AssociationType Tags
-cc-api AWS::Wisdom::Content KnowledgeBaseId Metadata Name OverrideLinkOutUri Tags Title
+cc-api AWS::Wisdom::Content KnowledgeBaseId Metadata Name OverrideLinkOutUri Title
 cc-api AWS::Wisdom::ContentAssociation Association AssociationType ContentId KnowledgeBaseId Tags
 cc-api AWS::Wisdom::KnowledgeBase Description KnowledgeBaseType Name RenderingConfiguration ServerSideEncryptionConfiguration SourceConfiguration VectorIngestionConfiguration
 cc-api AWS::Wisdom::MessageTemplate ChannelSubtype Content DefaultAttributes Description GroupingConfiguration KnowledgeBaseArn Language MessageTemplateAttachments Name
@@ -1951,7 +1951,7 @@ cc-api AWS::Wisdom::QuickResponse Channels Content ContentType GroupingConfigura
 cc-api AWS::WorkSpaces::ConnectionAlias ConnectionString Tags
 cc-api AWS::WorkSpaces::Directory ActiveDirectoryConfig CertificateBasedAuthProperties EndpointEncryptionMode IpGroupIds MicrosoftEntraConfig SamlProperties SelfservicePermissions StreamingProperties SubnetIds Tags Tenancy UserIdentityType WorkspaceAccessProperties WorkspaceCreationProperties WorkspaceDirectoryDescription WorkspaceDirectoryName WorkspaceType
 cc-api AWS::WorkSpaces::Workspace BundleId DirectoryId RootVolumeEncryptionEnabled Tags UserName UserVolumeEncryptionEnabled VolumeEncryptionKey WorkspaceProperties
-cc-api AWS::WorkSpaces::WorkspaceIpGroup GroupDesc GroupName Tags UserRules
+cc-api AWS::WorkSpaces::WorkspaceIpGroup GroupDesc GroupName UserRules
 cc-api AWS::WorkSpaces::WorkspacesPool ApplicationSettings BundleId Capacity Description DirectoryId PoolName RunningMode Tags TimeoutSettings
 cc-api AWS::WorkspacesInstances::Volume AvailabilityZone Encrypted Iops KmsKeyId SizeInGB SnapshotId TagSpecifications Throughput VolumeType
 cc-api AWS::WorkspacesInstances::VolumeAssociation Device VolumeId WorkspaceInstanceId

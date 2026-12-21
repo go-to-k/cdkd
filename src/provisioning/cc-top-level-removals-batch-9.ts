@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-9 (dated in scripts/cfn-verdicts.ts)
  */
+import { refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { refused11 } from './cc-top-level-removals-batch-11.js';
 import {
@@ -244,6 +245,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::EC2::VPCEndpoint',
     {
+      SecurityGroupIds: refusedViaCc13(
+        'An interface VPC endpoint must always have at least one security group',
+        'keep SecurityGroupIds in the template'
+      ),
       RouteTableIds: RESET_9,
       Tags: RESET_9,
       DnsOptions: omitted10(

@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-cc-removal-lifted-refusals",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloud Control removals cdkd allows once a sibling lifts the refusal: RcsAgent media triple, Bedrock Flow Definition, Q in Connect guardrail policy (#8040)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

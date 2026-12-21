@@ -86,6 +86,7 @@ cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
 cc-read-back-resends	2026-12-19T13:50:53Z	PASS	291	verify.sh	rc ok, orph clean, destroy 9 deleted 0 errors (#8658)
 cc-read-masked-members	2026-12-20T08:36:08Z	PASS	185	verify.sh	rc ok, orph clean; Phase 3c SSE step (#8729) passed
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
+cc-removal-lifted-refusals	2026-12-21T10:11:09Z	PASS	140	verify.sh	rc ok, orph clean; RCS triple/Flow Definition/Q guardrail WordPolicy removals
 cc-removal-read-back-groups	2026-12-19T17:44:29Z	PASS	758	verify.sh	rc ok, orph clean (#8677)
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-required-write-only-create-only	2026-12-21T02:34:32Z	PASS	131	verify.sh	rc ok, orph clean; deploy/diff/revert refused, renamed --replace-resource replaced
@@ -611,7 +612,7 @@ s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7
 s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-tables	2026-12-18T13:03:26Z	PASS	378	verify.sh	rc ok, orph clean; #8601 replication Metrics
 s3-vectors	2026-12-19T18:29:20Z	PASS	235	verify.sh	rc ok, orph clean (#8675 5679dd72a)
-sagemaker-domain-vpc	2026-12-13T16:12:50Z	PASS	596	verify.sh	rc ok, orph clean, #8232 r1 EFS+NFS groups named
+sagemaker-domain-vpc	2026-12-21T10:11:09Z	PASS	666	verify.sh	rc ok, orph clean; 2d removal + destroy order SubnetDomain before StackSubnet (#8040 batch 13)
 schedule-group-rename-rollback	2026-12-15T16:19:30Z	PASS	225	verify.sh	rc ok, orph clean, us-east-1
 scheduled-task	2026-11-29T13:01:35Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 scheduler-custom-group	2026-11-29T12:37:20Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep

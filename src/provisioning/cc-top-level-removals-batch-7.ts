@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_13, RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
@@ -72,6 +73,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::AppStream::Stack',
     {
+      AccessEndpoints: KEPT_13,
+      ApplicationSettings: KEPT_13,
+      StorageConnectors: KEPT_13,
       ContentRedirection: KEPT,
       Description: KEPT,
       DisplayName: KEPT,
@@ -90,6 +94,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::Bedrock::DataAutomationLibrary',
     {
+      Tags: RESET_13,
       LibraryDescription: refused(
         'Bedrock Data Automation rejects an update without a library description even when tags remain',
         'keep LibraryDescription in the template with a nonempty description'
@@ -99,6 +104,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::Bedrock::DataAutomationProject',
     {
+      KmsEncryptionContext: RESET_13,
+      KmsKeyId: RESET_13,
       CustomOutputConfiguration: RESET_12,
       OverrideConfiguration: RESET,
       ProjectDescription: RESET,
@@ -112,6 +119,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::Bedrock::Guardrail',
     {
+      AutomatedReasoningPolicyConfig: RESET_13,
+      KmsKeyArn: RESET_13,
       CrossRegionConfig: RESET_12,
       ContentPolicyConfig: RESET,
       ContextualGroundingPolicyConfig: RESET,
@@ -122,11 +131,22 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
       WordPolicyConfig: RESET,
     },
   ],
-  ['AWS::Bedrock::Prompt', { Description: RESET, Tags: RESET, DefaultVariant: RESET_9 }],
+  [
+    'AWS::Bedrock::Prompt',
+    {
+      CustomerEncryptionKeyArn: RESET_13,
+      Description: RESET,
+      Tags: RESET,
+      DefaultVariant: RESET_9,
+    },
+  ],
   ['AWS::Bedrock::Session', { SessionMetadata: RESET, Tags: RESET }],
   ['AWS::BedrockAgentCore::BrowserProfile', { Tags: RESET }],
   ['AWS::BedrockAgentCore::CodeInterpreterCustom', { Tags: RESET }],
-  ['AWS::BedrockAgentCore::ConfigurationBundle', { Description: KEPT, Tags: RESET }],
+  [
+    'AWS::BedrockAgentCore::ConfigurationBundle',
+    { KmsKeyArn: KEPT_13, Description: KEPT, Tags: RESET },
+  ],
   ['AWS::BedrockAgentCore::Dataset', { Description: KEPT, Tags: RESET }],
   ['AWS::Cases::CaseRule', { Description: RESET, Tags: RESET }],
   ['AWS::Cases::Domain', { Tags: RESET }],
@@ -145,10 +165,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   ],
   ['AWS::CodeArtifact::PackageGroup', { ContactInfo: KEPT, Description: KEPT, Tags: RESET }],
   ['AWS::Config::StoredQuery', { QueryDescription: KEPT, Tags: RESET }],
-  ['AWS::CustomerProfiles::Domain', { Tags: RESET }],
+  [
+    'AWS::CustomerProfiles::Domain',
+    { DeadLetterQueueUrl: KEPT_13, DefaultEncryptionKey: KEPT_13, Matching: KEPT_13, Tags: RESET },
+  ],
   [
     'AWS::CustomerProfiles::ObjectType',
     {
+      EncryptionKey: RESET_13,
+      Keys: refused13(
+        'Customer Profiles rejects an object type update without Keys',
+        'keep Keys in the template'
+      ),
+      SourceLastUpdatedTimestampFormat: RESET_13,
       AllowProfileCreation: RESET,
       ExpirationDays: RESET,
       MaxProfileObjectCount: RESET,
@@ -156,7 +185,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::CustomerProfiles::SegmentDefinition', { Description: SEGMENT, SegmentSort: SEGMENT }],
+  [
+    'AWS::CustomerProfiles::SegmentDefinition',
+    { Tags: RESET_13, Description: SEGMENT, SegmentSort: SEGMENT },
+  ],
   [
     'AWS::DataBrew::Dataset',
     { Format: KEPT, FormatOptions: KEPT, PathOptions: RESET, Tags: RESET },
@@ -191,6 +223,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::GameLift::MatchmakingConfiguration',
     {
+      GameSessionData: KEPT_13,
+      GameSessionQueueArns: KEPT_13,
+      NotificationTarget: KEPT_13,
+      RuleSetArn: KEPT_13,
       AdditionalPlayerCount: KEPT,
       BackfillMode: KEPT,
       FlexMatchMode: KEPT,
@@ -202,18 +238,51 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
     },
   ],
   ['AWS::GreengrassV2::ComponentVersion', { Tags: RESET }],
-  ['AWS::IoTSiteWise::Gateway', { GatewayCapabilitySummaries: KEPT, Tags: RESET }],
+  [
+    'AWS::IoTSiteWise::Gateway',
+    {
+      GatewayName: refused13(
+        'CloudFormation requires GatewayName on update',
+        'keep GatewayName in the template'
+      ),
+      GatewayCapabilitySummaries: KEPT,
+      Tags: RESET,
+    },
+  ],
   ['AWS::IoTWireless::DeviceProfile', { Tags: RESET }],
-  ['AWS::IoTWireless::MulticastGroup', { Description: KEPT, Name: KEPT, Tags: RESET }],
+  [
+    'AWS::IoTWireless::MulticastGroup',
+    { AssociateWirelessDevice: KEPT_13, Description: KEPT, Name: KEPT, Tags: RESET },
+  ],
   [
     'AWS::IoTWireless::NetworkAnalyzerConfiguration',
-    { Description: KEPT, Tags: RESET, TraceContent: KEPT },
+    {
+      WirelessDevices: refused13(
+        'AWS IoT Wireless rejects the update with the devices in both its add and remove lists',
+        'keep WirelessDevices in the template'
+      ),
+      WirelessGateways: refused13(
+        'AWS IoT Wireless rejects the update with the gateways in both its add and remove lists',
+        'keep WirelessGateways in the template'
+      ),
+      Description: KEPT,
+      Tags: RESET,
+      TraceContent: KEPT,
+    },
   ],
   ['AWS::IoTWireless::ServiceProfile', { Tags: RESET }],
   ['AWS::IoTWireless::WirelessGateway', { Description: KEPT, Name: KEPT, Tags: RESET }],
   [
     'AWS::LicenseManager::LicenseConfiguration',
-    { Description: KEPT, LicenseCount: KEPT, Tags: RESET },
+    {
+      DisassociateWhenNotFound: KEPT_13,
+      LicenseCountHardLimit: KEPT_13,
+      LicenseExpiry: RESET_13,
+      ProductInformationList: KEPT_13,
+      Description: KEPT,
+      LicenseCount: KEPT,
+      Tags: RESET,
+    },
   ],
   ['AWS::MSK::Configuration', { Description: KEPT }],
   [
@@ -237,6 +306,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::MediaTailor::PlaybackConfiguration',
     {
+      FunctionMapping: RESET_13,
       AdConditioningConfiguration: RESET_12,
       AdsPersonalizationTimeouts: RESET_12,
       Bumper: RESET_12,
@@ -314,12 +384,18 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::SageMaker::ModelPackage',
     {
+      AdditionalInferenceSpecifications: KEPT_13,
       ModelApprovalStatus: KEPT_12,
       SkipModelValidation: KEPT_12,
       CustomerMetadataProperties: RESET,
     },
   ],
-  ['AWS::Wisdom::KnowledgeBase', { Tags: RESET }],
+  [
+    'AWS::Wisdom::KnowledgeBase',
+    {
+      Tags: RESET,
+    },
+  ],
   [
     'AWS::Wisdom::MessageTemplate',
     { DefaultAttributes: KEPT, Description: KEPT, Language: KEPT, Tags: RESET },
@@ -327,6 +403,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::Wisdom::QuickResponse',
     {
+      Channels: KEPT_13,
       ContentType: KEPT,
       Description: RESET,
       IsActive: KEPT,

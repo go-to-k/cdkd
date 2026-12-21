@@ -43,12 +43,13 @@ describe('measured top-level block removals (#8240)', () => {
       }
     }
     expect(unresolved.sort()).toEqual(baseline('cc-read-only-removal-unmeasured-baseline.txt'));
-    // #8040 batch 12: tighten the cap to the 62 outstanding rows plus both
-    // MediaPackage V2 HLS lists returned to the baseline.
-    expect(unresolved.length).toBeLessThanOrEqual(64);
+    // #8040 batch 13: tighten the cap after AppStream Stack StorageConnectors
+    // (kept) and Lightsail Domain DomainEntries (reset) were measured.
+    expect(unresolved.length).toBeLessThanOrEqual(62);
     // Other measured outcomes (including refusals and omitted removals)
     // belong to their observed shapes. A new descendant needs a fresh A/B.
     expect(measured.sort()).toEqual([
+      'AWS::AppStream::Stack.StorageConnectors *.ResourceIdentifier',
       'AWS::Batch::ComputeEnvironment.ComputeResources Ec2Configuration.*.BatchImageStatus',
       'AWS::CloudFront::Function.FunctionMetadata FunctionARN',
       'AWS::EKS::Capability.Configuration ArgoCd.AwsIdc.IdcManagedApplicationArn ArgoCd.ServerUrl',
@@ -59,6 +60,7 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::IoTSiteWise::Asset.AssetHierarchies *.Id',
       'AWS::IoTSiteWise::Asset.AssetProperties *.Id',
       'AWS::IoTSiteWise::AssetModel.AssetModelHierarchies *.Id',
+      'AWS::Lightsail::Domain.DomainEntries *.Id',
       'AWS::RDS::DBCluster.MasterUserSecret SecretArn',
       'AWS::RDS::DBInstance.MasterUserSecret SecretArn',
       'AWS::Route53Resolver::FirewallRuleGroup.FirewallRules *.FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId *.FirewallThreatProtectionId *.Status',

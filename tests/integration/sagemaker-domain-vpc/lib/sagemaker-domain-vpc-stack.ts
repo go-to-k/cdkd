@@ -23,6 +23,8 @@ import * as sagemaker from 'aws-cdk-lib/aws-sagemaker';
  * holds the domain, since every move is refused.
  *
  * CDKD_TEST_VPC_MOVE=true points the domain at the second VPC.
+ * CDKD_TEST_SUBNET_DOMAIN=declared|removal adds a second domain on a stack
+ * subnet, with or without its `SubnetIds`.
  *
  * covers: AWS::SageMaker::Domain
  * covers: AWS::EC2::VPC
@@ -65,5 +67,35 @@ export class SageMakerDomainVpcStack extends cdk.Stack {
     domain.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
     new cdk.CfnOutput(this, 'DomainId', { value: domain.attrDomainId });
+
+    // go-to-k/cdkd#8040 batch 13: a second domain holding a subnet this stack
+    // owns, in the default VPC (whose NFS groups the sweep deletes). Removing
+    // `SubnetIds` (`removal`) leaves it on the domain in AWS, so destroy must
+    // still delete the domain before the subnet, from the observed list alone.
+    const subnetDomainMode = process.env.CDKD_TEST_SUBNET_DOMAIN;
+    if (subnetDomainMode === 'declared' || subnetDomainMode === 'removal') {
+      const cidr = process.env.CDKD_TEST_STACK_SUBNET_CIDR;
+      const az = process.env.CDKD_TEST_STACK_SUBNET_AZ;
+      if (!cidr || !az) {
+        throw new Error(
+          'CDKD_TEST_STACK_SUBNET_CIDR and CDKD_TEST_STACK_SUBNET_AZ are required with CDKD_TEST_SUBNET_DOMAIN (verify.sh sets them)'
+        );
+      }
+      const stackSubnet = new ec2.CfnSubnet(this, 'StackSubnet', {
+        vpcId: defaultVpcId,
+        cidrBlock: cidr,
+        availabilityZone: az,
+        tags: [{ key: 'cdkd-integ-run', value: domainName }],
+      });
+      const subnetDomain = new sagemaker.CfnDomain(this, 'SubnetDomain', {
+        domainName: `${domainName}-s`,
+        authMode: 'IAM',
+        defaultUserSettings: { executionRole: role.roleArn },
+        homeEfsFileSystemCreation: 'Disabled',
+        vpcId: defaultVpcId,
+        ...(subnetDomainMode === 'declared' ? { subnetIds: [stackSubnet.ref] } : {}),
+      });
+      subnetDomain.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    }
   }
 }

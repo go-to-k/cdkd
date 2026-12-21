@@ -231,8 +231,8 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
       }
     }
     expect(checked).toBeGreaterThanOrEqual(202);
-    // Batch 12 left 79 spellings that still reach the check through the finder.
-    expect(provenance).toBeGreaterThanOrEqual(79);
+    // Batch 13 left 65 spellings that still reach the check through the finder.
+    expect(provenance).toBeGreaterThanOrEqual(65);
     expect(refused).toEqual([]);
   });
 
@@ -257,7 +257,8 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(counts['write-only']).toBeGreaterThanOrEqual(100);
     expect(counts.ledger).toBeGreaterThanOrEqual(500);
     expect(counts.required).toBeGreaterThanOrEqual(1);
-    expect(counts.accepted).toBe(4); // two request-only arguments, the #8180-applied SC Tags, the #8740 CacheCluster topic
+    // #8040 batch 13 measured the #8740 CacheCluster topic, so the ledger owns it now.
+    expect(counts.accepted).toBe(3); // two request-only arguments, the #8180-applied SC Tags
     expect(counts.alias).toBe(1); // the ASG's singular NotificationConfiguration (#8696)
   });
 

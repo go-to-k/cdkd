@@ -603,9 +603,9 @@ export function namesRetainedTarget(
   return references.size > 0 && targetReferenceKeys(target).some((key) => references.has(key));
 }
 
-// Id lists kept on removal: a DocumentDB cluster's security groups
-// (go-to-k/cdkd#8543), and #8040 batch 11's. The holder is deleted first.
+// Id lists kept on removal (#8543, #8040 batches 11 and 13). The holder is deleted first.
 const SG: readonly [string, RegExp] = ['AWS::EC2::SecurityGroup', /^sg-[a-f0-9]+$/];
+const SUBNET: readonly [string, RegExp] = ['AWS::EC2::Subnet', /^subnet-[a-f0-9]+$/];
 const CERT: readonly [string, RegExp] = ['AWS::Transfer::Certificate', /^cert-[a-f0-9]+$/];
 const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, RegExp]>>([
   ['AWS::DocDB::DBCluster', new Map([['VpcSecurityGroupIds', SG]])],
@@ -613,6 +613,7 @@ const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, 
   ['AWS::MemoryDB::Cluster', new Map([['SecurityGroupIds', SG]])],
   ['AWS::RDS::DBProxy', new Map([['VpcSecurityGroupIds', SG]])],
   ['AWS::RDS::DBProxyEndpoint', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::SageMaker::Domain', new Map([['SubnetIds', SUBNET]])],
   ['AWS::Transfer::Profile', new Map([['CertificateIds', CERT]])],
 ]);
 

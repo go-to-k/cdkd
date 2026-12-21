@@ -261,6 +261,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'remove Values from a Connect predefined attribute, Maintenance from a MediaConnect flow or TemplateBody from an IoT provisioning template. For types in earlier batch files, remove MediaLive InputSecurityGroup WhitelistRules, MediaTailor SourceLocation AccessConfiguration, MediaTailor PlaybackConfiguration LogConfiguration or WellArchitected Workload ReviewOwner.',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-13',
+    file: 'src/provisioning/cc-top-level-removals-batch-13.ts',
+    subject: 'the thirteenth #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals',
+    kind: 'plan-time',
+    measuredOn: '2026-12-21',
+    evidence: '#8040',
+    remeasure: 'remove Theme from a Connect workspace, S3Config from a Connect instance storage config or FillerSlate from a linear MediaTailor channel. For types in earlier batch files, remove EbsOptimized from an EC2 instance, FlowSize from a MediaConnect flow or EngineLifecycleSupport from an RDS global cluster.',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:
