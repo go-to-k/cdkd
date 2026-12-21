@@ -145,6 +145,44 @@ describe('completed op revert through Cloud Control (#8811)', () => {
     expect(run.warned).not.toContain('EventExpiryDuration');
   });
 
+  it('proves the block from AWS when the forward record holds no read model (a deploy captures it last)', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      restoredExtra: { observedProperties: { ...BASE } },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+      captureObservedState: false,
+    });
+    expect(run.readCurrentState).toHaveBeenCalledTimes(1);
+    expect(run.update.mock.calls[0]![3]['Memory']).toEqual(MEMORY);
+    expect(run.record?.properties?.['Memory']).toEqual(MEMORY);
+    expect(run.warned).toContain('Memory is kept, not removed');
+    expect(run.warned).not.toContain(MEMORY_ARN);
+    // The read-back is carried, so the next deploy refuses at plan.
+    expect(forwardRefuses(run.record!, 'Memory')).toBe(true);
+  });
+
+  it('a forward record without a read model and an unanswered read-back: warned, removed as recorded', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      live: null,
+      captureObservedState: false,
+    });
+    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'Memory')).toBe(false);
+    expect(run.warned).toContain('the revert removes Memory, which holds read-only members');
+  });
+
+  it('a proven forward record is not read back', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: PROVEN,
+      captureObservedState: false,
+    });
+    expect(run.readCurrentState).not.toHaveBeenCalled();
+  });
+
   it('the carried read model makes the next deploy without the block REFUSE at plan', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },

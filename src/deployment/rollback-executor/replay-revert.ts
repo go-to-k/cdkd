@@ -59,7 +59,7 @@ import {
 } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
-import { keepRecordedCcRemovals } from './replay-cc-removal-keep.js';
+import { keepRecordedCcRemovals, readOnlyProofReadback } from './replay-cc-removal-keep.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { recordedUnsettledValues, unsettledContextOf } from '../../state/unsettled-properties.js';
@@ -581,6 +581,15 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     current,
     warn: (message) => keptWarnings.push(message),
     viaCloudControl: revertVia !== 'sdk',
+    // go-to-k/cdkd#8811: a read-only block the forward record cannot prove.
+    readback: await readOnlyProofReadback(
+      provider,
+      op,
+      current.physicalId,
+      previousState,
+      current,
+      revertVia !== 'sdk'
+    ),
   });
   // go-to-k/cdkd#5380, #8493: what either record names unsettled, plus what
   // the forward update removed on a Cloud Control revert, is converged.
