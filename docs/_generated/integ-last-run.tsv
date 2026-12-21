@@ -32,9 +32,9 @@ appsync-schema-update-drift	2026-11-29T11:26:37Z	PASS	138	verify.sh	rc ok, orph 
 asg-destroy-running-instances	2026-11-29T10:54:43Z	PASS	238	verify.sh	rc ok, orph clean; #7208 full sweep
 asg-rolling-signals	2026-12-08T13:54:16Z	PASS	1132	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
 asg-update-policy	2026-12-11T13:48:50Z	PASS	918	verify.sh	rc ok, orph clean; #8049 lifecycle hooks on fresh role
-asset-auto-create	2026-12-21T16:26:38Z	PASS	181	verify.sh	dd43a2115 ca-central-1; rc ok, orph clean
-asset-bootstrap	2026-12-21T16:26:38Z	PASS	185	verify.sh	dd43a2115 eu-west-2; rc ok, orph clean
-asset-migration	2026-12-21T16:26:38Z	PASS	612	verify.sh	dd43a2115 eu-west-2; rc ok, orph clean
+asset-auto-create	2026-12-21T17:28:37Z	PASS	176	verify.sh	367184c94 ca-central-1; rc ok, orph clean
+asset-bootstrap	2026-12-21T17:28:37Z	PASS	168	verify.sh	367184c94 eu-west-2; rc ok, orph clean
+asset-migration	2026-12-21T17:28:37Z	PASS	566	verify.sh	367184c94 eu-west-2; rc ok, orph clean
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
 athena-workgroup-update	2026-12-17T02:15:56Z	PASS	186	verify.sh	rc ok, orph clean, #8485 phase 4b
 aws-custom-resource	2026-12-03T15:38:23Z	PASS	126	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
@@ -46,7 +46,7 @@ bedrock-agentcore	2026-12-15T05:39:40Z	PASS	1052	verify.sh	us-west-2; Cloud Cont
 bench-ccapi	2026-11-29T12:53:47Z	PASS	87	standard	rc ok, orph clean; #7208 full sweep
 bench-cdk-sample	2026-12-20T15:37:42Z	PASS	421	standard	38 deleted, 2 retained log groups swept, orph clean
 bench-sdk	2026-11-29T13:02:27Z	PASS	38	standard	rc ok, orph clean; #7208 full sweep
-bootstrap-free-region	2026-12-21T16:26:38Z	PASS	95	verify.sh	dd43a2115 ca-central-1; rc ok, orph clean
+bootstrap-free-region	2026-12-21T17:28:37Z	PASS	95	verify.sh	367184c94 ca-central-1; rc ok, orph clean
 bucket-deployment	2026-12-18T10:49:43Z	PASS	80	verify.sh	#8599 sha 4d917fd6f; rc ok, orph clean
 budgets	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -305,7 +305,7 @@ fsx-openzfs	2026-12-17T08:29:00Z	PASS	1763	verify.sh	rc ok, orph clean, final ba
 fsx-windows	2026-11-29T15:01:50Z	PASS	4840	verify.sh	rc ok, orph clean; #7208 full sweep
 full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 full sweep
 gamelift-game-server-group	2026-12-09T19:12:28Z	PASS	225	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
-gc-custom-asset-names	2026-12-21T16:26:38Z	FAIL	90	verify.sh	dd43a2115 eu-west-2; Phase 1b docker push to ECR toomanyrequests Rate exceeded (2 tries), before gc assertions; cleanup clean
+gc-custom-asset-names	2026-12-21T17:28:37Z	PASS	210	verify.sh	367184c94 eu-west-2; own state bucket (peer locks blocked gc on shared); rc ok, orph clean
 generated-name-lifecycle	2026-12-15T08:36:31Z	PASS	1023	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 generated-name-security-group	2026-11-29T12:48:48Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-appsync-s3express-s3tables	2026-11-29T12:57:27Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -413,7 +413,7 @@ legacy-synthesizer-assets	2026-11-29T13:39:48Z	PASS	107	verify.sh	rc ok, orph cl
 lightsail-alarm-throttle	2026-12-03T15:38:23Z	PASS	341	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 list-parameters	2026-11-29T12:50:54Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 listener-cert-vgw-propagation	2026-12-15T05:55:59Z	PASS	421	verify.sh	915a62e9a actual AWS with OpenSSL 3.5.9; unsupported output and orphan dry-run refused, drift/revert and both updates correct; destroy 0 errors/0 orphans, dedicated bucket removed
-local-aws-emulator	2026-12-16T10:45:41Z	PASS	152	verify.sh	PR8433 head d52eb8b5b; rc ok, orph clean
+local-aws-emulator	2026-12-21T17:33:32Z	PASS	176	verify.sh	367184c94; image built from AWS official Dockerfile; rc ok, orph clean, docker sweep clean
 local-ecs-service-connect	2026-11-12T13:54:58Z	PASS	25	verify.sh	cdk-local 0.163.0 PR6157; rc ok, orph clean
 local-engine-role-identity	2026-11-29T15:40:26Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke	2026-12-14T09:24:57Z	PASS	23	verify.sh	rc ok, Docker clean, seven local invocation assertions
@@ -677,7 +677,7 @@ stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 fu
 stack-lock-renewal	2026-11-29T10:36:06Z	PASS	262	verify.sh	rc ok, orph clean; #7208 full sweep
 stage-assets	2026-11-29T13:43:27Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep
 stale-attribute-heal	2026-11-29T13:00:45Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
-state-bucket-kms	2026-12-21T15:56:18Z	PASS	85	verify.sh	rc ok, orph clean; new fixture
+state-bucket-kms	2026-12-21T17:28:37Z	PASS	121	verify.sh	367184c94 us-east-1; rc ok, orph clean
 state-destroy	2026-11-29T13:02:06Z	PASS	27	standard	rc ok, orph clean; #7208 full sweep
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions	2026-12-20T14:45:39Z	PASS	171	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
