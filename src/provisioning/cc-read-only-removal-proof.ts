@@ -85,6 +85,29 @@ function valueAt(root: unknown, path: readonly string[]): unknown {
 }
 
 /**
+ * Whether a removal of `property` holding `recorded` sends a `remove` that
+ * could drag a read-only member: the static half of
+ * {@link provenReadOnlyRemovalRefusal}, before any read model is asked
+ * (go-to-k/cdkd#8811 asks it before reading AWS back).
+ */
+export function readOnlyRemovalNeedsProof(
+  resourceType: string,
+  property: string,
+  recorded: unknown
+): boolean {
+  if (readOnlyMembersUnder(resourceType, property).length === 0) return false;
+  if (Object.hasOwn(removedObjectEntries(resourceType), property)) return false;
+  // A write-only key is dropped from the previous side, so no `remove` is
+  // sent; the write-only ledger decides it (`cc-write-only-removals.ts`).
+  if (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some((path) => path[0] === property)) {
+    return false;
+  }
+  // A recorded value holding only read-only members leaves both sides of the
+  // patch with them, so no `remove` is sent either.
+  return writablePart(resourceType, property, recorded) !== undefined;
+}
+
+/**
  * The refusal of an unmeasured removal of `property` whose read-only member
  * the record's observed model proves AWS holds, or `undefined`. A property
  * {@link removedObjectEntries} writes as a measured shape is never refused.
@@ -96,16 +119,9 @@ export function provenReadOnlyRemovalRefusal(
   property: string,
   record: Pick<ResourceState, 'observedProperties' | 'properties'>
 ): CcRemovalMeasurement | undefined {
-  if (Object.hasOwn(removedObjectEntries(resourceType), property)) return undefined;
-  // A write-only key is dropped from the previous side, so no `remove` is
-  // sent; the write-only ledger decides it (`cc-write-only-removals.ts`).
-  if (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some((path) => path[0] === property)) {
+  if (!readOnlyRemovalNeedsProof(resourceType, property, record.properties?.[property])) {
     return undefined;
   }
-  // A recorded value holding only read-only members leaves both sides of the
-  // patch with them, so no `remove` is sent either.
-  const recorded = record.properties?.[property];
-  if (writablePart(resourceType, property, recorded) === undefined) return undefined;
   const observed = record.observedProperties;
   if (observed === undefined || !Object.hasOwn(observed, property)) return undefined;
   const member = readOnlyMembersUnder(resourceType, property).find((path) => {

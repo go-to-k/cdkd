@@ -85,7 +85,7 @@ import {
 import { supersedingAlternative } from '../../provisioning/cc-write-only-alternatives.js';
 import {
   provenReadOnlyRemovalRefusal,
-  readOnlyMembersUnder,
+  readOnlyRemovalNeedsProof,
 } from '../../provisioning/cc-read-only-removal-proof.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
@@ -95,6 +95,9 @@ import {
 } from '../secret-redaction/recorded-secrecy.js';
 
 type RemovalTable = ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>>;
+
+/** The rows {@link withProvenRows} added: proofs, not measurements. */
+const PROVEN_ROWS = new WeakSet<CcRemovalMeasurement>();
 
 /**
  * `table` with the refusals {@link classifyCcRemovals} proved for
@@ -106,6 +109,7 @@ function withProvenRows(
   proven: Readonly<Record<string, CcRemovalMeasurement>>
 ): RemovalTable {
   if (Object.keys(proven).length === 0) return table;
+  for (const row of Object.values(proven)) PROVEN_ROWS.add(row);
   return new Map([...table, [resourceType, { ...table.get(resourceType), ...proven }]]);
 }
 
@@ -287,12 +291,11 @@ export function classifyCcRemovals(
   for (const property of Object.keys(removedFrom)) {
     if (Object.hasOwn(measured, property)) continue;
     if (topLevelRequiredDecides(resourceType, property)) continue;
-    if (unproven.includes(property)) continue;
     if (keep.includes(property) || secret.includes(property)) continue;
     if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     if (superseded(property)) continue;
-    if (readOnlyMembersUnder(resourceType, property).length === 0) continue;
+    if (!readOnlyRemovalNeedsProof(resourceType, property, removedFrom[property])) continue;
     const refusal =
       provenance === undefined
         ? undefined
@@ -409,11 +412,17 @@ export function keptRemovalWarning(
   const row = table.get(resourceType)?.[property];
   // Only a row conditioned on its siblings (the EventBridge archive's) is
   // refused for omitting them all; the rest for omitting this one property.
-  const refusal = !row?.onlyViaCloudControl
-    ? `a deploy of a template without ${safe(property)} is refused`
-    : row.onlyWhileUndeclared !== undefined
-      ? 'Cloud Control deploys are refused if the template omits all mutable settings'
-      : `a Cloud Control deploy of a template without ${safe(property)} is refused${besideText(row)}`;
+  // A proof refuses at plan time only while the record holds AWS's read-back
+  // (#8797); without one, Cloud Control refuses the update itself.
+  const refusal =
+    row !== undefined && PROVEN_ROWS.has(row)
+      ? `a Cloud Control deploy of a template without ${safe(property)} is refused, before any ` +
+        `AWS call while the record holds AWS's read-back of it, else by Cloud Control`
+      : !row?.onlyViaCloudControl
+        ? `a deploy of a template without ${safe(property)} is refused`
+        : row.onlyWhileUndeclared !== undefined
+          ? 'Cloud Control deploys are refused if the template omits all mutable settings'
+          : `a Cloud Control deploy of a template without ${safe(property)} is refused${besideText(row)}`;
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): ${safe(property)} is kept, not removed: ` +
     `${t.cause}. ${holds}, ` +
@@ -545,6 +554,24 @@ export function withCarriedReadbackProof(
 }
 
 /**
+ * go-to-k/cdkd#8811: a failed op's attempted block that the unanswered
+ * readback could not prove. Names schema names only.
+ */
+function unreadReadOnlyBlockWarning(
+  logicalId: string,
+  resourceType: string,
+  property: string
+): string {
+  const name = safe(property);
+  return (
+    `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): the revert removes ${name}, ` +
+    `which holds read-only members, but the resource could not be read back to tell whether ` +
+    `AWS holds them; if it does, Cloud Control refuses the removal. Check ${name} in AWS ` +
+    `afterwards, and keep it in the template if it stayed`
+  );
+}
+
+/**
  * go-to-k/cdkd#8811: `restored` with the read model `observed` holds for each
  * kept proven read-only block, so the next deploy without it is refused at
  * plan time (#8797) even when the revert's observed refresh is skipped. Only
@@ -615,9 +642,14 @@ export async function keepLiveCcRemovals(
       mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table, omitted(property))
     );
   }
-  for (const property of classified.unproven) {
-    options.warn(unprovenOmissionWarning(logicalId, resourceType, property));
-  }
+  // A #8171 omission the readback proves a read-only block instead (#8811)
+  // is no omission: its warning waits for the read.
+  const warnUnproven = (except: ReadonlySet<string> = new Set()): void => {
+    for (const property of classified.unproven) {
+      if (except.has(property)) continue;
+      options.warn(unprovenOmissionWarning(logicalId, resourceType, property));
+    }
+  };
   // go-to-k/cdkd#8184: a key the read model omits is never in the readback
   // either, so whether the failed update applied it is unknown: warned, never
   // sent, as a write-only one is.
@@ -641,7 +673,10 @@ export async function keepLiveCcRemovals(
   const candidates = classified.keep.filter(
     (property) => !isWriteOnlyRow(property) && !omitted(property)
   );
-  if (candidates.length === 0 && classified.readOnlyCandidates.length === 0) return restored;
+  if (candidates.length === 0 && classified.readOnlyCandidates.length === 0) {
+    warnUnproven();
+    return restored;
+  }
   let live: Record<string, unknown> | undefined;
   try {
     // A throttle is asked again (go-to-k/cdkd#7269): the answer decides what
@@ -670,6 +705,10 @@ export async function keepLiveCcRemovals(
         )
       );
     }
+    for (const property of classified.readOnlyCandidates) {
+      options.warn(unreadReadOnlyBlockWarning(logicalId, resourceType, property));
+    }
+    warnUnproven();
     return restored;
   }
   // go-to-k/cdkd#8811: a block only the attempted bag holds is proven by the
@@ -684,9 +723,16 @@ export async function keepLiveCcRemovals(
     liveProven[property] = refusal;
   }
   table = withProvenRows(table, resourceType, liveProven);
-  // A secrecy marker on either record makes it a secret, as `sort` does.
+  warnUnproven(new Set(Object.keys(liveProven)));
+  // A secret-shaped attempted value or a secrecy marker on either record
+  // makes it a secret, as `sort` does: never read into the record.
   for (const property of Object.keys(liveProven)) {
-    if (!markedSecret([restored, options.current], property)) continue;
+    if (
+      !secretShaped(options.removedFrom?.[property]) &&
+      !markedSecret([restored, options.current], property)
+    ) {
+      continue;
+    }
     delete liveProven[property];
     options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));
   }

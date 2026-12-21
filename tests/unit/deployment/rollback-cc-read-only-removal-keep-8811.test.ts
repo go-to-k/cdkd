@@ -19,7 +19,8 @@ import {
   type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import { classifyCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import { classifyCcRemovals, keepLiveCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
   findCcTopLevelRemovalRefusals,
@@ -71,13 +72,13 @@ async function runArm(
     currentExtra?: Partial<ResourceState>;
     restoredExtra?: Partial<ResourceState>;
     attempted?: Record<string, unknown>;
-    live?: Record<string, unknown>;
+    live?: Record<string, unknown> | null;
     route?: 'cc-api' | 'sdk';
     captureObservedState?: boolean;
   }
 ) {
   const update = vi.fn().mockResolvedValue({ physicalId: 'p' });
-  const readCurrentState = vi.fn(async () => ({ ...(opts.live ?? BASE) }));
+  const readCurrentState = vi.fn(async () => (opts.live === null ? null : { ...(opts.live ?? BASE) }));
   const warn = vi.fn();
   const logger = {
     debug: vi.fn(),
@@ -232,6 +233,84 @@ describe('failed op revert through Cloud Control (#8811)', () => {
     expect(Object.hasOwn(run.update.mock.calls[0]![3], 'Memory')).toBe(false);
     expect(Object.hasOwn(run.record?.properties ?? {}, 'Memory')).toBe(false);
     expect(run.warned).not.toContain('kept, not removed');
+  });
+
+  it.each([
+    ['a masked leaf', { ManagedMemoryConfiguration: { EventExpiryDuration: '***' } }],
+  ])('an attempted block holding %s is never read into the record', async (_label, memory) => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: { observedProperties: { ...BASE } },
+      attempted: { ...BASE, Memory: memory },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+    });
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'Memory')).toBe(false);
+    expect(Object.hasOwn(run.record?.observedProperties ?? {}, 'Memory')).toBe(false);
+    expect(run.warned).toContain('Its value is a secret reference or masked');
+    expect(run.warned).not.toContain('kept, not removed');
+  });
+
+  it('an attempted block holding a dynamic reference is never read into the record', async () => {
+    const readCurrentState = vi.fn(async () => ({ ...BASE, Memory: OBSERVED_MEMORY }));
+    const warned: string[] = [];
+    const out = await keepLiveCcRemovals(
+      { readCurrentState } as unknown as ResourceProvider,
+      { logicalId: 'R', resourceType: HARNESS, revertVia: 'cc-api' },
+      'p',
+      res(HARNESS, { ...BASE }),
+      {
+        removedFrom: {
+          ...BASE,
+          Memory: { ManagedMemoryConfiguration: { EventExpiryDuration: '{{resolve:ssm:/p}}' } },
+        },
+        current: res(HARNESS, { ...BASE }, { observedProperties: { ...BASE } }),
+        warn: (m) => warned.push(m),
+      }
+    );
+    expect(Object.hasOwn(out.properties ?? {}, 'Memory')).toBe(false);
+    expect(warned.join('\n')).toContain('Its value is a secret reference or masked');
+    expect(warned.join('\n')).not.toContain('kept, not removed');
+  });
+
+  it('the readback proof supersedes a #8171 omission warning on the same key', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: { observedProperties: { ...BASE } },
+      attempted: { ...BASE, Memory: MEMORY },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+    });
+    expect(run.readCurrentState).toHaveBeenCalledTimes(1);
+    expect(run.record?.properties?.['Memory']).toEqual(OBSERVED_MEMORY);
+    expect(run.warned).toContain('Memory is kept, not removed');
+    expect(run.warned).not.toContain('go-to-k/cdkd#8171');
+  });
+
+  it('an attempted block of read-only members only sends no remove: never read back', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: { observedProperties: { ...BASE } },
+      attempted: { ...BASE, Memory: { ManagedMemoryConfiguration: { Arn: MEMORY_ARN } } },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+    });
+    expect(run.readCurrentState).not.toHaveBeenCalled();
+    expect(run.warned).not.toContain('Memory');
+  });
+
+  it('an unanswered readback warns that the read-only block could not be checked', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: { observedProperties: { ...BASE } },
+      attempted: { ...BASE, Memory: MEMORY },
+      live: null,
+    });
+    expect(run.readCurrentState).toHaveBeenCalled();
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'Memory')).toBe(false);
+    expect(run.warned).toContain('the revert removes Memory, which holds read-only members');
+    expect(run.warned).not.toContain('EventExpiryDuration');
   });
 
   it('a secrecy marker on the record keeps a readback-proven block out of the record', async () => {
