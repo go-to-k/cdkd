@@ -59,6 +59,7 @@ import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { sentDiffPaths } from './revert-verify.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { withWriteOnlyGapsFilled, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
+import { withoutUndeclaredOffFeatureSettings } from '../../../provisioning/cc-read-model-omitted-enablers.js';
 import { unappliedMarkKeys, withUnappliedMarksKept } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
@@ -196,6 +197,17 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       tally.totalSiblingRefused++;
       logger.warn(siblingRevertWarning(report, outcome, refusal));
       return;
+    }
+    // go-to-k/cdkd#8807: the read-back bag carries a measured setting the Cloud
+    // Control read model keeps after its feature is off (a Redshift cluster's
+    // LoggingProperties), and the update would turn the feature back on. Where
+    // the template does not declare it, the revert sends it removed.
+    if (stateResource.provisionedBy === 'cc-api') {
+      sentProperties = withoutUndeclaredOffFeatureSettings(
+        outcome.resourceType,
+        sentProperties,
+        stateResource.properties ?? {}
+      );
     }
     const updateResult = await withRetry(
       () =>
