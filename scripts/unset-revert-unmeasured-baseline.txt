@@ -1373,8 +1373,8 @@ cc-api AWS::Omics::RunCache CacheBehavior CacheBucketOwnerId Description Name
 cc-api AWS::Omics::RunGroup MaxCpus MaxDuration MaxGpus MaxRuns Name
 cc-api AWS::Omics::SequenceStore AccessLogLocation Description ETagAlgorithmFamily FallbackLocation Name S3AccessPolicy SseConfig
 cc-api AWS::Omics::VariantStore Description Name Reference SseConfig Tags
-cc-api AWS::Omics::Workflow Accelerators ContainerRegistryMap Description Engine Main Name ParameterTemplate StorageCapacity StorageType Tags readmePath
-cc-api AWS::Omics::WorkflowVersion Accelerators ContainerRegistryMap Description Engine Main ParameterTemplate StorageCapacity StorageType Tags VersionName WorkflowBucketOwnerId WorkflowId readmePath
+cc-api AWS::Omics::Workflow Accelerators ContainerRegistryMap Description Engine Main Name ParameterTemplate StorageCapacity StorageType readmePath
+cc-api AWS::Omics::WorkflowVersion Accelerators ContainerRegistryMap Description Engine Main ParameterTemplate StorageCapacity StorageType VersionName WorkflowBucketOwnerId WorkflowId readmePath
 cc-api AWS::OpenSearch::DataSource DataSourceType Description DomainName Name
 cc-api AWS::OpenSearchMemory::Space EncryptionConfiguration EventExpiryDays ExtractionModelId MemoryExpiryDays MemoryStrategies Name Tags
 cc-api AWS::OpenSearchServerless::AccessPolicy Description Name Policy Type

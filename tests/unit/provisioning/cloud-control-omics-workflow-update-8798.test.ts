@@ -1,0 +1,243 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+// go-to-k/cdkd#8798: an Omics workflow's Cloud Control read model holds
+// `ParameterTemplate.<input>.Description: ""` for an undescribed WDL input, which
+// the schema refuses, and `ParameterTemplate` is create-only: no Cloud Control
+// patch can update the resource (measured). CloudFormation's handler applies
+// the update through the Omics API, so cdkd does too, and never sends
+// `UpdateResource` for these types.
+
+const cc = vi.fn();
+const omics = vi.fn();
+const regions = vi.fn();
+const dispose = vi.fn();
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    cloudControl: { send: cc, config: { region: async () => 'us-east-1' } },
+    // DescribeType fails: every lookup answers from cdkd's committed snapshot.
+    cloudFormation: { send: vi.fn(async () => Promise.reject(new Error('denied'))) },
+  }),
+}));
+vi.mock('@aws-sdk/client-omics', async (original) => ({
+  ...(await original<typeof import('@aws-sdk/client-omics')>()),
+  OmicsClient: class {
+    constructor(config: { region: string }) {
+      regions(config.region);
+    }
+    send = omics;
+    destroy = dispose;
+  },
+}));
+
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { planOmicsWorkflowUpdate } from '../../../src/provisioning/cloud-control/omics-workflow-update.js';
+import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
+
+type Bag = Record<string, unknown>;
+const WF = 'AWS::Omics::Workflow';
+const WFV = 'AWS::Omics::WorkflowVersion';
+const WF_ARN = 'arn:aws:omics:us-east-1:123456789012:workflow/8789728';
+const WFV_ARN = `${WF_ARN}/version/v1`;
+const definition = { DefinitionUri: 's3://bucket/wf.zip', Engine: 'WDL', Main: 'main.wdl' };
+const template = { ...definition, Name: 'wf', Description: 'd1', StorageType: 'STATIC', Tags: { k: 'v' } };
+const versionTemplate = {
+  ...definition,
+  WorkflowId: '8789728',
+  VersionName: 'v1',
+  Description: 'd1',
+  StorageType: 'STATIC',
+  StorageCapacity: 1200,
+  Tags: { k: 'v' },
+};
+
+let models: Map<string, Bag>;
+let provider: CloudControlProvider;
+
+function readModel(type: string, id: string): Bag {
+  const model = models.get(id);
+  if (!model) throw Object.assign(new Error('not found'), { name: 'ResourceNotFoundException' });
+  return { ...model, ParameterTemplate: { s: { Description: '', Optional: true } }, _type: type };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  models = new Map<string, Bag>([
+    [
+      '8789728',
+      { Id: '8789728', Arn: WF_ARN, Name: 'wf', Description: 'd1', StorageType: 'STATIC', Tags: { k: 'v' } },
+    ],
+    [
+      WFV_ARN,
+      {
+        Arn: WFV_ARN,
+        WorkflowId: '8789728',
+        VersionName: 'v1',
+        Description: 'd1',
+        StorageType: 'STATIC',
+        StorageCapacity: 1200,
+        Tags: { k: 'v' },
+      },
+    ],
+  ]);
+  cc.mockImplementation(async (cmd) => {
+    switch (cmd.constructor.name) {
+      case 'GetResourceCommand': {
+        const { _type, ...model } = readModel(cmd.input.TypeName, cmd.input.Identifier);
+        void _type;
+        return {
+          ResourceDescription: { Identifier: cmd.input.Identifier, Properties: JSON.stringify(model) },
+        };
+      }
+      case 'UpdateResourceCommand':
+        // What Cloud Control answers for every patch of such a resource.
+        throw Object.assign(
+          new Error(
+            'Model validation failed (#/ParameterTemplate/s/Description: failed validation constraint for keyword [pattern])'
+          ),
+          { name: 'ValidationException' }
+        );
+      default:
+        throw new Error(`unexpected ${cmd.constructor.name}`);
+    }
+  });
+  omics.mockImplementation(async (cmd) => {
+    const input = cmd.input as Bag;
+    const set = (id: string, patch: Bag) => models.set(id, { ...models.get(id)!, ...patch });
+    const fields = (i: Bag): Bag =>
+      Object.fromEntries(
+        Object.entries({
+          Name: i['name'],
+          Description: i['description'],
+          StorageType: i['storageType'],
+          StorageCapacity: i['storageCapacity'],
+        }).filter(([, v]) => v !== undefined)
+      );
+    switch (cmd.constructor.name) {
+      case 'UpdateWorkflowCommand':
+        set(input['id'] as string, fields(input));
+        break;
+      case 'UpdateWorkflowVersionCommand':
+        set(`${WF_ARN.replace('8789728', input['workflowId'] as string)}/version/${input['versionName']}`, fields(input));
+        break;
+      case 'TagResourceCommand':
+      case 'UntagResourceCommand': {
+        const id = input['resourceArn'] === WF_ARN ? '8789728' : (input['resourceArn'] as string);
+        const tags = { ...(models.get(id)!['Tags'] as Bag) };
+        for (const [k, v] of Object.entries((input['tags'] ?? {}) as Bag)) tags[k] = v;
+        for (const k of (input['tagKeys'] ?? []) as string[]) delete tags[k];
+        set(id, { Tags: tags });
+        break;
+      }
+      default:
+        throw new Error(`unexpected ${cmd.constructor.name}`);
+    }
+    return {};
+  });
+  provider = new CloudControlProvider();
+});
+
+const sentCc = () => cc.mock.calls.map(([c]) => c.constructor.name);
+const sentOmics = () => omics.mock.calls.map(([c]) => [c.constructor.name, c.input]);
+
+describe('go-to-k/cdkd#8798: Omics workflow updates go through the Omics API', () => {
+  it('a Description change of a workflow: UpdateWorkflow, no UpdateResource', async () => {
+    const result = await provider.update('Wf', '8789728', WF, { ...template, Description: 'd2' }, template);
+    expect(sentOmics()).toEqual([['UpdateWorkflowCommand', { id: '8789728', description: 'd2' }]]);
+    expect(sentCc()).not.toContain('UpdateResourceCommand');
+    expect(regions).toHaveBeenCalledWith('us-east-1');
+    expect(dispose).toHaveBeenCalled();
+    expect(models.get('8789728')!['Description']).toBe('d2');
+    expect(result.wasReplaced).toBe(false);
+    expect(result.sentTopLevelKeys).toEqual(['Description']);
+  });
+
+  it('a workflow version: UpdateWorkflowVersion by workflow id and version name', async () => {
+    const desired = { ...versionTemplate, Description: 'd2', StorageType: 'DYNAMIC' };
+    await provider.update('WfV', WFV_ARN, WFV, desired, versionTemplate);
+    expect(sentOmics()).toEqual([
+      [
+        'UpdateWorkflowVersionCommand',
+        { workflowId: '8789728', versionName: 'v1', description: 'd2', storageType: 'DYNAMIC' },
+      ],
+    ]);
+    expect(sentCc()).not.toContain('UpdateResourceCommand');
+  });
+
+  it('Tags: changed and added keys tagged, removed recorded keys untagged; a removal clears them', async () => {
+    await provider.update('Wf', '8789728', WF, { ...template, Tags: { k: 'v2', n: 'x' } }, template);
+    expect(sentOmics()).toEqual([
+      ['TagResourceCommand', { resourceArn: WF_ARN, tags: { k: 'v2', n: 'x' } }],
+    ]);
+    omics.mockClear();
+    const tagged = { ...template, Tags: { k: 'v2', n: 'x' } };
+    const { Tags: _dropped, ...untagged } = tagged;
+    void _dropped;
+    await provider.update('WfV', WFV_ARN, WFV, { ...versionTemplate, Tags: undefined }, versionTemplate);
+    expect(sentOmics()).toEqual([['UntagResourceCommand', { resourceArn: WFV_ARN, tagKeys: ['k'] }]]);
+    omics.mockClear();
+    await provider.update('Wf', '8789728', WF, untagged, tagged);
+    expect(sentOmics()).toEqual([['UntagResourceCommand', { resourceArn: WF_ARN, tagKeys: ['k', 'n'] }]]);
+  });
+
+  it('a kept removal (CloudFormation keeps Description) sends nothing and keeps the value', async () => {
+    const { Description: _d, ...desired } = template;
+    void _d;
+    const result = await provider.update('Wf', '8789728', WF, desired, template);
+    expect(omics).not.toHaveBeenCalled();
+    expect(sentCc()).not.toContain('UpdateResourceCommand');
+    expect(models.get('8789728')!['Description']).toBe('d1');
+    expect(result.sentNothing).toBe(true);
+  });
+
+  it('a value Omics does not confirm fails the update with its cause', async () => {
+    omics.mockImplementation(async () => ({})); // accepted, never applied
+    await expect(
+      provider.update('Wf', '8789728', WF, { ...template, Description: 'd2' }, template)
+    ).rejects.toThrow(/Omics did not confirm the update of Wf \(Description\)/);
+  });
+
+  it('a physical id that does not match the read model is refused before any Omics call', async () => {
+    models.set('999', { ...models.get('8789728')! });
+    await expect(
+      provider.update('Wf', '999', WF, { ...template, Description: 'd2' }, template)
+    ).rejects.toThrow(/Cannot identify Wf for its Omics update/);
+    expect(omics).not.toHaveBeenCalled();
+  });
+});
+
+describe('planOmicsWorkflowUpdate', () => {
+  const previous = { Description: 'd1', Tags: { k: 'v' } };
+  it('declines any op it does not map, so the update goes to Cloud Control as before', () => {
+    for (const patch of [
+      [{ op: 'add' as const, path: '/Main', value: 'x' }],
+      [{ op: 'add' as const, path: '/Description/x', value: 'x' }],
+      [{ op: 'remove' as const, path: '/Description/x' }],
+    ]) {
+      expect(planOmicsWorkflowUpdate(WF, patch, previous, { Description: 'x', Main: 'x' })).toBeUndefined();
+    }
+    expect(planOmicsWorkflowUpdate('AWS::Omics::RunGroup', [], previous, previous)).toBeUndefined();
+    // Workflow StorageCapacity is create-only (a change replaces): not this step's.
+    expect(
+      planOmicsWorkflowUpdate(WF, [{ op: 'add', path: '/StorageCapacity', value: 2 }], {}, { StorageCapacity: 2 })
+    ).toBeUndefined();
+  });
+
+  it('re-tags every desired key when Tags are unsettled (#8098)', () => {
+    expect(
+      planOmicsWorkflowUpdate(WF, [{ op: 'add', path: '/Tags', value: { k: 'v' } }], previous, previous, true)
+    ).toEqual({ fields: {}, tagSet: { k: 'v' }, untag: [] });
+  });
+
+  it('every mapped key has a measured removal row, as every row maps a key', () => {
+    for (const type of [WF, WFV]) {
+      const rows = CC_TOP_LEVEL_REMOVALS.get(type) ?? {};
+      expect(Object.keys(rows).sort()).toEqual(
+        expect.arrayContaining(type === WF ? ['Description', 'Name', 'StorageType', 'Tags'] : ['Description', 'StorageCapacity', 'StorageType', 'Tags'])
+      );
+      expect(rows['Tags']?.verdict).toBe('reset');
+      for (const key of Object.keys(rows).filter((k) => k !== 'Tags'))
+        expect(rows[key]?.verdict).toBe('kept-cfn-parity');
+    }
+  });
+});

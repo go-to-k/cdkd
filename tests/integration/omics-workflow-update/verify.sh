@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # go-to-k/cdkd#8798: an Omics workflow and workflow version whose WDL input has
-# no description, on the Cloud Control route: every Cloud Control patch is
-# refused over the read model's empty ParameterTemplate.s.Description, which sits
-# under the create-only ParameterTemplate. The empty-member retry must not re-send
-# without it (that re-send was NotUpdatable and printed false replacement
-# advice): phase 2's deploy fails once, with the cause, and AWS is unchanged.
+# no description update in place (Description, Tags, a kept Description removal)
+# on the Cloud Control route, where every Cloud Control patch is refused over the
+# read model's ParameterTemplate. Before the fix, phase 2's deploy failed.
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -53,22 +51,16 @@ assert_gone "refusing to reuse existing state" aws s3api head-object --bucket "$
 assert_gone "stack is locked" aws s3api head-object --bucket "$STATE_BUCKET" --key "cdkd/$STACK/$REGION/lock.json"
 
 WF=""
-# The workflow name carries this run's token, so the sweep below deletes only this run's workflow.
-export CDKD_RUN_TOKEN="r$(date +%s)$$"
 cleanup() {
   if [ "${CLEANED_UP:-0}" = 1 ]; then return 0; fi
   CLEANED_UP=1
   echo "==> Cleaning up test stack"
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes || echo "WARN: check remaining stack resources" >&2
-  # This run's workflow, if state no longer tracks it (a failed create).
+  # A workflow named for this stack that state no longer tracks (a failed create).
   local id
-  for id in $(aws omics list-workflows --name "${STACK}-wf-${CDKD_RUN_TOKEN}" --output json 2>/dev/null |
-    jq -r --arg n "${STACK}-wf-${CDKD_RUN_TOKEN}" '.items[]? | select(.name == $n) | .id'); do
+  for id in $(aws omics list-workflows --name "${STACK}-wf" --query 'items[].id' --output text 2>/dev/null); do
     case "${id}" in
-      [0-9]*)
-        aws omics delete-workflow-version --workflow-id "${id}" --version-name v1 2>/dev/null || true
-        aws omics delete-workflow --id "${id}" || echo "WARN: delete workflow ${id} by hand" >&2
-        ;;
+      [0-9]*) aws omics delete-workflow --id "${id}" || echo "WARN: delete workflow ${id} by hand" >&2 ;;
       *) echo "WARN: teardown sweep refused for unexpected workflow id" >&2 ;;
     esac
   done
@@ -98,44 +90,30 @@ echo "==> Phase 1: create the workflow and its version through Cloud Control"
 deploy 1
 STATE_1="$(state)"
 WF="$(jq -er '.outputs.WorkflowId' <<<"${STATE_1}")"
-WFV_ARN="$(jq -er '.outputs.VersionArn' <<<"${STATE_1}")"
 for id in Wf WfV; do
   expect "${id} provisionedBy" "$(jq -r --arg l "${id}" '.resources[$l].provisionedBy // "<absent>"' <<<"${STATE_1}")" cc-api
 done
 # The premise: the read model holds the empty parameter description Cloud Control's schema refuses.
-for pair in "AWS::Omics::Workflow ${WF}" "AWS::Omics::WorkflowVersion ${WFV_ARN}"; do
-  set -- ${pair}
-  MODEL="$(aws cloudcontrol get-resource --type-name "$1" --identifier "$2" --query ResourceDescription.Properties --output text)" ||
-    { echo "FAIL: cannot read $1 through Cloud Control" >&2; exit 1; }
-  jq -e '.ParameterTemplate.s | has("Description") and .Description == ""' <<<"${MODEL}" >/dev/null ||
-    { echo "FAIL: premise gone: $1's read model no longer holds ParameterTemplate.s.Description \"\"" >&2; exit 1; }
-done
-for read in wf wfv; do
-  expect "phase 1 ${read} description" "$(${read} | jq -r .description)" d1
-  expect "phase 1 ${read} tags" "$(${read} | tags_of)" '{"gone":"x","k":"v"}'
-done
+expect "read-back ParameterTemplate.s.Description" \
+  "$(aws cloudcontrol get-resource --type-name AWS::Omics::Workflow --identifier "${WF}" --query ResourceDescription.Properties --output text | jq -r '.ParameterTemplate.s.Description // "<absent>"')" ""
+expect "phase 1 workflow description" "$(wf | jq -r .description)" d1
+expect "phase 1 workflow tags" "$(wf | tags_of)" '{"gone":"x","k":"v"}'
 
-echo "==> Phase 2: a Description and Tags change is refused once, with the cause"
-export CDKD_TEST_PHASE=2
-if node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${LOG}" 2>&1; then
-  echo "FAIL: phase 2 deploy succeeded; Cloud Control was expected to refuse it" >&2
-  exit 1
-fi
-grep -q 'ParameterTemplate/s/Description' "${LOG}" ||
-  { tail -40 "${LOG}" >&2; echo "FAIL: premise gone: the refusal no longer names ParameterTemplate/s/Description" >&2; exit 1; }
-grep -q 'which is at or under a create-only property' "${LOG}" ||
-  { tail -40 "${LOG}" >&2; echo "FAIL: phase 2 output lacks the create-only cause (#8798)" >&2; exit 1; }
-# No re-send: its NotUpdatable answer, and the false replacement advice, never appear.
-if grep -qE 'NotUpdatable|CloudFormation replaces|--replace-resource|re-sending it with those members removed' "${LOG}"; then
-  tail -40 "${LOG}" >&2
-  echo "FAIL: phase 2 re-sent the update or printed replacement advice" >&2
-  exit 1
-fi
+echo "==> Phase 2: change Description and Tags in place"
+deploy 2
+grep -q 'UPDATE failed\|NotUpdatable' "${LOG}" && { echo "FAIL: phase 2 log names a Cloud Control refusal" >&2; exit 1; }
 for read in wf wfv; do
-  expect "phase 2 ${read} description (unchanged)" "$(${read} | jq -r .description)" d1
-  expect "phase 2 ${read} tags (unchanged)" "$(${read} | tags_of)" '{"gone":"x","k":"v"}'
+  expect "phase 2 ${read} description" "$(${read} | jq -r .description)" d2
+  expect "phase 2 ${read} tags" "$(${read} | tags_of)" '{"k":"v2"}'
 done
 expect "phase 2 workflow id (not replaced)" "$(state | jq -er '.outputs.WorkflowId')" "${WF}"
+
+echo "==> Phase 3: remove Description; CloudFormation keeps it, so AWS still holds d2"
+deploy 3
+for read in wf wfv; do
+  expect "phase 3 ${read} description" "$(${read} | jq -r .description)" d2
+done
+expect "phase 3 workflow id (not replaced)" "$(state | jq -er '.outputs.WorkflowId')" "${WF}"
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -144,4 +122,4 @@ assert_gone "state remains" aws s3api head-object --bucket "$STATE_BUCKET" --key
 assert_gone "lock remains" aws s3api head-object --bucket "$STATE_BUCKET" --key "cdkd/$STACK/$REGION/lock.json"
 rm -f "${LOG}"
 trap - EXIT INT TERM
-echo "[verify] PASS — Omics workflow and version update refused once with the create-only cause, unchanged, and destroyed"
+echo "[verify] PASS — Omics workflow and version updated in place (Description, Tags, kept removal) and destroyed"

@@ -8,10 +8,10 @@ import type { Construct } from 'constructs';
 /**
  * go-to-k/cdkd#8798: the WDL input has no description, so Cloud Control's read
  * model holds `ParameterTemplate.s.Description: ""`, which its own schema
- * refuses: no Cloud Control patch can update these resources, and the member
- * sits under the create-only ParameterTemplate, so cdkd must not re-send without
- * it. Phases (CDKD_TEST_PHASE): 1 creates; 2 changes Description and Tags (one
- * key changed, one removed), refused once with the cause; 3 removes Description.
+ * refuses: no Cloud Control patch can update these resources. cdkd applies the
+ * updates through the Omics API, as CloudFormation's handler does.
+ * Phases (CDKD_TEST_PHASE): 1 creates; 2 changes Description and Tags (one key
+ * changed, one removed); 3 removes Description, which CloudFormation keeps.
  * covers: AWS::Omics::Workflow
  * covers: AWS::Omics::WorkflowVersion
  */
@@ -33,11 +33,7 @@ export class OmicsWorkflowUpdateStack extends cdk.Stack {
       tags,
       ...(description === undefined ? {} : { description }),
     };
-    const workflow = new CfnWorkflow(this, 'Wf', {
-      // verify.sh's teardown sweep deletes only this run's name (CDKD_RUN_TOKEN).
-      name: `${this.stackName}-wf-${process.env['CDKD_RUN_TOKEN'] ?? 'local'}`,
-      ...common,
-    });
+    const workflow = new CfnWorkflow(this, 'Wf', { name: `${this.stackName}-wf`, ...common });
     const version = new CfnWorkflowVersion(this, 'WfV', {
       workflowId: workflow.ref,
       versionName: 'v1',

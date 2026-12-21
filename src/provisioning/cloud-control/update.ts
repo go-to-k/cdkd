@@ -82,6 +82,7 @@ import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './elb-classic-policy-detach.js';
 import { applySegmentTags, SEGMENT_TYPE } from './segment-tags.js';
+import { applyOmicsWorkflowUpdate, OMICS_WORKFLOW_FIELDS } from './omics-workflow-update.js';
 import { confirmNatClear } from './nat-clear.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
@@ -685,7 +686,7 @@ export async function applyUpdateInIdLogScope(
     let preSendLive: Record<string, unknown> | undefined; // #8175: a completed pre-send read
     let preSendTaken = false;
     let updateSent = false; // #8175: this update's own UpdateResource ran
-    let segment: Awaited<ReturnType<typeof applySegmentTags>>;
+    let segment: Awaited<ReturnType<typeof applyOmicsWorkflowUpdate>>; // #8242, #8798: a service step
     const progressEvent = await runUpdateSteps(
       this,
       {
@@ -702,8 +703,9 @@ export async function applyUpdateInIdLogScope(
       },
       async () => {
         if (reimported && patch.length === 0) return undefined;
-        if (resourceType === SEGMENT_TYPE) {
-          segment = await applySegmentTags({
+        if (resourceType === SEGMENT_TYPE || OMICS_WORKFLOW_FIELDS.has(resourceType)) {
+          const step = resourceType === SEGMENT_TYPE ? applySegmentTags : applyOmicsWorkflowUpdate.bind(null, resourceType); // prettier-ignore
+          segment = await step({
             logicalId,
             physicalId,
             live,
@@ -717,7 +719,7 @@ export async function applyUpdateInIdLogScope(
           });
           if (segment) {
             if (segment.sent)
-              sent.push(...patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')));
+              sent.push(...(segment.written ?? patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')))); // prettier-ignore
             return undefined;
           }
         }

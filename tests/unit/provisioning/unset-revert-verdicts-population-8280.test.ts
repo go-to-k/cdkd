@@ -69,9 +69,10 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8797: -2 Lightsail cc-api pairs (Hardware, PrivateRegistryAccess) measured.
 // #8820: +1 cc-api CodeDeploy DeploymentGroup DeploymentQueue, a schema refresh added it
 // beside unmeasured siblings.
-const BASELINE_PAIRS = 11495;
+// #8798: -2 cc-api Omics Workflow / WorkflowVersion Tags, measured to reset on removal.
+const BASELINE_PAIRS = 11493;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '0366dc74fc0b9b02ac6105e7761d68d5637706f6ce05ca53d9ddb8ea6bf77b95';
+const BASELINE_DIGEST = '59a1a4dfdf06aa05d31e7e0f8806123d4fd91bf79b025026d89eee7e68e08a89';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
