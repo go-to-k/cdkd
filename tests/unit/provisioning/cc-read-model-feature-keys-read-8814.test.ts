@@ -62,6 +62,7 @@ const notFound = (): Error =>
 
 /** A scalar no table lists: its op writes no measured key and no object. */
 const OTHER = 'ZzScalar';
+const TAGS_OP: JsonPatchOp = { op: 'add', path: '/Tags', value: [] };
 const SETTING = { BucketName: 'b', S3KeyPrefix: 'p/', LogExports: [] };
 
 type Row = { type: string; key: string; kind: 'enabler' | 'off-feature' };
@@ -201,7 +202,10 @@ describe('a measured feature key never goes out as the read model holds it (go-t
       expect(measuredFeatureKeysNeedingModel(row.type, patch, desiredFor(row, 'b'))).toContain(
         row.key
       );
+      // Nothing to send needs no model.
+      expect(measuredFeatureKeysNeedingModel(row.type, [], desiredFor(row, 'b'))).toEqual([]);
     }
+    expect(measuredFeatureKeysNeedingModel('AWS::S3::Bucket', [TAGS_OP], {})).toEqual([]);
   });
 
   it('sends the correction from a read that succeeds, throttled or not', async () => {
