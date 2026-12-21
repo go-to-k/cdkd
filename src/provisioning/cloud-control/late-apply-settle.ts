@@ -188,9 +188,11 @@ export function showsRemoved(
  *   JSON) included. Never on a deploy, whose snapshot is the value before it.
  *
  * A read at a measured removal's written shape (`showsMeasuredRemovedShape`,
- * go-to-k/cdkd#8797) shows only a sent value of that same shape: the read
- * may omit the emptied member (`Hardware` without `Disks`), which the
- * members-both-hold cut of {@link showsDesired} would read as shown.
+ * go-to-k/cdkd#8797) shows exactly a sent value of that same shape, read-only
+ * members aside: the read may omit the emptied member (`Hardware` without
+ * `Disks`), which the members-both-hold cut of {@link showsDesired} would
+ * read as shown, and a restored snapshot at that shape proves nothing about
+ * another sent shape.
  */
 function showsSent(
   resourceType: string,
@@ -199,6 +201,12 @@ function showsSent(
   live: Record<string, unknown>,
   context: UpdateContext | undefined
 ): boolean {
+  // Before the snapshot branch: a restored snapshot at the removed shape would
+  // otherwise confirm a re-add of another shape. The sent value's read-only
+  // members are dropped by the patch, so they are not compared.
+  if (showsMeasuredRemovedShape(resourceType, name, live[name])) {
+    return showsMeasuredRemovedShape(resourceType, name, sent);
+  }
   if (context?.restoredReadModelKeys?.has(name) === true) {
     // An empty sent value is one a read model may leave out.
     if (live[name] === undefined && !holdsNothing(sent)) return false;
@@ -211,12 +219,6 @@ function showsSent(
     ) {
       return true;
     }
-  }
-  if (
-    showsMeasuredRemovedShape(resourceType, name, live[name]) &&
-    !showsMeasuredRemovedShape(resourceType, name, sent)
-  ) {
-    return false;
   }
   return showsDesired(sent, live[name]);
 }

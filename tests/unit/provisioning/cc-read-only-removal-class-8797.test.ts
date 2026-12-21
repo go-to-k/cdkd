@@ -338,10 +338,47 @@ describe('a Cloud Control removal never drags a read-only member (go-to-k/cdkd#8
     expect(input.resend).toHaveBeenCalled();
     if (replaying) expect('error' in outcome && outcome.error).toMatch(/did not hold the sent Hardware/);
     else expect(input.warn).toHaveBeenCalled();
-    // The same read confirms a sent value of the removed shape.
-    const removedShape = { ...input, desired: { InstanceName: 'i', Hardware: { Disks: [] } }, resend: vi.fn() };
+    // The same read confirms a sent value of the removed shape, its declared
+    // read-only members aside (the patch drops them).
+    const removedShape = {
+      ...input,
+      desired: { InstanceName: 'i', Hardware: { Disks: [], CpuCount: 8 } },
+      resend: vi.fn(),
+    };
     await expect(confirmLateApplyRevert(removedShape)).resolves.toBeDefined();
     expect(removedShape.resend).not.toHaveBeenCalled();
+  });
+
+  it('a revert whose restored snapshot shows the removed shape does not confirm a re-add of another shape', async () => {
+    const type = 'AWS::Lightsail::Instance';
+    const removed = { CpuCount: 2, RamSizeInGb: 1 };
+    let clock = 0;
+    const input = {
+      logicalId: 'I',
+      resourceType: type,
+      physicalId: 'i',
+      desired: { InstanceName: 'i', Hardware: { Disks: [{ DiskName: 'd', Path: '/dev/xvdf', AttachedTo: 'i' }] } },
+      previous: { InstanceName: 'i' },
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Hardware']),
+        restoredReadModelKeys: new Set(['Hardware']),
+        restoredObservedProperties: { InstanceName: 'i', Hardware: removed },
+      },
+      first: { physicalId: 'i', wasReplaced: false },
+      read: async () => ({ InstanceName: 'i', Hardware: removed }),
+      resend: vi.fn(async () => ({ physicalId: 'i', wasReplaced: false })),
+      sleep: async () => undefined,
+      pause: async (ms: number) => {
+        clock += ms;
+        return true;
+      },
+      now: () => clock,
+      debug: vi.fn(),
+      warn: vi.fn(),
+    } as Parameters<typeof confirmLateApplyRevert>[0];
+    await expect(confirmLateApplyRevert(input)).rejects.toThrow(/did not hold the sent Hardware/);
+    expect(input.resend).toHaveBeenCalled();
   });
 
   it('lists no exemption the population does not hold', () => {
