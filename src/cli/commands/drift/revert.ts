@@ -160,8 +160,10 @@ export async function runRevert(
   const writeOnlyUnknown = new Set<DriftedOutcome>();
   const siblingRefusals = new Map<DriftedOutcome, string>();
   // go-to-k/cdkd#8506: a masked member with no value to send; refused in the plan and the run.
-  // Also an update Cloud Control refuses whatever the patch (#8754).
+  // Also an update Cloud Control refuses whatever the patch (#8754), which the
+  // run counts as update-not-supported (`ccUpdateRefused`).
   const maskedRefusals = new Map<DriftedOutcome, string>();
+  const ccUpdateRefused = new Set<DriftedOutcome>();
   const typesByReport = new Map(reports.map((report) => [report, stackResourceTypes(report)]));
   const writeOnlyLookups = new Map<string, Map<string, Promise<ReadonlySet<string> | undefined>>>();
   await Promise.all(
@@ -222,13 +224,10 @@ export async function runRevert(
         // go-to-k/cdkd#8754: an update Cloud Control refuses whatever the
         // patch (a required write-only create-only key); refused in the plan
         // and the run, as `maskedRefusals` are. No AWS call.
-        const ccRefused = ccUpdateRefusedRevertReason(
-          o.logicalId,
-          o.resourceType,
-          record.properties ?? {}
-        );
+        const ccRefused = ccUpdateRefusedRevertReason(o.resourceType);
         if (ccRefused !== undefined) {
           maskedRefusals.set(o, ccRefused);
+          ccUpdateRefused.add(o);
           return [];
         }
         let byType = writeOnlyLookups.get(report.region);
@@ -473,6 +472,13 @@ export async function runRevert(
             return [];
           // No write-ahead attestation change for a refused resource.
           const masked = maskedRefusals.get(d);
+          if (masked && ccUpdateRefused.has(d)) {
+            tally.totalUnsupported++;
+            logger.warn(
+              safeMsg`  ⊘ ${report.stackName}/${d.logicalId} (${d.resourceType}): could not revert — ${masked}`
+            );
+            return [];
+          }
           if (masked) {
             tally.totalUnresolvable++;
             logger.error(

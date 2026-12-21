@@ -62,9 +62,9 @@ domain_id() { # this run's domain id, empty when none
   aws datazone list-domains --region "${REGION}" \
     --query "items[?name=='${DOMAIN_NAME}'].id | [0]" --output text | sed 's/^None$//'
 }
-project_id() { # usage: project_id <domain id>
+project_id() { # usage: project_id <domain id> [project name]
   aws datazone list-projects --domain-identifier "$1" --region "${REGION}" \
-    --query "items[?name=='${PROJECT_NAME}'].id | [0]" --output text | sed 's/^None$//'
+    --query "items[?name=='${2:-${PROJECT_NAME}}'].id | [0]" --output text | sed 's/^None$//'
 }
 
 cleanup() {
@@ -119,8 +119,10 @@ echo "    OK: project ${PID} in domain ${DID}"
 echo "==> Diff (phase 2: Description v2) — blocking"
 set +e
 DIFF_OUT=$(RWC_PHASE=2 node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)
+DIFF_RC=$?
 set -e
 echo "${DIFF_OUT}"
+[ "${DIFF_RC}" = "3" ] || { echo "FAIL: #8754: cdkd diff exited ${DIFF_RC}; a blocking refusal exits 3" >&2; exit 1; }
 grep -qF "${REFUSAL}" <<<"${DIFF_OUT}" || { echo "FAIL: #8754: cdkd diff did not report the refusal" >&2; exit 1; }
 grep -qF 'cdkd deploy refuses this update before any AWS call' <<<"${DIFF_OUT}" || {
   echo "FAIL: #8754: cdkd diff names the refusal but not as blocking" >&2
@@ -159,17 +161,35 @@ grep -qF "NOT reverted — ${REFUSAL}" <<<"${REV_OUT}" || {
   echo "FAIL: #8754: drift --revert's plan did not refuse the revert" >&2
   exit 1
 }
+grep -qF '1 update-not-supported' <<<"${REV_OUT}" || {
+  echo "FAIL: #8754: drift --revert did not count the refusal as update-not-supported" >&2
+  exit 1
+}
 D=$(project_description "${DID}" "${PID}")
 [ "${D}" = "cdkd integ oob" ] || { echo "FAIL: #8754: drift --revert changed the description to '${D}'" >&2; exit 1; }
 echo "    OK: revert refused, nothing sent"
 
+# The new copy is created first, so the remedy gives it a new name: under the
+# old one DataZone answers 409 Conflict.
+echo "==> Deploy (phase 3: new name) with --replace-resource Project — the remedy the refusal names"
+RWC_PHASE=3 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --replace-resource Project --force-stateful-recreation --yes
+NEW_PID=$(project_id "${DID}" "${PROJECT_NAME}-2")
+[ -n "${NEW_PID}" ] || { echo "FAIL: #8754: no project ${PROJECT_NAME}-2 after the replacement" >&2; exit 1; }
+[ "${NEW_PID}" != "${PID}" ] || { echo "FAIL: #8754: --replace-resource kept project ${PID}" >&2; exit 1; }
+D=$(project_description "${DID}" "${NEW_PID}")
+[ "${D}" = "cdkd integ project v2" ] || { echo "FAIL: #8754: replaced project description is '${D}'" >&2; exit 1; }
+[ -z "$(project_id "${DID}")" ] || { echo "FAIL: #8754: the replaced project ${PROJECT_NAME} is still listed" >&2; exit 1; }
+echo "    OK: project replaced (${PID} -> ${NEW_PID}) with Description v2, the old one deleted"
+
 echo "==> Destroy"
-RWC_PHASE=1 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+RWC_PHASE=3 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 # DataZone answers a gone domain's GetDomain AccessDenied, which no gone-probe
 # can tell from a real denial; the account's listing is read instead.
+# JSON, not text: a text `--query` applies per page.
 LEFT=$(aws datazone list-domains --region "${REGION}" \
-  --query "items[?name=='${DOMAIN_NAME}' && status!='DELETED'].[id,status] | [0]" --output text)
-[ "${LEFT}" = "None" ] || { echo "FAIL: domain ${DOMAIN_NAME} still listed after destroy: ${LEFT}" >&2; exit 1; }
+  --query "items[?name=='${DOMAIN_NAME}' && status!='DELETED'].[id,status]" --output json)
+[ "$(tr -d '[:space:]' <<<"${LEFT}")" = "[]" ] || { echo "FAIL: domain ${DOMAIN_NAME} still listed after destroy: ${LEFT}" >&2; exit 1; }
 assert_gone "${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
   echo "FAIL: state remains after destroy" >&2

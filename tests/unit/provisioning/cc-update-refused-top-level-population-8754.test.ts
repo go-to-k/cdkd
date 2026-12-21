@@ -12,7 +12,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vite-plus/test';
-import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../../../src/types/state.js';
 import {
   CC_UPDATE_REFUSED_MEMBERS,
   ccUpdateRefusedRevertReason,
@@ -123,7 +123,7 @@ describe('every type with a required write-only create-only top-level key (#8754
   it("refuses each one's drift revert, and no other type's", () => {
     const wrong: string[] = [];
     for (const type of Object.keys(REQUIRED)) {
-      const reason = ccUpdateRefusedRevertReason('R', type, bagOf(type));
+      const reason = ccUpdateRefusedRevertReason(type);
       const keys = POPULATION.get(type);
       if (keys === undefined) {
         if (reason !== undefined && !CC_UPDATE_REFUSED_MEMBERS.has(type)) wrong.push(type);
@@ -149,6 +149,81 @@ describe('every type with a required write-only create-only top-level key (#8754
         findCcUpdateRefusedMembers({ changes, stateResources, routesToCloudControl: () => true })
           .refused
       ).toEqual([]);
+    }
+  });
+});
+
+describe('which Project updates reach the refusal (#8754)', () => {
+  const TYPE = 'AWS::DataZone::Project';
+  const refusedWith = (rows: PropertyChange[]): number => {
+    const { changes, stateResources } = updateOf(TYPE);
+    changes.set('R', { ...changes.get('R')!, propertyChanges: rows });
+    return findCcUpdateRefusedMembers({ changes, stateResources, routesToCloudControl: () => true })
+      .refused.length;
+  };
+  const getAtt = { 'Fn::GetAtt': ['Up', 'Label'] };
+
+  it('leaves a value read from an updated resource alone: it may not move', () => {
+    expect(
+      refusedWith([
+        {
+          path: 'Description',
+          oldValue: 'same',
+          newValue: 'same',
+          requiresReplacement: false,
+          inPlacePropagated: true,
+        },
+      ])
+    ).toBe(0);
+  });
+
+  it('refuses a certain change beside a replacement ceiling, which the deploy may drop', () => {
+    expect(
+      refusedWith([
+        { path: 'Description', oldValue: 'old', newValue: 'new', requiresReplacement: false },
+        {
+          path: 'ProjectCategory',
+          oldValue: 'c',
+          newValue: getAtt,
+          requiresReplacement: true,
+          inPlacePropagated: true,
+        },
+      ])
+    ).toBe(1);
+  });
+
+  it('refuses the removal of a property recorded as a dynamic reference', () => {
+    expect(
+      refusedWith([
+        {
+          path: 'Description',
+          oldValue: '{{resolve:secretsmanager:s:SecretString:k}}',
+          newValue: undefined,
+          requiresReplacement: false,
+        },
+      ])
+    ).toBe(1);
+  });
+
+  it('leaves a dynamic reference that may resolve to the recorded value alone', () => {
+    expect(
+      refusedWith([
+        {
+          path: 'Description',
+          oldValue: 'text',
+          newValue: '{{resolve:ssm:/p}}',
+          requiresReplacement: false,
+        },
+      ])
+    ).toBe(0);
+  });
+});
+
+describe('drift --revert judges only the derived rows (#8754)', () => {
+  it('leaves a listed #8140 row to AWS: it needs the live values a revert does not read', () => {
+    for (const type of CC_UPDATE_REFUSED_MEMBERS.keys()) {
+      if (POPULATION.has(type)) continue;
+      expect(ccUpdateRefusedRevertReason(type)).toBeUndefined();
     }
   });
 });

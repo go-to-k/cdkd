@@ -8,6 +8,8 @@ import type { Construct } from 'constructs';
  * `DomainIdentifier` is required, write-only and create-only, so Cloud
  * Control refuses every in-place update of it; cdkd must refuse the
  * `RWC_PHASE=2` Description change at the plan, before any AWS call.
+ * `RWC_PHASE=3` adds a new name, which `--replace-resource` needs: the new
+ * copy is created first.
  */
 export class CcRequiredWriteOnlyCreateOnlyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -38,8 +40,8 @@ export class CcRequiredWriteOnlyCreateOnlyStack extends cdk.Stack {
 
     new datazone.CfnProject(this, 'Project', {
       domainIdentifier: domain.attrId,
-      name: `cdkd-rwc-prj-${suffix}`,
-      description: phase === '2' ? 'cdkd integ project v2' : 'cdkd integ project v1',
+      name: phase === '3' ? `cdkd-rwc-prj-${suffix}-2` : `cdkd-rwc-prj-${suffix}`,
+      description: phase === '1' ? 'cdkd integ project v1' : 'cdkd integ project v2',
     });
   }
 }

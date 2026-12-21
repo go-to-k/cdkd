@@ -85,7 +85,12 @@ function provider(): Provider {
   };
 }
 
-function makeEngine(p: Provider, stateBackend: Backend, provisionedBy: 'cc-api' | 'sdk') {
+function makeEngine(
+  p: Provider,
+  stateBackend: Backend,
+  provisionedBy: 'cc-api' | 'sdk',
+  options: Record<string, unknown> = {}
+) {
   return new DeployEngine(
     stateBackend as never,
     {
@@ -102,7 +107,7 @@ function makeEngine(p: Provider, stateBackend: Backend, provisionedBy: 'cc-api' 
       validateResourceProperties: vi.fn(),
       ccRouteUnavailableReason: vi.fn().mockReturnValue(undefined),
     } as never,
-    { dryRun: false },
+    { dryRun: false, ...options },
     REGION,
     {
       updateForStack: vi.fn().mockResolvedValue(undefined),
@@ -188,16 +193,15 @@ describe('DeployEngine - a required write-only create-only key on Cloud Control 
   });
 
   it('does not refuse a change of the key itself: a replacement creates the new project', async () => {
-    let error: (Error & { code?: string }) | undefined;
-    try {
-      await makeEngine(provider(), backend(PROPS), 'cc-api').deploy(
-        STACK,
-        template({ ...PROPS, DomainIdentifier: 'dzd_other' })
-      );
-    } catch (e) {
-      error = e as Error & { code?: string };
-    }
-    expect(error?.code).not.toBe(CC_UPDATE_REFUSED_MEMBER);
+    const p = provider();
+    p['create']!.mockResolvedValue({ physicalId: 'dzd_other|prj2', attributes: {} });
+    // A project is a stateful candidate, so its replacement is confirmed.
+    await makeEngine(p, backend(PROPS), 'cc-api', { forceStatefulRecreation: true }).deploy(
+      STACK,
+      template({ ...PROPS, DomainIdentifier: 'dzd_other' })
+    );
+    expect(p['create']).toHaveBeenCalledTimes(1);
+    expect(p['update']).not.toHaveBeenCalled();
   });
 });
 

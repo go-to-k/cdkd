@@ -42,8 +42,10 @@
  * Plan-time only, as `cc-write-only-removals.ts`: a rollback replay never passes
  * the plan checks, and meets the Cloud Control refusal itself.
  */
-import type { ResourceChange, ResourceState } from '../types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
+import { cdkdRemedy } from '../utils/pasteable-command.js';
+import { REVERT_RECREATE_REMEDY } from './revert-no-replace.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
 import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
@@ -298,7 +300,11 @@ function topLevelRefusedRows(resourceType: string): readonly CcUpdateRefusedMemb
               `${keys.length === 1 ? 'the key is' : 'each is'} required, never read back, and ` +
               `create-only, so a patch without it fails model validation and one re-sending it ` +
               `is a create-only change`,
-            nextStep: (logicalId) => `${replaceArm(logicalId)}, or deploy it with CloudFormation`,
+            // The replacement creates the new copy first, so a name it keeps
+            // collides (measured on a DataZone project, 409 Conflict).
+            nextStep: (logicalId) =>
+              `${replaceArm(logicalId)} with a new name where the type has one, as the new copy ` +
+              `is created first, or deploy it with CloudFormation`,
             // Whatever the bags hold: the read model never has the key, and no
             // patch may add it.
             appliesWhen: () => true,
@@ -350,6 +356,8 @@ function desiredBag(change: ResourceChange, record: ResourceState): Record<strin
  * a mask or a dynamic reference (a secret the record keeps as its reference).
  */
 function mayResolveUnchanged(pc: { oldValue?: unknown; newValue?: unknown }): boolean {
+  // Adding or removing a property is a change, whatever the value resolves to.
+  if ((pc.oldValue === undefined) !== (pc.newValue === undefined)) return false;
   // Two different reference strings, neither masked, are a change. A value
   // holding a reference inside an object stays a possible no-op: another leaf
   // may differ only as reference against resolved value.
@@ -364,6 +372,10 @@ function mayResolveUnchanged(pc: { oldValue?: unknown; newValue?: unknown }): bo
     return false;
   }
   return sides.some((value) => mentionsMask(value) || valueMentionsDynamicReference(value));
+}
+
+function isPropagated(pc: PropertyChange): boolean {
+  return pc.inPlacePropagated === true || pc.replacementPropagated === true;
 }
 
 /** One row a plan's in-place Cloud Control update meets. */
@@ -413,12 +425,17 @@ export function findCcUpdateRefusedMembers(input: {
     if (record === undefined || record.resourceType !== change.resourceType) continue;
     if (input.recreateTargetIds?.has(logicalId) === true) continue;
     const propertyChanges = change.propertyChanges ?? [];
-    if (propertyChanges.some((pc) => pc.requiresReplacement)) continue;
+    // A propagated change's `requiresReplacement` is a ceiling the deploy
+    // drops when the read value did not move (go-to-k/cdkd#3662): until then
+    // the resource is updated in place, as `cdkd diff` routes it.
+    if (propertyChanges.some((pc) => pc.requiresReplacement && !isPropagated(pc))) continue;
     // Only a row the deploy sends to the provider: an attribute-only UPDATE
-    // (a policy toggle) calls no provider, and a row whose every difference
-    // involves a dynamic reference or a mask may resolve to no change, which
-    // the deploy and `CloudControlProvider.update` skip without an AWS call.
-    if (!propertyChanges.some((pc) => !mayResolveUnchanged(pc))) continue;
+    // (a policy toggle) calls no provider, a row whose every difference
+    // involves a dynamic reference or a mask may resolve to no change, and an
+    // in-place-propagated value may not move: the deploy and
+    // `CloudControlProvider.update` skip those without an AWS call.
+    if (!propertyChanges.some((pc) => pc.inPlacePropagated !== true && !mayResolveUnchanged(pc)))
+      continue;
     const desired = desiredBag(change, record);
     const recorded = record.properties ?? {};
     const changedKeys = new Set(propertyChanges.map((pc) => pc.path));
@@ -480,28 +497,22 @@ export function ccUpdateRefusedMemberBlockingReason(hit: CcUpdateRefusedMemberHi
 
 /**
  * Why `cdkd drift --revert` refuses a Cloud Control routed revert of this
- * resource, or `undefined`. A revert is an in-place Cloud Control update whose
- * desired bag is the record, so a `refused` row applying to the record refuses
- * it as it refuses the deploy's update (go-to-k/cdkd#8754). `resent` rows warn
- * on a deploy only and are not judged here.
+ * resource, or `undefined`. A revert is an in-place Cloud Control update, so
+ * a type whose every such update fails is refused (go-to-k/cdkd#8754). The
+ * listed rows judge an update against the live values, which a revert does not
+ * read, and are left to AWS. The remedy is not the row's
+ * `nextStep`: after a drift the template still matches the record, so a deploy
+ * (with `--replace-resource` too) changes nothing (go-to-k/cdkd#7360).
  */
-export function ccUpdateRefusedRevertReason(
-  logicalId: string,
-  resourceType: string,
-  recorded: Record<string, unknown>
-): string | undefined {
-  const hits = ccUpdateRefusedRows(resourceType).filter(
-    (row) =>
-      row.kind === 'refused' &&
-      (row.appliesWhen !== undefined
-        ? row.appliesWhen(recorded, recorded)
-        : row.paths.some((path) => holdsValueAt(recorded, path)))
-  );
+export function ccUpdateRefusedRevertReason(resourceType: string): string | undefined {
+  // Only the derived rows, which refuse whatever the bags hold: a listed row
+  // judges the update against the live values, which a revert does not read.
+  const hits = topLevelRefusedRows(resourceType);
   if (hits.length === 0) return undefined;
   return (
     hits.map((row) => `${displayIdent(row.member)} is declared, and ${row.effect}`).join('; ') +
-    `. A revert is such an update. Instead: accept the drift (cdkd drift --accept), or ` +
-    `${replaceArm(logicalId)} with cdkd deploy`
+    `. A revert is such an update. Instead: record the live values with ` +
+    `${cdkdRemedy('cdkd drift', '--accept')}, or ${REVERT_RECREATE_REMEDY}`
   );
 }
 

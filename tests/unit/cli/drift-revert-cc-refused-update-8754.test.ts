@@ -161,21 +161,25 @@ describe('cdkd drift --revert of a type Cloud Control cannot update (#8754)', ()
       'NOT reverted — DomainIdentifier is declared, and Cloud Control refuses every in-place update of this type'
     );
     expect(stdout).toContain('cdkd drift --accept');
-    expect(stdout).toContain('--replace-resource Prj');
+    // After a drift the template matches the record: a deploy, --replace-resource
+    // included, would change nothing (#7360), so it is not offered.
+    expect(stdout).not.toContain('--replace-resource');
     expect(provider.update).not.toHaveBeenCalled();
   });
 
-  it('refuses in the run, sending nothing', async () => {
+  it('refuses in the run, sending nothing, counted as update-not-supported', async () => {
     await runDrift(['--revert', '--yes']);
     expect(provider.update).not.toHaveBeenCalled();
     expect(
       logLines.some(
         (l) =>
-          l.startsWith('error') &&
-          l.includes('refused to revert') &&
+          l.startsWith('warn') &&
+          l.includes('could not revert') &&
           l.includes('DomainIdentifier is declared')
       )
     ).toBe(true);
+    expect(logLines.join('\n')).toContain('1 update-not-supported');
+    expect(logLines.join('\n')).not.toContain('reference-unresolvable');
   });
 
   it('leaves a revert the route sends to an SDK provider alone', async () => {

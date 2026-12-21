@@ -755,6 +755,7 @@
         "cc-read-back-resends",
         "cc-removal-read-back-groups",
         "cc-required-name-generation",
+        "cc-required-write-only-create-only",
         "cc-to-sdk-reroute",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
@@ -2514,6 +2515,7 @@
       "flag": "--replace-resource",
       "integs": [
         "cc-abandoned-create-resume",
+        "cc-required-write-only-create-only",
         "replace-resource-flag"
       ]
     },
