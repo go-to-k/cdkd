@@ -5,6 +5,7 @@ import { wouldReturnToSdkProvider } from '../../../provisioning/provider-registr
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import type { CcRouteUnavailableReason } from './types.js';
 import { EMPTY_ALLOW_SET } from './refusals.js';
+import { updateReplacesForCertain } from '../../../analyzer/replacement-certainty.js';
 
 /**
  * The one spelling of the routing token for a resource leaving Cloud Control
@@ -15,27 +16,13 @@ import { EMPTY_ALLOW_SET } from './refusals.js';
 export const SDK_MIGRATION_TOKEN = 'returning to SDK provider';
 
 /**
- * Does the deploy REPLACE this row? The same test the engine's live label
- * applies before dispatch (`needsReplacement` in `deploy-engine/provision.ts`'s
- * `provisionResource`), less the `--recreate-via-*` half, which `cdkd diff`
- * does not take: an `UPDATE` with a create-only property change, or whose
- * recorded type differs from the template's.
- *
- * A replacement CEILING is left out, as the label leaves it out: a
- * `requiresReplacement` the diff set on a propagated value before it could be
- * read (`replacementPropagated` / `inPlacePropagated`, go-to-k/cdkd#3662)
- * replaces only if the value moves, which only the deploy learns, and until
- * then the resource is updated in place, where the recorded route stands.
+ * Does the deploy REPLACE this row? The engine's live label's test,
+ * {@link updateReplacesForCertain}. A replacement CEILING is left out, as the
+ * label leaves it out: it replaces only if the value moves, which only the
+ * deploy learns, and until then the recorded route stands.
  */
 function diffReplaces(change: ResourceChange | undefined, record: ResourceState): boolean {
-  if (change?.changeType !== 'UPDATE') return false;
-  if (record.resourceType !== change.resourceType) return true;
-  return (
-    change.propertyChanges?.some(
-      (pc) =>
-        pc.requiresReplacement && pc.inPlacePropagated !== true && pc.replacementPropagated !== true
-    ) ?? false
-  );
+  return updateReplacesForCertain(change, record.resourceType);
 }
 
 /**
