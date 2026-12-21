@@ -197,10 +197,16 @@ function undeclaredOffFeatureKeys(
 /**
  * go-to-k/cdkd#8800 review: `args` with every send of a template bag passed
  * through {@link withMeasuredOffFeatureSettingsRemoved} against the LATEST
- * read model any of its reads returned, so a re-send recomputes the removal.
- * Without a read model the update cannot know whether the read model would
+ * read model any of its reads returned: a re-send adds the removal when that
+ * model holds a setting, and drops an undeclared key's `remove` when it no
+ * longer holds the key (Cloud Control refuses a `remove` of an absent path).
+ * When the read THREW (throttling outlasted its retries, go-to-k/cdkd#8073)
+ * and no model was read, the update cannot know whether the read model would
  * carry the key back, so a send that could need the removal fails closed:
- * nothing is sent. Every other type, or a non-template bag, gets `args` back.
+ * nothing is sent, and a re-run can read. A read that returned nothing (the
+ * resource gone, access denied, no model) sends as generated, as #6294 decided
+ * for a failure a re-run will not clear. Every other type, or a non-template
+ * bag, gets `args` back.
  */
 export function withOffFeatureSettingsGuard<
   A extends {
@@ -215,16 +221,23 @@ export function withOffFeatureSettingsGuard<
   if (!templateBag || type === undefined) return args;
   if (!Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, type)) return args;
   let latest: Record<string, unknown> | undefined;
+  let threw = false;
   return {
     ...args,
     readLiveModel: async () => {
-      const model = await args.readLiveModel();
+      let model: Record<string, unknown> | undefined;
+      try {
+        model = await args.readLiveModel();
+      } catch (error) {
+        threw = true;
+        throw error;
+      }
       if (model !== undefined) latest = model;
       return model;
     },
     send: (patch: readonly JsonPatchOp[]) => {
       const keys = undeclaredOffFeatureKeys(type, patch, args.desired);
-      if (keys.length > 0 && latest === undefined) {
+      if (keys.length > 0 && latest === undefined && threw) {
         return Promise.reject(
           new Error(
             `${type}: cdkd could not read the Cloud Control model it needs to leave ${keys.join(', ')} out of this update, so nothing was sent. ` +
@@ -232,9 +245,33 @@ export function withOffFeatureSettingsGuard<
           )
         );
       }
+      const model = latest;
+      const gone = (op: JsonPatchOp): boolean =>
+        model !== undefined &&
+        op.op === 'remove' &&
+        CC_READ_MODEL_OFF_FEATURE_SETTINGS[type]!.some(
+          (k) =>
+            op.path === toPointer([k]) && !declared(args.desired, k) && !Object.hasOwn(model, k)
+        );
+      const kept = patch.some(gone) ? patch.filter((op) => !gone(op)) : patch;
       return args.send([
-        ...withMeasuredOffFeatureSettingsRemoved(type, patch, args.desired, latest),
+        ...withMeasuredOffFeatureSettingsRemoved(type, kept, args.desired, latest),
       ]);
     },
   };
+}
+
+/**
+ * The #8181 absent-key re-send (`update-absent-declared-keys.ts`) reads the
+ * model afresh; its patch gets the same removal against that read (#8800).
+ */
+export function offFeatureRemovalsFor(
+  resourceType: string | undefined,
+  patch: readonly JsonPatchOp[],
+  desired: Readonly<Record<string, unknown>>,
+  liveModel: Record<string, unknown> | undefined
+): readonly JsonPatchOp[] {
+  return resourceType === undefined
+    ? patch
+    : withMeasuredOffFeatureSettingsRemoved(resourceType, patch, desired, liveModel);
 }

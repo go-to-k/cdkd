@@ -6,6 +6,7 @@ import {
 } from '../../../src/provisioning/cc-read-model-omitted-enablers.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import { settleClearedSiblings } from '../../../src/provisioning/cloud-control/cleared-sibling-resend.js';
+import { absentDeclaredKeyResender } from '../../../src/provisioning/cloud-control/update-absent-declared-keys.js';
 
 /**
  * go-to-k/cdkd#8800: a Redshift cluster's read model keeps
@@ -152,11 +153,8 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
     expect(send).toHaveBeenLastCalledWith([add]);
   });
 
-  it('fails closed when no read model could be read, sending nothing (#8800 review)', async () => {
-    for (const read of [
-      () => Promise.reject(new Error('throttled')),
-      () => Promise.resolve(undefined),
-    ]) {
+  it('fails closed when the read threw and no model was read, sending nothing (#8800 review)', async () => {
+    for (const read of [() => Promise.reject(new Error('Rate exceeded'))]) {
       const send = vi.fn().mockResolvedValue('ok');
       await expect(
         sendWithEmptyKeyRetry({
@@ -172,8 +170,10 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
       ).rejects.toThrow(/could not read the Cloud Control model .*LoggingProperties.*#8800/);
       expect(send).not.toHaveBeenCalled();
     }
-    // A declared key needs no read; nor does another type or a read-back bag.
+    // A read that returned nothing sends as generated (#6294, #8073); a declared key
+    // needs no read; nor does another type or a read-back bag.
     for (const over of [
+      {},
       { desired: { ...desired, LoggingProperties: LOGGED } },
       { resourceType: 'AWS::S3::Bucket' },
       { desiredIsReadBack: true, retryNamedUndeclaredMembers: false },
@@ -220,6 +220,61 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
     });
     expect(sends[0]).not.toContainEqual({ op: 'remove', path: '/LoggingProperties' });
     expect(sends.at(-1)).toContainEqual({ op: 'remove', path: '/LoggingProperties' });
+  });
+
+  it("drops the removal on a re-send once the latest read no longer holds the key (Cloud Control refuses a remove of an absent path)", async () => {
+    const before = { ClusterIdentifier: 'c', LoggingProperties: LOGGED, Tags: [] };
+    const after = { ClusterIdentifier: 'c', Tags: [] };
+    let reads = 0;
+    const sends: (readonly JsonPatchOp[])[] = [];
+    const window: JsonPatchOp = { op: 'replace', path: '/PreferredMaintenanceWindow', value: 'w' };
+    await sendWithEmptyKeyRetry({
+      patch: [window],
+      desired: { ClusterIdentifier: 'c', PreferredMaintenanceWindow: 'w' },
+      resourceType: RS,
+      removable: () => Promise.resolve(() => false),
+      retryNamedUndeclaredMembers: true,
+      send: (patch) => {
+        sends.push(patch);
+        if (sends.length === 1) {
+          const refusal = 'Model validation failed (#/Tags: expected minimum item count: 1, found: 0)';
+          return Promise.reject(Object.assign(new Error(refusal), { name: 'ValidationException' }));
+        }
+        return Promise.resolve('ok');
+      },
+      readLiveModel: () => Promise.resolve(reads++ === 0 ? before : after),
+      onRetry: () => undefined,
+    });
+    expect(sends[0]).toContainEqual({ op: 'remove', path: '/LoggingProperties' });
+    expect(sends).toHaveLength(2);
+    expect(sends[1]).not.toContainEqual({ op: 'remove', path: '/LoggingProperties' });
+  });
+
+  it("adds it to #8181's absent-key re-send from that re-send's fresh read, given the type", async () => {
+    const refusal = Object.assign(new Error('Model validation failed (#: required key [NodeType] not found)'), {
+      name: 'ValidationException',
+    });
+    for (const [resourceType, expectRemove] of [[RS, true], [undefined, false]] as const) {
+      const send = vi
+        .fn<(p: readonly JsonPatchOp[]) => Promise<string>>()
+        .mockRejectedValueOnce(refusal)
+        .mockResolvedValueOnce('ok');
+      const resend = absentDeclaredKeyResender({
+        desired: { NodeType: 'ra3.large', Tags: [] },
+        previous: { NodeType: 'ra3.large', Tags: [{ Key: 'k', Value: 'v' }] },
+        writeOnly: new Set(),
+        schema: () => Promise.resolve({ createOnly: [], readOnly: [] }),
+        readLiveModel: () => Promise.resolve({ ClusterIdentifier: 'c', LoggingProperties: LOGGED }),
+        send,
+        onResend: () => undefined,
+        ...(resourceType ? { resourceType } : {}),
+      });
+      await resend([{ op: 'remove', path: '/Tags' }]);
+      const last = send.mock.calls.at(-1)![0];
+      expect(last).toContainEqual({ op: 'add', path: '/NodeType', value: 'ra3.large' });
+      if (expectRemove) expect(last).toContainEqual({ op: 'remove', path: '/LoggingProperties' });
+      else expect(last).not.toContainEqual({ op: 'remove', path: '/LoggingProperties' });
+    }
   });
 
   it('decides every row from declared / held / written, over every read-back shape, exhaustively', () => {

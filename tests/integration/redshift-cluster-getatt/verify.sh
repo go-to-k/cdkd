@@ -70,7 +70,7 @@ cleanup() {
   echo "==> Cleanup (errors tolerated)"
   set +e
   # Audit logs (step 2c on) would keep the bucket, and so the state, from being
-  # destroyed. Only once this run deployed: the name is fixed per account and region.
+  # destroyed. Only once this run deployed: before that, nothing of this run's is there.
   if [ "${DEPLOY_STARTED}" = "1" ]; then
     aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
   fi
@@ -256,18 +256,23 @@ echo "    OK: the Tags-only update applied and logging stayed off"
 
 echo "==> Step 3: destroy"
 # Redshift wrote audit logs during step 2c; a non-empty bucket cannot be
-# deleted. A log object delivered late can refill it, so empty and destroy
-# once more after a pause when the first destroy fails.
-set +e
-for attempt in 1 2; do
+# deleted. A log object delivered late can refill it: only that refusal
+# (BucketNotEmpty) empties the bucket again and retries the destroy once.
+destroy_once() {
   aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet
+  set +e
   CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose > "${DEPLOY_LOG}" 2>&1
   DESTROY_RC=$?
-  [ "${DESTROY_RC}" -eq 0 ] && break
-  [ "${attempt}" -eq 1 ] && { echo "    destroy exited ${DESTROY_RC}; emptying the log bucket again and retrying once"; sleep 60; }
-done
-set -e
+  set -e
+}
+destroy_once
+if [ "${DESTROY_RC}" -ne 0 ] && grep -q 'BucketNotEmpty' "${DEPLOY_LOG}"; then
+  echo "    destroy hit BucketNotEmpty (a late log object); its log follows, then one retry"
+  tail -20 "${DEPLOY_LOG}"
+  sleep 60
+  destroy_once
+fi
 if [ "${DESTROY_RC}" -ne 0 ]; then
   echo "FAIL: destroy exited ${DESTROY_RC}" >&2
   tail -60 "${DEPLOY_LOG}" >&2

@@ -40,6 +40,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { displayIdent } from '../../utils/display-safe.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { parsePointer, toPointer } from '../cc-patch-model.js';
+import { offFeatureRemovalsFor } from '../cc-read-model-omitted-enablers.js';
 
 /** `#: required key [K] not found`, top level only (`#/A: ...` is a member). */
 const REQUIRED_TOP_LEVEL_KEY = /(?:^|[^/\w])#: required key \[([A-Za-z0-9_]+)\] not found/g;
@@ -155,6 +156,8 @@ export function absentDeclaredKeyResender<T>(args: {
   readonly onResend: (keys: readonly string[]) => void;
   /** Shared across runs of one `update()` call; a fresh one by default. */
   readonly budget?: AbsentKeyBudget;
+  /** The type, so the re-send drops a measured off-feature setting of its fresh read (#8800). */
+  readonly resourceType?: string;
 }): (patch: readonly JsonPatchOp[]) => Promise<T> {
   const budget = args.budget ?? { used: false, learned: [] };
   const topKey = (op: JsonPatchOp): string | undefined => parsePointer(op.path)?.[0];
@@ -186,7 +189,9 @@ export function absentDeclaredKeyResender<T>(args: {
       budget.used = true;
       budget.learned = adds;
       args.onResend(keys);
-      return args.send([...out, ...adds]);
+      return args.send([
+        ...offFeatureRemovalsFor(args.resourceType, [...out, ...adds], args.desired, live),
+      ]);
     }
   };
 }
