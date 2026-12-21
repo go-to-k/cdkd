@@ -33,6 +33,8 @@ import {
   type CcRemovalMeasurement,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import { showsMeasuredRemovedShape } from '../../../src/provisioning/cc-read-only-removal-proof.js';
 import {
   REMOVED_OBJECT_CARRY,
   nestedReadOnlyGaps,
@@ -107,11 +109,16 @@ function valueAt(root: unknown, path: readonly string[]): unknown {
 }
 
 /** The plan-time finder on one in-place removal of `property`. */
-function refusalsFor(type: string, property: string, observed: Record<string, unknown>) {
+function refusalsFor(
+  type: string,
+  property: string,
+  observed: Record<string, unknown>,
+  recorded: unknown = { Writable: 'old' }
+) {
   const record = {
     physicalId: 'p',
     resourceType: type,
-    properties: { [property]: { Writable: 'old' } },
+    properties: { [property]: recorded },
     observedProperties: observed,
     attributes: {},
     dependencies: [],
@@ -170,6 +177,12 @@ describe('a Cloud Control removal never drags a read-only member (go-to-k/cdkd#8
     const live = liveWith(property, members);
     const row = CC_TOP_LEVEL_REMOVALS.get(type)?.[property];
     if (row === undefined) {
+      // A write-only key: the update drops it from the previous side, so no
+      // `remove` goes out, and the write-only ledger decides the removal.
+      if (WRITE_ONLY_PATHS_SNAPSHOT.get(type)?.some((path) => path[0] === property)) {
+        expect(refusalsFor(type, property, live)).toEqual([]);
+        return;
+      }
       // Unmeasured: refused on proof only.
       const refused = refusalsFor(type, property, live);
       expect(refused.map((r) => r.property)).toEqual([property]);
@@ -247,6 +260,34 @@ describe('a Cloud Control removal never drags a read-only member (go-to-k/cdkd#8
         value: { EcrImagePullerRole: { IsActive: false, PrincipalArn: 'arn' } },
       },
     ]);
+  });
+
+  it('refuses no removal whose recorded value holds only read-only members (no remove is sent)', () => {
+    const type = 'AWS::Lightsail::Instance';
+    const live = { Location: { AvailabilityZone: 'us-east-1a', RegionName: 'us-east-1' } };
+    expect(CC_TOP_LEVEL_REMOVALS.get(type)?.['Location']).toBeUndefined();
+    expect(refusalsFor(type, 'Location', live, { RegionName: 'us-east-1' })).toEqual([]);
+    expect(refusalsFor(type, 'Location', live, { RegionName: 'us-east-1', X: 1 })).toHaveLength(1);
+  });
+
+  it('confirms a late-applied measured removal by its written shape', () => {
+    const instance = 'AWS::Lightsail::Instance';
+    expect(showsMeasuredRemovedShape(instance, 'Hardware', { CpuCount: 2, RamSizeInGb: 1, Disks: [] })).toBe(true);
+    expect(
+      showsMeasuredRemovedShape(instance, 'Hardware', { CpuCount: 2, RamSizeInGb: 1, Disks: [{ DiskName: 'd' }] })
+    ).toBe(false);
+    const container = 'AWS::Lightsail::Container';
+    expect(
+      showsMeasuredRemovedShape(container, 'PrivateRegistryAccess', {
+        EcrImagePullerRole: { PrincipalArn: '', IsActive: false },
+      })
+    ).toBe(true);
+    expect(
+      showsMeasuredRemovedShape(container, 'PrivateRegistryAccess', {
+        EcrImagePullerRole: { PrincipalArn: 'arn', IsActive: true },
+      })
+    ).toBe(false);
+    expect(showsMeasuredRemovedShape(instance, 'Networking', { Ports: [] })).toBe(false);
   });
 
   it('lists no exemption the population does not hold', () => {

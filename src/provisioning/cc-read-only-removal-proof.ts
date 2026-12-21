@@ -17,8 +17,11 @@
  * hold no such member. A member under an array (`*`) is not checked: the
  * measured rows with only such members were applied by Cloud Control.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { READ_ONLY_PATHS_SNAPSHOT } from './read-only-snapshot.generated.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { removedObjectEntries } from './cc-nested-create-only-patch.js';
+import { dropDeclaredReadOnlyPaths } from './cc-declared-read-only-paths.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 import type { ResourceState } from '../types/state.js';
 
@@ -42,6 +45,23 @@ export function readOnlyMembersUnder(resourceType: string, property: string): st
     .map((path) => path.slice(1));
 }
 
+/** Every read-only path of `resourceType`, dotted, as the update drops declared ones. */
+function dottedReadOnlyPaths(resourceType: string): string[] {
+  if (Object.hasOwn(Object.prototype, resourceType)) return [];
+  return (READ_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).map((path) => path.join('.'));
+}
+
+/**
+ * `value` of `property` without its read-only members, as the update drops
+ * them from both sides of the patch (`dropDeclaredReadOnlyPaths`), or
+ * `undefined` when nothing else is left.
+ */
+function writablePart(resourceType: string, property: string, value: unknown): unknown {
+  const bag: Record<string, unknown> = { [property]: value };
+  dropDeclaredReadOnlyPaths([bag], dottedReadOnlyPaths(resourceType));
+  return bag[property];
+}
+
 /** The value at `path` under `root`, through plain objects only. */
 function valueAt(root: unknown, path: readonly string[]): unknown {
   let node = root;
@@ -62,9 +82,18 @@ function valueAt(root: unknown, path: readonly string[]): unknown {
 export function provenReadOnlyRemovalRefusal(
   resourceType: string,
   property: string,
-  record: Pick<ResourceState, 'observedProperties'>
+  record: Pick<ResourceState, 'observedProperties' | 'properties'>
 ): CcRemovalMeasurement | undefined {
   if (Object.hasOwn(removedObjectEntries(resourceType), property)) return undefined;
+  // A write-only key is dropped from the previous side, so no `remove` is
+  // sent; the write-only ledger decides it (`cc-write-only-removals.ts`).
+  if (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some((path) => path[0] === property)) {
+    return undefined;
+  }
+  // A recorded value holding only read-only members leaves both sides of the
+  // patch with them, so no `remove` is sent either.
+  const recorded = record.properties?.[property];
+  if (writablePart(resourceType, property, recorded) === undefined) return undefined;
   const observed = record.observedProperties;
   if (observed === undefined || !Object.hasOwn(observed, property)) return undefined;
   const member = readOnlyMembersUnder(resourceType, property).find((path) => {
@@ -86,4 +115,21 @@ export function provenReadOnlyRemovalRefusal(
       `keep ${property} in the template, or report the removal at ` +
       `https://github.com/go-to-k/cdkd/issues so it can be measured`,
   };
+}
+
+/**
+ * Whether the read model's `live` value of a REMOVED top-level `name` is the
+ * state a measured removal leaves (#8797): its {@link removedObjectEntries}
+ * defaults plus nothing but read-only members, which the removal carries.
+ * The late-apply confirmation (`cloud-control/late-apply-settle.ts`) reads it
+ * as removed; any other value is the old one.
+ */
+export function showsMeasuredRemovedShape(
+  resourceType: string,
+  name: string,
+  live: unknown
+): boolean {
+  const entries = removedObjectEntries(resourceType);
+  if (!Object.hasOwn(entries, name) || !isPlainObject(live)) return false;
+  return isDeepStrictEqual(writablePart(resourceType, name, live) ?? {}, entries[name]);
 }
