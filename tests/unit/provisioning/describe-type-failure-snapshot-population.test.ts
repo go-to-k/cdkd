@@ -199,6 +199,12 @@ const RESOLVERS: Record<string, Row> = {
     call: async () => getPrimaryIdentifierFields(PRIMARY_ID_TYPE),
     expected: () => snapshotFields(PRIMARY_ID_TYPE),
   },
+  'cli/commands/diff-recursive/preflight-refusals.ts#previewTemplatePreflightRefusals': {
+    kind: 'no-snapshot',
+    reason:
+      "reads DescribeType only as the undeclared-properties check's shared reader, whose live " +
+      'lookups CONFIRM what the snapshot nominates, as on the deploy path',
+  },
   'provisioning/undeclared-properties.ts#liveRegistrySchemaProperties': {
     kind: 'no-snapshot',
     reason:
