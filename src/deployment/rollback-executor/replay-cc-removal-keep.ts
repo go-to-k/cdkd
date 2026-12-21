@@ -28,7 +28,9 @@
  * Where the value comes from:
  *
  * - a COMPLETED op's revert ({@link keepRecordedCcRemovals}) takes the value
- *   from the record the forward op wrote, which AWS accepted: no AWS call;
+ *   from the record the forward op wrote, which AWS accepted: no AWS call,
+ *   except one read-back proving a read-only block that record cannot
+ *   ({@link readOnlyProofReadback}, go-to-k/cdkd#8811);
  * - a FAILED op's revert ({@link keepLiveCcRemovals}) cannot trust its
  *   previous side, the ATTEMPTED bag the failed op may never have applied, so
  *   it reads the resource back, only when a row counts. A value AWS does not
@@ -156,7 +158,8 @@ function markedSecret(records: MarkerRecords, property: string): boolean {
  * read-only member `provenance`'s read model holds (go-to-k/cdkd#8811), the
  * refusal the deploy's plan check gives it forward (#8797); it is kept too.
  * `readOnlyCandidates` lists such removals `provenance` cannot prove, for a
- * failed op's live readback to prove ({@link keepLiveCcRemovals}).
+ * read-back to prove ({@link readOnlyProofReadback}, {@link keepLiveCcRemovals});
+ * a secret one is `secret` instead, never read back.
  */
 export function classifyCcRemovals(
   resourceType: string,
@@ -301,7 +304,10 @@ export function classifyCcRemovals(
         ? undefined
         : provenReadOnlyRemovalRefusal(resourceType, property, provenance);
     if (refusal === undefined) {
-      readOnlyCandidates.push(property);
+      // A secret one could never be copied from a read-back: never read.
+      const isSecret = secretShaped(removedFrom[property]) || markedSecret(markers, property);
+      if (isSecret) secret.push(property);
+      else readOnlyCandidates.push(property);
       continue;
     }
     readOnlyProven[property] = refusal;
@@ -471,6 +477,8 @@ export function keepRecordedCcRemovals(input: {
    * deploy captures it only after its last op); `null` when unanswered.
    */
   readback?: Record<string, unknown> | null | undefined;
+  /** Receives the kept names the read-back proved, for the op's masker check. */
+  readbackHeld?: string[];
 }): ResourceState {
   const baseTable = input.table ?? CC_TOP_LEVEL_REMOVALS;
   const currentProps = input.current.properties;
@@ -492,7 +500,7 @@ export function keepRecordedCcRemovals(input: {
   );
   // go-to-k/cdkd#8811: what the forward record cannot prove, the read-back
   // can; the kept value is still the forward record's.
-  const readbackModel: Record<string, unknown> = {};
+  const readbackProven: string[] = [];
   for (const property of readOnlyCandidates) {
     if (input.readback === null) {
       input.warn(unreadReadOnlyBlockWarning(input.logicalId, input.resourceType, property));
@@ -505,12 +513,12 @@ export function keepRecordedCcRemovals(input: {
     });
     if (refusal === undefined) continue;
     readOnlyProven[property] = refusal;
-    readbackModel[property] = input.readback[property];
     const isSecret =
       secretShaped(currentProps?.[property]) ||
       secretShaped(input.readback[property]) ||
       markedSecret([input.restored, input.current], property);
     (isSecret ? secret : kept).push(property);
+    if (!isSecret) readbackProven.push(property);
   }
   const table = withProvenRows(baseTable, input.resourceType, readOnlyProven);
   const omitted = (property: string): boolean => readbackOmitted.includes(property);
@@ -538,7 +546,7 @@ export function keepRecordedCcRemovals(input: {
         input.current,
         keys.filter(omitted)
       ),
-      { ...input.current.observedProperties, ...readbackModel },
+      input.current.observedProperties,
       keys.filter((p) => Object.hasOwn(readOnlyProven, p))
     );
   const trial = build(kept);
@@ -546,11 +554,15 @@ export function keepRecordedCcRemovals(input: {
     (p) => omitted(p) && !decideCcReadbackOmittedRemoval(input.resourceType, p, trial).refused
   );
   const final = kept.filter((p) => !unrefused.includes(p));
-  for (const property of [...unproven, ...unrefused]) {
+  for (const property of [
+    ...unproven.filter((p) => !Object.hasOwn(readOnlyProven, p)),
+    ...unrefused,
+  ]) {
     input.warn(unprovenOmissionWarning(input.logicalId, input.resourceType, property));
   }
   if (final.length === 0) return input.restored;
   input.held?.push(...final);
+  input.readbackHeld?.push(...final.filter((p) => readbackProven.includes(p)));
   for (const property of final) {
     input.warn(
       keptRemovalWarning(input.logicalId, input.resourceType, property, table, omitted(property))
@@ -583,8 +595,8 @@ export function withCarriedReadbackProof(
 }
 
 /**
- * go-to-k/cdkd#8811: a failed op's attempted block that the unanswered
- * readback could not prove. Names schema names only.
+ * go-to-k/cdkd#8811: a read-only block the unanswered read-back could not
+ * prove. Names schema names only.
  */
 function unreadReadOnlyBlockWarning(
   logicalId: string,

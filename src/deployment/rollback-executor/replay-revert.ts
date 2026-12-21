@@ -59,7 +59,11 @@ import {
 } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
-import { keepRecordedCcRemovals, readOnlyProofReadback } from './replay-cc-removal-keep.js';
+import {
+  keepRecordedCcRemovals,
+  readOnlyProofReadback,
+  refuseKeptPlaintextSecrets,
+} from './replay-cc-removal-keep.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { recordedUnsettledValues, unsettledContextOf } from '../../state/unsettled-properties.js';
@@ -573,8 +577,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // `Restoring ...` line, once nothing below has refused.
   const keptWarnings: string[] = [];
   const kept: string[] = [];
+  const readbackKept: string[] = [];
   const restored = keepRecordedCcRemovals({
     held: kept,
+    readbackHeld: readbackKept,
     logicalId: op.logicalId,
     resourceType: op.resourceType,
     restored: previousState,
@@ -714,6 +720,9 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     logicalId: op.logicalId,
     physicalIds: [current.physicalId],
   });
+  // go-to-k/cdkd#8811: a block kept on a read-back's proof is refused if the
+  // full masker shows it holds a secret, as the failed-op arm refuses.
+  refuseKeptPlaintextSecrets(desiredProps, readbackKept, mask, op.logicalId);
   // go-to-k/cdkd#4225: an `AWS::IAM::Policy` revert keeps a name a
   // completed revert of this replay has put back on a principal.
   const revertClaimed = inlinePolicyWriters.claimedFor(

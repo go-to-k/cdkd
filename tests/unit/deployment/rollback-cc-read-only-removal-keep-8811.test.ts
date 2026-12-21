@@ -158,8 +158,49 @@ describe('completed op revert through Cloud Control (#8811)', () => {
     expect(run.record?.properties?.['Memory']).toEqual(MEMORY);
     expect(run.warned).toContain('Memory is kept, not removed');
     expect(run.warned).not.toContain(MEMORY_ARN);
-    // The read-back is carried, so the next deploy refuses at plan.
+    expect(run.warned).toContain(
+      "is refused, before any AWS call while the record holds AWS's read-back of it, else by Cloud Control"
+    );
+    // A read-back is never copied into the record's read model (plaintext).
+    expect(Object.hasOwn(run.record?.observedProperties ?? {}, 'Memory')).toBe(false);
+  });
+
+  it('the observed refresh after the revert makes the next deploy refuse at plan', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      restoredExtra: { observedProperties: { ...BASE } },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+    });
+    expect(run.warned).toContain('Memory is kept, not removed');
     expect(forwardRefuses(run.record!, 'Memory')).toBe(true);
+  });
+
+  it('a read-back proof supersedes the #8171 omission warning on the same key', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: { observedProperties: { ...BASE } },
+      restoredExtra: { observedProperties: { ...BASE } },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+      captureObservedState: false,
+    });
+    expect(run.warned).toContain('Memory is kept, not removed');
+    expect(run.warned).not.toContain('go-to-k/cdkd#8171');
+  });
+
+  it('a secret-marked block is never read back: warned as a secret', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: {
+        noEchoLeaves: [['Memory', 'ManagedMemoryConfiguration', 'EventExpiryDuration']],
+      },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+      captureObservedState: false,
+    });
+    expect(run.readCurrentState).not.toHaveBeenCalled();
+    expect(run.warned).toContain('Its value is a secret reference or masked');
   });
 
   it('a forward record without a read model and an unanswered read-back: warned, removed as recorded', async () => {
