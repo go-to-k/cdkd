@@ -539,7 +539,7 @@ recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean
 recreate-via-cc-api	2026-12-21T03:28:00Z	PASS	170	verify.sh	rc ok, orph clean, PR #8784 ac09188e8
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
-redshift-cluster-getatt	2026-12-18T02:15:40Z	PASS	380	verify.sh	rc ok, f03c8e93e
+redshift-cluster-getatt	2026-12-21T09:26:13Z	PASS	561	verify.sh	rc ok, #8810 1ba48979b, 2e logging off after Tags-only update
 redshift-serverless-snapshot-copy	2026-12-18T01:37:04Z	PASS	1703	verify.sh	PR head 97489455d; run2
 ref-shape-compound-cc-ids	2026-11-29T14:31:21Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
