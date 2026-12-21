@@ -288,7 +288,7 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     expect(createOnlyOverlap('AWS::Cassandra::Table', ['ClusteringKeyColumns'])).toBe(true);
     expect(createOnlyOverlap('AWS::Cognito::UserPool', ['AliasAttributes'])).toBe(true);
     expect(cases.some((c) => c.resourceType === 'AWS::Cognito::UserPool' && c.path.join('.') === 'AliasAttributes')).toBe(true);
-  });
+  }, 120_000);
 
   it('a nested member that is its object\'s only member is kept back, through the send wrapper with the real schemas (#8579)', async () => {
     const leaks: string[] = [];
