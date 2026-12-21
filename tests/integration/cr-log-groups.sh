@@ -5,6 +5,10 @@
 #
 #     . ../cr-log-groups.sh
 #
+# or run it after any teardown (/run-integ, /hunt-bugs, a work-issues lane):
+#
+#     bash tests/integration/cr-log-groups.sh <region> <stack> [<stack>...]
+#
 # A flat file, not a directory, for the same reason as `s3-versions.sh`: the
 # coverage-matrix generators treat every DIRECTORY under tests/integration/ as
 # a fixture.
@@ -32,9 +36,13 @@
 # `CustomS3AutoDeleteObjects` would miss the handler itself once truncation
 # cuts its logical id (`CdkdLocalInvokeAgentcoreFromStateFixture-CustomS3AutoDe-<hash>`).
 #
+# A Lambda capacity provider writes `/aws/lambda/capacity-provider/<name>`, and
+# cdkd names an auto-named one `<stack>-<logicalId>-<hash>` the same way.
+#
 # sweep_stack_lambda_log_groups <stack> <region>
-#   Best-effort: deletes every log group under `/aws/lambda/<stack>-` in
-#   <region> and prints how many it deleted. Never fails its caller (it runs
+#   Best-effort: deletes every log group under `/aws/lambda/<stack>-` and
+#   `/aws/lambda/capacity-provider/<stack>-` in <region> and prints how many
+#   it deleted under each. Never fails its caller (it runs
 #   from `cleanup` under `set +eu` too), so a fixture that must PROVE zero
 #   asserts that separately.
 #
@@ -66,6 +74,14 @@ sweep_stack_lambda_log_groups() {
     esac
     # A CloudFormation stack name is letters, digits and `-` only; anything
     # else (a glob character, a `/`) is not a stack scope.
+    # `capacity-provider` would widen the first prefix to every capacity
+    # provider's log groups.
+    case "${stack}" in
+      [Cc]apacity-[Pp]rovider*)
+        echo "    WARN: teardown sweep refused a stack scope that is the capacity-provider log group family: '${stack}'" >&2
+        exit 0
+        ;;
+    esac
     case "${stack}" in
       *[!A-Za-z0-9-]*)
         echo "    WARN: teardown sweep refused a stack scope with a character outside [A-Za-z0-9-]: '${stack}'" >&2
@@ -86,26 +102,40 @@ sweep_stack_lambda_log_groups() {
         ;;
     esac
 
-    prefix="/aws/lambda/${stack}-"
-    # A failed listing must not read as "nothing to sweep".
-    if ! names=$(aws logs describe-log-groups --log-group-name-prefix "${prefix}" --region "${region}" \
-      --query 'logGroups[].logGroupName' --output text 2>/dev/null); then
-      echo "    WARN: could not list Lambda log groups under ${prefix} in ${region}; nothing swept" >&2
-      exit 0
-    fi
-    deleted=0
-    for lg in ${names}; do
-      # Re-check each name against the prefix: the listing is the only input
-      # the delete trusts, so a name outside the scope (or a literal `None`) is
-      # never deleted.
-      case "${lg}" in
-        "${prefix}"?*) ;;
-        *) continue ;;
-      esac
-      if aws logs delete-log-group --log-group-name "${lg}" --region "${region}" >/dev/null 2>&1; then
-        deleted=$((deleted + 1))
+    for prefix in "/aws/lambda/${stack}-" "/aws/lambda/capacity-provider/${stack}-"; do
+      # A failed listing must not read as "nothing to sweep".
+      if ! names=$(aws logs describe-log-groups --log-group-name-prefix "${prefix}" --region "${region}" \
+        --query 'logGroups[].logGroupName' --output text 2>/dev/null); then
+        echo "    WARN: could not list Lambda log groups under ${prefix} in ${region}; nothing swept" >&2
+        continue
       fi
+      deleted=0
+      for lg in ${names}; do
+        # Re-check each name against the prefix: the listing is the only input
+        # the delete trusts, so a name outside the scope (or a literal `None`)
+        # is never deleted.
+        case "${lg}" in
+          "${prefix}"?*) ;;
+          *) continue ;;
+        esac
+        if aws logs delete-log-group --log-group-name "${lg}" --region "${region}" >/dev/null 2>&1; then
+          deleted=$((deleted + 1))
+        fi
+      done
+      echo "    swept ${deleted} Lambda log group(s) under ${prefix}"
     done
-    echo "    swept ${deleted} Lambda log group(s) under ${prefix}"
   )
 }
+
+# Run as a script: sweep each stack named after the region.
+if [ "${BASH_SOURCE[0]:-}" = "${0}" ]; then
+  if [ "$#" -lt 2 ]; then
+    echo "usage: bash tests/integration/cr-log-groups.sh <region> <stack> [<stack>...]" >&2
+    exit 2
+  fi
+  sweep_region="$1"
+  shift
+  for sweep_stack in "$@"; do
+    sweep_stack_lambda_log_groups "${sweep_stack}" "${sweep_region}"
+  done
+fi

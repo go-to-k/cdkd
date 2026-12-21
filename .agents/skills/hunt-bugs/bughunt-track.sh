@@ -162,12 +162,24 @@ case "${cmd}" in
       else
         echo "ok: ${stack} state.json is gone"
       fi
+      # The log groups Lambda made at run time are no stack's: destroy leaves
+      # them, the shared sweep removes them, and a failed listing proves nothing.
+      for prefix in "/aws/lambda/${stack}-" "/aws/lambda/capacity-provider/${stack}-"; do
+        if ! left=$(aws logs describe-log-groups --region "${region}" --log-group-name-prefix "${prefix}" \
+          --query 'logGroups[].logGroupName' --output text 2>&1); then
+          echo "COULD NOT LIST log groups under ${prefix}: ${left}" >&2
+          fail=1
+        elif [ -n "${left}" ] && [ "${left}" != "None" ]; then
+          echo "STILL PRESENT: log groups under ${prefix} — run: bash tests/integration/cr-log-groups.sh ${region} ${stack}" >&2
+          fail=1
+        fi
+      done
     done <"${OWNER_FILE}"
     if [ "${fail}" -ne 0 ]; then
       echo "verify FAILED — destroy the remaining stacks before clearing the gate" >&2
       exit 1
     fi
-    echo "verify OK — every tracked stack's state.json is gone for owner '${OWNER_KEY}'"
+    echo "verify OK — every tracked stack's state.json and Lambda log groups are gone for owner '${OWNER_KEY}'"
     ;;
 
   clear)

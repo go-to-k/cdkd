@@ -125,8 +125,10 @@ describe('tests/integration/cr-log-groups.sh', () => {
       expect(r.status).toBe(0);
       expect(r.calls).toEqual([
         'logs describe-log-groups --log-group-name-prefix /aws/lambda/CdkdFooExample- --region us-east-1 --query logGroups[].logGroupName --output text',
+        'logs describe-log-groups --log-group-name-prefix /aws/lambda/capacity-provider/CdkdFooExample- --region us-east-1 --query logGroups[].logGroupName --output text',
       ]);
       expect(r.stdout).toContain('swept 0 Lambda log group(s) under /aws/lambda/CdkdFooExample-');
+      expect(r.stdout).toContain('swept 0 Lambda log group(s) under /aws/lambda/capacity-provider/CdkdFooExample-');
       expect(r.stdout).toContain('caller-continued');
     },
     SPAWN_TIMEOUT_MS
@@ -135,7 +137,7 @@ describe('tests/integration/cr-log-groups.sh', () => {
   it(
     'accepts a two-digit region suffix',
     () => {
-      expect(run('CdkdFoo', 'us-east-10').calls).toHaveLength(1);
+      expect(run('CdkdFoo', 'us-east-10').calls).toHaveLength(2);
     },
     SPAWN_TIMEOUT_MS
   );
@@ -161,6 +163,39 @@ describe('tests/integration/cr-log-groups.sh', () => {
         'logs delete-log-group --log-group-name /aws/lambda/CdkdFoo-OnEvent74718524 --region us-west-2',
       ]);
       expect(r.stdout).toContain('swept 2 Lambda log group(s)');
+    },
+    SPAWN_TIMEOUT_MS
+  );
+
+  it(
+    "deletes a capacity provider's log groups under /aws/lambda/capacity-provider/<stack>-",
+    () => {
+      const r = run('CdkdLmi', 'us-east-1', {
+        list: [
+          '/aws/lambda/capacity-provider/CdkdLmi-Provider2281708E-3f32ca13afaa',
+          '/aws/lambda/capacity-provider/CdkdLmiOther-Provider',
+        ].join('\t'),
+      });
+      expect(r.calls.filter((c) => c.startsWith('logs delete-log-group'))).toEqual([
+        'logs delete-log-group --log-group-name /aws/lambda/capacity-provider/CdkdLmi-Provider2281708E-3f32ca13afaa --region us-east-1',
+      ]);
+      expect(r.stdout).toContain('swept 1 Lambda log group(s) under /aws/lambda/capacity-provider/CdkdLmi-');
+    },
+    SPAWN_TIMEOUT_MS
+  );
+
+  it(
+    'runs as a script: every stack named after the region, and a usage error without one',
+    () => {
+      if (existsSync(calls)) rmSync(calls);
+      const env = { ...process.env, PATH: `${fakeBin}:/usr/bin:/bin`, FAKE_LIST: '' };
+      const ok = spawnSync('/bin/bash', [HELPER, 'us-west-2', 'CdkdA', 'CdkdB'], { env, encoding: 'utf8', timeout: SPAWN_TIMEOUT_MS });
+      expect(ok.status).toBe(0);
+      const listed = readFileSync(calls, 'utf8').trim().split('\n').map((c) => c.split(' ')[3]);
+      expect(listed).toEqual(['/aws/lambda/CdkdA-', '/aws/lambda/capacity-provider/CdkdA-', '/aws/lambda/CdkdB-', '/aws/lambda/capacity-provider/CdkdB-']);
+      const bad = spawnSync('/bin/bash', [HELPER, 'us-west-2'], { env, encoding: 'utf8', timeout: SPAWN_TIMEOUT_MS });
+      expect(bad.status).toBe(2);
+      expect(bad.stderr).toContain('usage:');
     },
     SPAWN_TIMEOUT_MS
   );
@@ -212,6 +247,8 @@ describe('tests/integration/cr-log-groups.sh', () => {
     ['Cdkd*', 'us-east-1', 'glob character'],
     ['Cdkd/Foo', 'us-east-1', 'slash'],
     ['Cdkd Foo', 'us-east-1', 'space'],
+    ['capacity-provider', 'us-east-1', 'the capacity-provider family itself'],
+    ['Capacity-Provider-x', 'us-east-1', 'the capacity-provider family, any case'],
     ['CdkdFoo', '', 'empty region'],
     ['CdkdFoo', 'east', 'not a region code'],
     ['CdkdFoo', 'US-east-1', 'upper-case region'],

@@ -79,7 +79,7 @@ Detect and optionally delete AWS resources left behind by cdkd integration tests
    - ECR Repositories: `aws ecr describe-repositories --query 'repositories[?contains(repositoryName, \`{prefix}\`)].repositoryName'`
    - SQS Queues: `aws sqs list-queues --queue-name-prefix {Prefix}` (if supported)
    - SNS Topics: `aws sns list-topics` then filter by prefix
-   - CloudWatch Log Groups: `aws logs describe-log-groups --log-group-name-prefix /aws/lambda/{Prefix}`, **and also** `--log-group-name-prefix /cdkd-integ/` — a fixture needing a sweepable, fixture-owned name puts its log groups there rather than under cdkd's generated `/cdkd/`, which is shared with every fixture and cannot be swept safely. One under `/cdkd-integ/` whose fixture is not running is a leftover.
+   - CloudWatch Log Groups: `/aws/lambda/{Prefix}-` and `/aws/lambda/capacity-provider/{Prefix}-` go with `bash tests/integration/cr-log-groups.sh <region> {Prefix}`; a family named without the stack (`/aws/bedrock-agentcore/runtimes/`, `/aws/rds/`) is a leftover only once its runtime or database is gone. **Also list** `--log-group-name-prefix /cdkd-integ/` — fixtures put sweepable log groups there, since cdkd's `/cdkd/` is shared by every fixture. One under `/cdkd-integ/` whose fixture is not running is a leftover.
      **Check `deletionProtectionEnabled` first**: `aws logs delete-log-group` on a protected group fails with `InvalidParameterException ... LogGroup has delete protection enabled`, so clear it —
      ```bash
      aws logs put-log-group-deletion-protection \
@@ -139,8 +139,6 @@ Detect and optionally delete AWS resources left behind by cdkd integration tests
 
 - INTEGRATION TEST resources only; never one that could belong to another
   project, and when in doubt ask via `AskUserQuestion`.
-- A `/aws/lambda/` log group is created by Lambda itself and is safe to remove
-  when the function name matches.
 - **Cost-bearing leftovers come first in the report**: Kinesis provisioned
   streams, enabled KMS customer keys and FSx final backups all bill continuously
   and are *not* auto-deleted on stack destroy. The FSx ones are the sneakiest —
