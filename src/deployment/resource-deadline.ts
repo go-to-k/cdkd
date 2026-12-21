@@ -22,6 +22,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * The underlying provider call keeps running for some additional time
  * after the timer fires — that is documented and accepted; threading
  * `AbortController` through every provider is out of scope for v1.
+ * The retry loops it wraps (`withRetry`, the destroy runner's delete loop,
+ * `retryWhileInUse`) ask `enclosingDeadlineExpired()` and start no NEW
+ * attempt once it fired (go-to-k/cdkd#8836).
  */
 export interface ResourceDeadlineOptions {
   /** Milliseconds after which to fire `onWarn` once. */
@@ -267,4 +270,21 @@ export function enclosingDeadlineExpired(): boolean {
  */
 export function enclosingDeadlineRemainingMs(): number {
   return deadlineScope.getStore()?.remainingMs() ?? Number.POSITIVE_INFINITY;
+}
+
+/**
+ * A retry loop's backoff under the per-resource deadline (go-to-k/cdkd#8836):
+ * sleeps `ms`, or only what is left of the enclosing deadline, and answers
+ * whether the loop may send another attempt. `false` once the deadline has
+ * fired, before or during the sleep; the caller then rethrows its last error
+ * instead of re-sending. Outside any deadline it is a plain sleep answering
+ * `true`. `sleep` is injectable for a provider's test-swappable sleep.
+ */
+export async function sleepWithinDeadline(
+  ms: number,
+  sleep: (ms: number) => Promise<void> = (t) => new Promise((resolve) => setTimeout(resolve, t))
+): Promise<boolean> {
+  if (enclosingDeadlineExpired()) return false;
+  await sleep(Math.min(ms, enclosingDeadlineRemainingMs()));
+  return !enclosingDeadlineExpired();
 }

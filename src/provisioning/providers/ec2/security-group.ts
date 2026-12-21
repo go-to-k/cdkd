@@ -42,6 +42,7 @@ import type { EC2Provider } from '../ec2-provider.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
 import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
+import { sleepWithinDeadline } from '../../../deployment/resource-deadline.js';
 import {
   holdsIpv6DefaultEgress,
   isAllTrafficIpv6EgressRule,
@@ -510,8 +511,9 @@ export async function deleteSecurityGroup(
         this.logger.debug(
           `SecurityGroup ${physicalId} has dependent objects (attempt ${attempt}/${maxAttempts}), retrying in ${attempt * 5}s...`
         );
-        await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
-        continue;
+        // go-to-k/cdkd#8836: no further DeleteSecurityGroup once the
+        // per-resource deadline has reported this delete as timed out.
+        if (await sleepWithinDeadline(attempt * 5000)) continue;
       }
       const cause = error instanceof Error ? error : undefined;
       throw this.wrapDeleteError(

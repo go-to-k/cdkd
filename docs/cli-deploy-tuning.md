@@ -89,6 +89,10 @@ to bump the budget for this resource type only, or --verbose to see the
 underlying provider activity.
 ```
 
+After the timeout, cdkd sends no new attempt for that operation: a retry that
+was waiting stops. An AWS call already in flight when the timeout fired may
+still finish on the AWS side.
+
 ### Value format
 
 Both flags are repeatable, and each use takes one of two forms:

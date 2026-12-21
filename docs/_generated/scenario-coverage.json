@@ -3498,6 +3498,11 @@
       "scenarios": []
     },
     {
+      "name": "resource-timeout-stops-retries",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "retain-orphan-redeploy",
       "annotated": false,
       "scenarios": []
@@ -5495,6 +5500,7 @@
     "replacement-rename-onto-holder",
     "require-approval-broadening",
     "resource-policy-fresh-principal",
+    "resource-timeout-stops-retries",
     "retain-orphan-redeploy",
     "retain-orphan-secret",
     "role-arn-default-region",

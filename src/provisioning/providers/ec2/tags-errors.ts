@@ -29,6 +29,7 @@ import {
 } from './common.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { sleepWithinDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * Send one of the nine tagged creates (go-to-k/cdkd#4971) with the template's
@@ -304,7 +305,11 @@ export async function withDependencyViolationRetry<T>(
       this.logger.debug(
         `${opts.description}: dependency still mapped (attempt ${attempt}, retrying in ${sleepMs}ms): ${message}`
       );
-      await this.sleep(sleepMs);
+      // go-to-k/cdkd#8836: once the per-resource deadline has reported the
+      // operation as timed out, re-send nothing behind it.
+      if (!(await sleepWithinDeadline(sleepMs, (ms) => this.sleep(ms)))) {
+        throw markNonRetryable(error as Error);
+      }
       delay = Math.min(delay * 2, maxDelayMs);
     }
   }

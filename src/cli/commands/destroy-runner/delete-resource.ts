@@ -37,7 +37,12 @@ import { slowCcOperationTimeoutMs } from '../../../provisioning/slow-cc-operatio
 import { shouldRetainResource, type ResourceState, type StackState } from '../../../types/state.js';
 import type { ResourceDeleteResult } from '../../../types/resource.js';
 import { extractDeploymentEventError } from '../../../types/deployment-events.js';
-import { formatWarnElapsed, withResourceDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineExpired,
+  formatWarnElapsed,
+  sleepWithinDeadline,
+  withResourceDeadline,
+} from '../../../deployment/resource-deadline.js';
 import { recordedReferenceRegions } from '../../../deployment/reference-provenance-record.js';
 import {
   isRetryableDeleteFailure,
@@ -560,12 +565,14 @@ export async function deleteStackResource(
             // a `warn` and a `debug`.
             const classify = retryClassificationText(retryError);
             const isRetryable = isRetryableDeleteFailure(retryError, classify);
-            if (!isRetryable || attempt >= maxAttempts) break;
+            // go-to-k/cdkd#8836: once `--resource-timeout` has reported this
+            // delete as timed out, start no new attempt behind it.
+            if (!isRetryable || attempt >= maxAttempts || enclosingDeadlineExpired()) break;
             const delay = 5000 * Math.pow(2, attempt);
             logger.debug(
               `  ⏳ Retrying delete ${displaySafe(logicalId)} in ${delay / 1000}s (attempt ${attempt + 1}/${maxAttempts})`
             );
-            await new Promise((resolve) => setTimeout(resolve, delay));
+            if (!(await sleepWithinDeadline(delay))) break;
           }
         }
         if (lastDeleteError) throw lastDeleteError;

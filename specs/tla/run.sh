@@ -141,6 +141,9 @@ BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
 # kms-pending-deletion/CdkdKmsPendingDeletion.tla (#8786).
 CI_CONFIGS="$CI_CONFIGS kms-pending-deletion/P"
 BUG_CONFIGS="$BUG_CONFIGS kms-pending-deletion/P-prefix:NoSilentPending kms-pending-deletion/P-destroy-prefix:NoStuckDestroy"
+# deadline-retry/CdkdDeadlineRetry.tla (#8836).
+CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
+BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"
 
 module_for() {
   case "$1" in
@@ -181,6 +184,7 @@ module_for() {
     arming-identity) echo CdkdArmingIdentity.tla ;;
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
+    deadline-retry) echo CdkdDeadlineRetry.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac

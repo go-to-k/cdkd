@@ -1,0 +1,126 @@
+import { describe, it, expect, vi } from 'vite-plus/test';
+import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import type { LockManager } from '../../../src/state/lock-manager.js';
+import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import type { AwsClients } from '../../../src/utils/aws-clients.js';
+import type { StackState } from '../../../src/types/state.js';
+
+/**
+ * go-to-k/cdkd#8836: once `--resource-timeout` has reported a destroy's delete
+ * as timed out, the destroy runner's retry loop starts no new attempt behind
+ * it. Before the fix it slept and re-sent the delete twice more (a security
+ * group refused `DependencyViolation` kept the run alive for minutes past the
+ * reported timeout).
+ */
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const logger: Record<string, unknown> = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  };
+  logger['child'] = () => logger;
+  return { getLogger: () => logger };
+});
+vi.mock('../../../src/utils/live-renderer.js', () => ({
+  getLiveRenderer: () => ({
+    start: vi.fn(),
+    stop: vi.fn(),
+    addTask: vi.fn(),
+    removeTask: vi.fn(),
+    updateTaskLabel: vi.fn(),
+    printAbove: (fn: () => void) => fn(),
+  }),
+}));
+
+import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
+
+await loadProviderClasses();
+
+const dependencyViolation = (): Error =>
+  Object.assign(new Error('DependencyViolation: resource sg-1 has a dependent object'), {
+    name: 'DependencyViolation',
+  });
+
+function run(timeoutMs: number) {
+  // Each attempt takes 150 ms and is refused with a retryable refusal.
+  const provider = {
+    delete: vi.fn(
+      () =>
+        new Promise((_resolve, reject) => setTimeout(() => reject(dependencyViolation()), 150))
+    ),
+  };
+  const state: StackState = {
+    version: 7,
+    stackName: 'S',
+    region: 'us-east-1',
+    resources: {
+      Sg: {
+        physicalId: 'sg-1',
+        resourceType: 'AWS::EC2::SecurityGroup',
+        properties: {},
+        attributes: {},
+        dependencies: [],
+        provisionedBy: 'sdk',
+      },
+    },
+    outputs: {},
+    lastModified: 0,
+  };
+  const ctx = {
+    stateBackend: {
+      deleteState: vi.fn().mockResolvedValue(undefined),
+      getState: vi.fn(async () => ({ state, etag: 'e' })),
+      saveState: vi.fn().mockResolvedValue('e2'),
+    } as unknown as S3StateBackend,
+    lockManager: {
+      acquireLock: vi.fn().mockResolvedValue(true),
+      releaseLock: vi.fn().mockResolvedValue(undefined),
+    } as unknown as LockManager,
+    providerRegistry: {
+      getProviderFor: vi.fn(() => ({ provider, provisionedBy: 'sdk' })),
+    } as unknown as ProviderRegistry,
+    baseAwsClients: {} as unknown as AwsClients,
+    baseRegion: 'us-east-1',
+    stateBucket: 'state-bucket',
+    skipConfirmation: true,
+    resourceWarnAfterMs: 20,
+    resourceTimeoutMs: timeoutMs,
+  };
+  return { provider, done: runDestroyForStack('S', state, ctx) };
+}
+
+describe('destroy runner: no new delete attempt after --resource-timeout (#8836)', () => {
+  it('sends the delete once when the deadline fired during the first attempt', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const { provider, done } = run(100);
+      // The destroy reaches the delete through real I/O; only then move time.
+      await vi.waitFor(() => expect(provider.delete).toHaveBeenCalled());
+      // Past the timeout, the first attempt's refusal, and the whole 5 s + 10 s
+      // + 20 s backoff the loop would otherwise sleep.
+      await vi.advanceTimersByTimeAsync(40_000);
+      const result = await done;
+      expect(result.errorCount).toBe(1);
+      expect(provider.delete).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still retries a retryable refusal inside the deadline', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const { provider, done } = run(60_000);
+      await vi.waitFor(() => expect(provider.delete).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(40_000);
+      const result = await done;
+      expect(result.errorCount).toBe(1);
+      expect(provider.delete).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

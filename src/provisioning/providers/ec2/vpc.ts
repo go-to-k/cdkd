@@ -61,6 +61,7 @@ import {
   vpcIpamReleaseWait,
 } from './common.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { sleepWithinDeadline } from '../../../deployment/resource-deadline.js';
 import {
   immutablePropertyChange,
   warnImmutablesKeptOnRevert,
@@ -696,8 +697,9 @@ export async function deleteVpc(
         this.logger.debug(
           `VPC ${physicalId} has dependencies (attempt ${attempt}/${maxAttempts}), retrying in ${attempt * 5}s...`
         );
-        await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
-        continue;
+        // go-to-k/cdkd#8836: no further DeleteVpc once the per-resource
+        // deadline has reported this delete as timed out.
+        if (await sleepWithinDeadline(attempt * 5000)) continue;
       }
       const cause = error instanceof Error ? error : undefined;
       throw this.wrapDeleteError(

@@ -46,6 +46,7 @@ import {
 } from './retryable-errors/fresh-principal-provenance.js';
 import { isNeverClearingRoleRefusal } from './retryable-errors/fresh-role-patterns.js';
 import { isNameCollisionError } from './retryable-errors/name-collision.js';
+import { enclosingDeadlineExpired } from './resource-deadline.js';
 
 export interface RetryLogger {
   debug(message: string): void;
@@ -754,6 +755,17 @@ export async function withRetry<T>(
         throw settle(error);
       }
 
+      // go-to-k/cdkd#8836: the per-resource deadline (`--resource-timeout`)
+      // has already reported this operation as timed out and moved on, so a
+      // NEW attempt would mutate AWS behind a run that decided its outcome --
+      // and keep the command alive for the rest of this budget. The attempt in
+      // flight when it fired is the accepted residual (`resource-deadline.ts`);
+      // starting another is not. No-op outside a deadline.
+      if (enclosingDeadlineExpired()) {
+        opts.logger?.debug(`  ${shownId}: not retrying - its --resource-timeout has passed`);
+        throw settle(error);
+      }
+
       const delay = propagation
         ? Math.min(
             IAM_PROPAGATION_INITIAL_DELAY_MS * Math.pow(2, attempt),
@@ -814,8 +826,11 @@ export async function withRetry<T>(
             opts.onInterrupted ? opts.onInterrupted() : new Error('Interrupted')
           );
         }
+        // go-to-k/cdkd#8836: the deadline can pass during the backoff too.
+        if (enclosingDeadlineExpired()) throw settle(error);
         await sleep(Math.min(1000, delay - waited));
       }
+      if (enclosingDeadlineExpired()) throw settle(error);
 
       // Advanced only after the wait COMPLETED, so an interrupt mid-sleep
       // cannot inflate the summary with a wait that never happened.
