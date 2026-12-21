@@ -14,31 +14,56 @@ function sortedStrings(value: unknown): unknown {
 }
 
 /**
- * One condition without its legacy top-level `Values` when a `*Config`
- * member sits beside it and the `Values` is empty or holds the config's
- * `Values` in any order (the read-back echo). Anything else, including a
- * `Values` that differs from the config's, is returned as is.
+ * The `*Config` member of a listener-rule condition whose `member` the
+ * condition's legacy top-level `member` (`Values` by default) echoes: AWS
+ * reads a condition back in both spellings, the top-level one empty or
+ * holding the config's in any order. `undefined` when the condition holds no
+ * such pair (no top-level `member`, no `*Config` object, or a value that
+ * differs from every config's). The ONE predicate of the patch below and of
+ * the drift comparator's spelling fold
+ * (`drift-listener-rule-condition-echo.ts`, go-to-k/cdkd#8827).
  */
-function withoutEchoedValues(condition: unknown): unknown {
-  if (!isPlainObject(condition) || !Object.prototype.hasOwnProperty.call(condition, 'Values')) {
-    return condition;
+export function echoedConditionConfig(condition: unknown, member = 'Values'): string | undefined {
+  if (!isPlainObject(condition) || !Object.prototype.hasOwnProperty.call(condition, member)) {
+    return undefined;
   }
-  const values = condition['Values'];
+  const values = condition[member];
   const isEmpty = Array.isArray(values) && values.length === 0;
-  const echoed = Object.entries(condition).some(
+  return Object.entries(condition).find(
     ([key, value]) =>
       key.endsWith('Config') &&
       isPlainObject(value) &&
-      (isEmpty || isDeepStrictEqual(sortedStrings(value['Values']), sortedStrings(values)))
-  );
-  if (!echoed) return condition;
-  const { Values: _echo, ...rest } = condition;
-  return rest;
+      (isEmpty || isDeepStrictEqual(sortedStrings(value[member]), sortedStrings(values)))
+  )?.[0];
+}
+
+/**
+ * The condition members a `*Config` member also holds, so a read can echo
+ * them at the top level: `Values` and `RegexValues` (the registry schema's
+ * pairs; `drift-listener-rule-condition-echo-population-8827.test.ts`).
+ */
+export const CONDITION_ECHO_MEMBERS: readonly string[] = ['RegexValues', 'Values'];
+
+/**
+ * One condition without each top-level member ({@link CONDITION_ECHO_MEMBERS})
+ * that a `*Config` member beside it echoes: empty, or the config's values in
+ * any order (the read-back echo). Anything else, including a top-level value
+ * that differs from the config's, is returned as is.
+ */
+function withoutEchoedValues(condition: unknown): unknown {
+  if (!isPlainObject(condition)) return condition;
+  let out: Record<string, unknown> = condition;
+  for (const member of CONDITION_ECHO_MEMBERS) {
+    if (echoedConditionConfig(out, member) === undefined) continue;
+    const { [member]: _echo, ...rest } = out;
+    out = rest;
+  }
+  return out;
 }
 
 /**
  * The conditions as `ModifyRule` takes them: each read-back echo of a
- * `*Config` member's `Values` dropped (`withoutEchoedValues`). Shared with the
+ * `*Config` member's `Values` / `RegexValues` dropped (`withoutEchoedValues`). Shared with the
  * emulator's SDK provider (go-to-k/cdkd#8391), whose `drift --revert` desired
  * bag is the same read-back.
  */

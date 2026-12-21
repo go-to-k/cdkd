@@ -12,11 +12,14 @@ import type { Construct } from 'constructs';
  * duplicate `Values` used to make `ModifyRule` refuse. It also gives RuleC a
  * second condition (go-to-k/cdkd#7271): after a later `drift --revert` AWS
  * reads that rule's two conditions back in the other order.
+ * `CDKD_TEST_UPDATE=swap` swaps RuleA's and RuleB's priorities, an update
+ * `ModifyRule` refuses, so the deploy fails and rolls back (go-to-k/cdkd#8827).
  */
 export class AlbListenerRuleUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const isUpdate = process.env['CDKD_TEST_UPDATE'] === 'true';
+    const isSwap = process.env['CDKD_TEST_UPDATE'] === 'swap';
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 2,
@@ -35,7 +38,7 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
 
     new elbv2.ApplicationListenerRule(this, 'RuleA', {
       listener,
-      priority: 10,
+      priority: isSwap ? 20 : 10,
       conditions: [
         elbv2.ListenerCondition.pathPatterns(['/a*']),
         elbv2.ListenerCondition.httpHeader('X-Fixture', ['yes']),
@@ -47,7 +50,7 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
     });
     new elbv2.ApplicationListenerRule(this, 'RuleB', {
       listener,
-      priority: isUpdate ? 25 : 20,
+      priority: isUpdate ? 25 : isSwap ? 10 : 20,
       conditions: [
         elbv2.ListenerCondition.hostHeaders(['b.example.com']),
         elbv2.ListenerCondition.pathPatterns(['/b*']),

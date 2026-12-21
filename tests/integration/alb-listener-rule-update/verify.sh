@@ -182,6 +182,56 @@ expect_rule "${RULE_B}" "20 rule-b /b*,b.example.com" "RuleB after the create"
 RULE_C=$(rule_arn RuleC) || exit 1
 expect_rule "${RULE_C}" "30 rule-c /c*" "RuleC after the create"
 
+echo "==> Swap RuleA's and RuleB's priorities: the update fails, rolls back, and the conditions settle (#8827)"
+# ModifyRule refuses the swap (each priority is still held by the other rule),
+# so the deploy fails and the rollback re-sends the rules' pre-deploy
+# properties. AWS reads each condition back in two spellings (PathPatternConfig
+# and the legacy Values); before the fix that read never matched the template,
+# so the rollback warned the Conditions were not yet applied, kept them
+# unsettled, and cdkd drift reported both rules.
+SWAP_LOG="${OIDC_TMP}/swap.log"
+SWAP_A_ID=$(state_json | jq -r --arg p "${STACK}/RuleA/Resource" '.resources | to_entries[] | select(.value.constructPath == $p) | .key') || exit 1
+SWAP_B_ID=$(state_json | jq -r --arg p "${STACK}/RuleB/Resource" '.resources | to_entries[] | select(.value.constructPath == $p) | .key') || exit 1
+[ -n "${SWAP_A_ID}" ] && [ -n "${SWAP_B_ID}" ] || { echo "FAIL: no RuleA / RuleB record in state" >&2; exit 1; }
+if CDKD_TEST_UPDATE=swap node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${SWAP_LOG}" 2>&1; then
+  echo "FAIL: the priority swap deployed; the arm needs a refused update" >&2; exit 1
+fi
+grep -q 'One or more priorities not found' "${SWAP_LOG}" \
+  || { echo "FAIL: the swap failed for another reason:" >&2; tail -20 "${SWAP_LOG}" >&2; exit 1; }
+# Both rules' failed updates must have left Conditions unsettled and the
+# rollback must have re-sent and reverted them, or the arm proves nothing.
+for id in "${SWAP_A_ID}" "${SWAP_B_ID}"; do
+  grep -q "Rollback: reverting what the failed UPDATE of ${id} .*left unsettled (.*Conditions" "${SWAP_LOG}" \
+    || { echo "FAIL: the rollback did not re-send ${id}'s Conditions (wording changed?):" >&2; tail -20 "${SWAP_LOG}" >&2; exit 1; }
+  grep -q "Rollback: ${id} reverted successfully" "${SWAP_LOG}" \
+    || { echo "FAIL: the rollback did not revert ${id}:" >&2; tail -20 "${SWAP_LOG}" >&2; exit 1; }
+done
+if grep -q 'does not yet show the requested Conditions' "${SWAP_LOG}"; then
+  echo "FAIL: the rollback left Conditions unsettled:" >&2; grep 'does not yet show' "${SWAP_LOG}" >&2; exit 1
+fi
+# Sentinel: a "keeps it unsettled" warning whose wording no longer matches the
+# grep above would pass it silently.
+KEPT=$(grep 'keeps it unsettled' "${SWAP_LOG}" || true)
+if [ -n "${KEPT}" ] && grep -qv 'does not yet show the requested' <<<"${KEPT}"; then
+  echo "FAIL: an unsettled warning in an unexpected wording:" >&2; printf '%s\n' "${KEPT}" >&2; exit 1
+fi
+expect_rule "${RULE_A}" "10 rule-a-v1 /a*,X-Fixture,yes" "RuleA after the failed swap"
+expect_rule "${RULE_B}" "20 rule-b /b*,b.example.com" "RuleB after the failed swap"
+UNSETTLED=$(state_json | jq -c '[.resources | to_entries[] | select((.value.unsettledProperties // []) | length > 0) | .key]') || exit 1
+[ "${UNSETTLED}" = "[]" ] || { echo "FAIL: records left unsettled after the rollback: ${UNSETTLED}" >&2; exit 1; }
+# drift must exit 0 with both rules compared clean (drifted_ids alone also
+# reads an unsupported or uncompared rule as clean).
+SWAP_DRIFT_RC=0
+SWAP_DRIFT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || SWAP_DRIFT_RC=$?
+[ "${SWAP_DRIFT_RC}" = 0 ] || { echo "FAIL: drift exited ${SWAP_DRIFT_RC} after the failed swap: ${SWAP_DRIFT}" >&2; exit 1; }
+jq -e --arg stack "${STACK}" --arg a "${SWAP_A_ID}" --arg b "${SWAP_B_ID}" '
+  [.[] | select(.stack == $stack)] | length == 1 and (.[0] |
+    (.drifted | length) == 0 and (.notCompared | length) == 0 and (.notSupported | length) == 0 and
+    ([.clean[].logicalId] | index($a) != null and index($b) != null))
+' <<<"${SWAP_DRIFT}" >/dev/null || { echo "FAIL: drift did not compare both rules clean: ${SWAP_DRIFT}" >&2; exit 1; }
+echo "    OK: the rollback re-sent and settled both rules, and drift compares them clean"
+
 echo "==> Change RuleA's action and RuleB's priority, conditions unchanged (#6663)"
 # Before the fix both updates failed: "You cannot provide both Values and
 # 'PathPatternConfig' for a condition of type 'path-pattern'".
