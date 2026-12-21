@@ -12,17 +12,10 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   extractGetAttRefs,
   hasComputedGetAtt,
+  inPlaceMoveVerdict,
   recordedAndDesiredOf,
 } from '../analyzer/diff-calculator/in-place-promotion.js';
-import {
-  HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
-  HAND_IN_PLACE_UPDATE_STATUS_ATTRS,
-  IN_PLACE_UPDATE_DERIVED_ATTRS,
-  IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES,
-  REF_READ,
-  attributeMovedByChangedProperty,
-} from '../analyzer/diff-calculator/shared.js';
-import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from '../analyzer/diff-calculator/in-place-cc-derived-attrs.generated.js';
+import { REF_READ } from '../analyzer/diff-calculator/shared.js';
 import {
   REF_ARN_ATTRIBUTE_HEALED,
   snsTopicPolicyRefFromPhysicalId,
@@ -451,9 +444,9 @@ export async function findChangedDeferredExports(
 
 /**
  * Whether an in-place `change` of a resource that is not a custom resource
- * may move one of `reads` (attribute names, or `REF_READ`):
- * `promoteInPlaceAttributeDependents`'s arms 1-3 and 6. Arm 4, any read of a custom
- * resource, is deferred by the caller (go-to-k/cdkd#6865).
+ * may move one of `reads`: the diff's own rule, {@link inPlaceMoveVerdict}
+ * (go-to-k/cdkd#8790). Arm 4, any read of a custom resource, is deferred by
+ * the caller (go-to-k/cdkd#6865).
  */
 function inPlaceUpdateMayMove(
   change: ResourceChange,
@@ -464,50 +457,13 @@ function inPlaceUpdateMayMove(
   // go-to-k/cdkd#7575: the upstream record's attributes, for a move test.
   recordedAttributes?: Readonly<Record<string, unknown>>
 ): 'changed' | 'after-update' | 'unchanged' {
-  const type = change.resourceType;
-  // A generated Cloud Control row, or an SDK type's operational status
-  // (go-to-k/cdkd#7007), is judged against the value the update recorded.
-  const afterUpdate = [
-    ...(Object.hasOwn(CC_IN_PLACE_UPDATE_DERIVED_ATTRS, type)
-      ? CC_IN_PLACE_UPDATE_DERIVED_ATTRS[type]!
-      : []),
-    ...(Object.hasOwn(HAND_IN_PLACE_UPDATE_STATUS_ATTRS, type)
-      ? HAND_IN_PLACE_UPDATE_STATUS_ATTRS[type]!
-      : []),
-    // go-to-k/cdkd#7285: a revision ARN, which the type's `Ref` is too.
-    ...(Object.hasOwn(HAND_IN_PLACE_UPDATE_REVISION_ATTRS, type)
-      ? [...HAND_IN_PLACE_UPDATE_REVISION_ATTRS[type]!, REF_READ]
-      : []),
-  ];
-  let deferred = false;
-  const changed = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
-  const derived = Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTRS, type)
-    ? IN_PLACE_UPDATE_DERIVED_ATTRS[type]
-    : undefined;
-  const prefixes = Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES, type)
-    ? IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES[type]
-    : undefined;
-  for (const attr of reads) {
-    if (attr === REF_READ && !afterUpdate.includes(attr)) continue;
-    if (changed.has(attr)) return 'changed';
-    if (derived?.has(attr) === true && !afterUpdate.includes(attr)) return 'changed';
-    if (
-      attributeMovedByChangedProperty(
-        type,
-        attr,
-        changed,
-        (prop) => recordedAndDesiredOf(change, prop, changes, replaces, conditions),
-        recordedAttributes
-      )
-    ) {
-      return 'changed';
-    }
-    if (prefixes?.some((prefix) => attr.startsWith(prefix)) === true) return 'changed';
-    // A generated Cloud Control row or an SDK status (only one) is judged
-    // against the value the update recorded; a hand row above is a known move.
-    if (afterUpdate.includes(attr)) deferred = true;
-  }
-  return deferred ? 'after-update' : 'unchanged';
+  return inPlaceMoveVerdict(
+    change.resourceType,
+    reads,
+    new Set((change.propertyChanges ?? []).map((pc) => pc.path)),
+    (prop) => recordedAndDesiredOf(change, prop, changes, replaces, conditions),
+    () => recordedAttributes
+  );
 }
 
 function holdsDynamicReference(value: unknown): boolean {

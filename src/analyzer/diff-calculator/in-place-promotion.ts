@@ -1,4 +1,5 @@
 import { subTarget } from '../../utils/sub-target.js';
+import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
 import { takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
@@ -6,6 +7,8 @@ import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
 import type { DiffCalculator } from '../diff-calculator.js';
 import {
   type SyntheticCreateOnly,
+  HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
+  HAND_IN_PLACE_UPDATE_STATUS_ATTRS,
   IN_PLACE_UPDATE_DERIVED_ATTRS,
   IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES,
   attributeMovedByChangedProperty,
@@ -232,76 +235,90 @@ function readsMovingAttribute(
   valuesOf: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
   attributesOf?: () => Readonly<Record<string, unknown>> | undefined
 ): boolean {
-  // Arm 1: the referenced attribute names a property that changed.
-  if (changedProps && [...attrs].some((attr) => changedProps.has(attr))) {
-    return true;
-  }
-  // Arm 2 (issue #985): the referenced attribute is a derived read-only
-  // attribute of the upstream's type that an in-place UPDATE side-effects
-  // (e.g. LaunchTemplate LatestVersionNumber) — regardless of WHICH
-  // property changed, since any in-place edit can bump it.
-  //
-  // `Object.hasOwn` on both tables: the type is template text, and a
-  // bare lookup of `constructor` answers with `Object`'s own function.
-  const derivedAttrs =
-    upstreamType !== undefined && Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTRS, upstreamType)
-      ? IN_PLACE_UPDATE_DERIVED_ATTRS[upstreamType]
-      : undefined;
-  if (derivedAttrs && [...attrs].some((attr) => derivedAttrs.has(attr))) {
-    return true;
-  }
-  // Arm 2b (go-to-k/cdkd#6913): a derived attribute that moves only
-  // with a NAMED property (`IN_PLACE_UPDATE_ATTRS_MOVED_BY`).
-  if (
-    upstreamType !== undefined &&
-    changedProps &&
-    [...attrs].some((attr) =>
-      attributeMovedByChangedProperty(upstreamType, attr, changedProps, valuesOf, attributesOf?.())
-    )
-  ) {
-    return true;
-  }
-  // Arm 3 (issue #3631): a derived attribute FAMILY, matched by prefix —
-  // a nested stack's `Outputs.<Key>`, which a child-only change moves.
-  // Always speculative: which outputs move is the child deploy's to
-  // decide. A reader of a `NoEcho` output (persisted `***`, issue #2274)
-  // is promoted too; the method doc says what the engine then does with
-  // it (go-to-k/cdkd#3662). A promoted reader also re-runs everything
-  // the engine does before its no-change skip, e.g. fetching its
-  // `{{resolve:...}}` references again.
-  const derivedPrefixes =
-    upstreamType !== undefined && Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES, upstreamType)
-      ? IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES[upstreamType]
-      : undefined;
-  if (
-    derivedPrefixes &&
-    [...attrs].some((attr) => derivedPrefixes.some((prefix) => attr.startsWith(prefix)))
-  ) {
-    return true;
+  if (upstreamType === undefined) {
+    // Arm 1 only: with no type, no table answers.
+    return changedProps !== undefined && [...attrs].some((attr) => changedProps.has(attr));
   }
   // Arm 4 (go-to-k/cdkd#3662): EVERY attribute of a custom resource. Its
   // attributes are the handler's response `Data`, which an in-place
-  // update re-runs, and none of them is a template property, so arms 1-3
-  // never see one. Speculative like arm 3: the engine re-resolves the
-  // reader against what the handler returned and skips it when nothing
-  // moved, except for a `NoEcho` value, whose `***` compares equal to
-  // any other.
-  //
-  // The same holds for its `Ref` (go-to-k/cdkd#3722): the handler may
-  // answer an Update with a new `PhysicalResourceId`.
+  // update re-runs, and none of them is a template property, so the
+  // other arms never see one. Speculative like arm 3: the engine
+  // re-resolves the reader against what the handler returned and skips it
+  // when nothing moved, except for a `NoEcho` value, whose `***` compares
+  // equal to any other. The same holds for its `Ref` (go-to-k/cdkd#3722):
+  // the handler may answer an Update with a new `PhysicalResourceId`.
   if (
-    upstreamType !== undefined &&
-    (upstreamType.startsWith('Custom::') || upstreamType === 'AWS::CloudFormation::CustomResource')
+    upstreamType.startsWith('Custom::') ||
+    upstreamType === 'AWS::CloudFormation::CustomResource'
   ) {
     return true;
   }
-  // Arm 6 (go-to-k/cdkd#7285): a `Ref` whose value is a revision ARN an
-  // in-place update can move. Speculative like arm 4: the engine
-  // re-resolves the reader and skips it when the update minted none.
-  if (upstreamType !== undefined && attrs.has(REF_READ) && refMovedByInPlaceUpdate(upstreamType)) {
-    return true;
+  return (
+    inPlaceMoveVerdict(upstreamType, attrs, changedProps ?? new Set(), valuesOf, attributesOf) !==
+    'unchanged'
+  );
+}
+
+/**
+ * go-to-k/cdkd#8790: whether an in-place update of a `type` resource (not a
+ * custom resource: arm 4 is each caller's) that changed `changed` may move
+ * one of `reads` (attribute names, or `REF_READ`). The ONE rule behind the
+ * diff's promotion of a same-stack reader, its cross-stack preview, and the
+ * deploy's export-change guard (`export-change-guard.ts`); a copy per caller
+ * let them disagree (#8789).
+ *
+ * - `changed`: a read is a known move. Arm 1, the read names a changed
+ *   property; arm 2, a derived attribute any in-place update side-effects
+ *   (issue #985); arm 2b, one a NAMED property moves (go-to-k/cdkd#6913);
+ *   arm 3, a derived attribute family by prefix (issue #3631).
+ * - `after-update`: no known move, but a read only the update's result can
+ *   judge: a generated Cloud Control row or an SDK operational status
+ *   (go-to-k/cdkd#7007), or a revision ARN and the type's `Ref` (arm 6,
+ *   go-to-k/cdkd#7285). The diff counts it as a move; the guard compares
+ *   the value the update recorded.
+ */
+export function inPlaceMoveVerdict(
+  type: string,
+  reads: ReadonlySet<string>,
+  changed: ReadonlySet<string>,
+  valuesOf: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
+  // go-to-k/cdkd#7575: the upstream record's attributes, for a move test.
+  attributesOf?: () => Readonly<Record<string, unknown>> | undefined
+): 'changed' | 'after-update' | 'unchanged' {
+  const afterUpdate = [
+    ...(Object.hasOwn(CC_IN_PLACE_UPDATE_DERIVED_ATTRS, type)
+      ? CC_IN_PLACE_UPDATE_DERIVED_ATTRS[type]!
+      : []),
+    ...(Object.hasOwn(HAND_IN_PLACE_UPDATE_STATUS_ATTRS, type)
+      ? HAND_IN_PLACE_UPDATE_STATUS_ATTRS[type]!
+      : []),
+    ...(refMovedByInPlaceUpdate(type)
+      ? [...HAND_IN_PLACE_UPDATE_REVISION_ATTRS[type]!, REF_READ]
+      : []),
+  ];
+  // `Object.hasOwn` on every table: the type is template text, and a bare
+  // lookup of `constructor` answers with `Object`'s own function.
+  const derived = Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTRS, type)
+    ? IN_PLACE_UPDATE_DERIVED_ATTRS[type]
+    : undefined;
+  const prefixes = Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES, type)
+    ? IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES[type]
+    : undefined;
+  let deferred = false;
+  for (const attr of reads) {
+    if (attr === REF_READ && !afterUpdate.includes(attr)) continue;
+    if (changed.has(attr)) return 'changed';
+    if (derived?.has(attr) === true && !afterUpdate.includes(attr)) return 'changed';
+    if (attributeMovedByChangedProperty(type, attr, changed, valuesOf, attributesOf?.())) {
+      return 'changed';
+    }
+    // Arm 3 is always speculative: which outputs move is the child deploy's
+    // to decide. A reader of a `NoEcho` output is promoted too
+    // (go-to-k/cdkd#3662).
+    if (prefixes?.some((prefix) => attr.startsWith(prefix)) === true) return 'changed';
+    if (afterUpdate.includes(attr)) deferred = true;
   }
-  return false;
+  return deferred ? 'after-update' : 'unchanged';
 }
 
 /**
