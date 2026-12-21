@@ -448,7 +448,18 @@ function withSecretsMasked(err: unknown, secrets: readonly string[]): unknown {
   if (typeof err.stack === 'string') err.stack = maskSecretSegmentsDeep(err.stack, secrets);
   const fields = err as unknown as Record<string, unknown>;
   for (const key of Object.keys(fields)) {
-    fields[key] = maskSecretSegmentsDeep(fields[key], secrets);
+    // A field the walk cannot copy (a cyclic HTTP response, a read-only
+    // property) must not replace the real failure: drop it instead, and leave
+    // it only when it cannot be dropped either.
+    try {
+      fields[key] = maskSecretSegmentsDeep(fields[key], secrets);
+    } catch {
+      try {
+        delete fields[key];
+      } catch {
+        // Non-configurable: nothing more can be done without losing `err`.
+      }
+    }
   }
   return err;
 }

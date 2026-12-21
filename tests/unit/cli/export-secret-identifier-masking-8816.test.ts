@@ -209,6 +209,31 @@ describe('IMPORT failure text masks a credential identifier CloudFormation quote
     expect(inspect(error, { depth: 10 })).not.toContain(KEY);
   });
 
+  it('keeps the real failure when a field cannot be masked (a cyclic response)', async () => {
+    const cyclic: Record<string, unknown> = { reason: QUOTING };
+    cyclic['self'] = cyclic;
+    const client = cfn({
+      CreateChangeSetCommand: () => ({}),
+      DescribeChangeSetCommand: () => ({ Status: 'CREATE_COMPLETE', ExecutionStatus: 'AVAILABLE' }),
+      ExecuteChangeSetCommand: () => {
+        throw Object.assign(new Error('ValidationError'), { $response: cyclic, code: 'X' });
+      },
+      DescribeStackEventsCommand: () => ({ StackEvents: [] }),
+      DeleteChangeSetCommand: () => ({}),
+    });
+    const error = await submitImportChangeSet(
+      client,
+      'S',
+      { Resources: {} },
+      [KEY_IMPORT],
+      []
+    ).catch((e: unknown) => e as Error & { code?: string; $response?: unknown });
+    expect(error?.message).toBe('ValidationError');
+    expect(error?.code).toBe('X');
+    expect(error?.$response).toBeUndefined();
+    expect(inspect(error, { depth: 10 })).not.toContain(KEY);
+  });
+
   it('each per-resource ResourceStatusReason in the execute-failure summary', async () => {
     const client = cfn({
       CreateChangeSetCommand: () => ({}),
