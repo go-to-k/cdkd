@@ -43,6 +43,25 @@ function lastGuardrailPolicy13(policy: string, others: string[]): CcRemovalMeasu
   );
 }
 
+/**
+ * A Storage Gateway file share holds one encryption setting under three keys
+ * (#8801): `EncryptionType`, the deprecated `KMSEncrypted`, and `KMSKey`. A
+ * removal of `EncryptionType` beside a declared `KMSKey` fails under
+ * CloudFormation ("KMSKey is set, but EncryptionType is set to SseS3") while
+ * Cloud Control exits 0 and AWS keeps SseKms. A `KMSKey` removal with the
+ * other two undeclared reset all three under CloudFormation; Cloud Control's
+ * read model still holds them (from an earlier removal, or a record written
+ * before this row), so they are removed with it.
+ */
+const SGW_ENCRYPTION_13 = {
+  EncryptionType: refused13(
+    'Storage Gateway keeps SSE-KMS while KMSKey is declared, and CloudFormation fails the update (KMSKey is set, but EncryptionType is set to SseS3)',
+    'keep EncryptionType, or remove KMSKey (and KMSEncrypted) in the same deploy to return to SSE-S3',
+    { onlyWhileDeclared: ['KMSKey'] }
+  ),
+  KMSKey: { ...RESET_13, removeReadBack: ['EncryptionType', 'KMSEncrypted'] },
+} as const satisfies Record<string, CcRemovalMeasurement>;
+
 export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
 > = [
@@ -688,6 +707,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
       CacheAttributes: KEPT_13,
       ClientList: KEPT_13,
       DefaultStorageClass: RESET_13,
+      ...SGW_ENCRYPTION_13,
       FileShareName: KEPT_13,
       GuessMIMETypeEnabled: KEPT_13,
       NFSFileShareDefaults: KEPT_13,
@@ -706,6 +726,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
       CacheAttributes: KEPT_13,
       CaseSensitivity: RESET_13,
       DefaultStorageClass: RESET_13,
+      ...SGW_ENCRYPTION_13,
       FileShareName: KEPT_13,
       GuessMIMETypeEnabled: KEPT_13,
       NotificationPolicy: RESET_13,
