@@ -21,6 +21,8 @@ import {
   CC_TOP_LEVEL_REMOVALS,
   findCcTopLevelRemovalRefusals,
 } from '../../../src/provisioning/cc-top-level-removals.js';
+import { CC_PAIRED_SPELLING_WRITES } from '../../../src/provisioning/cc-paired-spelling-writes.js';
+import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
 import {
   namedMemberRetryPatch,
   plainKeptRemoval,
@@ -138,6 +140,21 @@ describe('a file share KMSKey removal sends what CloudFormation resets (#8801)',
     expect(new Set(trio?.map((op) => op.path)).size).toBe(trio?.length);
   });
 
+  it.each(TYPES)('%s: turning SSE-KMS on drops the read model\'s stale KMSEncrypted', async (type) => {
+    // Measured: refused through Cloud Control ("... but KMSEncrypted is set to
+    // false") without the remove; completed with it, as under CloudFormation.
+    const s3 = { FileShareARN: 'p', ...base, EncryptionType: 'SseS3', KMSEncrypted: false };
+    const on = { ...base, EncryptionType: 'SseKms', KMSKey: KEY };
+    const sent = await sentFor(type, s3, on, base);
+    expect(sent?.find((op) => op.path === '/KMSEncrypted')).toEqual({ op: 'remove', path: '/KMSEncrypted' });
+    expect(sent?.find((op) => op.path === '/EncryptionType')?.value).toBe('SseKms');
+    // A declared KMSEncrypted is the template's, and a read model without it has nothing to drop.
+    const declared = await sentFor(type, s3, { ...on, KMSEncrypted: true }, base);
+    expect(declared?.find((op) => op.path === '/KMSEncrypted')?.op).not.toBe('remove');
+    const without = await sentFor(type, { FileShareARN: 'p', ...base, EncryptionType: 'SseS3' }, on, base);
+    expect(without?.some((op) => op.path === '/KMSEncrypted')).toBe(false);
+  });
+
   it.each(TYPES)('%s: leaves a declared encryption setting to the template', async (type) => {
     // Both engines refuse SseKms without a key: the template's patch goes as is.
     const desired = { ...base, EncryptionType: 'SseKms' };
@@ -193,5 +210,15 @@ describe('a refusal naming a measured top-level key never breaks the re-send (#8
       type
     );
     expect(out).toBeUndefined();
+  });
+});
+
+describe('paired-spelling write rows name real, distinct keys (#8801)', () => {
+  it.each([...CC_PAIRED_SPELLING_WRITES])('%s', (type, row) => {
+    const known = new Set(TOP_LEVEL_PROPERTIES.get(type));
+    for (const [written, paired] of Object.entries(row)) {
+      expect(known.has(written), written).toBe(true);
+      expect(paired.filter((key) => !known.has(key) || key === written)).toEqual([]);
+    }
   });
 });
