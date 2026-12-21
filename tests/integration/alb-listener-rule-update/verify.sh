@@ -182,6 +182,37 @@ expect_rule "${RULE_B}" "20 rule-b /b*,b.example.com" "RuleB after the create"
 RULE_C=$(rule_arn RuleC) || exit 1
 expect_rule "${RULE_C}" "30 rule-c /c*" "RuleC after the create"
 
+echo "==> Swap RuleA's and RuleB's priorities: the update fails, rolls back, and the conditions settle (#8827)"
+# ModifyRule refuses the swap (each priority is still held by the other rule),
+# so the deploy fails and the rollback re-sends the rules' pre-deploy
+# properties. AWS reads each condition back in two spellings (PathPatternConfig
+# and the legacy Values); before the fix that read never matched the template,
+# so the rollback warned the Conditions were not yet applied, kept them
+# unsettled, and cdkd drift reported both rules.
+SWAP_LOG="${OIDC_TMP}/swap.log"
+if CDKD_TEST_UPDATE=swap node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${SWAP_LOG}" 2>&1; then
+  echo "FAIL: the priority swap deployed; the arm needs a refused update" >&2; exit 1
+fi
+grep -q 'One or more priorities not found' "${SWAP_LOG}" \
+  || { echo "FAIL: the swap failed for another reason:" >&2; tail -20 "${SWAP_LOG}" >&2; exit 1; }
+grep -q 'Rollback: reverting what the failed UPDATE' "${SWAP_LOG}" \
+  || { echo "FAIL: the rollback re-sent no unsettled property (wording changed?):" >&2; tail -20 "${SWAP_LOG}" >&2; exit 1; }
+if grep -q 'does not yet show the requested Conditions' "${SWAP_LOG}"; then
+  echo "FAIL: the rollback left Conditions unsettled:" >&2; grep 'does not yet show' "${SWAP_LOG}" >&2; exit 1
+fi
+# Sentinel: a "keeps it unsettled" warning whose wording no longer matches the
+# grep above would pass it silently.
+if grep 'keeps it unsettled' "${SWAP_LOG}" | grep -qv 'does not yet show the requested'; then
+  echo "FAIL: an unsettled warning in an unexpected wording:" >&2; grep 'keeps it unsettled' "${SWAP_LOG}" >&2; exit 1
+fi
+expect_rule "${RULE_A}" "10 rule-a-v1 /a*,X-Fixture,yes" "RuleA after the failed swap"
+expect_rule "${RULE_B}" "20 rule-b /b*,b.example.com" "RuleB after the failed swap"
+UNSETTLED=$(state_json | jq -c '[.resources | to_entries[] | select((.value.unsettledProperties // []) | length > 0) | .key]') || exit 1
+[ "${UNSETTLED}" = "[]" ] || { echo "FAIL: records left unsettled after the rollback: ${UNSETTLED}" >&2; exit 1; }
+[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the failed swap: $(drifted_ids)" >&2; exit 1; }
+echo "    OK: the rollback settled both rules and drift is clean"
+
 echo "==> Change RuleA's action and RuleB's priority, conditions unchanged (#6663)"
 # Before the fix both updates failed: "You cannot provide both Values and
 # 'PathPatternConfig' for a condition of type 'path-pattern'".

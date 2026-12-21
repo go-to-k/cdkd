@@ -11,6 +11,13 @@ Cloud Control's read model carries each such condition twice (the legacy
 `Values` too), and `ModifyRule` refuses both spellings together, so before the
 fix any update that did not change the conditions failed.
 
+Right after the create, `verify.sh` deploys `CDKD_TEST_UPDATE=swap`, which
+swaps RuleA's and RuleB's priorities: `ModifyRule` refuses it, so the deploy
+fails and rolls back (Refs #8827). AWS reads each condition back with its
+legacy `Values` beside the `*Config` member; the script checks the rollback
+printed no "does not yet show the requested Conditions" warning, no record
+is left unsettled, both rules are back, and `cdkd drift` is clean.
+
 `verify.sh` deploys, then redeploys with `CDKD_TEST_UPDATE=true` (RuleA's
 message body and RuleB's priority change, the conditions do not) and checks
 both reached AWS with the conditions intact. It then changes RuleA's action

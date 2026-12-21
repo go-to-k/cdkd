@@ -37,6 +37,7 @@ import { READ_ONLY_ELEMENT_PATHS } from '../provisioning/read-only-element-paths
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { stripZoneIdSiblings } from './drift-zone-id-siblings.js';
+import { stripListenerRuleConditionEcho } from './drift-listener-rule-condition-echo.js';
 
 /** One measured filled default inside a list element. */
 interface FilledElementDefault {
@@ -163,8 +164,13 @@ export function stripArrayElementMembers(
   resourceType: string,
   declared: unknown
 ): Record<string, unknown> {
-  // go-to-k/cdkd#8711: a zone named twice keeps only its declared spelling.
-  let out = stripZoneIdSiblings(bag, resourceType, declared);
+  // go-to-k/cdkd#8711: a zone named twice keeps only its declared spelling;
+  // #8827: so does a listener-rule condition read back in both spellings.
+  let out = stripListenerRuleConditionEcho(
+    stripZoneIdSiblings(bag, resourceType, declared),
+    resourceType,
+    declared
+  );
   for (const path of READ_ONLY_ELEMENT_PATHS.get(resourceType) ?? []) {
     if (declaresPath(declared, path)) continue;
     out = stripAt(out, path, 0, () => true) as Record<string, unknown>;
