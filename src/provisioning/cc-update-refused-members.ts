@@ -431,14 +431,16 @@ export function findCcUpdateRefusedMembers(input: {
     // Only a row the deploy sends to the provider: an attribute-only UPDATE
     // (a policy toggle) calls no provider, a row whose every difference
     // involves a dynamic reference or a mask may resolve to no change, and a
-    // propagated value (an attribute of a resource this deploy updates or
-    // replaces) may not move: the deploy and
+    // value read from a resource this deploy updates or replaces (propagated,
+    // or a template change known only after deploy) may resolve to the
+    // recorded one: the deploy and
     // `CloudControlProvider.update` skip those without an AWS call.
     if (
       !propertyChanges.some(
         (pc) =>
           pc.inPlacePropagated !== true &&
           pc.replacementPropagated !== true &&
+          pc.newValueKnownAfterDeploy !== true &&
           !mayResolveUnchanged(pc)
       )
     )

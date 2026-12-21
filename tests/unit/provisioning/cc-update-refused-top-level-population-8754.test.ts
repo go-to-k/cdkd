@@ -220,6 +220,21 @@ describe('which Project updates reach the refusal (#8754)', () => {
     ).toBe(0);
   });
 
+  it('leaves a changed value known only after deploy alone: it may resolve to the record', () => {
+    expect(
+      refusedWith([
+        {
+          path: 'Description',
+          oldValue: 'us-east-1a',
+          newValue: 'us-east-1a',
+          requiresReplacement: false,
+          newValueKnownAfterDeploy: true,
+          newValueTemplate: { 'Fn::GetAtt': ['Subnet', 'AvailabilityZone'] },
+        },
+      ])
+    ).toBe(0);
+  });
+
   it('refuses a certain change beside a propagated one', () => {
     expect(
       refusedWith([
