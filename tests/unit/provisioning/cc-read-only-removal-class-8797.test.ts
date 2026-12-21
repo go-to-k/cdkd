@@ -34,7 +34,7 @@ import {
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
-import { showsMeasuredRemovedShape } from '../../../src/provisioning/cc-read-only-removal-proof.js';
+import { showsRemoved } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import {
   REMOVED_OBJECT_CARRY,
   nestedReadOnlyGaps,
@@ -271,23 +271,25 @@ describe('a Cloud Control removal never drags a read-only member (go-to-k/cdkd#8
   });
 
   it('confirms a late-applied measured removal by its written shape', () => {
+    const shown = (type: string, name: string, live: unknown) =>
+      showsRemoved(type, name, live, undefined);
     const instance = 'AWS::Lightsail::Instance';
-    expect(showsMeasuredRemovedShape(instance, 'Hardware', { CpuCount: 2, RamSizeInGb: 1, Disks: [] })).toBe(true);
+    expect(shown(instance, 'Hardware', { CpuCount: 2, RamSizeInGb: 1, Disks: [] })).toBe(true);
     expect(
-      showsMeasuredRemovedShape(instance, 'Hardware', { CpuCount: 2, RamSizeInGb: 1, Disks: [{ DiskName: 'd' }] })
+      shown(instance, 'Hardware', { CpuCount: 2, RamSizeInGb: 1, Disks: [{ DiskName: 'd' }] })
     ).toBe(false);
     const container = 'AWS::Lightsail::Container';
     expect(
-      showsMeasuredRemovedShape(container, 'PrivateRegistryAccess', {
+      shown(container, 'PrivateRegistryAccess', {
         EcrImagePullerRole: { PrincipalArn: '', IsActive: false },
       })
     ).toBe(true);
     expect(
-      showsMeasuredRemovedShape(container, 'PrivateRegistryAccess', {
+      shown(container, 'PrivateRegistryAccess', {
         EcrImagePullerRole: { PrincipalArn: 'arn', IsActive: true },
       })
     ).toBe(false);
-    expect(showsMeasuredRemovedShape(instance, 'Networking', { Ports: [] })).toBe(false);
+    expect(shown(instance, 'Networking', { Ports: [] })).toBe(false);
   });
 
   it('lists no exemption the population does not hold', () => {
