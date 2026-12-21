@@ -138,6 +138,9 @@ BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-ident
 # destroy-holdback/CdkdDestroyHoldback.tla (#8756, recurrence of #5670).
 CI_CONFIGS="$CI_CONFIGS destroy-holdback/H"
 BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
+# kms-pending-deletion/CdkdKmsPendingDeletion.tla (#8786).
+CI_CONFIGS="$CI_CONFIGS kms-pending-deletion/P"
+BUG_CONFIGS="$BUG_CONFIGS kms-pending-deletion/P-prefix:NoSilentPending kms-pending-deletion/P-destroy-prefix:NoStuckDestroy"
 
 module_for() {
   case "$1" in
@@ -177,6 +180,7 @@ module_for() {
     wiring-lifetime) echo CdkdWiringLifetime.tla ;;
     arming-identity) echo CdkdArmingIdentity.tla ;;
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
+    kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac

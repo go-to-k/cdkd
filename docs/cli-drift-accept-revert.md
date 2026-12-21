@@ -368,6 +368,14 @@ Neither flag acts on a resource AWS reports as deleted. `--revert` updates
 resources in place and cannot create one. `--accept` records changed values
 and does not remove a resource from state.
 
+A KMS key scheduled for deletion counts as deleted, as it does in
+CloudFormation's drift detection: KMS deletes it on its own at its deletion
+date. The run warns with that date, when KMS has set one (a multi-Region
+primary key waiting on its replicas has none yet). To keep the key, cancel the deletion
+(`aws kms cancel-key-deletion`) and enable the key again
+(`aws kms enable-key`); state still records it, so no deploy is needed.
+`cdkd destroy` treats such a key as already deleted.
+
 A run that meets a deleted resource refuses it by name and still resolves
 every other drifted resource. It then exits `2`. With `--dry-run`, or when you
 answer no at the prompt, it exits `0`.

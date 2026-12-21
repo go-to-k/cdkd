@@ -9760,6 +9760,7 @@
         "force-delete-options",
         "infra-security",
         "kms-encryption",
+        "kms-pending-deletion",
         "lambda-durable-replacement",
         "lambda-microvm-image",
         "loggroup-kms-associate",
@@ -9847,6 +9848,9 @@
           "l1",
           "l2",
           "literal"
+        ],
+        "kms-pending-deletion": [
+          "l2"
         ],
         "lambda-durable-replacement": [
           "l2"

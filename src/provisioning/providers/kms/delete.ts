@@ -2,8 +2,12 @@ import type { KMSProvider } from '../kms-provider.js';
 import {
   ScheduleKeyDeletionCommand,
   DeleteAliasCommand,
+  DescribeKeyCommand,
+  KMSInvalidStateException,
   NotFoundException,
 } from '@aws-sdk/client-kms';
+import { isPendingDeletionKeyState } from './shared.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { detachPipesFromLeavingKey } from '../pipes/key-referent-detach.js';
@@ -18,6 +22,17 @@ export async function deleteKey(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Scheduling deletion for KMS Key ${logicalId}: ${physicalId}`);
+
+  // A multi-Region key keeps one id in every Region, so a client in another
+  // Region would schedule the deletion of a replica: check before any call.
+  assertRegionMatch(
+    await this.getClient().config.region(),
+    context?.expectedRegion,
+    resourceType,
+    logicalId,
+    physicalId,
+    'pre-delete'
+  );
 
   // go-to-k/cdkd#8651: an undeclared window is CloudFormation's 30 days.
   const pendingWindowInDays = kmsPendingWindowDays(properties);
@@ -47,6 +62,22 @@ export async function deleteKey(
       this.logger.debug(`KMS Key ${physicalId} does not exist, skipping deletion`);
       return;
     }
+    // go-to-k/cdkd#8786: `ScheduleKeyDeletion` on a key whose deletion is
+    // already scheduled (out of band, or by an earlier interrupted run) answers
+    // `KMSInvalidStateException`. That key is as good as deleted -- KMS deletes
+    // it at its `DeletionDate` -- and CloudFormation's delete treats it as gone.
+    // Only on that error, so an ordinary delete makes no extra call.
+    if (
+      error instanceof KMSInvalidStateException &&
+      (await keyIsPendingDeletion.call(this, physicalId))
+    ) {
+      const clientRegion = await this.getClient().config.region();
+      assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
+      this.logger.debug(
+        safeMsg`KMS Key ${physicalId} is already scheduled for deletion, treating it as deleted`
+      );
+      return;
+    }
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
       context?.maskSecrets,
@@ -60,6 +91,16 @@ export async function deleteKey(
           cause
         )
     );
+  }
+}
+
+/** Whether `DescribeKey` reports the key pending deletion; any failure answers `false`. */
+async function keyIsPendingDeletion(this: KMSProvider, keyId: string): Promise<boolean> {
+  try {
+    const { KeyMetadata } = await this.getClient().send(new DescribeKeyCommand({ KeyId: keyId }));
+    return isPendingDeletionKeyState(KeyMetadata?.KeyState);
+  } catch {
+    return false;
   }
 }
 

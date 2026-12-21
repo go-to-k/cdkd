@@ -42,6 +42,23 @@ export const RESUMABLE_KEY_STATES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * go-to-k/cdkd#8786: the key states in which KMS has scheduled the key's
+ * deletion. Such a key refuses every use and every update, and KMS deletes it
+ * on its own at its `DeletionDate`; CloudFormation's drift detection reports it
+ * `DELETED` and its delete handler treats it as already gone. cdkd's reads
+ * (`readCurrentState`, `import`) and its delete follow that.
+ */
+export const PENDING_DELETION_KEY_STATES: ReadonlySet<string> = new Set([
+  'PendingDeletion',
+  'PendingReplicaDeletion',
+]);
+
+/** Whether `state` (`KeyMetadata.KeyState`) is one of {@link PENDING_DELETION_KEY_STATES}. */
+export function isPendingDeletionKeyState(state: string | undefined): boolean {
+  return state !== undefined && PENDING_DELETION_KEY_STATES.has(state);
+}
+
+/**
  * Most `DescribeKey` calls one orphan lookup makes. `ListKeys` carries no
  * creation date, so each candidate costs a call; the lookup runs only after an
  * AMBIGUOUS `CreateKey` failure, and says so when this cap cut it short.
