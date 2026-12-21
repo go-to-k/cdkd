@@ -65,6 +65,8 @@ cleanup() {
   local rc=$?
   echo "==> Cleanup (errors tolerated)"
   set +e
+  # Audit logs (step 2c on) would keep the bucket, and so the state, from being destroyed.
+  aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
   fi
@@ -258,7 +260,7 @@ if [ "${CL_LEFT}" != "0" ]; then
   echo "FAIL: ${CL_LEFT} Redshift cluster(s) still exist after destroy (orphan)" >&2
   exit 1
 fi
-echo "    OK: 0 orphans (state + SSM params + cluster all gone)"
+echo "    OK: 0 orphans (state + SSM params + log bucket + cluster all gone)"
 
 echo ""
 echo "==> redshift-cluster-getatt test passed: GetAtt Endpoint resolved to the real endpoint, the snapshot copy update matched CloudFormation (#8579), a Tags-only update kept removed logging off (#8800), clean destroy 0 orphans"
