@@ -38,7 +38,10 @@ import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { IdLogSink } from './id-log.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import type { UpdateContext } from '../../types/resource.js';
-import { measuredFeatureKeysNeedingModel } from '../cc-read-model-omitted-enablers.js';
+import {
+  CC_READ_MODEL_OFF_FEATURE_SETTINGS,
+  measuredFeatureKeysNeedingModel,
+} from '../cc-read-model-omitted-enablers.js';
 import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
 
 const refusedBeforeSendErrors = new WeakSet<object>();
@@ -158,22 +161,38 @@ export function carryPurpose(gaps: ReadonlyArray<readonly string[]>): string {
  * the shared one the send's passes use, so a successful one costs nothing extra.
  */
 export async function requireFeatureKeysModel(
-  resourceType: string,
+  target: { logicalId: string; resourceType: string },
   patch: readonly JsonPatchOp[],
   desired: Record<string, unknown>,
   context: UpdateContext | undefined,
-  live: Pick<UpdateLiveModel, 'readRequired'>
+  live: Pick<UpdateLiveModel, 'readRequired'>,
+  log: Pick<IdLogSink, 'warn'>
 ): Promise<void> {
   if (context?.desiredFromAwsReadback === true) return;
+  const { logicalId, resourceType } = target;
   const keys = measuredFeatureKeysNeedingModel(resourceType, patch, desired);
   if (keys.length === 0) return;
-  const them = keys.length === 1 ? 'it' : 'them';
+  const off = (k: string): boolean =>
+    (CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType] ?? []).includes(k);
+  const purpose = keys
+    .map((k) =>
+      off(k) ? `remove ${k}, which the template does not declare` : `send ${k} as declared`
+    )
+    .join(' and ');
+  let model: Record<string, unknown> | undefined;
   try {
-    await live.readRequired(
-      `send ${keys.join(', ')} as the template has ${them}, not as the read model holds ${them}`
-    );
+    model = await live.readRequired(`${purpose}, not as the read model holds it`);
   } catch (error) {
     if (typeof error === 'object' && error !== null) refusedBeforeSendErrors.add(error);
     throw error;
+  }
+  if (model !== undefined) return;
+  // A read a re-run will not clear (gone, denied, no model) sends as generated (#6294): say so.
+  for (const k of keys) {
+    log.warn(
+      off(k)
+        ? safeMsg`${logicalId}: ${k} sent without its removal: the read model could not be read, so the feature the template turned off may resume (for LoggingProperties, audit logging). Check the resource and the cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8814).`
+        : safeMsg`${logicalId}: ${k} sent as the read model holds it: the read model could not be read, so the feature the template declares may stay off. Check the resource and the cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8814).`
+    );
   }
 }

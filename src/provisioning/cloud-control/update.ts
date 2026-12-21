@@ -651,7 +651,7 @@ export async function applyUpdateInIdLogScope(
     );
 
     // #8814: a still-throttled read refuses rather than send without #8579/#8800's keys.
-    await requireFeatureKeysModel(resourceType, patch, cleanProperties, context, live);
+    await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
     // One UpdateResource and its wait: the update's send, and #8175's one extra send.
     const submit = async (ops: readonly JsonPatchOp[]) => {
       const updateResponse = await this.cloudControlClient.send(

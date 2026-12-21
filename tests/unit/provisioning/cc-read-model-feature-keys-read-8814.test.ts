@@ -12,11 +12,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { GetResourceCommand, UpdateResourceCommand } from '@aws-sdk/client-cloudcontrol';
 
 const mockCcSend = vi.fn();
+const mockWarn = vi.hoisted(() => vi.fn());
+const registry = vi.hoisted(() => ({ schema: '{}' }));
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     cloudControl: { send: mockCcSend, config: { region: () => Promise.resolve('us-east-1') } },
-    cloudFormation: { send: vi.fn(async () => ({ Schema: '{}' })) },
+    cloudFormation: { send: vi.fn(async () => ({ Schema: registry.schema })) },
   }),
 }));
 
@@ -25,11 +27,11 @@ vi.mock('../../../src/utils/logger.js', () => ({
     const child = {
       debug: vi.fn(),
       info: vi.fn(),
-      warn: vi.fn(),
+      warn: mockWarn,
       error: vi.fn(),
       child: vi.fn(() => child),
     };
-    return { child: () => child, debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    return { child: () => child, debug: vi.fn(), info: vi.fn(), warn: mockWarn, error: vi.fn() };
   },
 }));
 
@@ -44,6 +46,7 @@ import { ccModelReadRetryDelays } from '../../../src/provisioning/cloud-control/
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import { clearRemovableMembersCache } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import {
   CC_READ_MODEL_OFF_FEATURE_SETTINGS,
   CC_READ_MODEL_OMITTED_ENABLERS,
@@ -136,6 +139,7 @@ describe('a measured feature key never goes out as the read model holds it (go-t
     clearReadOnlyPropertiesCache();
     clearWriteOnlyPropertiesCache();
     mockCcSend.mockReset();
+    mockWarn.mockReset();
     sends = [];
     getCalls = 0;
     let afterCalls = 0;
@@ -197,6 +201,56 @@ describe('a measured feature key never goes out as the read model holds it (go-t
       );
   }
 
+  it("drives #8181's re-send then a #8145 retry through update(): the retry keeps the removal #8181's read found", async () => {
+    const row = ROWS.find((r) => r.kind === 'off-feature')!;
+    const missing = Object.assign(
+      new Error('Model validation failed (#: required key [NodeType] not found)'),
+      { name: 'ValidationException' }
+    );
+    const refusesEmpty = Object.assign(new Error('Invalid request: ZzEmpty cannot be removed'), {
+      name: 'ValidationException',
+    });
+    clearReadOnlyPropertiesCache();
+    clearWriteOnlyPropertiesCache();
+    clearRemovableMembersCache();
+    // ZzEmpty: an optional list, so its empty read-back is removed up front (#8078).
+    registry.schema = JSON.stringify({
+      properties: { ZzEmpty: { type: 'array' }, [OTHER]: { type: 'string' } },
+    });
+    mockCcSend.mockReset();
+    sends = [];
+    // Logging off (no setting) on the update's read; turned on before #8181's read.
+    const before = { [OTHER]: 'a', ZzEmpty: [], [row.key]: { LogExports: [] } };
+    const after = { [OTHER]: 'a', ZzEmpty: [], [row.key]: SETTING };
+    mockCcSend.mockImplementation((command: unknown) => {
+      if (command instanceof GetResourceCommand) {
+        const model = sends.length === 0 ? before : after;
+        return Promise.resolve({ ResourceDescription: { Properties: JSON.stringify(model) } });
+      }
+      if (command instanceof UpdateResourceCommand) {
+        sends.push(JSON.parse(command.input.PatchDocument as string) as JsonPatchOp[]);
+        if (sends.length === 1) return Promise.reject(missing);
+        if (sends.length === 2) return Promise.reject(refusesEmpty);
+        return Promise.reject(new Error('stop after UpdateResource'));
+      }
+      return Promise.reject(new Error(`unexpected command ${String(command)}`));
+    });
+    await update(row, { NodeType: 'dc2.large', [OTHER]: 'b' }, { NodeType: 'dc2.large', [OTHER]: 'a' });
+    registry.schema = '{}';
+    clearRemovableMembersCache();
+    expect(sends).toHaveLength(3);
+    // #8181's re-send: the declared key plus the removal its fresh read found.
+    expect(sends[1]).toEqual(
+      expect.arrayContaining([{ op: 'add', path: '/NodeType', value: 'dc2.large' }, correction(row)])
+    );
+    // #8145 drops the refused up-front removal and rebuilds from the update's first read,
+    // which held no setting: only the read shared with #8181 keeps the removal.
+    expect(sends[2]).not.toContainEqual({ op: 'remove', path: '/ZzEmpty' });
+    expect(sends[2]).toEqual(
+      expect.arrayContaining([{ op: 'add', path: '/NodeType', value: 'dc2.large' }, correction(row)])
+    );
+  });
+
   it('covers both measured tables (literal floor: a measured row only joins)', () => {
     expect(ROWS.length).toBeGreaterThanOrEqual(3);
     expect(ROWS).toContainEqual({
@@ -236,7 +290,11 @@ describe('a measured feature key never goes out as the read model holds it (go-t
       expect(sends, `${row.type} ${row.key}`).toEqual([]);
       expect(error, `${row.type} ${row.key}`).toBeInstanceOf(ProvisioningError);
       expect((error as Error).message).toContain('could not read the current');
-      expect((error as Error).message).toContain(`send ${row.key} as the template has it,`);
+      expect((error as Error).message).toContain(
+        row.kind === 'off-feature'
+          ? `remove ${row.key}, which the template does not declare, not as`
+          : `send ${row.key} as declared, not as`
+      );
       expect((error as Error).message).toContain('nothing was sent to Cloud Control');
       // The read was retried before it counted, and only once for the whole update.
       expect(getCalls).toBe(5);
@@ -254,6 +312,12 @@ describe('a measured feature key never goes out as the read model holds it (go-t
           expect.objectContaining({ path: `/${OTHER}`, value: 'b' }),
         ]);
         expect(getCalls, `${row.type} ${row.key} ${arm}`).toBe(1);
+        // ...and says so, naming the key, once per update.
+        const warned = mockWarn.mock.calls.map((c) => String(c[0]));
+        expect(warned.filter((m) => m.includes(`R: ${row.key} sent`)), `${row.key} ${arm}`).toHaveLength(1);
+        expect(warned.join('\n')).toContain(
+          row.kind === 'off-feature' ? 'sent without its removal' : 'may stay off'
+        );
       }
     }
   });
@@ -404,11 +468,12 @@ describe('the #8181 re-send and the #8098 re-send keep the measured keys (go-to-
     const row = ROWS.find((r) => r.kind === 'off-feature')!;
     const throttled = Object.assign(new Error('still throttled'), { name: 'ProvisioningError' });
     return requireFeatureKeysModel(
-      row.type,
+      { logicalId: 'R', resourceType: row.type },
       [{ op: 'replace', path: `/${OTHER}`, value: 'b' }],
       { [OTHER]: 'b' },
       undefined,
-      { readRequired: () => Promise.reject(throttled) }
+      { readRequired: () => Promise.reject(throttled) },
+      { warn: () => undefined }
     ).then(
       () => undefined,
       (error: unknown) => error
@@ -452,6 +517,10 @@ describe('the #8181 re-send and the #8098 re-send keep the measured keys (go-to-
     // The deploy keeps it unsettled for the next deploy, counting no re-send as made.
     expect(result.leftUnsettled).toEqual(['Schedule']);
     expect(input.warn).toHaveBeenCalledWith(expect.stringContaining('(0 re-send(s)'));
+    // The cause of every unmade re-send is in the diagnostic.
+    expect(input.warn).toHaveBeenCalledWith(
+      expect.stringContaining('more not made, the model read each needs still throttled')
+    );
     expect(debug).toHaveBeenCalledWith(expect.stringContaining('the re-send was not made'));
     // Any other re-send failure still fails the update.
     clock = 0;
@@ -459,5 +528,37 @@ describe('the #8181 re-send and the #8098 re-send keep the measured keys (go-to-
     await expect(
       confirmLateApplyRevert({ ...input, resend: () => Promise.reject(other) })
     ).rejects.toBe(other);
+  });
+  it('a refused re-send never restarts the wait: refused, then made, it settles within the deploy bound', async () => {
+    const marked = await refusal();
+    let clock = 0;
+    let made = false;
+    const resend = vi.fn(async () => {
+      if (resend.mock.calls.length === 1) throw marked;
+      made = true;
+      return { physicalId: 'c', wasReplaced: false };
+    });
+    const result = await confirmLateApplyRevert({
+      logicalId: 'Rs',
+      resourceType: 'AWS::Redshift::Cluster',
+      physicalId: 'c',
+      desired: { Schedule: 's1' },
+      context: { unsettledProperties: new Set(['Schedule']) },
+      first: { physicalId: 'c', wasReplaced: false },
+      // AWS holds the sent value once a re-send is made.
+      read: async () => ({ Schedule: made ? 's1' : 's0' }),
+      resend,
+      sleep: async () => undefined,
+      pause: async (ms: number) => {
+        clock += ms;
+        return true;
+      },
+      now: () => clock,
+      debug: vi.fn(),
+      warn: vi.fn(),
+    } as Parameters<typeof confirmLateApplyRevert>[0]);
+    expect(resend).toHaveBeenCalledTimes(2);
+    expect(result.leftUnsettled ?? []).not.toContain('Schedule');
+    expect(clock).toBeLessThanOrEqual(180_000);
   });
 });
