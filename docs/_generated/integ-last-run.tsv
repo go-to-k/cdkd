@@ -369,7 +369,7 @@ inplace-attr-propagation	2026-12-13T17:47:59Z	PASS	55	verify.sh	rc ok, orph clea
 intrinsic-functions	2026-11-29T13:02:13Z	PASS	28	standard	rc ok, orph clean; #7208 full sweep
 intrinsics-torture	2026-11-29T13:00:54Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 intrinsics-torture-2	2026-11-29T13:01:42Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
-iot-topic-rule-role	2026-11-29T09:58:34Z	PASS	704	verify.sh	rc ok, orph clean; #7208 full sweep
+iot-topic-rule-role	2026-12-21T09:00:31Z	PASS	1052	verify.sh	rc ok, orph clean; #8799 Phase 4 + §8-d probe RED
 kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 kinesis-stream-mode-switch	2026-12-20T14:45:39Z	PASS	416	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
 kinesisvideo-empty-tags-update	2026-12-13T13:32:46Z	PASS	191	verify.sh	rc ok, orph clean, PR #8223

@@ -1230,4 +1230,14 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     evidence: '#2762',
     remeasure: 'a CREATE change set per shape; expect the handler to refuse each',
   },
+  {
+    id: 'iot-thing-type-mqtt5-only-props-removal',
+    file: 'src/analyzer/replacement-rules/removal-arm.ts',
+    subject:
+      '`AWS::IoT::ThingType` removing a `ThingTypeProperties` block that held only `Mqtt5Configuration` (planned in place, not replaced; IoT answers "Must specify thing type properties")',
+    kind: 'runtime',
+    measuredOn: '2026-12-21',
+    evidence: '#8799 (measured in PR #8809)',
+    remeasure: 'a thing type with `ThingTypeProperties: { Mqtt5Configuration: { PropagatingAttributes: [{ UserPropertyKey: k1, ConnectionAttribute: iot:ClientId }] } }`; UPDATE removing the block; expect UPDATE_FAILED "Must specify thing type properties" and the same physical id',
+  },
 ];

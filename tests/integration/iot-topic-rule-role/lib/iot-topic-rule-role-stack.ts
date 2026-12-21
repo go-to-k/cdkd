@@ -25,6 +25,11 @@ import type { Construct } from 'constructs';
  * searchable attribute, so cdkd must replace it; `MqttThingType` changes only
  * its propagated user property key, so cdkd must keep it.
  *
+ * `CDKD_TEST_REMOVE_THING_TYPE_PROPS=true` (on top of the update) removes
+ * `SearchThingType`'s whole `ThingTypeProperties`, which held a description
+ * and searchable attributes. CloudFormation replaces the thing type on that
+ * removal (go-to-k/cdkd#8799), so cdkd must too.
+ *
  * covers: AWS::IoT::TopicRule
  * covers: AWS::IoT::ThingType
  */
@@ -32,6 +37,7 @@ export class IotTopicRuleRoleStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const updating = process.env.CDKD_TEST_UPDATE === 'true';
+    const removingProps = process.env.CDKD_TEST_REMOVE_THING_TYPE_PROPS === 'true';
 
     const queue = new sqs.Queue(this, 'RuleQueue');
     const errorQueue = new sqs.Queue(this, 'ErrorQueue');
@@ -59,10 +65,12 @@ export class IotTopicRuleRoleStack extends cdk.Stack {
       propagatingAttributes: [{ userPropertyKey: key, thingAttribute: 'serial' }],
     });
     const searchType = new iot.CfnThingType(this, 'SearchThingType', {
-      thingTypeProperties: {
-        thingTypeDescription: 'cdkd integ',
-        searchableAttributes: updating ? ['serial', 'model'] : ['serial'],
-      },
+      thingTypeProperties: removingProps
+        ? undefined
+        : {
+            thingTypeDescription: 'cdkd integ',
+            searchableAttributes: updating ? ['serial', 'model'] : ['serial'],
+          },
     });
     const mqttType = new iot.CfnThingType(this, 'MqttThingType', {
       thingTypeProperties: {

@@ -27,7 +27,12 @@
 #      one must be gone; MqttThingType changes only its Mqtt5Configuration,
 #      which CloudFormation updates in place, so it must keep its name and
 #      hold the new key.
-#   4. Destroy. Assert the rule, the thing types, the queues, the role and the
+#   4. REMOVE (CDKD_TEST_REMOVE_THING_TYPE_PROPS=true on top of the update):
+#      SearchThingType's whole ThingTypeProperties (a description and two
+#      searchable attributes) is removed, which CloudFormation replaces
+#      (go-to-k/cdkd#8799), so it must get a NEW name with no searchable
+#      attributes and the old one must be gone; a diff under the mode is clean.
+#   5. Destroy. Assert the rule, the thing types, the queues, the role and the
 #      state file are gone.
 #
 # Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
@@ -67,6 +72,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 # ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 export AWS_PAGER=""
+# Phase 4 sets it per command; an inherited value would skip Phases 1-3.
+unset CDKD_TEST_REMOVE_THING_TYPE_PROPS
 
 STACK="CdkdIotTopicRuleRole"
 REGION="${AWS_REGION:-us-east-1}"
@@ -312,6 +319,9 @@ SEARCH_ATTRS_AFTER="$(thing_type_field "${SEARCH_TYPE_AFTER}" 'join(`,`, sort(th
 # model,serial for a template declaring ['serial', 'model']).
 [ "${SEARCH_ATTRS_AFTER}" = "model,serial" ] ||
   { echo "FAIL: #7083: replacement thing type ${SEARCH_TYPE_AFTER} searchable attributes (sorted) are '${SEARCH_ATTRS_AFTER}', expected model,serial" >&2; exit 1; }
+SEARCH_DESC_AFTER="$(thing_type_field "${SEARCH_TYPE_AFTER}" 'thingTypeProperties.thingTypeDescription')"
+[ "${SEARCH_DESC_AFTER}" = "cdkd integ" ] ||
+  { echo "FAIL: #8799 premise: thing type ${SEARCH_TYPE_AFTER} has description '${SEARCH_DESC_AFTER}', expected cdkd integ" >&2; exit 1; }
 assert_gone "#7083: replaced thing type ${SEARCH_TYPE} still exists after the update" \
   aws iot describe-thing-type --thing-type-name "${SEARCH_TYPE}" --region "${REGION}"
 [ "${MQTT_TYPE_AFTER}" = "${MQTT_TYPE}" ] ||
@@ -329,9 +339,36 @@ echo "    the updated SQL forwards the selected field only"
 CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "    diff under the update mode reports no changes"
 
-# --- Phase 4: destroy -------------------------------------------------------
-echo "==> Phase 4: destroy"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# --- Phase 4: remove a thing type's whole ThingTypeProperties ----------------
+echo "==> Phase 4: remove ${SEARCH_TYPE_LOGICAL}'s ThingTypeProperties (expect a replacement)"
+if ! CDKD_TEST_UPDATE=true CDKD_TEST_REMOVE_THING_TYPE_PROPS=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes; then
+  echo "FAIL: #8799: removing ${SEARCH_TYPE_LOGICAL}'s ThingTypeProperties failed; CloudFormation replaces the thing type" >&2
+  exit 1
+fi
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+SEARCH_TYPE_REMOVED="$(read_state "s['resources']['${SEARCH_TYPE_LOGICAL}']['physicalId']")"
+[ -n "${SEARCH_TYPE_REMOVED}" ] && [ "${SEARCH_TYPE_REMOVED}" != "${SEARCH_TYPE_AFTER}" ] ||
+  { echo "FAIL: #8799: ${SEARCH_TYPE_LOGICAL} was not replaced on the ThingTypeProperties removal (physical id '${SEARCH_TYPE_AFTER}' -> '${SEARCH_TYPE_REMOVED}')" >&2; exit 1; }
+SEARCH_ATTRS_REMOVED="$(thing_type_field "${SEARCH_TYPE_REMOVED}" 'length(thingTypeProperties.searchableAttributes || `[]`)')"
+[ "${SEARCH_ATTRS_REMOVED}" = "0" ] ||
+  { echo "FAIL: #8799: replacement thing type ${SEARCH_TYPE_REMOVED} holds ${SEARCH_ATTRS_REMOVED} searchable attributes, expected none" >&2; exit 1; }
+# The description goes too: a removal of the attributes alone would also
+# replace (#7083), so only this tells the whole block was removed.
+SEARCH_DESC_REMOVED="$(thing_type_field "${SEARCH_TYPE_REMOVED}" 'thingTypeProperties.thingTypeDescription')"
+[ "${SEARCH_DESC_REMOVED}" = "None" ] ||
+  { echo "FAIL: #8799: replacement thing type ${SEARCH_TYPE_REMOVED} has description '${SEARCH_DESC_REMOVED}', expected none" >&2; exit 1; }
+[ "$(read_state "'ThingTypeProperties' in s['resources']['${SEARCH_TYPE_LOGICAL}'].get('properties', {})")" = "False" ] ||
+  { echo "FAIL: #8799: state still records ThingTypeProperties for ${SEARCH_TYPE_LOGICAL} after the removal" >&2; exit 1; }
+assert_gone "#8799: replaced thing type ${SEARCH_TYPE_AFTER} still exists after the removal" \
+  aws iot describe-thing-type --thing-type-name "${SEARCH_TYPE_AFTER}" --region "${REGION}"
+echo "    ${SEARCH_TYPE_LOGICAL} replaced (${SEARCH_TYPE_AFTER} -> ${SEARCH_TYPE_REMOVED}) with no searchable attributes"
+
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVE_THING_TYPE_PROPS=true assert_clean_diff "after the removal"
+echo "    diff under the removal mode reports no changes"
+
+# --- Phase 5: destroy -------------------------------------------------------
+echo "==> Phase 5: destroy"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVE_THING_TYPE_PROPS=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 # IoT answers `get-topic-rule` on a missing rule with UnauthorizedException,
 # which no gone-probe accepts: read the (strict) rule list instead.
@@ -339,8 +376,8 @@ RULES_LEFT="$(aws iot list-topic-rules --region "${REGION}" \
   --query "rules[?ruleName=='${RULE_NAME}'].ruleName" --output text)"
 [ -z "${RULES_LEFT}" ] ||
   { echo "FAIL: topic rule ${RULE_NAME} still exists after destroy" >&2; exit 1; }
-assert_gone "thing type ${SEARCH_TYPE_AFTER} still exists after destroy" \
-  aws iot describe-thing-type --thing-type-name "${SEARCH_TYPE_AFTER}" --region "${REGION}"
+assert_gone "thing type ${SEARCH_TYPE_REMOVED} still exists after destroy" \
+  aws iot describe-thing-type --thing-type-name "${SEARCH_TYPE_REMOVED}" --region "${REGION}"
 assert_gone "thing type ${MQTT_TYPE} still exists after destroy" \
   aws iot describe-thing-type --thing-type-name "${MQTT_TYPE}" --region "${REGION}"
 assert_gone "queue ${QUEUE_URL} still exists after destroy" \
@@ -354,4 +391,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — a topic rule created with a brand-new role deployed, delivered, updated in place, diff clean; a thing type replaced on SearchableAttributes and one kept on Mqtt5Configuration; destroy left nothing"
+echo "[verify] PASS — a topic rule created with a brand-new role deployed, delivered, updated in place, diff clean; a thing type replaced on SearchableAttributes and on its ThingTypeProperties removal, one kept on Mqtt5Configuration; destroy left nothing"

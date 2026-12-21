@@ -189,6 +189,18 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation replaced the table (new physical id) when a declared list was removed; Cloud Control refused the in-place update',
     },
   ],
+  // The predicate (`thingTypeReplacingMemberChanged`) gates this row: a block
+  // that held only Mqtt5Configuration is removed in place, and CloudFormation
+  // failed that update too ("Must specify thing type properties").
+  // cfn-verdict: iot-thing-type-mqtt5-only-props-removal (dated in scripts/cfn-verdicts.ts, #8006)
+  [
+    'AWS::IoT::ThingType#ThingTypeProperties',
+    {
+      refs: [8799],
+      measured:
+        'CloudFormation replaced the thing type (new physical id) when a block holding a description and searchable attributes was removed; Cloud Control refused the in-place update. Removing a description-only or an attributes-only block is unmeasured and follows the #7083 predicate',
+    },
+  ],
   [
     'AWS::Logs::LogGroup#LogGroupClass',
     {
