@@ -258,7 +258,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     kind: 'plan-time',
     measuredOn: '2026-12-21',
     evidence: '#8040',
-    remeasure: 'remove Values from a Connect predefined attribute, Maintenance from a MediaConnect flow or TemplateBody from an IoT provisioning template',
+    remeasure: 'remove Values from a Connect predefined attribute, Maintenance from a MediaConnect flow or TemplateBody from an IoT provisioning template. For types in earlier batch files, remove MediaLive InputSecurityGroup WhitelistRules, MediaTailor SourceLocation AccessConfiguration, MediaTailor PlaybackConfiguration LogConfiguration or WellArchitected Workload ReviewOwner.',
   },
   {
     id: 'cc-readback-omitted-virtual-mfa-tags',
