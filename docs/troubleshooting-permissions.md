@@ -221,7 +221,7 @@ set shows.
 
 One read that a command adds is already covered. `cdkd drift --revert` of a
 Cloud Control-routed Redshift cluster can call
-`redshift:DescribeLoggingStatus` before its update (#8807). That action is in
+`redshift:DescribeLoggingStatus` before its update. That action is in
 Cloud Control's update handler for `AWS::Redshift::Cluster`, so Set B covers
 it.
 
