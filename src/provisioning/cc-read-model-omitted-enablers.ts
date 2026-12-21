@@ -99,3 +99,147 @@ export function withMeasuredOmittedEnablersDeclared(
     ...keys.map((k): JsonPatchOp => ({ op: 'add', path: toPointer([k]), value: desired[k] })),
   ];
 }
+
+/**
+ * go-to-k/cdkd#8800, the mirror of the enablers above: a top-level key the
+ * read model keeps reporting after its feature is turned off, which the
+ * update handler acts on as a request to turn the feature on.
+ *
+ * - `AWS::Redshift::Cluster` `LoggingProperties`: once audit logging to S3 is
+ *   disabled (the template dropped the key, or outside cdkd), the read model
+ *   still returns `{BucketName, S3KeyPrefix, LogExports: []}`, as
+ *   `DescribeLoggingStatus` still names the bucket. A later update that
+ *   leaves the key alone (a tag change) carried it, and the handler turned
+ *   logging back on. CloudFormation's request, the template without the key,
+ *   leaves logging off, and its tag-only update of a template without the key
+ *   turns logging enabled outside the template off. The same Cloud Control
+ *   update plus `remove /LoggingProperties` leaves logging off whether it was
+ *   on or off (all measured us-east-1, 2026-12-21). A never-logged cluster
+ *   reads back `{LogExports: []}`, no setting, and is left alone: its
+ *   unchanged request is #8579's measured one.
+ *
+ * A type joins by measurement, as above.
+ */
+export const CC_READ_MODEL_OFF_FEATURE_SETTINGS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::Redshift::Cluster': ['LoggingProperties'],
+};
+
+/** Whether `value` holds a setting: a scalar other than `''`, or a list or map with one. */
+function holdsSetting(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  if (Array.isArray(value)) return value.some(holdsSetting);
+  if (typeof value === 'object') return Object.values(value).some(holdsSetting);
+  return true;
+}
+
+/**
+ * `patch` plus a `remove` of each measured key of `resourceType`
+ * ({@link CC_READ_MODEL_OFF_FEATURE_SETTINGS}) that the template (`desired`,
+ * a template bag) does not declare, the read model holds a setting under,
+ * and no op writes: the request then omits it, as CloudFormation's does.
+ * Anything else, a failed read (`undefined`) or an empty patch included,
+ * returns the same array.
+ */
+export function withMeasuredOffFeatureSettingsRemoved(
+  resourceType: string,
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>,
+  liveModel: Record<string, unknown> | undefined
+): readonly JsonPatchOp[] {
+  const keys = Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, resourceType)
+    ? CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType]!
+    : [];
+  if (keys.length === 0 || liveModel === undefined || patch.length === 0) return patch;
+  const removals = keys.filter(
+    (k) =>
+      !declared(desired, k) &&
+      Object.hasOwn(liveModel, k) &&
+      holdsSetting(liveModel[k]) &&
+      !written(patch, k)
+  );
+  if (removals.length === 0) return patch;
+  return [...patch, ...removals.map((k): JsonPatchOp => ({ op: 'remove', path: toPointer([k]) }))];
+}
+
+/**
+ * Both measured passes of this module over one patch: declared enablers the
+ * read model omits go out as declared, and undeclared settings it keeps for
+ * an off feature go out removed. The request then carries these keys as the
+ * template has them, which is CloudFormation's request.
+ */
+export function withMeasuredFeatureKeysAsDeclared(
+  resourceType: string,
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>,
+  liveModel: Record<string, unknown> | undefined
+): readonly JsonPatchOp[] {
+  return withMeasuredOffFeatureSettingsRemoved(
+    resourceType,
+    withMeasuredOmittedEnablersDeclared(resourceType, patch, desired, liveModel),
+    desired,
+    liveModel
+  );
+}
+
+/**
+ * go-to-k/cdkd#8800 review: `args` with every send of a template bag passed
+ * through {@link offFeatureRemovalsFor} against the LATEST read model any of
+ * its reads returned: a re-send adds the removal when that model holds a
+ * setting, and drops an undeclared key's `remove` when it no longer holds the
+ * key (Cloud Control refuses a `remove` of an absent path). With no model read
+ * (the read failed, throttled or not: `UpdateLiveModel.read` answers
+ * `undefined` for both), the send goes as generated, as #6294 decided; logging
+ * can then resume (go-to-k/cdkd#8814). Every other type, or a non-template
+ * bag, gets `args` back.
+ */
+export function withOffFeatureSettingsGuard<
+  A extends {
+    resourceType?: string | undefined;
+    desired: Record<string, unknown>;
+    send: (patch: readonly JsonPatchOp[]) => Promise<T>;
+    readLiveModel: () => Promise<Record<string, unknown> | undefined>;
+  },
+  T,
+>(args: A, templateBag: boolean): A {
+  const type = args.resourceType;
+  if (!templateBag || type === undefined) return args;
+  if (!Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, type)) return args;
+  let latest: Record<string, unknown> | undefined;
+  return {
+    ...args,
+    readLiveModel: async () => {
+      const model = await args.readLiveModel();
+      if (model !== undefined) latest = model;
+      return model;
+    },
+    send: (patch: readonly JsonPatchOp[]) =>
+      args.send([...offFeatureRemovalsFor(type, patch, args.desired, latest)]),
+  };
+}
+
+/**
+ * `patch` recomputed against `liveModel` for the measured off-feature keys of
+ * `resourceType`: an undeclared key's `remove` is dropped when the model no
+ * longer holds the key (Cloud Control refuses a `remove` of an absent path),
+ * and added when the model holds a setting under it
+ * ({@link withMeasuredOffFeatureSettingsRemoved}). Used by every send of the
+ * guard above and by the #8181 absent-key re-send, which reads afresh
+ * (`update-absent-declared-keys.ts`). No type or no model: `patch` itself.
+ */
+export function offFeatureRemovalsFor(
+  resourceType: string | undefined,
+  patch: readonly JsonPatchOp[],
+  desired: Readonly<Record<string, unknown>>,
+  liveModel: Record<string, unknown> | undefined
+): readonly JsonPatchOp[] {
+  if (resourceType === undefined || liveModel === undefined) return patch;
+  if (!Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, resourceType)) return patch;
+  const gone = (op: JsonPatchOp): boolean =>
+    op.op === 'remove' &&
+    CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType]!.some(
+      (k) => op.path === toPointer([k]) && !declared(desired, k) && !Object.hasOwn(liveModel, k)
+    );
+  const filtered = patch.some(gone) ? patch.filter((op) => !gone(op)) : patch;
+  const kept = filtered.length === 0 ? patch : filtered; // never an empty request
+  return withMeasuredOffFeatureSettingsRemoved(resourceType, kept, desired, liveModel);
+}
