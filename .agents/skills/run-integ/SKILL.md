@@ -202,9 +202,9 @@ verify, clean up.
        --output text
      ```
      If a fixture seeded a secret, grep the surviving versions for it.
-   - Sweep Lambda's run-time log groups (no stack owns them):
-     `bash tests/integration/cr-log-groups.sh <region> <Stack>...`, every
-     stack deployed, a CloudFormation A/B stack's `<Stack:0:25>` too.
+   - After a clean destroy and no peer run (step 7), sweep Lambda's run-time
+     log groups: `bash tests/integration/cr-log-groups.sh <region> <Stack>...`
+     per stack; an A/B stack's `<Stack:0:25>` only if no other name shares it.
    - Verify the AWS resources are gone, per stack name from synth output, for
      the types the test created (commands: `/cleanup` step 4). An
      RDS `automated` snapshot outlives its instance: re-poll ~5 min (#5593).

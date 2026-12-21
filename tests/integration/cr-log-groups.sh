@@ -74,8 +74,15 @@ sweep_stack_lambda_log_groups() {
     esac
     # A CloudFormation stack name is letters, digits and `-` only; anything
     # else (a glob character, a `/`) is not a stack scope.
-    # `capacity-provider` would widen the first prefix to every capacity
-    # provider's log groups.
+    # A stack whose `<stack>-` starts `capacity-provider/` (`capacity`) would
+    # widen the first prefix to every capacity provider's log groups; a
+    # `capacity-provider…` scope is refused as well.
+    case "capacity-provider/" in
+      "${stack}-"*)
+        echo "    WARN: teardown sweep refused a stack scope that is the capacity-provider log group family: '${stack}'" >&2
+        exit 0
+        ;;
+    esac
     case "${stack}" in
       [Cc]apacity-[Pp]rovider*)
         echo "    WARN: teardown sweep refused a stack scope that is the capacity-provider log group family: '${stack}'" >&2

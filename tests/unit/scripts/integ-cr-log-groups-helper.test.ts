@@ -249,6 +249,7 @@ describe('tests/integration/cr-log-groups.sh', () => {
     ['Cdkd Foo', 'us-east-1', 'space'],
     ['capacity-provider', 'us-east-1', 'the capacity-provider family itself'],
     ['Capacity-Provider-x', 'us-east-1', 'the capacity-provider family, any case'],
+    ['capacity', 'us-east-1', 'a stack whose `<stack>-` covers `capacity-provider/`'],
     ['CdkdFoo', '', 'empty region'],
     ['CdkdFoo', 'east', 'not a region code'],
     ['CdkdFoo', 'US-east-1', 'upper-case region'],

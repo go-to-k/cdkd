@@ -20,7 +20,8 @@ let fakeBin: string;
 
 beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'cdkd-bughunt-track-'));
-  spawnSync('git', ['init', '-q', repo]);
+  // A failed init would let the script find the real repo's sentinel directory.
+  expect(spawnSync('git', ['init', '-q', repo]).status).toBe(0);
   const dir = join(repo, '.agents/skills/hunt-bugs');
   mkdirSync(dir, { recursive: true });
   copyFileSync(SCRIPT, join(dir, 'bughunt-track.sh'));
@@ -38,6 +39,7 @@ beforeEach(() => {
       '  head-object) [ "${FAKE_STATE:-}" = 1 ] && exit 0; exit 254 ;;',
       '  describe-log-groups)',
       '    [ "${FAKE_LOGS_FAIL:-}" = 1 ] && { echo "Rate exceeded" >&2; exit 255; }',
+      '    echo "a CLI warning on stderr" >&2',
       '    case "$*" in *"${FAKE_LOGS_PREFIX:-@none@}"*) printf "%s\\n" "${FAKE_LOGS:-}" ;; esac ;;',
       'esac',
       'exit 0',
@@ -53,6 +55,7 @@ afterEach(() => {
 
 function track(args: string[], env: Record<string, string> = {}) {
   const res = spawnSync('/bin/bash', [join(repo, '.agents/skills/hunt-bugs/bughunt-track.sh'), ...args], {
+    cwd: repo,
     env: { ...process.env, PATH: `${fakeBin}:/usr/bin:/bin`, CDKD_BUGHUNT_OWNER: 'test-owner', ...env },
     encoding: 'utf8',
     timeout: SPAWN_TIMEOUT_MS,
@@ -99,6 +102,30 @@ describe('bughunt-track.sh verify', () => {
       SPAWN_TIMEOUT_MS
     );
   }
+
+  it(
+    "checks a CloudFormation A/B stack's 25-character scope too",
+    () => {
+      const stack = 'CdkdBughuntr1RoutingVeryLongScenarioName';
+      track(['add', stack]);
+      const prefix = `/aws/lambda/${stack.slice(0, 25)}-`;
+      const r = verify({ FAKE_LOGS_PREFIX: prefix, FAKE_LOGS: `${prefix}Handler-AbCdEf123456` });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(`STILL PRESENT: log groups under ${prefix}`);
+      expect(r.stderr).toContain(`bash tests/integration/cr-log-groups.sh us-east-1 ${stack.slice(0, 25)}`);
+    },
+    SPAWN_TIMEOUT_MS
+  );
+
+  it(
+    'reads None as no log groups',
+    () => {
+      track(['add', 'CdkdBughuntr1Fn']);
+      const r = verify({ FAKE_LOGS_PREFIX: '/aws/lambda/CdkdBughuntr1Fn-', FAKE_LOGS: 'None' });
+      expect(r.status).toBe(0);
+    },
+    SPAWN_TIMEOUT_MS
+  );
 
   it(
     'fails when the log group listing fails, rather than reading it as none',
