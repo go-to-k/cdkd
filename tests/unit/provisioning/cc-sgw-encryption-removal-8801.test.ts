@@ -150,7 +150,11 @@ describe('a file share KMSKey removal sends what CloudFormation resets (#8801)',
     expect(sent?.find((op) => op.path === '/EncryptionType')?.value).toBe('SseKms');
     // A declared KMSEncrypted is the template's, and a read model without it has nothing to drop.
     const declared = await sentFor(type, s3, { ...on, KMSEncrypted: true }, base);
-    expect(declared?.find((op) => op.path === '/KMSEncrypted')?.op).not.toBe('remove');
+    expect(declared?.find((op) => op.path === '/KMSEncrypted')).toEqual({
+      op: 'add',
+      path: '/KMSEncrypted',
+      value: true,
+    });
     const without = await sentFor(type, { FileShareARN: 'p', ...base, EncryptionType: 'SseS3' }, on, base);
     expect(without?.some((op) => op.path === '/KMSEncrypted')).toBe(false);
   });

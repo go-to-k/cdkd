@@ -56,8 +56,9 @@ echo "==> Run ${STACK}"
 
 # The handlers' log groups are not stack resources.
 . ../cr-log-groups.sh
-# KeyFetch's response carries the (single-use) activation key: sweep the
-# state prefix's object versions too.
+# KeyFetch's response carries the activation key (single-use, spent by
+# Activation, expiring within 30 minutes): sweep the state prefix's object
+# versions all the same.
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
 PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
@@ -73,6 +74,8 @@ gateway_arn() { # fails when the listing itself fails
 }
 DESTROYED=0
 cleanup() {
+  # Once: an INT/TERM trap's `exit` would fire the EXIT trap again.
+  trap - EXIT INT TERM
   set +eu
   # The success path destroys (and sweeps state versions) itself.
   if [ "${DESTROYED}" != 1 ] &&
@@ -173,7 +176,7 @@ KEY_STATE="$(aws kms describe-key --key-id "${KEY}" --region "${REGION}" --query
 [ "${KEY_STATE}" = PendingDeletion ] || fail "KMS key ${KEY} is ${KEY_STATE}"
 assert_gone "state file ${STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 trap - EXIT INT TERM
+sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"
-sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 echo "[verify] PASS — EncryptionType removal beside KMSKey refused, KMSKey removal reset both shares to SSE-S3, SSE-KMS re-enabled, clean destroy"

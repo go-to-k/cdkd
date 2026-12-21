@@ -96,7 +96,7 @@ exports.handler = async (event, context) => {
     try {
       const r = await get(url);
       if (r.status === 200 && /^[A-Z0-9-]{20,}$/.test(r.body.trim())) {
-        return respond(event, 'SUCCESS', { ActivationKey: r.body.trim() }, 'key-' + p.Ip, undefined, true);
+        return respond(event, 'SUCCESS', { ActivationKey: r.body.trim() }, 'key-' + p.Ip);
       }
       last = 'HTTP ' + r.status;
     } catch (e) { last = String(e && e.message); }
@@ -105,6 +105,9 @@ exports.handler = async (event, context) => {
   return respond(event, 'FAILED', {}, 'key-' + p.Ip, 'no activation key from the appliance: ' + last);
 };`),
     });
+    // Not NoEcho: cdkd skips the Delete of a custom resource whose recorded
+    // properties hold a NoEcho mask, which would leave the gateway. The key
+    // is single-use (spent by Activation) and expires within 30 minutes.
     const keyFetch = new CustomResource(this, 'KeyFetch', {
       serviceToken: fetcher.functionArn,
       properties: { Ip: appliance.instancePrivateIp, Region: this.region },
@@ -225,9 +228,9 @@ exports.handler = async (event, context) => {
 
 /** A custom resource response, sent to the presigned URL the request names. */
 const RESPOND = `
-function respond(event, status, data, physicalId, reason, noEcho) {
+function respond(event, status, data, physicalId, reason) {
   const body = JSON.stringify({
-    Status: status, Reason: reason || status, PhysicalResourceId: physicalId, NoEcho: noEcho === true,
+    Status: status, Reason: reason || status, PhysicalResourceId: physicalId,
     StackId: event.StackId, RequestId: event.RequestId, LogicalResourceId: event.LogicalResourceId, Data: data,
   });
   const u = new URL(event.ResponseURL);
