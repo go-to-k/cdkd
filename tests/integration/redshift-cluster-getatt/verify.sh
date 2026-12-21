@@ -254,6 +254,37 @@ if ! grep -q 'remove /LoggingProperties goes out as the template has it' "${DEPL
 fi
 echo "    OK: the Tags-only update applied and logging stayed off"
 
+echo "==> Step 2f (LOAD-BEARING, go-to-k/cdkd#8807): drift --revert of a window keeps logging off"
+# Phase 6 declares the maintenance window; an out-of-band change to it is then
+# reverted. The revert's bag comes from the read model, which still holds the
+# bucket: pre-fix the revert carried it and the handler turned logging back on.
+deploy_phase 6
+aws redshift modify-cluster --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
+  --preferred-maintenance-window 'tue:06:00-tue:06:30' >/dev/null
+aws redshift wait cluster-available --cluster-identifier "${CLUSTER_ID}" --region "${REGION}"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_PHASE=6 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose > "${DEPLOY_LOG}" 2>&1
+REVERT_RC=$?
+set -e
+if [ "${REVERT_RC}" -ne 0 ]; then
+  echo "FAIL: drift --revert exited ${REVERT_RC}" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+WINDOW=$(aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
+  --query 'Clusters[0].PreferredMaintenanceWindow' --output text)
+if [ "${WINDOW}" != "sun:08:00-sun:08:30" ]; then
+  echo "FAIL: maintenance window is '${WINDOW}' after drift --revert, expected sun:08:00-sun:08:30" >&2
+  exit 1
+fi
+LOGGING=$(logging_enabled)
+if [ "${LOGGING}" != "False" ]; then
+  echo "FAIL: audit logging is '${LOGGING}' after drift --revert; the template declares none (go-to-k/cdkd#8807)" >&2
+  exit 1
+fi
+echo "    OK: drift --revert restored the window and logging stayed off"
+
 echo "==> Step 3: destroy"
 # Redshift wrote audit logs during step 2c; a non-empty bucket cannot be
 # deleted. A log object delivered late can refill it: only that refusal
