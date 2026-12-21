@@ -4,6 +4,7 @@ import type { DiffCalculator } from '../diff-calculator.js';
 import { TemplateParser } from '../template-parser.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { type SyntheticCreateOnly, markNewValueKnownAfterDeploy, siblingsOf } from './shared.js';
+import { extractGetAttRefs } from './in-place-promotion.js';
 
 /**
  * One resource type whose create, update or delete moves an attribute of
@@ -494,6 +495,35 @@ export function promoteSiblingMovedAttributeDependents(
     }
   }
   return added;
+}
+
+/**
+ * go-to-k/cdkd#8789: whether `value` (a stack output's `Value`) reads an
+ * attribute a sibling mover in `changes` moves, by the rule that promotes a
+ * same-stack reader ({@link promoteSiblingMovedAttributeDependents}). The
+ * cross-stack preview asks it, so a consumer importing such an output sees
+ * what a same-stack reader sees.
+ */
+export function readsSiblingMovedValue(
+  value: unknown,
+  changes: ReadonlyMap<string, ResourceChange>,
+  desiredTemplate: CloudFormationTemplate,
+  state: StackState
+): boolean {
+  const refs = extractGetAttRefs(value);
+  if (refs.size === 0) return false;
+  const movesOwner = siblingMoveOracle(changes, desiredTemplate, state);
+  for (const [ownerId, attrs] of refs) {
+    const ownerType = Object.hasOwn(desiredTemplate.Resources, ownerId)
+      ? desiredTemplate.Resources[ownerId]?.Type
+      : undefined;
+    if (ownerType === undefined) continue;
+    for (const attr of attrs) {
+      const movers = siblingMoversOf(ownerType, attr);
+      if (movers !== undefined && movesOwner(ownerId, movers)) return true;
+    }
+  }
+  return false;
 }
 
 /**

@@ -318,7 +318,8 @@ function readsMovingAttribute(
 export function readsInPlaceMovedValue(
   value: unknown,
   changes: ReadonlyMap<string, ResourceChange>,
-  conditions?: Readonly<Record<string, boolean>>
+  conditions?: Readonly<Record<string, boolean>>,
+  recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined
 ): boolean {
   const inPlaceUpdate = (id: string): ResourceChange | undefined => {
     const change = changes.get(id);
@@ -339,7 +340,8 @@ export function readsInPlaceMovedValue(
         change.resourceType,
         attrs,
         edits.length > 0 ? new Set(edits) : undefined,
-        (prop) => recordedAndDesiredOf(change, prop, changes, undefined, conditions)
+        (prop) => recordedAndDesiredOf(change, prop, changes, undefined, conditions),
+        () => recordedAttributesOf?.(upstreamId)
       )
     ) {
       return true;

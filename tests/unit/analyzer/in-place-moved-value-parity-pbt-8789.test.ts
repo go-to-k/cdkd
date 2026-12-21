@@ -35,6 +35,10 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { previewProducerValues } from '../../../src/analyzer/cross-stack-preview.js';
 import { readsInPlaceMovedValue } from '../../../src/analyzer/diff-calculator/in-place-promotion.js';
 import {
+  SIBLING_MOVED_ATTRS,
+  readsSiblingMovedValue,
+} from '../../../src/analyzer/diff-calculator/sibling-moved-attrs.js';
+import {
   IN_PLACE_UPDATE_ATTRS_MOVED_BY,
   IN_PLACE_UPDATE_DERIVED_ATTRS,
   REF_READ,
@@ -63,11 +67,40 @@ const TYPES: { type: string; attrs: string[]; props: string[] }[] = (() => {
       for (const prop of props) entry(type).props.add(prop);
     }
   }
+  // An attribute a SIBLING moves (go-to-k/cdkd#8032's table).
+  for (const [type, byAttr] of Object.entries(SIBLING_MOVED_ATTRS)) {
+    for (const attr of Object.keys(byAttr)) entry(type).attrs.add(attr);
+  }
   for (const type of ['AWS::SSM::Parameter', 'AWS::DynamoDB::Table', 'Custom::Thing', 'AWS::CloudFormation::CustomResource']) {
     entry(type);
   }
   return [...byType].map(([type, e]) => ({ type, attrs: [...e.attrs], props: [...e.props] }));
 })();
+
+/**
+ * The mover of `type`'s `attr` that names its owner by a top-level property
+ * (an Elastic IP association's `InstanceId`), as `[moverType, property]`.
+ */
+function simpleMoverOf(type: string, attr: string): [string, string] | undefined {
+  const movers = Object.hasOwn(SIBLING_MOVED_ATTRS, type)
+    ? SIBLING_MOVED_ATTRS[type]![attr]
+    : undefined;
+  const mover = movers?.find(
+    (m) =>
+      m.viaOwnerPath === undefined &&
+      m.applies === undefined &&
+      m.paths.length === 1 &&
+      !m.paths[0]!.includes('.')
+  );
+  return mover ? [mover.moverType, mover.paths[0]!] : undefined;
+}
+
+const SIBLING_CASES: [string, string][] = Object.entries(SIBLING_MOVED_ATTRS).flatMap(
+  ([type, byAttr]) =>
+    Object.keys(byAttr)
+      .filter((attr) => simpleMoverOf(type, attr) !== undefined)
+      .map((attr): [string, string] => [type, attr])
+);
 
 const SHAPES = ['getAtt', 'getAttString', 'join', 'sub', 'ref'] as const;
 
@@ -129,19 +162,35 @@ describe('readsInPlaceMovedValue agrees with the same-stack in-place promotion (
   it('an output is previewed as moving exactly when a same-stack reader of its value is promoted', async () => {
     let compared = 0;
     let moved = 0;
+    let movedBySibling = 0;
     await fc.assert(
       fc.asyncProperty(
-        fc
-          .constantFrom(...TYPES)
-          .chain((t) =>
+        fc.oneof(
+          fc.constantFrom(...TYPES).chain((t) =>
             fc.record({
               type: fc.constant(t.type),
               attr: fc.constantFrom(...t.attrs),
-              changed: fc.subarray(t.props, { minLength: 1 }),
+              changed: fc.subarray(t.props),
+              mover: fc.boolean(),
               shape: fc.constantFrom(...SHAPES),
             })
           ),
-        async ({ type, attr, changed, shape }) => {
+          // Weighted toward an attribute a sibling mover names, which the
+          // uniform draw above rarely reaches.
+          fc.constantFrom(...SIBLING_CASES).chain(([type, attr]) =>
+            fc.record({
+              type: fc.constant(type),
+              attr: fc.constant(attr),
+              changed: fc.subarray(TYPES.find((t) => t.type === type)!.props),
+              mover: fc.boolean(),
+              shape: fc.constantFrom(...SHAPES),
+            })
+          )
+        ),
+        async ({ type, attr, changed, shape, mover }) => {
+          const moverOf = mover ? simpleMoverOf(type, attr) : undefined;
+          // Something must change: the upstream, or a sibling mover is created.
+          fc.pre(changed.length > 0 || moverOf !== undefined);
           const value = valueOf(shape, attr);
           const props = TYPES.find((t) => t.type === type)!.props;
           const attributes: Record<string, unknown> = {};
@@ -177,6 +226,9 @@ describe('readsInPlaceMovedValue agrees with the same-stack in-place promotion (
                 ),
               },
               Reader: { Type: 'AWS::Test::Reader', Properties: { Value: value } },
+              ...(moverOf && {
+                Mover: { Type: moverOf[0], Properties: { [moverOf[1]]: { Ref: UP } } },
+              }),
             },
             Outputs: { Out: { Value: value, Export: { Name: 'p-out' } } },
           };
@@ -195,7 +247,12 @@ describe('readsInPlaceMovedValue agrees with the same-stack in-place promotion (
             true;
           compared++;
           if (promoted) moved++;
-          expect(readsInPlaceMovedValue(value, changes)).toBe(promoted);
+          if (moverOf) movedBySibling++;
+          const recordedAttributesOf = (id: string) => state.resources[id]?.attributes;
+          expect(
+            readsInPlaceMovedValue(value, changes, undefined, recordedAttributesOf) ||
+              readsSiblingMovedValue(value, changes, template, state)
+          ).toBe(promoted);
           // The preview itself, over the same changes: an output reading the
           // value answers unknown exactly when the reader was promoted.
           const preview = previewProducerValues({
@@ -206,6 +263,7 @@ describe('readsInPlaceMovedValue agrees with the same-stack in-place promotion (
             storedOutputs: { Out: recordedValue, 'p-out': recordedValue },
             exportNameOf: new Map([['Out', 'p-out']]),
             holdsSecret: () => false,
+            state,
           });
           expect(preview.exports.get('p-out')?.kind === 'unknown').toBe(promoted);
         }
@@ -216,5 +274,6 @@ describe('readsInPlaceMovedValue agrees with the same-stack in-place promotion (
     expect(compared).toBeGreaterThan(100);
     expect(moved).toBeGreaterThan(10);
     expect(compared - moved).toBeGreaterThan(10);
+    expect(movedBySibling).toBeGreaterThan(5);
   }, 120_000);
 });

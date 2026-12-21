@@ -199,6 +199,37 @@ describe('previewProducerValues', () => {
     expect(preview.exportValue('us-east-1', 'b-y')).toBeUndefined();
   });
 
+  it('recordProducerPreview chains an unknown through a re-export whose import name is not a literal (go-to-k/cdkd#8789)', async () => {
+    const reExport = (aExport: 'unknown' | 'none') => {
+      const preview = new CrossStackPreview();
+      if (aExport === 'unknown') {
+        preview.record('us-east-1', 'A', {
+          exports: new Map([['a-x', { kind: 'unknown', producerStack: 'A' }]]),
+          outputs: new Map(),
+        });
+      }
+      return recordProducerPreview(preview, 'us-east-1', async (v) => v, {
+        stackName: 'B',
+        template: {
+          Resources: {},
+          Outputs: {
+            Fwd: {
+              Value: { 'Fn::ImportValue': { 'Fn::Sub': '${AWS::Region}-x' } },
+              Export: { Name: 'b-x' },
+            },
+          },
+        },
+        changes: new Map(),
+        desiredOutputs: {},
+        storedOutputs: { Fwd: 'old', 'b-x': 'old' },
+        holdsSecret: () => false,
+      }).then(() => preview.exportValue('us-east-1', 'b-x'));
+    };
+    expect(await reExport('unknown')).toEqual({ kind: 'unknown', producerStack: 'B' });
+    // CONTROL: nothing in this run is unknown, so the failed output stays out.
+    expect(await reExport('none')).toBeUndefined();
+  });
+
   it('previews an output of a nested stack the deploy updates as unknown', () => {
     const preview = previewProducerValues(
       input({

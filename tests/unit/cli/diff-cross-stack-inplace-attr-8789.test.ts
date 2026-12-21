@@ -52,6 +52,7 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { isCertainReplacement } from '../../../src/analyzer/replacement-certainty.js';
 
 const producerState: StackState = {
   stackName: 'Producer',
@@ -139,7 +140,11 @@ describe('a consumer reading an export its producer moves by an in-place update 
     const result = await run(producerTemplate('v2', 'd1'));
     const named = result.changes.get('Named');
     expect(named?.changeType).toBe('UPDATE');
-    expect(named?.propertyChanges?.find((pc) => pc.path === 'Name')?.requiresReplacement).toBe(true);
+    const name = named?.propertyChanges?.find((pc) => pc.path === 'Name');
+    expect(name?.requiresReplacement).toBe(true);
+    // A ceiling, as the same-stack reader's: `may be replaced`, not `will`.
+    expect(name?.inPlacePropagated).toBe(true);
+    expect(isCertainReplacement(name!)).toBe(false);
   });
 
   it('CONTROL: an in-place update that does not move the exported attribute leaves the consumer unchanged', async () => {
@@ -150,5 +155,121 @@ describe('a consumer reading an export its producer moves by an in-place update 
   it('CONTROL: an unchanged producer leaves the consumer unchanged', async () => {
     const result = await run(producerTemplate('v1', 'd1'));
     expect(result.changes.get('Named')?.changeType).toBe('NO_CHANGE');
+  });
+});
+
+// The same class through a SIBLING mover (go-to-k/cdkd#8032's table): an
+// Elastic IP association created beside an unchanged instance moves the
+// instance's `PublicIp`, which the producer exports.
+const ipProducerState: StackState = {
+  stackName: 'IpProducer',
+  region: 'us-east-1',
+  version: 16,
+  lastModified: 0,
+  outputs: { Ip: '192.0.2.1', 'p-ip': '192.0.2.1' },
+  exportNames: ['p-ip'],
+  resources: {
+    Instance: {
+      resourceType: 'AWS::EC2::Instance',
+      physicalId: 'i-1',
+      properties: { ImageId: 'ami-1' },
+      attributes: { PublicIp: '192.0.2.1' },
+    },
+  },
+};
+
+const ipProducerTemplate = (associate: boolean): CloudFormationTemplate => ({
+  Resources: {
+    Instance: { Type: 'AWS::EC2::Instance', Properties: { ImageId: 'ami-1' } },
+    ...(associate && {
+      Assoc: {
+        Type: 'AWS::EC2::EIPAssociation',
+        Properties: { AllocationId: 'eipalloc-1', InstanceId: { Ref: 'Instance' } },
+      },
+    }),
+  },
+  Outputs: {
+    Ip: { Value: { 'Fn::GetAtt': ['Instance', 'PublicIp'] }, Export: { Name: 'p-ip' } },
+  },
+});
+
+const ipConsumerState: StackState = {
+  stackName: 'IpConsumer',
+  region: 'us-east-1',
+  version: 16,
+  lastModified: 0,
+  outputs: {},
+  resources: {
+    Named: {
+      resourceType: 'AWS::SSM::Parameter',
+      physicalId: '/c/192.0.2.1',
+      properties: { Name: '/c/192.0.2.1', Type: 'String', Value: 'x' },
+    },
+  },
+};
+
+const ipConsumerTemplate: CloudFormationTemplate = {
+  Resources: {
+    Named: {
+      Type: 'AWS::SSM::Parameter',
+      Properties: {
+        Name: { 'Fn::Join': ['', ['/c/', { 'Fn::ImportValue': 'p-ip' }]] },
+        Type: 'String',
+        Value: 'x',
+      },
+    },
+  },
+};
+
+const ipBackend = {
+  listStacks: async () => [
+    { stackName: 'IpProducer', region: 'us-east-1' },
+    { stackName: 'IpConsumer', region: 'us-east-1' },
+  ],
+  getState: async (name: string) =>
+    name === 'IpProducer'
+      ? { state: ipProducerState, etag: 'e' }
+      : name === 'IpConsumer'
+        ? { state: ipConsumerState, etag: 'e' }
+        : null,
+} as unknown as S3StateBackend;
+
+async function runIp(producer: CloudFormationTemplate) {
+  const preview = new CrossStackPreview();
+  const produced = await computeStackDiff(
+    ipProducerState,
+    producer,
+    'us-east-1',
+    'IpProducer',
+    ipBackend,
+    new DiffCalculator(),
+    { crossStackPreview: preview, recordCrossStackPreview: true }
+  );
+  const consumed = await computeStackDiff(
+    ipConsumerState,
+    ipConsumerTemplate,
+    'us-east-1',
+    'IpConsumer',
+    ipBackend,
+    new DiffCalculator(),
+    { crossStackPreview: preview }
+  );
+  return { produced, consumed };
+}
+
+describe('a consumer reading an export a sibling resource moves (go-to-k/cdkd#8789)', () => {
+  it("previews the consumer's create-only read as a replacement when an EIP association is created for the exported instance", async () => {
+    const { produced, consumed } = await runIp(ipProducerTemplate(true));
+    // Premise: the producer's instance itself is unchanged.
+    expect(produced.changes.get('Instance')?.changeType).toBe('NO_CHANGE');
+    expect(produced.changes.get('Assoc')?.changeType).toBe('CREATE');
+    const named = consumed.changes.get('Named');
+    expect(named?.changeType).toBe('UPDATE');
+    expect(named?.propertyChanges?.find((pc) => pc.path === 'Name')?.requiresReplacement).toBe(true);
+  });
+
+  it('CONTROL: without a mover the consumer stays unchanged', async () => {
+    const { consumed } = await runIp(ipProducerTemplate(false));
+    expect(consumed.changes.get('Named')?.changeType).toBe('NO_CHANGE');
   });
 });

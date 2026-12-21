@@ -81,7 +81,11 @@ import { trustedResourceNames } from './trust.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
-import { markProducerTaint, recordProducerPreview } from '../../../analyzer/cross-stack-preview.js';
+import {
+  markPreviewUnknownReplacementsAsCeilings,
+  markProducerTaint,
+  recordProducerPreview,
+} from '../../../analyzer/cross-stack-preview.js';
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
@@ -590,6 +594,9 @@ export async function computeStackDiff(
     warn: (message) => logger.warn(printing.mask(message)),
   });
   const { changes, settled: childStackTags } = planned;
+  if (crossStackPreview) {
+    markPreviewUnknownReplacementsAsCeilings(changes, effectiveTemplate, crossStackPreview, region);
+  }
   blocking = [...blocking, ...planned.blocking];
   warnLegacySpelling(changes, effectiveTemplate, stackName, logger); // go-to-k/cdkd#7037
   // go-to-k/cdkd#6146: a property whose recorded NoEcho value MACs prove the
@@ -904,6 +911,7 @@ export async function computeStackDiff(
     await recordProducerPreview(crossStackPreview, region, resolveFn, {
       ...producer,
       changes,
+      state: stateForDiff,
       ...(knownConditions !== undefined && { conditions: knownConditions }),
       holdsSecret: (text) => printing.mask(text) !== text,
     });
