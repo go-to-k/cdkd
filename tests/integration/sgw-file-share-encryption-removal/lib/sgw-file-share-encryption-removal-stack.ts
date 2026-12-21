@@ -112,6 +112,10 @@ exports.handler = async (event, context) => {
       serviceToken: fetcher.functionArn,
       properties: { Ip: appliance.instancePrivateIp, Region: this.region },
     });
+    // Its Delete answers through the S3 endpoint too: keep the VPC (endpoint,
+    // routes) until KeyFetch is gone. CloudFormation deleted the endpoint
+    // first and never heard back.
+    keyFetch.node.addDependency(vpc);
 
     const activator = new lambda.Function(this, 'ActivationFn', {
       runtime: lambda.Runtime.NODEJS_22_X,
