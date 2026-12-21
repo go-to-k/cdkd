@@ -57,11 +57,16 @@ export class ConsumerStack extends cdk.Stack {
     });
     // Named after an imported attribute an in-place update of the producer
     // moves: `cdkd diff` over both stacks must show its replacement
-    // (go-to-k/cdkd#8789).
-    new ssm.CfnParameter(this, 'NamedByValue', {
-      name: `/cdkd-integ/export-in-use/by-value-${props.valueParam.stringValue}`,
-      type: 'String',
-      value: 'x',
+    // (go-to-k/cdkd#8789). A role, not a parameter: cdkd refuses to replace a
+    // stateful type such as an SSM parameter without an opt-in.
+    new iam.CfnRole(this, 'NamedByValue', {
+      roleName: `cdkd-integ-eiu-byval-${props.valueParam.stringValue}`,
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          { Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' },
+        ],
+      },
     });
   }
 }
