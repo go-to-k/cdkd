@@ -17,7 +17,14 @@
 import { GetResourceCommand, UpdateResourceCommand } from '@aws-sdk/client-cloudcontrol';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import { findCcTopLevelRemovalRefusals } from '../../../src/provisioning/cc-top-level-removals.js';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  findCcTopLevelRemovalRefusals,
+} from '../../../src/provisioning/cc-top-level-removals.js';
+import {
+  namedMemberRetryPatch,
+  plainKeptRemoval,
+} from '../../../src/provisioning/cc-named-member-retry.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -137,5 +144,54 @@ describe('a file share KMSKey removal sends what CloudFormation resets (#8801)',
     expect(removals(await sentFor(type, live, desired, { ...desired, KMSKey: KEY }))).toEqual(['/KMSKey']);
     const legacy = { ...base, KMSEncrypted: true };
     expect(removals(await sentFor(type, live, legacy, { ...legacy, KMSKey: KEY }))).toEqual(['/KMSKey']);
+  });
+});
+
+/**
+ * The named-member re-send (#8165) never lifts to a top-level key whose
+ * removal row is not a plain kept one. AWS naming such a key directly crashed
+ * it (a TypeError instead of AWS's refusal) once #8801's rows made a Storage
+ * Gateway share's EncryptionType one. Generated over every measured row.
+ */
+describe('a refusal naming a measured top-level key never breaks the re-send (#8801)', () => {
+  const rows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, props]) =>
+    Object.entries(props).map(([key, row]) => ({ type, key, row }))
+  );
+
+  it('covers the population (a floor, so a lost table fails)', () => {
+    expect(rows.length).toBeGreaterThan(1000);
+    expect(rows.filter(({ row }) => !plainKeptRemoval(row)).length).toBeGreaterThan(500);
+  });
+
+  it('leaves every non-liftable named key for AWS refusal to propagate', () => {
+    const wrong: string[] = [];
+    for (const { type, key, row } of rows) {
+      const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Other' }];
+      const live = { Other: 'o', [key]: 'v' };
+      let out: JsonPatchOp[] | undefined;
+      try {
+        out = namedMemberRetryPatch(patch, {}, live, `${key} is set to v but Other is missing`, () => true, type);
+      } catch (error) {
+        wrong.push(`${type}.${key}: threw ${String(error)}`);
+        continue;
+      }
+      const lifted = out?.some((op) => op.path === `/${key}`) === true;
+      if (lifted && !plainKeptRemoval(row)) wrong.push(`${type}.${key}: lifted`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it.each(TYPES)('%s: a KMSKey removal beside a kept KMSEncrypted surfaces AWS refusal', (type) => {
+    const live = { FileShareARN: 'p', ...base, ...kms };
+    const message = 'EncryptionType is set to SseKms or DsseKms but KMSKey is missing.';
+    const out = namedMemberRetryPatch(
+      [{ op: 'remove', path: '/KMSKey' }],
+      { ...base, KMSEncrypted: true },
+      live,
+      message,
+      () => true,
+      type
+    );
+    expect(out).toBeUndefined();
   });
 });

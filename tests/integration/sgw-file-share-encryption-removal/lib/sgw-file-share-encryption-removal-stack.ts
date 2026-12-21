@@ -96,7 +96,7 @@ exports.handler = async (event, context) => {
     try {
       const r = await get(url);
       if (r.status === 200 && /^[A-Z0-9-]{20,}$/.test(r.body.trim())) {
-        return respond(event, 'SUCCESS', { ActivationKey: r.body.trim() }, 'key-' + p.Ip);
+        return respond(event, 'SUCCESS', { ActivationKey: r.body.trim() }, 'key-' + p.Ip, undefined, true);
       }
       last = 'HTTP ' + r.status;
     } catch (e) { last = String(e && e.message); }
@@ -133,7 +133,7 @@ exports.handler = async (event, context) => {
     if (event.RequestType === 'Delete') {
       if (event.PhysicalResourceId.startsWith('arn:')) {
         await client.send(new sg.DeleteGatewayCommand({ GatewayARN: event.PhysicalResourceId })).catch((e) => {
-          if (!/not found|does not exist|InvalidGatewayRequestException/i.test(String(e && (e.name + e.message)))) throw e;
+          if (!(e && e.error && e.error.errorCode === 'GatewayNotFound')) throw e;
         });
       }
       return respond(event, 'SUCCESS', {}, event.PhysicalResourceId);
@@ -225,15 +225,19 @@ exports.handler = async (event, context) => {
 
 /** A custom resource response, sent to the presigned URL the request names. */
 const RESPOND = `
-function respond(event, status, data, physicalId, reason) {
+function respond(event, status, data, physicalId, reason, noEcho) {
   const body = JSON.stringify({
-    Status: status, Reason: reason || status, PhysicalResourceId: physicalId,
+    Status: status, Reason: reason || status, PhysicalResourceId: physicalId, NoEcho: noEcho === true,
     StackId: event.StackId, RequestId: event.RequestId, LogicalResourceId: event.LogicalResourceId, Data: data,
   });
   const u = new URL(event.ResponseURL);
   return new Promise((resolve, reject) => {
     const req = https.request({ hostname: u.hostname, path: u.pathname + u.search, method: 'PUT',
-      headers: { 'content-type': '', 'content-length': Buffer.byteLength(body) } }, (res) => { res.resume(); res.on('end', resolve); });
+      headers: { 'content-type': '', 'content-length': Buffer.byteLength(body) }, timeout: 30000 }, (res) => {
+      res.resume();
+      res.on('end', () => (res.statusCode >= 200 && res.statusCode < 300 ? resolve() : reject(new Error('response PUT ' + res.statusCode))));
+    });
+    req.on('timeout', () => req.destroy(new Error('response PUT timed out')));
     req.on('error', reject);
     req.end(body);
   });

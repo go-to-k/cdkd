@@ -56,26 +56,42 @@ echo "==> Run ${STACK}"
 
 # The handlers' log groups are not stack resources.
 . ../cr-log-groups.sh
+# KeyFetch's response carries the (single-use) activation key: sweep the
+# state prefix's object versions too.
+# shellcheck source=../s3-versions.sh
+. ../s3-versions.sh
+PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
 state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
 # The gateway the Activation custom resource made, by its name (the stack's).
-gateway_arn() {
-  aws storagegateway list-gateways --region "${REGION}" --output json |
-    jq -r --arg n "${STACK}" '[.Gateways[] | select(.GatewayName == $n) | .GatewayARN] | first // empty'
+gateway_arn() { # fails when the listing itself fails
+  local listing
+  listing="$(aws storagegateway list-gateways --region "${REGION}" --output json)" || return 1
+  jq -r --arg n "${STACK}" '[.Gateways[] | select(.GatewayName == $n) | .GatewayARN] | first // empty' <<<"${listing}"
 }
-cleanup() { (
+DESTROYED=0
+cleanup() {
   set +eu
-  if node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes; then
+  # The success path destroys (and sweeps state versions) itself.
+  if [ "${DESTROYED}" != 1 ] &&
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}"
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" --region "${REGION}"
   fi
-  # A torn run can leave the activated gateway, which no stack resource names.
-  gw="$(gateway_arn)"
-  [ -n "${gw}" ] && aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null
+  # A torn run can leave the activated gateway, which no stack resource names
+  # (an Activation still running when the run was torn may finish later).
+  for n in 1 2 3; do
+    gw="$(gateway_arn)" || { echo "WARN: cannot list gateways to sweep ${STACK}" >&2; break; }
+    [ -n "${gw}" ] && aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null
+    sleep 20
+  done
+  # Safe on a failed run: the CURRENT state.json a later `cdkd state destroy`
+  # may need survives.
+  s3_purge_prefix_versions "${STATE_BUCKET:-}" "${PREFIX}" noncurrent || true
   sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
-) }
+}
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
@@ -108,7 +124,7 @@ assert_encryption() { # expected-json
 echo "==> Deploy the gateway and two SSE-KMS file shares"
 unset CDKD_TEST_PHASE
 deploy
-GATEWAY="$(gateway_arn)"
+GATEWAY="$(gateway_arn)" || fail "cannot list gateways"
 [ -n "${GATEWAY}" ] || fail "no activated gateway named ${STACK}"
 assert_encryption '["SseKms",true,true]'
 
@@ -131,8 +147,8 @@ assert_encryption '["SseKms",true,true]'
 echo "==> #8801: removing EncryptionType and KMSKey resets the shares to SSE-S3"
 CDKD_TEST_PHASE=removed deploy
 assert_encryption '["SseS3",false,false]'
-state | jq -e '[.resources.Nfs, .resources.Smb][] | .properties |
-  (has("EncryptionType") or has("KMSEncrypted") or has("KMSKey")) | not' >/dev/null ||
+state | jq -e '[.resources.Nfs, .resources.Smb] | all(.properties |
+  (has("EncryptionType") or has("KMSEncrypted") or has("KMSKey")) | not)' >/dev/null ||
   fail "the record still declares a removed encryption key"
 
 echo "==> Turning SSE-KMS back on over the reset read model"
@@ -145,9 +161,11 @@ SMB="$(share_arn Smb)"
 INSTANCE="$(state | jq -er '.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::Instance") | .value.physicalId')"
 KEY="$(state | jq -er '.resources | to_entries[] | select(.value.resourceType == "AWS::KMS::Key") | .value.physicalId')"
 CDKD_TEST_PHASE=reenabled node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+DESTROYED=1
 assert_gone "file share ${NFS} still exists" aws storagegateway describe-nfs-file-shares --file-share-arn-list "${NFS}" --region "${REGION}"
 assert_gone "file share ${SMB} still exists" aws storagegateway describe-smb-file-shares --file-share-arn-list "${SMB}" --region "${REGION}"
-[ -z "$(gateway_arn)" ] || fail "gateway ${GATEWAY} still exists"
+LEFT="$(gateway_arn)" || fail "cannot list gateways"
+[ -z "${LEFT}" ] || fail "gateway ${GATEWAY} still exists"
 INSTANCE_STATE="$(aws ec2 describe-instances --instance-ids "${INSTANCE}" --region "${REGION}" \
   --query 'Reservations[0].Instances[0].State.Name' --output text)"
 case "${INSTANCE_STATE}" in shutting-down | terminated) ;; *) fail "instance ${INSTANCE} is ${INSTANCE_STATE}" ;; esac
@@ -155,5 +173,7 @@ KEY_STATE="$(aws kms describe-key --key-id "${KEY}" --region "${REGION}" --query
 [ "${KEY_STATE}" = PendingDeletion ] || fail "KMS key ${KEY} is ${KEY_STATE}"
 assert_gone "state file ${STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 trap - EXIT INT TERM
+s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 echo "[verify] PASS — EncryptionType removal beside KMSKey refused, KMSKey removal reset both shares to SSE-S3, SSE-KMS re-enabled, clean destroy"

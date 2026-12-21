@@ -1845,8 +1845,8 @@ cc-api AWS::StepFunctions::Activity EncryptionConfiguration Name
 cc-api AWS::StepFunctions::StateMachine DefinitionString EncryptionConfiguration LoggingConfiguration RoleArn StateMachineName StateMachineType TracingConfiguration
 cc-api AWS::StepFunctions::StateMachineAlias Description Name RoutingConfiguration StateMachineArn
 cc-api AWS::StepFunctions::StateMachineVersion Description StateMachineArn StateMachineRevisionId
-cc-api AWS::StorageGateway::NFSFileShare AuditDestinationARN BucketRegion CacheAttributes ClientList EncryptionType FileShareName GatewayARN GuessMIMETypeEnabled KMSEncrypted KMSKey LocationARN NFSFileShareDefaults Role VPCEndpointDNSName
-cc-api AWS::StorageGateway::SMBFileShare AdminUserList AuditDestinationARN Authentication BucketRegion CacheAttributes EncryptionType FileShareName GatewayARN GuessMIMETypeEnabled InvalidUserList KMSEncrypted KMSKey LocationARN OplocksEnabled Role SMBACLEnabled VPCEndpointDNSName ValidUserList
+cc-api AWS::StorageGateway::NFSFileShare AuditDestinationARN BucketRegion CacheAttributes ClientList EncryptionType FileShareName GatewayARN GuessMIMETypeEnabled KMSEncrypted LocationARN NFSFileShareDefaults Role VPCEndpointDNSName
+cc-api AWS::StorageGateway::SMBFileShare AdminUserList AuditDestinationARN Authentication BucketRegion CacheAttributes EncryptionType FileShareName GatewayARN GuessMIMETypeEnabled InvalidUserList KMSEncrypted LocationARN OplocksEnabled Role SMBACLEnabled VPCEndpointDNSName ValidUserList
 cc-api AWS::StorageGateway::Tape GatewayARN KMSKey PoolId Tags TapeBarcode TapeSizeInBytes Worm
 cc-api AWS::StorageGateway::TapePool PoolName RetentionLockTimeInDays RetentionLockType StorageClass
 cc-api AWS::StorageGateway::Volume GatewayARN KMSKey NetworkInterfaceId Tags TargetName VolumeSizeInBytes

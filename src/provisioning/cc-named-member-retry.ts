@@ -241,7 +241,10 @@ export function namedMemberRetryPatch(
       const liftable = tokens.length > 0 || topLevelLiftable(resourceType, key, desired);
       const root = undeclaredRoot ?? (wholeUndeclared && liftable ? at : undefined);
       if (namedInRefusal(at, words) && wholeUndeclared) {
-        const path = toPointer(root!);
+        // A named top-level key that is not liftable stays: AWS's refusal
+        // propagates (a Storage Gateway share's EncryptionType, #8801).
+        if (root === undefined) continue;
+        const path = toPointer(root);
         if (!removals.some((op) => op.path === path)) removals.push({ op: 'remove', path });
         continue;
       }

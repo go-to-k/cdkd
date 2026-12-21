@@ -53,6 +53,8 @@ function lastGuardrailPolicy13(policy: string, others: string[]): CcRemovalMeasu
  * undeclared reset all three under CloudFormation; Cloud Control's read model
  * still holds them (from an earlier removal, or a record written before these
  * rows), so they are removed with it.
+ *
+ * cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts)
  */
 function lastEncryptionSpelling13(other: string): CcRemovalMeasurement {
   return refused13(
