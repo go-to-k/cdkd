@@ -103,7 +103,9 @@ aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 
 aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
 
 echo "==> Step 1: deploy (Redshift Cluster via Cloud Control)"
-if aws s3api head-bucket --bucket "${LOG_BUCKET}" >/dev/null 2>&1; then
+# Confirmed absent (gone_probe exits on any other probe failure), else this run
+# would empty and delete a bucket it did not create.
+if ! gone_probe aws s3api head-bucket --bucket "${LOG_BUCKET}"; then
   echo "FAIL: log bucket ${LOG_BUCKET} already exists — clean up first." >&2
   exit 1
 fi

@@ -144,7 +144,7 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
         warn: vi.fn(),
         info: vi.fn(),
         debug: vi.fn(),
-      } as Parameters<typeof settleClearedSiblings>[0]);
+      } satisfies Parameters<typeof settleClearedSiblings>[0]);
     const add = { op: 'add', path: '/PreferredMaintenanceWindow', value: window };
     await settle(RS);
     expect(send).toHaveBeenLastCalledWith([add, { op: 'remove', path: '/LoggingProperties' }]);
