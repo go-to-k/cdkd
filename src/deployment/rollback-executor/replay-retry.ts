@@ -23,7 +23,7 @@ import {
   markSameGenerationBag,
 } from '../secret-redaction.js';
 import { withRetry } from '../retry.js';
-import { isRetryableTransientError } from '../retryable-errors.js';
+import { isRetryableDeleteFailure } from '../retryable-errors.js';
 import { runDeleteAttempt } from '../../provisioning/providers/deletion-protection-compensation.js';
 import { replaysAmbiguousCreate } from '../idempotent-create.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from '../retryable-errors/marks.js';
@@ -446,10 +446,7 @@ const ROLLBACK_DELETE_RETRY_SCHEDULE = { maxRetries: 3, initialDelayMs: 5_000 } 
  * and the two must agree on which failures come back.
  */
 function isRetryableRollbackDeleteError(classificationText: string, error: unknown): boolean {
-  return (
-    isRetryableTransientError(error, classificationText) ||
-    classificationText.includes('Too Many Requests')
-  );
+  return isRetryableDeleteFailure(error, classificationText);
 }
 
 /**

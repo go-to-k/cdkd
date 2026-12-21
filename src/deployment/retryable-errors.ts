@@ -35,6 +35,7 @@ export {
   type RetryClassificationSignals,
   describeRetryClassificationSignals,
   formatRetryClassificationSignals,
+  isRetryableDeleteFailure,
   isRetryableTransientError,
   retryClassificationText,
   isIamPropagationError,

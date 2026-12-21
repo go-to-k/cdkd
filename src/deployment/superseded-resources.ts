@@ -36,7 +36,7 @@ import { convertDeleteBag } from './scalar-coerce.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { deleteSkipReason } from './delete-outcome.js';
 import { readsNoEchoDeleteValues } from './noecho-delete-reresolution.js';
-import { isMarkedNonRetryable } from './retryable-errors.js';
+import { isMarkedNonRetryable, isRetryableDeleteFailure } from './retryable-errors.js';
 import { equalIdNamesDifferentResources } from './type-change-guard.js';
 
 /**
@@ -724,7 +724,9 @@ export function isInUseOrConflictRefusal(error: unknown): boolean {
 
 /**
  * Run `send` (one delete call), again while it fails with an "in use"
- * refusal, up to {@link supersededInUseRetry}; any other outcome is final.
+ * refusal or a failure every other delete path retries
+ * (`isRetryableDeleteFailure`: throttling, a 5xx; go-to-k/cdkd#8790), up to
+ * {@link supersededInUseRetry}; any other outcome is final.
  * A refusal marked non-retryable is final too, even when an "in use" AWS
  * error rides in its cause chain: the provider already waited it out (an Auto
  * Scaling group's scale-in, go-to-k/cdkd#6466), and repeating the attempt
@@ -738,7 +740,7 @@ export async function retryWhileInUse<T>(send: () => Promise<T>, stop: () => boo
       if (
         attempt >= supersededInUseRetry.attempts ||
         stop() ||
-        !isInUseRefusal(error) ||
+        !(isInUseRefusal(error) || isRetryableDeleteFailure(error)) ||
         isMarkedNonRetryable(error)
       ) {
         throw error;

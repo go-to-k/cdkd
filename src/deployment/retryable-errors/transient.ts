@@ -803,3 +803,26 @@ export function explicitDenyPolicyKind(message: string): string | undefined {
   const tail = rest.slice(article[0].length);
   return EXPLICIT_DENY_POLICY_KINDS.find((kind) => tail.startsWith(kind));
 }
+
+/**
+ * Whether a failed DELETE is re-sent: the ONE verdict of `cdkd destroy`'s
+ * delete loop, the rollback replay's deletes, the deferred delete of a
+ * replaced old copy and the protection flip's "will the loop re-enter"
+ * prediction (`isTerminalDeleteFailure`), which must agree (#7532,
+ * go-to-k/cdkd#8790). The shared transient table, plus the `Too Many
+ * Requests` text a wrap keeps when the 429 status is lost; never a cdkd
+ * refusal.
+ *
+ * @param classificationText what the failure is classified by, by default
+ *   {@link retryClassificationText} (never a log line).
+ */
+export function isRetryableDeleteFailure(
+  error: unknown,
+  classificationText: string = retryClassificationText(error)
+): boolean {
+  return (
+    !isMarkedNonRetryable(error) &&
+    (isRetryableTransientError(error, classificationText) ||
+      classificationText.includes('Too Many Requests'))
+  );
+}
