@@ -569,8 +569,12 @@ function metadataTableStateFlips(
   };
   return (oldValue, newValue) => {
     if (metadataConfigurationAddedOrRemoved(oldValue, newValue)) return true;
-    const before = stateOf(bagOf(oldValue)!);
-    const after = stateOf(bagOf(newValue)!);
+    const beforeBag = bagOf(oldValue);
+    const afterBag = bagOf(newValue);
+    // Absent on both sides (go-to-k/cdkd#8790's parity test): no table either side.
+    if (beforeBag === null && afterBag === null) return false;
+    const before = stateOf(beforeBag!);
+    const after = stateOf(afterBag!);
     if (typeof before !== 'string' || typeof after !== 'string') return true;
     return before !== after;
   };

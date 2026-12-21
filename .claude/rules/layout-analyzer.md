@@ -22,6 +22,9 @@ DAG builder, template parser. `drift-*` normalizers:
 - **diff-calculator/sibling-moved-attrs.ts** — readers of an attribute another
   resource moves (#8032); a new `isAlwaysLiveAttribute` entry must be listed
   there (fenced), with its movers or as owner-only.
+- **diff-calculator/in-place-promotion.ts** — `inPlaceMoveVerdict` is the ONE
+  in-place move rule for the diff, its cross-stack preview and the deploy's
+  export guard (#8790, parity PBT); never re-write its arms in a caller.
 - **read-provenance-promotion.ts** — v12 #4852: [state-schema.md](state-schema.md).
 
 ## `outputs-diff.ts`
