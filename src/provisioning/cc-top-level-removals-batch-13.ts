@@ -72,6 +72,32 @@ function lastGuardrailPolicy13(policy: string, others: string[]): CcRemovalMeasu
   );
 }
 
+/**
+ * A Storage Gateway file share holds one encryption setting under three keys
+ * (#8801): `EncryptionType`, the deprecated `KMSEncrypted`, and `KMSKey`.
+ * While `KMSKey` stays declared, CloudFormation fails an update that leaves
+ * neither of the other two ("KMSKey is set, but EncryptionType is set to
+ * SseS3"), and accepts one that keeps either (SseKms is kept); Cloud Control
+ * exited 0 and AWS kept SseKms. A `KMSKey` removal with the other two
+ * undeclared reset all three under CloudFormation; Cloud Control's read model
+ * still holds them (from an earlier removal, or a record written before these
+ * rows), so they are removed with it.
+ *
+ * cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts)
+ */
+function lastEncryptionSpelling13(other: string): CcRemovalMeasurement {
+  return refused13(
+    'Storage Gateway keeps SSE-KMS while KMSKey is declared, and CloudFormation fails the update (KMSKey is set, but EncryptionType is set to SseS3)',
+    'keep EncryptionType or KMSEncrypted, or remove KMSKey in the same deploy to return to SSE-S3',
+    { onlyWhileDeclared: ['KMSKey'], onlyWhileUndeclared: [other] }
+  );
+}
+const SGW_ENCRYPTION_13 = {
+  EncryptionType: lastEncryptionSpelling13('KMSEncrypted'),
+  KMSEncrypted: lastEncryptionSpelling13('EncryptionType'),
+  KMSKey: { ...RESET_13, removeReadBack: ['EncryptionType', 'KMSEncrypted'] },
+} as const satisfies Record<string, CcRemovalMeasurement>;
+
 export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
 > = [
@@ -756,6 +782,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
       CacheAttributes: KEPT_13,
       ClientList: KEPT_13,
       DefaultStorageClass: RESET_13,
+      ...SGW_ENCRYPTION_13,
       FileShareName: KEPT_13,
       GuessMIMETypeEnabled: KEPT_13,
       NFSFileShareDefaults: KEPT_13,
@@ -774,6 +801,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
       CacheAttributes: KEPT_13,
       CaseSensitivity: RESET_13,
       DefaultStorageClass: RESET_13,
+      ...SGW_ENCRYPTION_13,
       FileShareName: KEPT_13,
       GuessMIMETypeEnabled: KEPT_13,
       NotificationPolicy: RESET_13,

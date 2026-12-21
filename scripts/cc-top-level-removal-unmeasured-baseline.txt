@@ -928,8 +928,8 @@ AWS::Shield::DRTAccess LogBucketList
 AWS::Shield::Protection ApplicationLayerAutomaticResponseConfiguration HealthCheckArns Tags
 AWS::Shield::ProtectionGroup Members ResourceType Tags
 AWS::StepFunctions::StateMachine DefinitionString
-AWS::StorageGateway::NFSFileShare AuditDestinationARN EncryptionType KMSEncrypted KMSKey
-AWS::StorageGateway::SMBFileShare AdminUserList AuditDestinationARN EncryptionType InvalidUserList KMSEncrypted KMSKey SMBACLEnabled ValidUserList
+AWS::StorageGateway::NFSFileShare AuditDestinationARN
+AWS::StorageGateway::SMBFileShare AdminUserList AuditDestinationARN InvalidUserList SMBACLEnabled ValidUserList
 AWS::StorageGateway::Tape Tags
 AWS::StorageGateway::Volume Tags
 AWS::SupportApp::SlackChannelConfiguration ChannelName NotifyOnAddCorrespondenceToCase NotifyOnCreateOrReopenCase NotifyOnResolveCase

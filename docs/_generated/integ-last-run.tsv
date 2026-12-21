@@ -10,7 +10,7 @@ acm-certificate	2026-12-17T07:12:10Z	PASS	195	verify.sh	rc ok, orph clean, us-ea
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-20T14:45:39Z	PASS	841	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
-alb-listener-rule-update	2026-12-16T17:03:42Z	PASS	671	verify.sh	rc ok, orph clean; #8442 arms OK (PR 8447)
+alb-listener-rule-update	2026-12-21T17:04:23Z	PASS	877	verify.sh	rc ok, orph clean; #8827 swap arm OK (PR 8830)
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 api-gateway-retained-references	2026-12-15T08:24:21Z	PASS	140	verify.sh	rc ok, orph clean
 apigateway	2026-12-06T04:32:03Z	PASS	135	verify.sh	PR #7792 sha 9c2447a97 regression net for the #7784 delete-order edge (us-west-2); rc=0, orph clean
@@ -655,6 +655,7 @@ sg-circular-dependency	2026-11-28T18:15:03Z	PASS	321	verify.sh	us-west-2 lane C 
 sg-ingress-secret-source	2026-11-29T20:15:47Z	PASS	121	verify.sh	#7330 2e217ae71 rc ok, orph clean
 sg-ingress-source-replacement	2026-12-11T06:16:55Z	PASS	100	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
 sg-rule-description-update	2026-12-02T08:10:29Z	PASS	160	verify.sh	rc ok, orph clean (rebased 8c9195156)
+sgw-file-share-encryption-removal	2026-12-21T17:20:19Z	PASS	2069	verify.sh	rc ok, orph clean; #8818 final head, all phases
 shared-stackname-multi-region	2026-11-29T12:43:19Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 sns-event-source	2026-11-29T12:58:40Z	PASS	69	verify.sh	rc ok, orph clean; #7208 full sweep
 sns-inline-subscription	2026-12-03T13:10:28Z	PASS	61	verify.sh	rc ok, orph clean (#7640 b3)
