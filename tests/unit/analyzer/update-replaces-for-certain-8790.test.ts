@@ -11,10 +11,8 @@ import type { PropertyChange, ResourceChange } from '../../../src/types/state.js
  * written out twice, by the deploy's live label and by `cdkd diff`'s routing
  * annotation. Both now ask `updateReplacesForCertain`. Over every combination
  * of the flags a row can carry, the shared test must equal the label's former
- * expression on every row without a prefix rename, so the move changed no
- * verdict there, and must agree with the diff's destructive report
- * (`isCertainReplacement`) on the property half. A prefix rename, which the
- * dispatch always replaces, is now labelled `Replacing` too.
+ * expression, so the move changed no verdict, and must agree with the diff's
+ * destructive report (`isCertainReplacement`) on the property half.
  */
 
 const FLAGS = ['requiresReplacement', 'inPlacePropagated', 'replacementPropagated'] as const;
@@ -113,18 +111,20 @@ describe('updateReplacesForCertain (go-to-k/cdkd#8790)', () => {
     expect(updateReplacesForCertain(change, 'AWS::SQS::Queue')).toBe(false);
   });
 
-  it('replaces a prefix rename whatever its rows say, as the dispatch does', () => {
-    for (const row of [undefined, ...rows]) {
+  it('reads a prefix rename by its rows: one whose rows are all ceilings is not certain', () => {
+    // The UPDATE arm skips such a row when its values resolve unchanged, and
+    // re-labels it `Replacing` once a replacement stands (`update/finish.ts`).
+    for (const row of rows) {
       const change: ResourceChange = {
         logicalId: 'R',
         changeType: 'UPDATE',
-        resourceType: 'AWS::SQS::Queue',
-        propertyChanges: row === undefined ? [] : [row],
+        resourceType: 'AWS::IAM::Role',
+        propertyChanges: [row],
         prefixRename: 'drops-prefix',
       };
-      expect({ row, verdict: updateReplacesForCertain(change, 'AWS::SQS::Queue') }).toEqual({
+      expect({ row, verdict: updateReplacesForCertain(change, 'AWS::IAM::Role') }).toEqual({
         row,
-        verdict: true,
+        verdict: isCertainReplacement(row),
       });
     }
   });

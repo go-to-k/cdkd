@@ -36,9 +36,10 @@ export function hasReplacementCeiling(change: ResourceChange): boolean {
 /**
  * Whether the deploy replaces this row for certain before it resolves any
  * value: an `UPDATE` with a certain replacing row ({@link isCertainReplacement}),
- * whose recorded type differs from the template's (issue #3036), or that a
- * prefix rename moves (`prefixRename`, replaced whatever its rows' flags say:
- * `provision-update.ts`'s `propertyDrivenReplacement`). The ONE
+ * or whose recorded type differs from the template's (issue #3036). A
+ * `prefixRename` row whose rows are all ceilings is NOT certain: the UPDATE
+ * arm skips it when they resolve unchanged, and re-labels it once a
+ * replacement stands (`update/finish.ts`). The ONE
  * test behind the deploy's live label (`deploy-engine/provision.ts`) and
  * `cdkd diff`'s routing annotation (`diff-recursive/routes.ts`), and of the
  * plan-time Cloud Control removal checks, which skip a replaced row
@@ -46,13 +47,10 @@ export function hasReplacementCeiling(change: ResourceChange): boolean {
  * half: `cdkd diff` takes no such flag.
  */
 export function updateReplacesForCertain(
-  change:
-    | Pick<ResourceChange, 'changeType' | 'resourceType' | 'propertyChanges' | 'prefixRename'>
-    | undefined,
+  change: Pick<ResourceChange, 'changeType' | 'resourceType' | 'propertyChanges'> | undefined,
   recordedType: string | undefined
 ): boolean {
   if (change?.changeType !== 'UPDATE') return false;
   if (recordedType !== undefined && recordedType !== change.resourceType) return true;
-  if (change.prefixRename !== undefined) return true;
   return (change.propertyChanges ?? []).some(isCertainReplacement);
 }
