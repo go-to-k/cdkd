@@ -7,6 +7,7 @@ import { withRetry } from '../../../src/deployment/retry.js';
 import { retryWhileInUse } from '../../../src/deployment/superseded-resources.js';
 import { performRollback } from '../../../src/deployment/deploy-engine/rollback/perform.js';
 import { enclosingDeadlineExpired } from '../../../src/deployment/resource-deadline.js';
+import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 
 /**
  * go-to-k/cdkd#8836: once the per-resource deadline (`--resource-timeout`) has
@@ -127,6 +128,7 @@ describe('retryWhileInUse under an expired --resource-timeout (#8836)', () => {
     );
     await expect(inner).rejects.toThrow('in use');
     expect(calls).toBe(1);
+    await inner.catch((e: unknown) => expect(isMarkedNotGone(e)).toBe(true));
   });
 });
 
@@ -137,17 +139,25 @@ describe('sleepWithinDeadline (#8836)', () => {
     expect(slept).toEqual([5_000]);
   });
 
-  it('inside a deadline answers false at once when the deadline would pass during the wait', async () => {
+  it('inside a deadline sleeps at most what is left and answers false once it fired', async () => {
     const slept: number[] = [];
     let answer: boolean | undefined;
-    await withResourceDeadline(
-      async () => {
-        answer = await sleepWithinDeadline(60_000, async (ms) => void slept.push(ms));
-      },
-      { warnAfterMs: 10_000, timeoutMs: 30_000, onTimeout: () => new Error('deadline fired') }
-    );
+    await expect(
+      withResourceDeadline(
+        async () => {
+          answer = await sleepWithinDeadline(60_000, async (ms) => {
+            slept.push(ms);
+            await delay(ms + 20);
+          });
+          await delay(10);
+        },
+        { warnAfterMs: 10, timeoutMs: 30, onTimeout: () => new Error('deadline fired') }
+      )
+    ).rejects.toThrow('deadline fired');
+    await delay(100);
+    expect(slept).toHaveLength(1);
+    expect(slept[0]).toBeLessThanOrEqual(30);
     expect(answer).toBe(false);
-    expect(slept).toEqual([]);
   });
 
   it('inside a deadline sleeps a wait that ends first and answers true', async () => {

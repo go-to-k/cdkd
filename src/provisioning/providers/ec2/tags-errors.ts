@@ -308,7 +308,7 @@ export async function withDependencyViolationRetry<T>(
       // go-to-k/cdkd#8836: once the per-resource deadline has reported the
       // operation as timed out, re-send nothing behind it.
       if (!(await sleepWithinDeadline(sleepMs, (ms) => this.sleep(ms)))) {
-        throw markNonRetryable(error as Error);
+        throw markNotGone(markNonRetryable(error as Error));
       }
       delay = Math.min(delay * 2, maxDelayMs);
     }

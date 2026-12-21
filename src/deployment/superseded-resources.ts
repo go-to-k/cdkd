@@ -39,7 +39,8 @@ import { readsNoEchoDeleteValues } from './noecho-delete-reresolution.js';
 import { isMarkedNonRetryable } from './retryable-errors.js';
 import { runDeleteAttempt } from '../provisioning/providers/deletion-protection-compensation/flip-record.js';
 import { equalIdNamesDifferentResources } from './type-change-guard.js';
-import { enclosingDeadlineExpired, sleepWithinDeadline } from './resource-deadline.js';
+import { sleepWithinDeadline } from './resource-deadline.js';
+import { markNotGone } from '../provisioning/not-gone.js';
 
 /**
  * The well-formed entries of `state.supersededResources`. A malformed entry
@@ -747,16 +748,16 @@ export async function retryWhileInUse<T>(send: () => Promise<T>, stop: () => boo
       if (
         attempt >= supersededInUseRetry.attempts ||
         stop() ||
-        // go-to-k/cdkd#8836: no new attempt behind a reported --resource-timeout.
-        enclosingDeadlineExpired() ||
         !isInUseRefusal(error) ||
         isMarkedNonRetryable(error)
       ) {
         throw error;
       }
-      // A deadline that passes during the wait ends it and sends nothing more,
-      // nor does an interrupt during it.
-      if (!(await sleepWithinDeadline(supersededInUseRetry.delayMs)) || stop()) throw error;
+      // go-to-k/cdkd#8836: no new attempt behind a reported --resource-timeout,
+      // whether it fired before or during the wait; the refusal it stops on
+      // never shows the copy gone. Nor does an interrupt during the wait.
+      if (!(await sleepWithinDeadline(supersededInUseRetry.delayMs))) throw markNotGone(error);
+      if (stop()) throw error;
     }
   }
 }

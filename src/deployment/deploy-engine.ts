@@ -92,6 +92,9 @@ export {
   crossStackReadsAdded,
   crossStackReadsForPartialSave,
 } from './deploy-engine/state-persist.js';
+import { enclosingDeadlineExpired } from './resource-deadline.js';
+import { markNotGone } from '../provisioning/not-gone.js';
+import { safeMsg } from '../utils/display-safe.js';
 
 /**
  * The bag a resource with no recorded secret masks against (issue #2038).
@@ -878,6 +881,16 @@ export class DeployEngine {
      */
     createOfType?: string
   ): Promise<T> {
+    // go-to-k/cdkd#8836: the per-resource deadline timing this operation has
+    // reported it timed out and moved on; an attempt started now, the first
+    // included (a later step of the abandoned operation, or a nested child's
+    // inside its parent row's deadline), would mutate AWS behind an outcome
+    // already decided. Its refusal never shows a resource gone.
+    if (enclosingDeadlineExpired()) {
+      throw markNotGone(
+        new Error(safeMsg`${logicalId}: not started - its --resource-timeout has passed`)
+      );
+    }
     if (provider?.disableOuterRetry) {
       // Single-shot — provider handles transient errors internally.
       return operation();

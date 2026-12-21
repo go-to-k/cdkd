@@ -40,6 +40,7 @@ import { extractDeploymentEventError } from '../../../types/deployment-events.js
 import {
   deadlineAllowsRetryAfter,
   formatWarnElapsed,
+  sleepUntil,
   withResourceDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { recordedReferenceRegions } from '../../../deployment/reference-provenance-record.js';
@@ -54,6 +55,7 @@ import {
 } from '../../../deployment/deploy-engine.js';
 import { ProvisioningError, ResourceTimeoutError } from '../../../utils/error-handler.js';
 import { isAlreadyDeletedFailure } from '../../../deployment/already-deleted.js';
+import { markNotGone } from '../../../provisioning/not-gone.js';
 import {
   destroyStackRecordsView,
   withStackRecords,
@@ -452,13 +454,21 @@ export async function deleteStackResource(
         let lastDeleteError: unknown;
         for (let attempt = 0; attempt <= maxAttempts; attempt++) {
           const delay = 5000 * Math.pow(2, attempt);
-          // go-to-k/cdkd#8836: no further attempt when the per-resource
-          // deadline would pass before the backoff ends. Asked once per
-          // attempt, when first needed, and remembered, so the compensation
-          // below and this loop never disagree on whether a re-entry comes.
+          // go-to-k/cdkd#8836: no further attempt unless it can START before
+          // the per-resource deadline fires. Asked once per attempt, when the
+          // failure is classified, and kept: a `--remove-protection`
+          // compensation told "a re-entry comes" leaves the guard off for it,
+          // so the loop then backs off to the end fixed here and SENDS that
+          // attempt; told "final", it puts the guard back and the loop stops.
           let finalAnswer: boolean | undefined;
-          const isFinal = (): boolean =>
-            (finalAnswer ??= attempt >= maxAttempts || !deadlineAllowsRetryAfter(delay));
+          let backoffEndMs = 0;
+          const isFinal = (): boolean => {
+            if (finalAnswer === undefined) {
+              finalAnswer = attempt >= maxAttempts || !deadlineAllowsRetryAfter(delay);
+              backoffEndMs = Date.now() + delay;
+            }
+            return finalAnswer;
+          };
           try {
             // Issue #4318: the attempt scope tells a `--remove-protection`
             // compensation whether this is the LAST attempt, where a
@@ -570,14 +580,22 @@ export async function deleteStackResource(
             // a `warn` and a `debug`.
             const classify = retryClassificationText(retryError);
             const isRetryable = isRetryableDeleteFailure(retryError, classify);
-            // go-to-k/cdkd#8836: once `--resource-timeout` has reported this
-            // delete as timed out, or would before the backoff ends, start no
-            // new attempt behind it.
-            if (!isRetryable || isFinal()) break;
+            if (!isRetryable) break;
+            if (isFinal()) {
+              if (attempt < maxAttempts) {
+                // Stopped by the deadline, not the budget: the refusal never
+                // shows the resource gone, whatever its message names.
+                lastDeleteError = markNotGone(retryError);
+                logger.warn(
+                  safeMsg`  ${logicalId}: not retrying its delete - the next attempt would start after its --resource-timeout`
+                );
+              }
+              break;
+            }
             logger.debug(
               `  ⏳ Retrying delete ${displaySafe(logicalId)} in ${delay / 1000}s (attempt ${attempt + 1}/${maxAttempts})`
             );
-            await new Promise((resolve) => setTimeout(resolve, delay));
+            await sleepUntil(backoffEndMs);
           }
         }
         if (lastDeleteError) throw lastDeleteError;

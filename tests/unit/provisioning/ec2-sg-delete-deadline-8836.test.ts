@@ -30,6 +30,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
 import { DeleteSecurityGroupCommand, DeleteVpcCommand } from '@aws-sdk/client-ec2';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 
 const dependencyViolation = (): Error =>
   Object.assign(new Error('resource sg-1 has a dependent object'), {
@@ -77,22 +78,40 @@ describe('EC2 security group delete under --resource-timeout (#8836)', () => {
   }
 
   it('stops re-sending the delete once the deadline fired', async () => {
-    // 12 s: sends at 0 s and 5 s; the next backoff (10 s) would end past
-    // the deadline, so the loop gives up then.
+    // 12 s: sends at 0 s and 5 s; the 10 s backoff is cut when the deadline
+    // fires at 12 s, and nothing more is sent.
     const { inner, outer } = await run(12_000);
-    await expect(outer).rejects.toThrow();
+    await expect(outer).rejects.toThrow('deadline fired');
     await expect(inner).rejects.toThrow(/dependent object|DependencyViolation/);
     expect(deleteSends()).toBe(2);
-    // Nothing after the last refused delete: not even the ENI cleanup that
-    // prepares a retry (DescribeNetworkInterfaces / DeleteNetworkInterface).
-    expect(mockSend.mock.calls.at(-1)?.[0]).toBeInstanceOf(DeleteSecurityGroupCommand);
-    expect(mockSend.mock.calls.length).toBeGreaterThan(deleteSends());
+    // The refusal it stopped on never reads as "already deleted".
+    await inner.catch((e: unknown) => expect(isMarkedNotGone(e)).toBe(true));
+  });
+
+  it('runs no ENI cleanup for a retry once the deadline fired during the attempt', async () => {
+    // Each DeleteSecurityGroup takes 3 s; the 2 s deadline fires inside the
+    // first, so the refusal finds it expired: no cleanup, no second send.
+    mockSend.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof DeleteSecurityGroupCommand) {
+        await new Promise((r) => setTimeout(r, 3_000));
+        throw dependencyViolation();
+      }
+      return { NetworkInterfaces: [] };
+    });
+    const { inner } = await run(2_000);
+    await expect(inner).rejects.toThrow(/dependent object|DependencyViolation/);
+    expect(deleteSends()).toBe(1);
+    const firstDelete = mockSend.mock.calls.findIndex((c) => c[0] instanceof DeleteSecurityGroupCommand);
+    expect(mockSend.mock.calls.slice(firstDelete + 1)).toEqual([]);
+    await inner.catch((e: unknown) => expect(isMarkedNotGone(e)).toBe(true));
   });
 
   it('keeps its full retry budget inside the deadline', async () => {
     const { inner } = await run(3_600_000);
     await expect(inner).rejects.toThrow();
     expect(deleteSends()).toBe(10);
+    // Exhausting the budget is not a deadline stop.
+    await inner.catch((e: unknown) => expect(isMarkedNotGone(e)).toBe(false));
   });
 
   it('stops re-sending DeleteVpc once the deadline fired', async () => {
@@ -110,6 +129,7 @@ describe('EC2 security group delete under --resource-timeout (#8836)', () => {
     await settled;
     await expect(inner).rejects.toThrow();
     expect(sends(DeleteVpcCommand)).toBe(2);
+    await inner.catch((e: unknown) => expect(isMarkedNotGone(e)).toBe(true));
   });
 
   it('withDependencyViolationRetry re-sends nothing after the deadline and marks the error final', async () => {
@@ -138,10 +158,13 @@ describe('EC2 security group delete under --resource-timeout (#8836)', () => {
     await vi.advanceTimersByTimeAsync(700_000);
     await settled;
     await expect(inner).rejects.toThrow('dependent object');
-    // Sends at 0 s and 5 s; the 10 s backoff would end past the 12 s deadline
-    // (the 10-min budget would otherwise allow ~60).
+    // Sends at 0 s and 5 s; the 10 s backoff is cut at 12 s (the 10-min
+    // budget would otherwise allow ~60).
     expect(calls).toBe(2);
     const { isMarkedNonRetryable } = await import('../../../src/deployment/retryable-errors.js');
-    await inner.catch((e: unknown) => expect(isMarkedNonRetryable(e)).toBe(true));
+    await inner.catch((e: unknown) => {
+      expect(isMarkedNonRetryable(e)).toBe(true);
+      expect(isMarkedNotGone(e)).toBe(true);
+    });
   });
 });

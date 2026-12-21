@@ -85,8 +85,9 @@ reaches stdout, so the payload is the LAST stdout line. Contract in
   malformed `TYPE`, and `warn >= timeout` (globally and per type). Cancellation
   is `Promise.race`-style — the provider call keeps running after the timer
   fires; a retry loop the deadline times starts no new attempt after it
-  (`withRetry`'s `stopAtResourceDeadline`, set by the engine only;
-  `sleepWithinDeadline`), and a rollback runs outside it (#8836). Helper `src/deployment/resource-deadline.ts`.
+  (`withRetry`'s `stopAtResourceDeadline`, engine call sites only;
+  `sleepWithinDeadline`), marks the refusal it stops on `markNotGone`, and a
+  rollback runs outside it (#8836). Helper `src/deployment/resource-deadline.ts`.
 
 ## Confirmation prompts
 

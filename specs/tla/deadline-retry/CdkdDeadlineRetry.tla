@@ -20,8 +20,8 @@
      src/cli/commands/destroy-runner/delete-resource.ts
      src/deployment/superseded-resources.ts
    Code map:
-     Late      `deadlineAllowsRetryAfter(delay)` turns false: the next backoff
-               would end past the deadline.
+     Late      `deadlineAllowsRetryAfter(delay)` turns false: the next attempt
+               could not start before the deadline.
      Fire      the deadline's timer: `enclosingDeadlineExpired()` turns true
                and the caller reports the timeout (late from then on).
      Fail      an attempt ends with a retryable refusal; the compensation asks
@@ -69,8 +69,12 @@ Late ==
   /\ UNCHANGED <<phase, budget, timedOut, sendsAfterTimeout, finalAnswer, stripped>>
 
 \* With Fix, a loop that answered "not final" did so because more of the
-\* deadline was left than its backoff, and the backoff's timer, expiring
-\* first, fires first: the deadline cannot fire inside that backoff.
+\* deadline was left than its backoff plus `DEADLINE_RETRY_MARGIN_MS`, and it
+\* sleeps to the backoff end fixed at that answer (`sleepUntil`), so its next
+\* attempt starts before the deadline fires. Only an event loop stalled past
+\* the margin breaks that; the code then still sends the promised attempt
+\* (the in-flight residual) rather than stop with the guard left off, and
+\* this model leaves that stall out.
 Fire ==
   /\ ~timedOut
   /\ phase # "done"

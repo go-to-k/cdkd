@@ -64,8 +64,10 @@ FIXTURE_TAG="resource-timeout-stops-retries"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 # 60 s timeout + the one DeleteSecurityGroup in flight when it fires + the
-# command's own work. Before the fix: ~16 minutes.
-BOUND_SECONDS=240
+# command's own work (each phase measured ~70 s). Before the fix: ~16 minutes;
+# the security group provider's own loop alone, unfixed, runs ~225 s, so the
+# bound sits below that.
+BOUND_SECONDS=150
 TIMEOUT_FLAGS=(--resource-warn-after 'AWS::EC2::SecurityGroup=20s' --resource-timeout 'AWS::EC2::SecurityGroup=1m')
 unset CDKD_TEST_UPDATE
 
@@ -135,12 +137,12 @@ CLEANUP_FILES="${LOG}"
 
 # Runs one timed-out command and asserts it failed, reported the timeout, and
 # ended within BOUND_SECONDS; `Group` stays in AWS and in state.
-expect_bounded_failure() { # usage: expect_bounded_failure <phase> <cdkd args...>
+expect_bounded_failure() { # usage: expect_bounded_failure <phase> <command...>
   local phase="$1" started rc elapsed clean
   shift
   started=$(date +%s)
   set +e
-  node "${LOCAL_DIST}" "$@" 2>&1 | tee "${LOG}"
+  "$@" 2>&1 | tee "${LOG}"
   rc=${PIPESTATUS[0]}
   set -e
   elapsed=$(( $(date +%s) - started ))
@@ -184,13 +186,13 @@ echo "    OK: ${OOB_ID} references ${GROUP_ID}; its delete is refused Dependency
 
 echo "==> Phase 2: deploy v2 (Group removed) under a 1m timeout ends within ${BOUND_SECONDS}s"
 export CDKD_TEST_UPDATE=v2
-expect_bounded_failure "phase 2" deploy "${STACK}" \
+expect_bounded_failure "phase 2" node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "${TIMEOUT_FLAGS[@]}"
 unset CDKD_TEST_UPDATE
 echo "    OK: the deploy ended at the timeout; Group kept in AWS and state"
 
 echo "==> Phase 3: destroy under a 1m timeout ends within ${BOUND_SECONDS}s"
-expect_bounded_failure "phase 3" destroy "${STACK}" \
+expect_bounded_failure "phase 3" node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force "${TIMEOUT_FLAGS[@]}"
 echo "    OK: the destroy ended at the timeout; Group kept in AWS and state"
 

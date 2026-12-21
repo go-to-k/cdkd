@@ -43,9 +43,10 @@ import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-re
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
 import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
 import {
-  deadlineAllowsRetryAfter,
+  enclosingDeadlineExpired,
   sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
+import { markNotGone } from '../../not-gone.js';
 import {
   holdsIpv6DefaultEgress,
   isAllTrafficIpv6EgressRule,
@@ -508,13 +509,10 @@ export async function deleteSecurityGroup(
       // failure by its class only (`wrapCaughtError`, go-to-k/cdkd#2319).
       const msg = describeAwsFailure(error).detail;
       // go-to-k/cdkd#8836: no further DeleteSecurityGroup, nor the ENI
-      // cleanup that prepares it, once the per-resource deadline has fired
-      // or would before the backoff ends.
-      if (
-        msg.includes('dependent object') &&
-        attempt < maxAttempts &&
-        deadlineAllowsRetryAfter(attempt * 5000)
-      ) {
+      // cleanup that prepares it, once the per-resource deadline has fired.
+      const retryable = msg.includes('dependent object') && attempt < maxAttempts;
+      let stoppedByDeadline = retryable && enclosingDeadlineExpired();
+      if (retryable && !stoppedByDeadline) {
         // Same side-channel as deleteSubnet: clean up Lambda-managed
         // ENIs that still reference this SG, then sleep and retry.
         await this.cleanupSecurityGroupLambdaEnis(physicalId);
@@ -522,19 +520,25 @@ export async function deleteSecurityGroup(
           `SecurityGroup ${physicalId} has dependent objects (attempt ${attempt}/${maxAttempts}), retrying in ${attempt * 5}s...`
         );
         if (await sleepWithinDeadline(attempt * 5000)) continue;
+        stoppedByDeadline = true;
       }
       const cause = error instanceof Error ? error : undefined;
-      throw this.wrapDeleteError(
-        maskerOrIdentity(context?.maskSecrets),
-        error,
-        (text) =>
-          new ProvisioningError(
-            `Failed to delete SecurityGroup ${logicalId}: ${text}`,
-            resourceType,
-            logicalId,
-            physicalId,
-            cause
-          )
+      // A refusal the deadline stopped retrying never shows the group gone,
+      // whatever its message names (#8836).
+      const notGone = stoppedByDeadline ? markNotGone : <E>(e: E): E => e;
+      throw notGone(
+        this.wrapDeleteError(
+          maskerOrIdentity(context?.maskSecrets),
+          error,
+          (text) =>
+            new ProvisioningError(
+              `Failed to delete SecurityGroup ${logicalId}: ${text}`,
+              resourceType,
+              logicalId,
+              physicalId,
+              cause
+            )
+        )
       );
     }
   }

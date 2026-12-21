@@ -62,6 +62,7 @@ import {
 } from './common.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { sleepWithinDeadline } from '../../../deployment/resource-deadline.js';
+import { markNotGone } from '../../not-gone.js';
 import {
   immutablePropertyChange,
   warnImmutablesKeptOnRevert,
@@ -690,6 +691,7 @@ export async function deleteVpc(
       // The thrown `ProvisioningError` further down names an AWS-authored
       // failure by its class only (`wrapCaughtError`, go-to-k/cdkd#2319).
       const msg = describeAwsFailure(error).detail;
+      let stoppedByDeadline = false;
       if (
         (msg.includes('DependencyViolation') || msg.includes('has dependencies')) &&
         attempt < maxAttempts
@@ -700,19 +702,25 @@ export async function deleteVpc(
         // go-to-k/cdkd#8836: no further DeleteVpc once the per-resource
         // deadline has reported this delete as timed out.
         if (await sleepWithinDeadline(attempt * 5000)) continue;
+        stoppedByDeadline = true;
       }
       const cause = error instanceof Error ? error : undefined;
-      throw this.wrapDeleteError(
-        maskerOrIdentity(context?.maskSecrets),
-        error,
-        (text) =>
-          new ProvisioningError(
-            `Failed to delete VPC ${logicalId}: ${text}`,
-            resourceType,
-            logicalId,
-            physicalId,
-            cause
-          )
+      // A refusal the deadline stopped retrying never shows the VPC gone,
+      // whatever its message names (#8836).
+      const notGone = stoppedByDeadline ? markNotGone : <E>(e: E): E => e;
+      throw notGone(
+        this.wrapDeleteError(
+          maskerOrIdentity(context?.maskSecrets),
+          error,
+          (text) =>
+            new ProvisioningError(
+              `Failed to delete VPC ${logicalId}: ${text}`,
+              resourceType,
+              logicalId,
+              physicalId,
+              cause
+            )
+        )
       );
     }
   }

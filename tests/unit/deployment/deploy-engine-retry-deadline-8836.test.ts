@@ -6,6 +6,8 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -72,5 +74,31 @@ describe('DeployEngine.withRetry under --resource-timeout (#8836)', () => {
     await expect(engine.withRetry(async () => 'ok', 'Res')).resolves.toBe('ok');
     expect(seen).toHaveLength(1);
     expect(seen[0]?.['stopAtResourceDeadline']).toBe(true);
+  });
+
+  it('starts not even a first attempt once the deadline timing it fired', async () => {
+    seen.length = 0;
+    const engine = makeEngine() as unknown as {
+      withRetry: (op: () => Promise<string>, logicalId: string) => Promise<string>;
+    };
+    let calls = 0;
+    let inner!: Promise<string>;
+    await expect(
+      withResourceDeadline(
+        async () => {
+          await new Promise((r) => setTimeout(r, 60));
+          inner = engine.withRetry(async () => {
+            calls++;
+            return 'sent';
+          }, 'Res');
+          return inner;
+        },
+        { warnAfterMs: 10, timeoutMs: 30, onTimeout: () => new Error('deadline fired') }
+      )
+    ).rejects.toThrow('deadline fired');
+    await new Promise((r) => setTimeout(r, 80));
+    await expect(inner).rejects.toThrow('not started');
+    expect(calls).toBe(0);
+    await inner.catch((e: unknown) => expect(isMarkedNotGone(e)).toBe(true));
   });
 });

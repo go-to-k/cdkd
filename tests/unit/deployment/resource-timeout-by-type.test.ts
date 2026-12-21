@@ -57,7 +57,8 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 
 // Capture (warnAfterMs, timeoutMs) per call by replacing withResourceDeadline.
 const captured: Array<{ warnAfterMs: number; timeoutMs: number }> = [];
-vi.mock('../../../src/deployment/resource-deadline.js', () => ({
+vi.mock('../../../src/deployment/resource-deadline.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/deployment/resource-deadline.js')>()),
   withResourceDeadline: vi.fn(
     async (operation: () => Promise<unknown>, opts: { warnAfterMs: number; timeoutMs: number }) => {
       captured.push({ warnAfterMs: opts.warnAfterMs, timeoutMs: opts.timeoutMs });

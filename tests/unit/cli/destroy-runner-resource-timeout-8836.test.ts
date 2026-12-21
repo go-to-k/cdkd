@@ -45,16 +45,21 @@ const dependencyViolation = (): Error =>
     name: 'DependencyViolation',
   });
 
-function run(timeoutMs: number, attemptMs = 150) {
+function run(timeoutMs: number, attemptMs = 150, logicalId = 'Sg') {
   // Each attempt takes `attemptMs` and is refused with a retryable refusal;
   // `terminal` records what the `--remove-protection` compensation would ask
   // of it (is this the loop's last attempt?).
   const terminal: boolean[] = [];
+  const sentAt: number[] = [];
   const provider = {
     delete: vi.fn(() => {
+      sentAt.push(Date.now());
       // Asked in the call's own async context (a fake timer's callback does
       // not carry it).
-      const error = dependencyViolation();
+      // Worded as the security group provider words it: naming the logical id.
+      const error = Object.assign(dependencyViolation(), {
+        message: `Failed to delete SecurityGroup ${logicalId}: DependencyViolation: resource sg-1 has a dependent object`,
+      });
       terminal.push(isTerminalDeleteFailure(error));
       return new Promise((_resolve, reject) => setTimeout(() => reject(error), attemptMs));
     }),
@@ -64,7 +69,7 @@ function run(timeoutMs: number, attemptMs = 150) {
     stackName: 'S',
     region: 'us-east-1',
     resources: {
-      Sg: {
+      [logicalId]: {
         physicalId: 'sg-1',
         resourceType: 'AWS::EC2::SecurityGroup',
         properties: {},
@@ -96,7 +101,7 @@ function run(timeoutMs: number, attemptMs = 150) {
     resourceWarnAfterMs: 20,
     resourceTimeoutMs: timeoutMs,
   };
-  return { provider, terminal, done: runDestroyForStack('S', state, ctx) };
+  return { provider, terminal, sentAt, done: runDestroyForStack('S', state, ctx) };
 }
 
 describe('destroy runner: no new delete attempt after --resource-timeout (#8836)', () => {
@@ -157,6 +162,38 @@ describe('destroy runner: no new delete attempt after --resource-timeout (#8836)
       await vi.advanceTimersByTimeAsync(60_000);
       await done;
       expect(terminal).toEqual([false, false, false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a refusal the deadline stopped is never read as already deleted, whatever the logical id', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const { provider, done } = run(3_000, 1, 'HandleNotFoundException');
+      await vi.waitFor(() => expect(provider.delete).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(40_000);
+      const result = await done;
+      expect(result.errorCount).toBe(1);
+      expect(result.deletedCount).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends every attempt it called non-final, and each starts before the deadline', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      // 7 s: the first failure leaves room for a 5 s backoff (plus margin),
+      // the second does not for 10 s.
+      const { provider, terminal, sentAt, done } = run(7_000, 1);
+      await vi.waitFor(() => expect(provider.delete).toHaveBeenCalled());
+      const start = sentAt[0] ?? 0;
+      await vi.advanceTimersByTimeAsync(40_000);
+      await done;
+      expect(terminal).toEqual([false, true]);
+      expect(provider.delete).toHaveBeenCalledTimes(2);
+      for (const t of sentAt) expect(t - start).toBeLessThan(7_000);
     } finally {
       vi.useRealTimers();
     }
