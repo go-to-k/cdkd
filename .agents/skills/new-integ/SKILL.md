@@ -125,7 +125,7 @@ The user provides a kebab-case test name (e.g., `ses-email-identity`,
      interrupted point, so the script resumes and can `exit 0`, reporting PASS
      while resources leak. The `(exit N)` seed matters too: in a handler `$?` is
      the interrupted command's, so unseeded, a `cleanup` opening with `rc=$?`
-     sees 0 and skips teardown. Disarm: `trap - EXIT INT TERM`.
+     can see 0 and skip teardown. Disarm: `trap - EXIT INT TERM`.
      Enforced by `tests/unit/scripts/integ-verify-signal-traps.test.ts` (#1097).
 
      cleanup must `node "${LOCAL_DIST}" state destroy`, delete only what this
