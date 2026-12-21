@@ -26,6 +26,9 @@ import type { Construct } from 'constructs';
  *   gone since the previous phase. CloudFormation resets the share to SSE-S3;
  *   Cloud Control's read model still holds `KMSEncrypted`, which cdkd must
  *   remove with them.
+ * - `reenabled`: declares `EncryptionType: SseKms` and `KMSKey` again, without
+ *   `KMSEncrypted`, over the reset read model (which now holds
+ *   `KMSEncrypted: false`): the shares must return to SSE-KMS.
  *
  * The file gateway is an EC2 appliance (the public Storage Gateway AMI) with a
  * cache volume. `KeyFetch` (in the VPC) reads its activation key over port 80
@@ -195,11 +198,12 @@ exports.handler = async (event, context) => {
     });
     key.grantEncryptDecrypt(role);
 
-    // Each phase's encryption keys, cumulative: a later phase drops more.
+    // Each phase's encryption keys: a later phase drops more, `reenabled` adds two back.
     const encryption = (): Record<string, unknown> => {
       if (phase === 'removed') return {};
       const kept: Record<string, unknown> = { kmsKey: key.keyArn };
       if (phase !== 'encryption-type') kept['encryptionType'] = 'SseKms';
+      if (phase === 'reenabled') return kept;
       if (phase === 'base') kept['kmsEncrypted'] = true;
       return kept;
     };

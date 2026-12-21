@@ -57,7 +57,7 @@ function lastGuardrailPolicy13(policy: string, others: string[]): CcRemovalMeasu
 function lastEncryptionSpelling13(other: string): CcRemovalMeasurement {
   return refused13(
     'Storage Gateway keeps SSE-KMS while KMSKey is declared, and CloudFormation fails the update (KMSKey is set, but EncryptionType is set to SseS3)',
-    `keep EncryptionType or KMSEncrypted, or remove KMSKey in the same deploy to return to SSE-S3`,
+    'keep EncryptionType or KMSEncrypted, or remove KMSKey in the same deploy to return to SSE-S3',
     { onlyWhileDeclared: ['KMSKey'], onlyWhileUndeclared: [other] }
   );
 }

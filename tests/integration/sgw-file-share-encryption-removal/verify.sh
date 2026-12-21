@@ -41,6 +41,9 @@ cd "$(dirname "$0")"
 # KMSKey removal after KMSEncrypted left the template resets the share to
 # SSE-S3, as under CloudFormation (Cloud Control's read model still held
 # KMSEncrypted, so AWS refused the update).
+# KeyFetch runs in a VPC with no NAT and answers through an S3 gateway
+# endpoint, so the state bucket (which signs the custom resource response URL)
+# must be in REGION.
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -132,12 +135,16 @@ state | jq -e '[.resources.Nfs, .resources.Smb][] | .properties |
   (has("EncryptionType") or has("KMSEncrypted") or has("KMSKey")) | not' >/dev/null ||
   fail "the record still declares a removed encryption key"
 
+echo "==> Turning SSE-KMS back on over the reset read model"
+CDKD_TEST_PHASE=reenabled deploy
+assert_encryption '["SseKms",true,true]'
+
 echo "==> Destroy and verify cleanup"
 NFS="$(share_arn Nfs)"
 SMB="$(share_arn Smb)"
 INSTANCE="$(state | jq -er '.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::Instance") | .value.physicalId')"
 KEY="$(state | jq -er '.resources | to_entries[] | select(.value.resourceType == "AWS::KMS::Key") | .value.physicalId')"
-CDKD_TEST_PHASE=removed node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_PHASE=reenabled node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "file share ${NFS} still exists" aws storagegateway describe-nfs-file-shares --file-share-arn-list "${NFS}" --region "${REGION}"
 assert_gone "file share ${SMB} still exists" aws storagegateway describe-smb-file-shares --file-share-arn-list "${SMB}" --region "${REGION}"
 [ -z "$(gateway_arn)" ] || fail "gateway ${GATEWAY} still exists"
@@ -149,4 +156,4 @@ KEY_STATE="$(aws kms describe-key --key-id "${KEY}" --region "${REGION}" --query
 assert_gone "state file ${STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 trap - EXIT INT TERM
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
-echo "[verify] PASS — EncryptionType removal beside KMSKey refused, KMSKey removal reset both shares to SSE-S3, clean destroy"
+echo "[verify] PASS — EncryptionType removal beside KMSKey refused, KMSKey removal reset both shares to SSE-S3, SSE-KMS re-enabled, clean destroy"
