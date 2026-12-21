@@ -4462,7 +4462,6 @@
     "--if-none-match",
     "--ignore-scripts",
     "--ignore-workspace",
-    "--image-",
     "--image-context",
     "--image-id",
     "--image-identifier",

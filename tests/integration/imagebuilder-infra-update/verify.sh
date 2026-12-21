@@ -25,6 +25,7 @@
 #      the configuration drifted, then `cdkd drift --revert` restores
 #      t3.small + t3.medium. Also drop one distribution and check both
 #      regions and their AMI tags after restoring the whole list.
+#      Remove Pipeline.Description on its own and verify the pipeline in place.
 #   4. Destroy. Assert the pipeline, recipe, configurations, profile, role and
 #      the state file are gone.
 #
@@ -122,8 +123,8 @@ cleanup() {
     CdkdImageBuilder?*)
       for kind in pipeline recipe; do
         case "${kind}" in
-          pipeline) list_key=imagePipelineList ;;
-          recipe) list_key=imageRecipeSummaryList ;;
+          pipeline) list_key=imagePipelineList; arn_flag=--image-pipeline-arn ;;
+          recipe) list_key=imageRecipeSummaryList; arn_flag=--image-recipe-arn ;;
         esac
         if SWEPT_IMAGES="$(aws imagebuilder "list-image-${kind}s" --region "${REGION}" \
           --query "${list_key}[?name=='${STACK}-${kind}'].arn" --output text 2>&1)"; then
@@ -132,7 +133,7 @@ cleanup() {
             if [ "${PRE_RUN}" = "1" ]; then
               LEFT_BY_PREFIX="${LEFT_BY_PREFIX} image-${kind}:${arn}"
             else
-              aws imagebuilder "delete-image-${kind}" "--image-${kind}-arn" "${arn}" \
+              aws imagebuilder "delete-image-${kind}" "${arn_flag}" "${arn}" \
                 --region "${REGION}" >/dev/null 2>&1 || echo "WARN: could not delete ${arn}" >&2
             fi
           done
@@ -305,7 +306,7 @@ RECIPE_ARN="$(read_state "s['resources']['Recipe']['physicalId']")"
 assert_pipeline() {
   aws imagebuilder get-image-pipeline --image-pipeline-arn "${PIPELINE_ARN}" --region "${REGION}" --output json |
     jq -e --arg description "$1" --arg created "${PIPELINE_CREATED}" '
-      .imagePipeline | .description == $description and .status == "DISABLED" and
+      .imagePipeline | (.description // "") == $description and .status == "DISABLED" and
       (.imageTags // {}) == {} and .dateCreated == $created
     ' >/dev/null || { echo "FAIL: pipeline description, tags, status or identity changed unexpectedly (#8779)" >&2; exit 1; }
   aws cloudcontrol get-resource --type-name AWS::ImageBuilder::ImagePipeline \
@@ -438,6 +439,11 @@ grep -qF "${STACK}" "${DRIFT_OUT}" ||
   { cat "${DRIFT_OUT}"; echo "FAIL: the drift after the revert printed no report for ${STACK}" >&2; exit 1; }
 echo "    drift --revert restored t3.small + t3.medium; drift no longer reports ${INFRA_LOGICAL}"
 
+# Reproduce #8779 with no other change to the pipeline.
+echo "==> Remove only Pipeline.Description without declaring ImageTags"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_pipeline ""
+
 # --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -459,4 +465,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — an infrastructure configuration without resourceTags updated in place, drift --revert restored it, destroy left nothing"
+echo "[verify] PASS — Image Builder updates, drift replay and pipeline description removal passed, destroy left nothing"

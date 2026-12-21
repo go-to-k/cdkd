@@ -62,7 +62,7 @@ export class ImageBuilderInfraUpdateStack extends cdk.Stack {
       imageRecipeArn: recipe.attrArn,
       infrastructureConfigurationArn: infra.attrArn,
       status: 'DISABLED',
-      description: updating ? 'updated pipeline' : 'initial pipeline',
+      description: process.env.CDKD_TEST_REMOVAL === 'true' ? undefined : updating ? 'updated pipeline' : 'initial pipeline',
     });
 
     // #8219: only one distribution has AMI tags. The other reads back
