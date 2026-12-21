@@ -50,52 +50,69 @@ INSTANCE="cdkd-rorb-instance"
 DISK="cdkd-rorb-disk"
 DOMAIN="cdkd_rorb_domain"
 HARNESS_NAME="cdkd_rorb_harness"
+ROLE="cdkd-rorb-harness-role"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG="$(mktemp)"
 MEMORY_ID=""
 
+# Every page of ListHarnesses, then the id of the harness this fixture names
+# (empty when none). A failed call fails the run rather than reading as "gone".
 harness_id() {
-  aws bedrock-agentcore-control list-harnesses --region "${REGION}" \
-    --query "harnesses[?harnessName=='${HARNESS_NAME}'].harnessId | [0]" --output text 2>/dev/null
+  local out
+  out="$(aws bedrock-agentcore-control list-harnesses --region "${REGION}" --output json)" || {
+    echo "FAIL: list-harnesses failed" >&2
+    exit 1
+  }
+  jq -r --arg n "${HARNESS_NAME}" '[.harnesses[] | select(.harnessName == $n) | .harnessId][0] // empty' <<<"${out}"
+}
+
+# wait_for <description> <expected> <command...>: re-read until the command
+# prints the expected value (a value the run just wrote may lag), at most 2 min.
+wait_for() {
+  local desc="$1" want="$2" got=""
+  shift 2
+  for _ in $(seq 1 24); do
+    got="$("$@")"
+    [ "${got}" = "${want}" ] && return 0
+    sleep 5
+  done
+  echo "FAIL: ${desc}: got '${got}', expected '${want}'" >&2
+  exit 1
 }
 
 cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  local i out id
   aws lightsail delete-instance --instance-name "${INSTANCE}" --region "${REGION}" >/dev/null 2>&1 || true
-  for _ in $(seq 1 24); do
-    gone_probe aws lightsail get-instance --instance-name "${INSTANCE}" --region "${REGION}" 2>/dev/null && break
-    sleep 5
+  # An attached disk cannot be deleted; retry while the instance goes away.
+  for i in $(seq 1 18); do
+    out="$(aws lightsail delete-disk --disk-name "${DISK}" --region "${REGION}" 2>&1)" && break
+    grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" && break
+    sleep 10
   done
-  aws lightsail delete-disk --disk-name "${DISK}" --region "${REGION}" >/dev/null 2>&1 || true
+  for i in $(seq 1 18); do
+    out="$(aws lightsail get-disk --disk-name "${DISK}" --region "${REGION}" 2>&1)" || break
+    sleep 10
+  done
   aws customer-profiles delete-domain --domain-name "${DOMAIN}" --region "${REGION}" >/dev/null 2>&1 || true
-  case "${HARNESS_NAME}" in
-    cdkd_rorb_?*)
-      local id
-      id="$(harness_id)"
-      if [ -n "${id}" ] && [ "${id}" != "None" ]; then
-        aws bedrock-agentcore-control delete-harness --harness-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
-      fi
-      ;;
-    *) echo "WARN: teardown sweep refused for harness '${HARNESS_NAME}'" >&2 ;;
-  esac
+  id="$(harness_id 2>/dev/null)"
+  if [ -n "${id}" ]; then
+    aws bedrock-agentcore-control delete-harness --harness-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
+    # Wait it out, so a rerun's create does not meet a harness still deleting.
+    for i in $(seq 1 24); do
+      [ -z "$(harness_id 2>/dev/null)" ] && break
+      sleep 5
+    done
+  fi
   if [ -n "${MEMORY_ID}" ]; then
     aws bedrock-agentcore-control delete-memory --memory-id "${MEMORY_ID}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  # The execution role's generated name starts with the stack name.
-  local role
-  for role in $(aws iam list-roles --query "Roles[?starts_with(RoleName, 'CdkdCcReadOnlyBlockRemova')].RoleName" --output text 2>/dev/null); do
-    case "${role}" in
-      CdkdCcReadOnlyBlockRemova?*)
-        for p in $(aws iam list-role-policies --role-name "${role}" --query 'PolicyNames' --output text 2>/dev/null); do
-          aws iam delete-role-policy --role-name "${role}" --policy-name "${p}" >/dev/null 2>&1 || true
-        done
-        aws iam delete-role --role-name "${role}" >/dev/null 2>&1 || true
-        ;;
-      *) echo "WARN: teardown sweep refused for role '${role}'" >&2 ;;
-    esac
+  for p in $(aws iam list-role-policies --role-name "${ROLE}" --query 'PolicyNames' --output text 2>/dev/null); do
+    aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${p}" >/dev/null 2>&1 || true
   done
+  aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -126,8 +143,15 @@ matching_enabled() {
   aws customer-profiles get-domain --domain-name "${DOMAIN}" --region "${REGION}" \
     --query 'RuleBasedMatching.Enabled' --output text
 }
+# Creation times: a removal applied as a replacement would change them.
+identities() {
+  printf '%s %s %s\n' \
+    "$(aws lightsail get-instance --instance-name "${INSTANCE}" --region "${REGION}" --query 'instance.createdAt' --output text)" \
+    "$(aws lightsail get-disk --disk-name "${DISK}" --region "${REGION}" --query 'disk.createdAt' --output text)" \
+    "$(aws customer-profiles get-domain --domain-name "${DOMAIN}" --region "${REGION}" --query 'CreatedAt' --output text)"
+}
 harness_read() {
-  aws bedrock-agentcore-control get-harness --harness-id "$(harness_id)" --region "${REGION}" --output json
+  aws bedrock-agentcore-control get-harness --harness-id "${HID}" --region "${REGION}" --output json
 }
 
 echo "==> Phase 1: deploy with Hardware, RuleBasedMatching and the harness Memory declared"
@@ -138,29 +162,34 @@ for id in Instance Domain Harness; do
   [ "${BY}" = "cc-api" ] || { echo "FAIL: ${id} provisionedBy is '${BY}', expected 'cc-api'" >&2; exit 1; }
 done
 echo "    OK: Instance, Domain and Harness provisioned through Cloud Control"
-[ "$(disk_attached)" = "True" ] || { echo "FAIL: ${DISK} is not attached after phase 1" >&2; exit 1; }
-[ "$(ports)" = "[22,443]" ] || { echo "FAIL: ports after phase 1 are $(ports), expected [22,443]" >&2; exit 1; }
-[ "$(matching_enabled)" = "True" ] || { echo "FAIL: rule-based matching is not enabled after phase 1" >&2; exit 1; }
+ROLE_ID="$(jq -r '[.resources[] | select(.resourceType == "AWS::IAM::Role") | .physicalId][0] // empty' <<<"${STATE}")"
+[ "${ROLE_ID}" = "${ROLE}" ] || { echo "FAIL: the harness role is '${ROLE_ID}', expected '${ROLE}' (the cleanup sweeps that name)" >&2; exit 1; }
+HID="$(harness_id)"
+[ -n "${HID}" ] || { echo "FAIL: harness ${HARNESS_NAME} not listed after phase 1" >&2; exit 1; }
+wait_for "disk attached after phase 1" True disk_attached
+wait_for "ports after phase 1" '[22,443]' ports
+wait_for "rule-based matching after phase 1" True matching_enabled
 # The proof the phase 3 refusal rests on: the record's read model holds the
 # read-only managed memory ARN.
 MEMORY_ARN="$(jq -r '.resources.Harness.observedProperties.Memory.ManagedMemoryConfiguration.Arn // empty' <<<"${STATE}")"
 [ -n "${MEMORY_ARN}" ] || { echo "FAIL: the Harness record's observed Memory holds no managed memory ARN" >&2; exit 1; }
 MEMORY_ID="${MEMORY_ARN##*/}"
-HARNESS_BEFORE="$(harness_read | jq -c '.harness | {v: .harnessVersion, m: .memory}')"
+IDS_BEFORE="$(identities)"
 echo "    OK: disk attached, ports [22,443], matching enabled, managed memory ${MEMORY_ID} recorded"
 
 echo "==> Phase 2: remove Hardware (measured reset) and RuleBasedMatching (measured kept)"
 deploy 2 2>&1 | tee "${LOG}"
-DETACHED=""
-for _ in $(seq 1 24); do
-  if [ "$(disk_attached)" = "False" ]; then DETACHED=1; break; fi
-  sleep 5
-done
-[ -n "${DETACHED}" ] || { echo "FAIL: ${DISK} is still attached after the Hardware removal" >&2; exit 1; }
-[ "$(ports)" = "[22,443]" ] || { echo "FAIL: ports after the Hardware removal are $(ports), expected [22,443]" >&2; exit 1; }
+wait_for "disk attachment after the Hardware removal" False disk_attached
+wait_for "ports after the Hardware removal" '[22,443]' ports
 echo "    OK: Hardware removal detached the extra disk and left the ports"
 [ "$(matching_enabled)" = "True" ] || { echo "FAIL: rule-based matching changed after its removal; CloudFormation keeps it" >&2; exit 1; }
 echo "    OK: RuleBasedMatching removal kept matching enabled"
+IDS_AFTER="$(identities)"
+[ "${IDS_AFTER}" = "${IDS_BEFORE}" ] || {
+  echo "FAIL: a resource was re-created by phase 2: ${IDS_BEFORE} -> ${IDS_AFTER}" >&2
+  exit 1
+}
+echo "    OK: instance, disk and domain updated in place"
 STATE="$(state_json)"
 if ! jq -e '(.resources.Instance.properties | has("Hardware") | not) and
     (.resources.Domain.properties | has("RuleBasedMatching") | not) and
@@ -170,6 +199,8 @@ if ! jq -e '(.resources.Instance.properties | has("Hardware") | not) and
   exit 1
 fi
 echo "    OK: the record follows the template"
+HARNESS_RECORD_BEFORE="$(jq -cS '.resources.Harness' <<<"${STATE}")"
+HARNESS_BEFORE="$(harness_read | jq -cS '.harness | {v: .harnessVersion, m: .memory, s: .status}')"
 
 echo "==> Phase 3: remove the harness Memory (unmeasured, read-only ARN held): refused at plan"
 set +e
@@ -182,14 +213,17 @@ for needle in "Refusing to deploy" "No resource was changed" \
   "Cloud Control would also remove the read-only Memory.ManagedMemoryConfiguration.Arn"; do
   grep -qF "${needle}" "${LOG}" || { echo "FAIL: phase 3 output lacks '${needle}'" >&2; exit 1; }
 done
-HARNESS_AFTER="$(harness_read | jq -c '.harness | {v: .harnessVersion, m: .memory}')"
+HARNESS_AFTER="$(harness_read | jq -cS '.harness | {v: .harnessVersion, m: .memory, s: .status}')"
 [ "${HARNESS_AFTER}" = "${HARNESS_BEFORE}" ] || {
   echo "FAIL: the harness changed after the refusal: ${HARNESS_BEFORE} -> ${HARNESS_AFTER}" >&2
   exit 1
 }
-STATE="$(state_json)"
-jq -e '.resources.Harness.properties.Memory.ManagedMemoryConfiguration.EventExpiryDuration == 30' >/dev/null <<<"${STATE}" || {
-  echo "FAIL: the Harness record lost its Memory after the refused deploy" >&2
+jq -e --arg arn "${MEMORY_ARN}" '.s == "READY" and .m.managedMemoryConfiguration.arn == $arn' >/dev/null <<<"${HARNESS_AFTER}" || {
+  echo "FAIL: the harness is not READY with managed memory ${MEMORY_ID}: ${HARNESS_AFTER}" >&2
+  exit 1
+}
+[ "$(state_json | jq -cS '.resources.Harness')" = "${HARNESS_RECORD_BEFORE}" ] || {
+  echo "FAIL: the Harness record changed after the refused deploy" >&2
   exit 1
 }
 echo "    OK: refused at plan with the cause; harness and record untouched"
@@ -203,20 +237,27 @@ for _ in $(seq 1 24); do
   sleep 5
 done
 [ -z "${GONE}" ] && { echo "FAIL: instance ${INSTANCE} still exists after destroy" >&2; exit 1; }
-assert_gone "disk ${DISK} still exists after destroy" aws lightsail get-disk --disk-name "${DISK}" --region "${REGION}"
+GONE=""
+for _ in $(seq 1 24); do
+  if gone_probe aws lightsail get-disk --disk-name "${DISK}" --region "${REGION}"; then GONE=1; break; fi
+  sleep 5
+done
+[ -z "${GONE}" ] && { echo "FAIL: disk ${DISK} still exists after destroy" >&2; exit 1; }
 assert_gone "domain ${DOMAIN} still exists after destroy" aws customer-profiles get-domain --domain-name "${DOMAIN}" --region "${REGION}"
-HID="$(harness_id)"
-if [ -n "${HID}" ] && [ "${HID}" != "None" ]; then
-  echo "FAIL: harness ${HARNESS_NAME} (${HID}) still listed after destroy" >&2
-  exit 1
-fi
+GONE=""
+for _ in $(seq 1 36); do
+  if gone_probe aws bedrock-agentcore-control get-harness --harness-id "${HID}" --region "${REGION}"; then GONE=1; break; fi
+  sleep 5
+done
+[ -z "${GONE}" ] && { echo "FAIL: harness ${HID} still exists after destroy" >&2; exit 1; }
 GONE=""
 for _ in $(seq 1 36); do
   if gone_probe aws bedrock-agentcore-control get-memory --memory-id "${MEMORY_ID}" --region "${REGION}"; then GONE=1; break; fi
   sleep 5
 done
 [ -z "${GONE}" ] && { echo "FAIL: managed memory ${MEMORY_ID} still exists after destroy" >&2; exit 1; }
-echo "    OK: instance, disk, domain, harness and its managed memory gone"
+assert_gone "role ${ROLE} still exists after destroy" aws iam get-role --role-name "${ROLE}"
+echo "    OK: instance, disk, domain, harness, its managed memory and role gone"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state gone"
 trap - EXIT INT TERM

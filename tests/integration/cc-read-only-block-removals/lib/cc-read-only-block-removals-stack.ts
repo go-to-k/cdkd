@@ -82,6 +82,8 @@ export class CcReadOnlyBlockRemovalsStack extends cdk.Stack {
     });
 
     const role = new iam.Role(this, 'HarnessRole', {
+      // A literal name, so verify.sh sweeps and probes exactly this role.
+      roleName: `${prefix}-harness-role`,
       assumedBy: new iam.ServicePrincipal('bedrock-agentcore.amazonaws.com'),
       inlinePolicies: {
         harness: new iam.PolicyDocument({

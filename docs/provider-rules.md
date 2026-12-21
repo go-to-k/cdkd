@@ -1675,7 +1675,8 @@ resets sends a `replace` holding the measured writable defaults plus the live
 read-only members (`REMOVED_OBJECT_CARRY`). This preserves MediaTailor playback
 endpoints while restoring DASH defaults, and detaches a Lightsail instance's
 extra disks with `Disks: []`. An unmeasured one is refused before any AWS call
-when the recorded read model shows such a member. Some removals require replacement of the resource itself. For
+when the recorded read model shows such a member at a path outside an
+array. Some removals require replacement of the resource itself. For
 example, dropping `ModelCard` or `SourceUri` creates a new SageMaker model
 package version. Write-only keys have separate rules below.
 
