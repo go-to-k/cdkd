@@ -75,8 +75,10 @@ cleanup() {
   local d p
   d=$(domain_id 2>/dev/null)
   if [ -n "${d}" ]; then
-    p=$(project_id "${d}" 2>/dev/null)
-    [ -n "${p}" ] && aws datazone delete-project --domain-identifier "${d}" --identifier "${p}" --region "${REGION}" >/dev/null 2>&1
+    for n in "${PROJECT_NAME}" "${PROJECT_NAME}-2"; do
+      p=$(project_id "${d}" "${n}" 2>/dev/null)
+      [ -n "${p}" ] && aws datazone delete-project --domain-identifier "${d}" --identifier "${p}" --region "${REGION}" >/dev/null 2>&1
+    done
     aws datazone delete-domain --identifier "${d}" --skip-deletion-check --region "${REGION}" >/dev/null 2>&1
   fi
   aws iam detach-role-policy --role-name "${ROLE_NAME}" --policy-arn arn:aws:iam::aws:policy/service-role/AmazonDataZoneDomainExecutionRolePolicy >/dev/null 2>&1
@@ -179,7 +181,9 @@ NEW_PID=$(project_id "${DID}" "${PROJECT_NAME}-2")
 [ "${NEW_PID}" != "${PID}" ] || { echo "FAIL: #8754: --replace-resource kept project ${PID}" >&2; exit 1; }
 D=$(project_description "${DID}" "${NEW_PID}")
 [ "${D}" = "cdkd integ project v2" ] || { echo "FAIL: #8754: replaced project description is '${D}'" >&2; exit 1; }
-[ -z "$(project_id "${DID}")" ] || { echo "FAIL: #8754: the replaced project ${PROJECT_NAME} is still listed" >&2; exit 1; }
+# A failed listing must fail here, never read as the old project gone.
+OLD_PID=$(project_id "${DID}") || { echo "FAIL: #8754: could not list the domain's projects" >&2; exit 1; }
+[ -z "${OLD_PID}" ] || { echo "FAIL: #8754: the replaced project ${PROJECT_NAME} is still listed" >&2; exit 1; }
 echo "    OK: project replaced (${PID} -> ${NEW_PID}) with Description v2, the old one deleted"
 
 echo "==> Destroy"

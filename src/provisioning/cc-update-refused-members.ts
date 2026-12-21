@@ -304,7 +304,8 @@ function topLevelRefusedRows(resourceType: string): readonly CcUpdateRefusedMemb
             // collides (measured on a DataZone project, 409 Conflict).
             nextStep: (logicalId) =>
               `${replaceArm(logicalId)} with a new name where the type has one, as the new copy ` +
-              `is created first, or deploy it with CloudFormation`,
+              `is created first (the flag names a top-level resource only), or deploy it with ` +
+              `CloudFormation`,
             // Whatever the bags hold: the read model never has the key, and no
             // patch may add it.
             appliesWhen: () => true,
@@ -390,8 +391,8 @@ export interface CcUpdateRefusedMemberHit {
  * read model then holds its object), or by its own `appliesWhen`. A `resent`
  * row applies only while the member's top-level key is unchanged: a changed
  * one is the update. Not judged: a resource this plan may replace (a row
- * requiring replacement, certain or not: the new resource is created, which
- * sends the member once), a `--recreate-via-*` target, a record of another
+ * requiring replacement, a propagated ceiling included: the new resource is
+ * created, which sends the member once), a `--recreate-via-*` target, a record of another
  * type, and an update `routesToCloudControl` sends to an SDK provider. The
  * predicate is asked only for a resource a row applies to.
  */
@@ -495,17 +496,27 @@ export function ccUpdateRefusedMemberBlockingReason(hit: CcUpdateRefusedMemberHi
 
 /**
  * Why `cdkd drift --revert` refuses a Cloud Control routed revert of this
- * resource, or `undefined`. A revert is an in-place Cloud Control update, so
- * a type whose every such update fails is refused (go-to-k/cdkd#8754). The
- * listed rows judge an update against the live values, which a revert does not
- * read, and are left to AWS. The remedy is not the row's
+ * resource, or `undefined`. A revert is an in-place Cloud Control update whose
+ * desired bag is the record (`recorded`), sent over what AWS holds now: `live`,
+ * the drift read, where it has a key, else the record, since the read model
+ * never holds a write-only member (go-to-k/cdkd#8754). A type whose every such
+ * update fails is refused whatever the bags hold. The remedy is not the row's
  * `nextStep`: after a drift the template still matches the record, so a deploy
  * (with `--replace-resource` too) changes nothing (go-to-k/cdkd#7360).
  */
-export function ccUpdateRefusedRevertReason(resourceType: string): string | undefined {
-  // Only the derived rows, which refuse whatever the bags hold: a listed row
-  // judges the update against the live values, which a revert does not read.
-  const hits = topLevelRefusedRows(resourceType);
+export function ccUpdateRefusedRevertReason(
+  resourceType: string,
+  recorded: Record<string, unknown>,
+  live: Record<string, unknown>
+): string | undefined {
+  const current = { ...recorded, ...live };
+  const hits = ccUpdateRefusedRows(resourceType).filter(
+    (row) =>
+      row.kind === 'refused' &&
+      (row.appliesWhen !== undefined
+        ? row.appliesWhen(recorded, current)
+        : row.paths.some((path) => holdsValueAt(recorded, path) && holdsValueAt(current, path)))
+  );
   if (hits.length === 0) return undefined;
   return (
     hits.map((row) => `${displayIdent(row.member)} is declared, and ${row.effect}`).join('; ') +

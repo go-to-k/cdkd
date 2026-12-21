@@ -123,7 +123,7 @@ describe('every type with a required write-only create-only top-level key (#8754
   it("refuses each one's drift revert, and no other type's", () => {
     const wrong: string[] = [];
     for (const type of Object.keys(REQUIRED)) {
-      const reason = ccUpdateRefusedRevertReason(type);
+      const reason = ccUpdateRefusedRevertReason(type, bagOf(type), {});
       const keys = POPULATION.get(type);
       if (keys === undefined) {
         if (reason !== undefined && !CC_UPDATE_REFUSED_MEMBERS.has(type)) wrong.push(type);
@@ -247,11 +247,27 @@ describe('which Project updates reach the refusal (#8754)', () => {
   });
 });
 
-describe('drift --revert judges only the derived rows (#8754)', () => {
-  it('leaves a listed #8140 row to AWS: it needs the live values a revert does not read', () => {
-    for (const type of CC_UPDATE_REFUSED_MEMBERS.keys()) {
-      if (POPULATION.has(type)) continue;
-      expect(ccUpdateRefusedRevertReason(type)).toBeUndefined();
-    }
+describe('drift --revert judges a listed #8140 row against the live values (#8754)', () => {
+  const TYPE = 'AWS::Wisdom::MessageTemplate';
+  const withAttachment = (name: string): Record<string, unknown> => ({
+    MessageTemplateAttachments: [{ AttachmentName: name, S3PresignedUrl: 'u' }],
+  });
+
+  it('refuses a revert keeping an attachment name AWS holds', () => {
+    expect(
+      ccUpdateRefusedRevertReason(TYPE, withAttachment('a.txt'), withAttachment('a.txt'))
+    ).toContain('MessageTemplateAttachments is declared');
+  });
+
+  it('leaves a revert renaming the attachment back alone: CC applies it', () => {
+    expect(
+      ccUpdateRefusedRevertReason(TYPE, withAttachment('a.txt'), withAttachment('b.txt'))
+    ).toBeUndefined();
+  });
+
+  it('reads a member the live read lacks from the record', () => {
+    expect(ccUpdateRefusedRevertReason(TYPE, withAttachment('a.txt'), {})).toContain(
+      'MessageTemplateAttachments is declared'
+    );
   });
 });

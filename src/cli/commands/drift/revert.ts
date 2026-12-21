@@ -221,10 +221,15 @@ export async function runRevert(
           }
           return [];
         }
-        // go-to-k/cdkd#8754: an update Cloud Control refuses whatever the
-        // patch (a required write-only create-only key); refused in the plan
-        // and the run, as `maskedRefusals` are. No AWS call.
-        const ccRefused = ccUpdateRefusedRevertReason(o.resourceType);
+        // go-to-k/cdkd#8754: an update Cloud Control refuses (a required
+        // write-only create-only key, or a go-to-k/cdkd#8140 row the record
+        // and the live values meet); refused in the plan and the run, as
+        // `maskedRefusals` are. No AWS call.
+        const ccRefused = ccUpdateRefusedRevertReason(
+          o.resourceType,
+          record.properties ?? {},
+          o.awsProperties ?? {}
+        );
         if (ccRefused !== undefined) {
           maskedRefusals.set(o, ccRefused);
           ccUpdateRefused.add(o);
