@@ -36,6 +36,9 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { IdLogSink } from './id-log.js';
+import type { JsonPatchOp } from '../json-patch-generator.js';
+import type { UpdateContext } from '../../types/resource.js';
+import { measuredFeatureKeysNeedingModel } from '../cc-read-model-omitted-enablers.js';
 import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
 
 export interface UpdateLiveModel {
@@ -129,4 +132,30 @@ export function updateLiveModelOf(
 /** The purpose line of a carry read: the paths the op must hold, by name. */
 export function carryPurpose(gaps: ReadonlyArray<readonly string[]>): string {
   return `carry ${gaps.map((gap) => gap.join('.')).join(', ')} into the op rewriting the object that holds ${gaps.length === 1 ? 'it' : 'them'}`;
+}
+
+/**
+ * go-to-k/cdkd#8814: reads the model through `readRequired` when the update of
+ * a template bag (a deploy or a rollback replay, not `drift --revert`) leaves a
+ * measured feature key to a pass that needs it
+ * ({@link measuredFeatureKeysNeedingModel}), so a read still throttled after
+ * its retries refuses the update before anything is sent instead of sending
+ * the key as the read model holds it (audit logging resumed, #8800). A read
+ * failure a re-run will not clear still sends as generated (#6294). The read is
+ * the shared one the send's passes use, so a successful one costs nothing extra.
+ */
+export async function requireFeatureKeysModel(
+  resourceType: string,
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>,
+  context: UpdateContext | undefined,
+  live: Pick<UpdateLiveModel, 'readRequired'>
+): Promise<void> {
+  if (context?.desiredFromAwsReadback === true) return;
+  const keys = measuredFeatureKeysNeedingModel(resourceType, patch, desired);
+  if (keys.length === 0) return;
+  const them = keys.length === 1 ? 'it' : 'them';
+  await live.readRequired(
+    `send ${keys.join(', ')} as the template has ${them}, not as the read model holds ${them}`
+  );
 }

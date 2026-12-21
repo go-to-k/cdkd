@@ -262,3 +262,30 @@ export function undeclaredOffFeatureSettingKeys(
     (k) => holdsSetting(desired[k]) && !holdsSetting(template[k])
   );
 }
+
+/**
+ * go-to-k/cdkd#8814: the measured keys of `resourceType` whose pass above
+ * cannot be decided without the read model, on a template bag's update: an
+ * enabler the template declares ({@link CC_READ_MODEL_OMITTED_ENABLERS}) or
+ * an off-feature key it does not ({@link CC_READ_MODEL_OFF_FEATURE_SETTINGS}),
+ * that no op writes. Both passes skip on a failed read, and the request then
+ * carries the key as the read model holds it: audit logging resumes (#8800),
+ * or snapshot copy stays off (#8579). An empty patch or any other type: none.
+ */
+export function measuredFeatureKeysNeedingModel(
+  resourceType: string,
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>
+): readonly string[] {
+  if (patch.length === 0) return [];
+  const enabler = Object.hasOwn(CC_READ_MODEL_OMITTED_ENABLERS, resourceType)
+    ? CC_READ_MODEL_OMITTED_ENABLERS[resourceType]!.key
+    : undefined;
+  const off = Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, resourceType)
+    ? CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType]!
+    : [];
+  return [
+    ...(enabler !== undefined && declared(desired, enabler) ? [enabler] : []),
+    ...off.filter((k) => !declared(desired, k)),
+  ].filter((k) => !written(patch, k));
+}
