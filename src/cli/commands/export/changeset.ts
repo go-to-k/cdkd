@@ -469,6 +469,9 @@ function withSecretsMasked(err: unknown, secrets: readonly string[]): unknown {
       }
     }
   }
+  // A `message` / `stack` served from the prototype (a getter) was never
+  // rewritten above: only text that now reads masked may be rethrown as is.
+  if (err.message !== message || (stack !== undefined && err.stack !== stack)) sealed = true;
   if (!sealed) return err;
   const fresh = new Error(message);
   fresh.name = maskSecretSegmentsDeep(String(err.name), secrets);
