@@ -13,6 +13,23 @@ const BATCH_13 = { measuredOn: '2026-12-21', evidence: '#8040' } as const;
 export const RESET_13: CcRemovalMeasurement = { ...BATCH_13, verdict: 'reset' };
 export const KEPT_13: CcRemovalMeasurement = { ...BATCH_13, verdict: 'kept-cfn-parity' };
 
+/**
+ * go-to-k/cdkd#8797: removals of a top-level block holding a read-only
+ * member, measured against CloudFormation and against Cloud Control patches
+ * sent by hand. A plain `remove` drags the read-only member, which Cloud
+ * Control refuses. A `reset` row is sent through its `REMOVED_OBJECT_CARRY`
+ * shape (`cc-nested-create-only-patch.ts`); a kept one names no op. Each row
+ * sits with its type's other rows.
+ */
+const MEASURED_8797 = { measuredOn: '2026-12-21', evidence: '#8797' } as const;
+/** Reset by CloudFormation; sent as the measured `REMOVED_OBJECT_CARRY` shape. */
+export const RESET_8797: CcRemovalMeasurement = { ...MEASURED_8797, verdict: 'reset' };
+
+/** Kept by CloudFormation, while Cloud Control cannot send the removal. */
+export function kept8797(omitRemoval: string): CcRemovalMeasurement {
+  return { ...MEASURED_8797, verdict: 'kept-cfn-parity', omitRemoval };
+}
+
 export function refused13(
   cause: string,
   nextStep: string,
@@ -131,6 +148,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     {
       AllowedTools: KEPT_13,
       AuthorizerConfiguration: RESET_13,
+      // #8797: a Cloud Control remove drags the read-only runtime ARN, ID and name.
+      Environment: kept8797(
+        'a Cloud Control remove drags the read-only runtime ARN, ID and name, while ' +
+          'CloudFormation keeps the environment'
+      ),
       EnvironmentVariables: KEPT_13,
       MaxIterations: KEPT_13,
       MaxTokens: KEPT_13,
@@ -384,7 +406,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   ['AWS::Lightsail::Certificate', { Tags: RESET_13 }],
   [
     'AWS::Lightsail::Container',
-    { ContainerServiceDeployment: KEPT_13, IsDisabled: RESET_13, Tags: RESET_13 },
+    {
+      ContainerServiceDeployment: KEPT_13,
+      IsDisabled: RESET_13,
+      // #8797: sent as its measured carry shape.
+      PrivateRegistryAccess: RESET_8797,
+      Tags: RESET_13,
+    },
   ],
   [
     'AWS::Lightsail::Database',
@@ -409,7 +437,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     },
   ],
   ['AWS::Lightsail::Domain', { DomainEntries: RESET_13, Tags: RESET_13 }],
-  ['AWS::Lightsail::Instance', { AddOns: RESET_13, KeyPairName: KEPT_13, Tags: RESET_13 }],
+  [
+    'AWS::Lightsail::Instance',
+    {
+      AddOns: RESET_13,
+      // #8797: sent as its measured carry shape.
+      Hardware: RESET_8797,
+      KeyPairName: KEPT_13,
+      Networking: kept8797(
+        'a Cloud Control remove drags the read-only monthly transfer allowance and a ' +
+          'replace must re-send Ports, while CloudFormation keeps the open ports'
+      ),
+      Tags: RESET_13,
+    },
+  ],
   ['AWS::Lightsail::InstanceSnapshot', { Tags: RESET_13 }],
   ['AWS::Lightsail::KeyPair', { Tags: RESET_13 }],
   [

@@ -1163,14 +1163,14 @@ cc-api AWS::Lightsail::Alarm AlarmName ComparisonOperator ContactProtocols Datap
 cc-api AWS::Lightsail::Bucket BucketName BundleId
 cc-api AWS::Lightsail::Certificate CertificateName DomainName SubjectAlternativeNames
 cc-api AWS::Lightsail::ContactMethod ContactEndpoint Protocol
-cc-api AWS::Lightsail::Container ContainerServiceDeployment Power PrivateRegistryAccess PublicDomainNames Scale ServiceName
+cc-api AWS::Lightsail::Container ContainerServiceDeployment Power PublicDomainNames Scale ServiceName
 cc-api AWS::Lightsail::Database AvailabilityZone BackupRetention CaCertificateIdentifier MasterDatabaseName MasterUsername PreferredBackupWindow PreferredMaintenanceWindow PubliclyAccessible RelationalDatabaseBlueprintId RelationalDatabaseBundleId RelationalDatabaseName
 cc-api AWS::Lightsail::DatabaseSnapshot RelationalDatabaseName RelationalDatabaseSnapshotName
 cc-api AWS::Lightsail::Disk AvailabilityZone DiskName Location SizeInGb
 cc-api AWS::Lightsail::DiskSnapshot DiskName DiskSnapshotName
 cc-api AWS::Lightsail::Distribution BundleId CertificateName DefaultCacheBehavior DistributionName IpAddressType IsEnabled Origin
 cc-api AWS::Lightsail::Domain DomainName
-cc-api AWS::Lightsail::Instance AvailabilityZone BlueprintId BundleId Hardware InstanceName KeyPairName Location Networking State
+cc-api AWS::Lightsail::Instance AvailabilityZone BlueprintId BundleId InstanceName KeyPairName Location Networking State
 cc-api AWS::Lightsail::InstanceSnapshot InstanceName InstanceSnapshotName
 cc-api AWS::Lightsail::KeyPair KeyPairName
 cc-api AWS::Lightsail::LoadBalancer HealthCheckPath InstancePort IpAddressType LoadBalancerName SessionStickinessLBCookieDurationSeconds TlsPolicyName

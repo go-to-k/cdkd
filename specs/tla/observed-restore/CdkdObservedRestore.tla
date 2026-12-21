@@ -304,7 +304,7 @@
    FIXED IN ITS PR (#8765; RX.cfg holds, RX-prefix.cfg is the witness with
    SkipUnsentReadd = FALSE): a Cloud Control keep-on-removal property (an
    `omitRemoval` row of cc-top-level-removals.ts, which the forward update
-   leaves out of its patch: cloud-control/update.ts:201) whose handler
+   leaves out of its patch: cloud-control/update.ts:199) whose handler
    refuses ANY re-send of P once created (ImmutableReadd: an RDS instance's
    restore input DBClusterSnapshotIdentifier, "Resource is immutable").  A
    template can then only keep or remove P (a changed P is a replacement,
@@ -312,7 +312,7 @@
    resource fails: the revert's desired side declares P, the failed side
    omits it, so the revert re-sent `add /P`; the handler refused it and the
    rollback failed -- RevertCompletes.  The fix (cc-kept-removal-revert.ts,
-   called at cloud-control/update.ts:230) leaves P out of the revert when
+   called at cloud-control/update.ts:228) leaves P out of the revert when
    the failed side omits it and left it settled: its deploy sent nothing,
    AWS holds the pre-deploy value, the record is restored only.  It is the
    Kinesis skip (LiveReadOnAbsent) on the Cloud Control route.

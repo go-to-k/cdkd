@@ -8796,6 +8796,7 @@
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
         "cc-read-back-resends",
+        "cc-read-only-block-removals",
         "cc-removal-lifted-refusals",
         "cc-removal-read-back-groups",
         "cc-required-write-only-create-only",
@@ -9021,6 +9022,9 @@
           "l1"
         ],
         "cc-read-back-resends": [
+          "l2"
+        ],
+        "cc-read-only-block-removals": [
           "l2"
         ],
         "cc-removal-lifted-refusals": [
@@ -15143,6 +15147,7 @@
     "AWS::Bedrock::DataAutomationProject",
     "AWS::Bedrock::Flow",
     "AWS::BedrockAgentCore::Gateway",
+    "AWS::BedrockAgentCore::Harness",
     "AWS::BedrockAgentCore::RuntimeEndpoint",
     "AWS::Budgets::BudgetsAction",
     "AWS::Cassandra::Keyspace",

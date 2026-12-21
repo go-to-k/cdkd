@@ -18,7 +18,7 @@
                   apply the same Cloud Control patch. The caller chooses
                   the previous/desired pair; replay may read the live
                   model. Cloud Control generates operations from that
-                  pair (cloud-control/update.ts:280).
+                  pair (cloud-control/update.ts:279).
      TextPatch    Before #8325, removes only the paths the previous side
                   names. ClearAliases adds both paths for a removed text
                   field when neither is declared on the desired side
@@ -26,7 +26,7 @@
      VerificationPatch  Before #8326, removes the verification setting
                   when omitted. KeepLastVerification keeps it if the
                   desired side has no remaining MFA factor setting
-                  (cc-top-level-removals.ts:775,
+                  (cc-top-level-removals.ts:778,
                   cc-top-level-removals-batch-8.ts:210).
      CaptureTags  A tag update observes the live verification setting,
                   including a value set outside the stack.

@@ -31,17 +31,17 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import { withMeasuredRemovalsAsEmpty } from '../../../src/provisioning/cc-nested-create-only-patch.js';
+import { withMeasuredRemovedObjects } from '../../../src/provisioning/cc-nested-create-only-patch.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 
 const TYPE = 'AWS::Route53::HostedZone';
 
-describe('withMeasuredRemovalsAsEmpty', () => {
+describe('withMeasuredRemovedObjects on a top-level removal', () => {
   it('sends a measured removal as an empty object, on a copy', () => {
     const patch = [{ op: 'remove' as const, path: '/HostedZoneFeatures' }];
-    expect(withMeasuredRemovalsAsEmpty(patch, TYPE)).toEqual([
+    expect(withMeasuredRemovedObjects(patch, {}, TYPE)).toEqual([
       { op: 'replace', path: '/HostedZoneFeatures', value: {} },
     ]);
     expect(patch[0]!.op).toBe('remove');
@@ -52,10 +52,10 @@ describe('withMeasuredRemovalsAsEmpty', () => {
       { op: 'remove' as const, path: '/HostedZoneConfig' },
       { op: 'remove' as const, path: '/HostedZoneFeatures/ChangeGuardrails' },
     ];
-    expect(withMeasuredRemovalsAsEmpty(patch, TYPE)).toEqual(patch);
+    expect(withMeasuredRemovedObjects(patch, {}, TYPE)).toEqual(patch);
     const zoneRemoval = [{ op: 'remove' as const, path: '/HostedZoneFeatures' }];
-    expect(withMeasuredRemovalsAsEmpty(zoneRemoval, 'AWS::SQS::Queue')).toEqual(zoneRemoval);
-    expect(withMeasuredRemovalsAsEmpty(zoneRemoval, 'constructor')).toEqual(zoneRemoval);
+    expect(withMeasuredRemovedObjects(zoneRemoval, {}, 'AWS::SQS::Queue')).toEqual(zoneRemoval);
+    expect(withMeasuredRemovedObjects(zoneRemoval, {}, 'constructor')).toEqual(zoneRemoval);
   });
 });
 

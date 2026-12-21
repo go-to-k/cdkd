@@ -23,7 +23,8 @@
  *
  * A name the update REMOVES (the desired side omits it) is confirmed the same
  * way (go-to-k/cdkd#8464): held once the read shows what a removal leaves —
- * the key absent or empty, or at the type's schema `default` — or, on a
+ * the key absent or empty, at the type's schema `default`, as a measured
+ * `REMOVED_OBJECT_CARRY` shape plus read-only members (#8797) — or, on a
  * rollback revert, the restored snapshot value a restore helper sends in its
  * place (`cc-cognito-removals.ts`). Before, such a name was never confirmed,
  * and a forward write still pending under the removal landed after it. A
@@ -48,6 +49,7 @@ import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tag
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
+import { showsMeasuredRemovedShape } from '../cc-read-only-removal-proof.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 
 /** How long every unsettled property must keep showing the sent value. */
@@ -159,6 +161,7 @@ export function showsRemoved(
   context: UpdateContext | undefined
 ): boolean {
   if (holdsNothing(live)) return true;
+  if (showsMeasuredRemovedShape(resourceType, name, live)) return true;
   const defaults = TOP_LEVEL_DEFAULTS.get(resourceType);
   if (defaults !== undefined && Object.hasOwn(defaults, name)) {
     if (sameUncutValue(defaults[name], live)) return true;
@@ -183,13 +186,27 @@ export function showsRemoved(
  * - on a rollback revert, shown when the read equals the restored snapshot's
  *   value, a read respelling the sent value (a YAML document read back as
  *   JSON) included. Never on a deploy, whose snapshot is the value before it.
+ *
+ * A read at a measured removal's written shape (`showsMeasuredRemovedShape`,
+ * go-to-k/cdkd#8797) shows exactly a sent value of that same shape, read-only
+ * members aside: the read may omit the emptied member (`Hardware` without
+ * `Disks`), which the members-both-hold cut of {@link showsDesired} would
+ * read as shown, and a restored snapshot at that shape proves nothing about
+ * another sent shape.
  */
 function showsSent(
+  resourceType: string,
   name: string,
   sent: unknown,
   live: Record<string, unknown>,
   context: UpdateContext | undefined
 ): boolean {
+  // Before the snapshot branch: a restored snapshot at the removed shape would
+  // otherwise confirm a re-add of another shape. The sent value's read-only
+  // members are dropped by the patch, so they are not compared.
+  if (showsMeasuredRemovedShape(resourceType, name, live[name])) {
+    return showsMeasuredRemovedShape(resourceType, name, sent);
+  }
   if (context?.restoredReadModelKeys?.has(name) === true) {
     // An empty sent value is one a read model may leave out.
     if (live[name] === undefined && !holdsNothing(sent)) return false;
@@ -277,7 +294,7 @@ export async function confirmLateApplyRevert(
               ? !segmentTagsHeld(previous?.[name], desired[name], live[name])
               : removals.has(name)
                 ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsSent(name, desired[name], live, context)
+                : !showsSent(input.resourceType, name, desired[name], live, context)
           );
     const t = now();
     if (off.length === 0) {
