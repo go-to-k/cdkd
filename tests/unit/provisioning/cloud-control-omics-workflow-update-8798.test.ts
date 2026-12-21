@@ -130,7 +130,8 @@ beforeEach(() => {
       case 'UntagResourceCommand': {
         const id = input['resourceArn'] === WF_ARN ? '8789728' : (input['resourceArn'] as string);
         const tags = { ...(models.get(id)!['Tags'] as Bag) };
-        for (const [k, v] of Object.entries((input['tags'] ?? {}) as Bag)) tags[k] = v;
+        for (const [k, v] of Object.entries((input['tags'] ?? {}) as Bag))
+          Object.defineProperty(tags, k, { value: v, enumerable: true, writable: true, configurable: true });
         for (const k of (input['tagKeys'] ?? []) as string[]) delete tags[k];
         // Omics' limit: 50 tags per resource.
         if (Object.keys(tags).length > 50) throw Object.assign(new Error('too many tags'), { name: 'ValidationException' });
@@ -396,6 +397,38 @@ describe('go-to-k/cdkd#8798 review: tag edge cases', () => {
     } as never);
     expect(sentOmics()).toContainEqual(['UntagResourceCommand', { resourceArn: WF_ARN, tagKeys: ['n'] }]);
     expect(models.get('8789728')!['Tags']).toEqual({ k: 'v' });
+  });
+
+  it('a capacity carried with STATIC is sent and confirmed but never marked or reported', async () => {
+    models.set('8789728', { ...models.get('8789728')!, StorageType: 'DYNAMIC', StorageCapacity: 1200 });
+    const previous = { ...template, StorageType: 'DYNAMIC', StorageCapacity: 1200 };
+    const markUnsettled = vi.fn();
+    const result = await provider.update('Wf', '8789728', WF, { ...previous, StorageType: 'STATIC' }, previous, {
+      markUnsettled,
+      markAttempted: vi.fn(),
+    } as never);
+    expect(sentOmics()).toEqual([
+      ['UpdateWorkflowCommand', { id: '8789728', storageType: 'STATIC', storageCapacity: 1200 }],
+    ]);
+    expect(markUnsettled.mock.calls.map(([k]) => k)).toEqual(['StorageType']);
+    expect(result.sentTopLevelKeys).toEqual(['StorageType']);
+  });
+
+  it('a tag key `__proto__` stays an own key through the plan and the Cloud Control bag', async () => {
+    const desired = JSON.parse('{"Tags":{"__proto__":"p","k":"v"}}') as Bag;
+    expect(Object.keys(planOmicsWorkflowUpdate(WF, [{ op: 'add', path: '/Tags', value: desired['Tags'] }], { Tags: { k: 'v' } }, desired)!.tagSet)).toEqual(['__proto__']);
+    await provider.update('Wf', '8789728', WF, { ...template, ...desired }, template);
+    expect(sentOmics()).toEqual([['TagResourceCommand', { resourceArn: WF_ARN, tags: JSON.parse('{"__proto__":"p"}') }]]);
+    expect(Object.keys(models.get('8789728')!['Tags'] as Bag).sort()).toEqual(['__proto__', 'k']);
+  });
+
+  it('a malformed held tag read refuses before any Omics client exists', async () => {
+    models.set('8789728', { ...models.get('8789728')!, Tags: 'garbled' });
+    await expect(
+      provider.update('Wf', '8789728', WF, { ...template, Tags: { k: 'v2' } }, template)
+    ).rejects.toThrow(/Cannot read the tags of Wf before tagging it/);
+    expect(regions).not.toHaveBeenCalled();
+    expect(dispose).not.toHaveBeenCalled();
   });
 
   it('a step with only kept removals reads and sends nothing', async () => {

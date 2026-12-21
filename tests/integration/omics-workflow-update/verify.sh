@@ -129,7 +129,7 @@ for read in wf wfv; do
 done
 # The record follows the template: Description is gone from both, though AWS keeps it.
 for id in Wf WfV; do
-  expect "phase 3 ${id} recorded Description" "$(state | jq -r --arg l "${id}" '.resources[$l].properties | if has("Description") then "present" else "absent" end')" absent
+  expect "phase 3 ${id} recorded Description" "$(state | jq -r --arg l "${id}" '.resources[$l].properties | if type != "object" then "no properties" elif has("Description") then "present" else "absent" end')" absent
 done
 expect "phase 3 workflow id (not replaced)" "$(state | jq -er '.outputs.WorkflowId')" "${WF}"
 

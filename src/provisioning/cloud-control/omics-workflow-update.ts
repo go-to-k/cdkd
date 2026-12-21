@@ -97,7 +97,8 @@ export function planOmicsWorkflowUpdate(
   if (update['storageType'] === 'STATIC' && Object.hasOwn(desired, 'StorageCapacity')) {
     update['storageCapacity'] ??= desired['StorageCapacity'];
   }
-  const tagSet: Record<string, string> = {};
+  // Built from entries: a key such as `__proto__` stays an own key.
+  const set: Array<[string, string]> = [];
   const untag: string[] = [];
   if (tags) {
     const before = tagMap(previous['Tags']);
@@ -105,11 +106,11 @@ export function planOmicsWorkflowUpdate(
     if (before === undefined || after === undefined) return undefined;
     for (const [key, value] of Object.entries(after)) {
       if (tagsUnsettled || !Object.hasOwn(before, key) || before[key] !== value)
-        tagSet[key] = value;
+        set.push([key, value]);
     }
     for (const key of Object.keys(before)) if (!Object.hasOwn(after, key)) untag.push(key);
   }
-  return { fields: update, tagSet, untag: untag.sort() };
+  return { fields: update, tagSet: Object.fromEntries(set), untag: untag.sort() };
 }
 
 /** A `{ key: value }` tag map (absent = none), or `undefined` for any other shape. */
@@ -176,16 +177,6 @@ export async function applyOmicsWorkflowUpdate(
     );
   }
 
-  const {
-    OmicsClient,
-    TagResourceCommand,
-    UntagResourceCommand,
-    UpdateWorkflowCommand,
-    UpdateWorkflowVersionCommand,
-  } = await import('@aws-sdk/client-omics');
-  const client = new OmicsClient({ ...ambientClientDefaults(), region });
-  const fieldKeys = fieldNames.map((f) => keyOf(resourceType, f));
-  const written = [...fieldKeys, ...(tagging ? ['Tags'] : [])];
   // Keys AWS gains from this call (neither recorded nor held), for a failed update's record (#5498).
   const recorded = tagMap(input.previous['Tags']) ?? {};
   const held = tagMap(before['Tags']);
@@ -195,6 +186,18 @@ export async function applyOmicsWorkflowUpdate(
   const added = Object.keys(plan.tagSet).filter(
     (k) => !Object.hasOwn(recorded, k) && !Object.hasOwn(held ?? {}, k)
   );
+  // Marked and reported: only the keys the patch changes (a capacity carried with STATIC is not).
+  const patched = new Set(input.patch.map((op) => parsePointer(op.path)?.[0]));
+  const fieldKeys = fieldNames.map((f) => keyOf(resourceType, f)).filter((k) => patched.has(k));
+  const written = [...fieldKeys, ...(tagging ? ['Tags'] : [])];
+  const {
+    OmicsClient,
+    TagResourceCommand,
+    UntagResourceCommand,
+    UpdateWorkflowCommand,
+    UpdateWorkflowVersionCommand,
+  } = await import('@aws-sdk/client-omics');
+  const client = new OmicsClient({ ...ambientClientDefaults(), region });
   try {
     // Each key is marked just before the call that writes it: a refused call leaves later keys settled.
     if (fieldNames.length > 0) {
