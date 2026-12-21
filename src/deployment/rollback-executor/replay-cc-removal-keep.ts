@@ -83,6 +83,7 @@ import {
   type ReadbackRecord,
 } from '../../provisioning/cc-readback-omitted-removals.js';
 import { supersedingAlternative } from '../../provisioning/cc-write-only-alternatives.js';
+import { provenReadOnlyRemovalRefusal } from '../../provisioning/cc-read-only-removal-proof.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import {
@@ -91,6 +92,19 @@ import {
 } from '../secret-redaction/recorded-secrecy.js';
 
 type RemovalTable = ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>>;
+
+/**
+ * `table` with the refusals {@link classifyCcRemovals} proved for
+ * `resourceType` (go-to-k/cdkd#8811) as rows, so the warnings word them.
+ */
+function withProvenRows(
+  table: RemovalTable,
+  resourceType: string,
+  proven: Readonly<Record<string, CcRemovalMeasurement>>
+): RemovalTable {
+  if (Object.keys(proven).length === 0) return table;
+  return new Map([...table, [resourceType, { ...table.get(resourceType), ...proven }]]);
+}
 
 /** A value whose removal changes nothing: absent, null, or an empty array. */
 function holdsNothing(value: unknown): boolean {
@@ -131,6 +145,9 @@ function markedSecret(records: MarkerRecords, property: string): boolean {
  * `keep` when the value is safe to copy, `secret` when it is
  * {@link secretShaped} or any of `markers` marks it ({@link markedSecret}).
  * `unproven` lists the removals #8171 only warns about: never kept.
+ * `readOnlyProven` holds, for each unmeasured removal of a block whose
+ * read-only member `provenance`'s read model holds (go-to-k/cdkd#8811), the
+ * refusal the deploy's plan check gives it forward (#8797); it is kept too.
  */
 export function classifyCcRemovals(
   resourceType: string,
@@ -145,12 +162,19 @@ export function classifyCcRemovals(
    * proof or read-back can speak for it.
    */
   provenance?: ReadbackRecord
-): { keep: string[]; secret: string[]; readbackOmitted: string[]; unproven: string[] } {
+): {
+  keep: string[];
+  secret: string[];
+  readbackOmitted: string[];
+  unproven: string[];
+  readOnlyProven: Record<string, CcRemovalMeasurement>;
+} {
   const keep: string[] = [];
   const secret: string[] = [];
   const readbackOmitted: string[] = [];
   const unproven: string[] = [];
-  const out = { keep, secret, readbackOmitted, unproven };
+  const readOnlyProven: Record<string, CcRemovalMeasurement> = {};
+  const out = { keep, secret, readbackOmitted, unproven, readOnlyProven };
   const measured = table.get(resourceType) ?? {};
   if (removedFrom === undefined) return out;
   // A `refusedWhenEmptied` row reads an emptied list as removed (#8169): the
@@ -245,6 +269,22 @@ export function classifyCcRemovals(
     } else if (decision.warned) {
       unproven.push(property);
     }
+  }
+  // go-to-k/cdkd#8811: an unmeasured removal of a block whose read-only
+  // member the provenance record's read model holds, which Cloud Control
+  // refuses and the plan check refuses forward (#8797). A measured row (any
+  // verdict) and a required key decide it instead, as on the forward deploy.
+  for (const property of Object.keys(removedFrom)) {
+    if (Object.hasOwn(measured, property)) continue;
+    if (topLevelRequiredDecides(resourceType, property)) continue;
+    if (keep.includes(property) || secret.includes(property)) continue;
+    if (restoredHolds(property)) continue;
+    if (holdsNothing(removedFrom[property])) continue;
+    if (superseded(property)) continue;
+    const refusal = provenReadOnlyRemovalRefusal(resourceType, property, provenance);
+    if (refusal === undefined) continue;
+    readOnlyProven[property] = refusal;
+    sort(property);
   }
   return out;
 }
@@ -399,22 +439,24 @@ export function keepRecordedCcRemovals(input: {
   /** The revert goes through Cloud Control: refused write-only removals count (#8081). */
   viaCloudControl?: boolean;
 }): ResourceState {
-  const table = input.table ?? CC_TOP_LEVEL_REMOVALS;
+  const baseTable = input.table ?? CC_TOP_LEVEL_REMOVALS;
   const currentProps = input.current.properties;
   const {
     keep: kept,
     secret,
     readbackOmitted,
     unproven,
+    readOnlyProven,
   } = classifyCcRemovals(
     input.resourceType,
     input.restored.properties,
     currentProps,
-    table,
+    baseTable,
     [input.restored, input.current],
     input.viaCloudControl === true,
     input.current
   );
+  const table = withProvenRows(baseTable, input.resourceType, readOnlyProven);
   const omitted = (property: string): boolean => readbackOmitted.includes(property);
   for (const property of secret) {
     input.warn(
@@ -505,20 +547,21 @@ export async function keepLiveCcRemovals(
     table?: RemovalTable;
   }
 ): Promise<ResourceState> {
-  const table = options.table ?? CC_TOP_LEVEL_REMOVALS;
+  const baseTable = options.table ?? CC_TOP_LEVEL_REMOVALS;
   const { logicalId, resourceType } = op;
   const viaCloudControl = op.revertVia !== undefined && op.revertVia !== 'sdk';
   const classified = classifyCcRemovals(
     resourceType,
     restored.properties,
     options.removedFrom,
-    table,
+    baseTable,
     [restored, options.current],
     viaCloudControl,
     // go-to-k/cdkd#8184: the attempted bag carries no provenance of its own;
     // only a key the record the revert addresses holds is judged, by its proof.
     options.current
   );
+  const table = withProvenRows(baseTable, resourceType, classified.readOnlyProven);
   const omitted = (property: string): boolean => classified.readbackOmitted.includes(property);
   // The readback is plaintext: a secret-shaped attempted value is never read
   // into the record.

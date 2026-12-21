@@ -1,0 +1,311 @@
+/**
+ * go-to-k/cdkd#8811, the rollback direction of #8797: a revert through Cloud
+ * Control toward a record WITHOUT a top-level block whose read-only member
+ * AWS holds would send `remove /<Block>`, which Cloud Control refuses
+ * (`readOnlyProperties [...] cannot be updated`), failing the rollback. An
+ * unmeasured such removal the forward plan check refuses on the record's
+ * observed model is kept on the replay instead, as the other refused removals
+ * are, and warned in the plan check's words.
+ *
+ * Driven over #8797's population (every (type, top-level property) of the
+ * read-only snapshot with a member outside an array): the replay keeps a
+ * removal by proof exactly when the forward plan check refuses it by proof.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  replayRollback,
+  replayFailedOperations,
+  type CompletedOperation,
+  type FailedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import { classifyCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  findCcTopLevelRemovalRefusals,
+  topLevelRequiredDecides,
+} from '../../../src/provisioning/cc-top-level-removals.js';
+import { provenReadOnlyRemovalRefusal } from '../../../src/provisioning/cc-read-only-removal-proof.js';
+import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
+import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({}),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+
+const HARNESS = 'AWS::BedrockAgentCore::Harness';
+const BASE = { HarnessName: 'h', ExecutionRoleArn: 'arn:role' };
+const MEMORY = { ManagedMemoryConfiguration: { EventExpiryDuration: 30 } };
+const MEMORY_ARN = 'arn:aws:bedrock-agentcore:us-east-1:111111111111:memory/h-abcdefghij';
+const OBSERVED_MEMORY = {
+  ManagedMemoryConfiguration: { EventExpiryDuration: 30, Arn: MEMORY_ARN },
+};
+/** The forward record's read model, holding the read-only managed memory ARN. */
+const PROVEN = { observedProperties: { ...BASE, Memory: OBSERVED_MEMORY } };
+/** No proof: the read model lacks the ARN. */
+const UNPROVEN = { observedProperties: { ...BASE, Memory: MEMORY } };
+
+function res(
+  type: string,
+  properties: Record<string, unknown>,
+  extra: Partial<ResourceState> = {}
+): ResourceState {
+  return {
+    physicalId: 'p',
+    resourceType: type,
+    provisionedBy: 'cc-api',
+    properties,
+    attributes: {},
+    dependencies: [],
+    ...extra,
+  };
+}
+
+async function runArm(
+  arm: 'revert' | 'revert-failed',
+  opts: {
+    restored: Record<string, unknown>;
+    current: Record<string, unknown>;
+    currentExtra?: Partial<ResourceState>;
+    attempted?: Record<string, unknown>;
+    live?: Record<string, unknown>;
+    route?: 'cc-api' | 'sdk';
+  }
+) {
+  const update = vi.fn().mockResolvedValue({ physicalId: 'p' });
+  const readCurrentState = vi.fn(async () => ({ ...(opts.live ?? BASE) }));
+  const warn = vi.fn();
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn,
+    error: vi.fn(),
+    setLevel: vi.fn(),
+    child: () => logger,
+  } as unknown as RollbackExecutorContext['logger'];
+  const ctx: RollbackExecutorContext = {
+    region: 'us-east-1',
+    logger,
+    providerRegistry: {
+      getProviderFor: () => ({
+        provider: { update, readCurrentState },
+        provisionedBy: opts.route ?? 'cc-api',
+      }),
+    } as unknown as RollbackExecutorContext['providerRegistry'],
+  };
+  const op = {
+    logicalId: 'R',
+    changeType: 'UPDATE',
+    resourceType: HARNESS,
+    physicalId: 'p',
+    provisionedBy: opts.route ?? 'cc-api',
+    previousState: res(HARNESS, opts.restored),
+    ...(opts.attempted !== undefined && { attemptedProperties: opts.attempted }),
+  };
+  const state: Record<string, ResourceState> = {
+    R: res(HARNESS, opts.current, opts.currentExtra),
+  };
+  const outcome =
+    arm === 'revert'
+      ? await replayRollback([op as unknown as CompletedOperation], state, 'S', ctx)
+      : await replayFailedOperations([op as unknown as FailedOperation], state, 'S', ctx);
+  expect(outcome.failures).toBe(0);
+  return {
+    update,
+    readCurrentState,
+    record: state['R'],
+    warned: warn.mock.calls.map((c) => String(c[0])).join('\n'),
+  };
+}
+
+describe('completed op revert through Cloud Control (#8811)', () => {
+  it('keeps a proven read-only block removal: sent, recorded, warned in the plan check words', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: PROVEN,
+    });
+    expect(run.update).toHaveBeenCalledTimes(1);
+    expect(run.update.mock.calls[0]![3]['Memory']).toEqual(MEMORY);
+    expect(run.record?.properties?.['Memory']).toEqual(MEMORY);
+    expect(run.warned).toContain('Memory is kept, not removed');
+    expect(run.warned).toContain(
+      'Cloud Control would also remove the read-only Memory.ManagedMemoryConfiguration.Arn AWS holds'
+    );
+    expect(run.warned).toContain('a Cloud Control deploy of a template without Memory is refused');
+    expect(run.warned).toContain('keep Memory in the template');
+    // Names schema paths only, never a value.
+    expect(run.warned).not.toContain(MEMORY_ARN);
+    expect(run.warned).not.toContain('EventExpiryDuration');
+  });
+
+  it('without the proof the removal is reverted as recorded (the forward plan check sends it too)', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: UNPROVEN,
+    });
+    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'Memory')).toBe(false);
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'Memory')).toBe(false);
+    expect(run.warned).not.toContain('kept, not removed');
+  });
+
+  it('an SDK route is handed the previous properties: nothing kept', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: PROVEN,
+      route: 'sdk',
+    });
+    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'Memory')).toBe(false);
+    expect(run.warned).not.toContain('kept, not removed');
+  });
+});
+
+describe('failed op revert through Cloud Control (#8811)', () => {
+  it('keeps the block AWS holds, read back once, warned', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: PROVEN,
+      attempted: { ...BASE, Memory: MEMORY },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+    });
+    // The record the revert addresses holds no Memory of its own: the proof
+    // is judged on it, as the plan check judges the record, so nothing is
+    // proven from the attempted bag alone.
+    expect(run.warned).not.toContain('Memory is kept, not removed');
+  });
+
+  it('keeps the block when the record itself holds it and its read-only member', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: PROVEN,
+      attempted: { ...BASE, Memory: MEMORY },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+    });
+    expect(run.readCurrentState).toHaveBeenCalledTimes(1);
+    expect(run.record?.properties?.['Memory']).toEqual(OBSERVED_MEMORY);
+    expect(run.warned).toContain('Memory is kept, not removed');
+    expect(run.warned).toContain('read-only Memory.ManagedMemoryConfiguration.Arn');
+    expect(run.warned).not.toContain(MEMORY_ARN);
+  });
+});
+
+/** #8797's population, derived from the snapshot, never from the ledger. */
+function population(): Array<[type: string, property: string, members: string[][]]> {
+  const out: Array<[string, string, string[][]]> = [];
+  for (const [type, paths] of READ_ONLY_PATHS_SNAPSHOT) {
+    const topLevel = new Set(paths.filter((p) => p.length === 1).map((p) => p[0]!));
+    const byProperty = new Map<string, string[][]>();
+    for (const path of paths) {
+      if (path.length < 2 || path.includes('*') || topLevel.has(path[0]!)) continue;
+      const members = byProperty.get(path[0]!) ?? [];
+      members.push(path.slice(1));
+      byProperty.set(path[0]!, members);
+    }
+    for (const property of [...byProperty.keys()].sort()) {
+      out.push([type, property, byProperty.get(property)!]);
+    }
+  }
+  return out;
+}
+
+function setAt(root: Record<string, unknown>, path: readonly string[], value: unknown): void {
+  let node = root;
+  for (const segment of path.slice(0, -1)) {
+    node[segment] ??= {};
+    node = node[segment] as Record<string, unknown>;
+  }
+  node[path[path.length - 1]!] = value;
+}
+
+/** The members no other member lies above. */
+function topmost(members: readonly string[][]): string[][] {
+  const above = (outer: readonly string[], inner: readonly string[]): boolean =>
+    outer.length < inner.length && outer.every((segment, i) => inner[i] === segment);
+  return members.filter((member) => !members.some((other) => above(other, member)));
+}
+
+function recordFor(type: string, property: string, members: readonly string[][]): ResourceState {
+  const observed: Record<string, unknown> = { Writable: 'old' };
+  for (const member of topmost(members)) setAt(observed, member, 'live');
+  return res(type, { [property]: { Writable: 'old' } }, {
+    observedProperties: { [property]: observed },
+  });
+}
+
+function forwardRefuses(record: ResourceState, property: string): boolean {
+  const change: ResourceChange = {
+    logicalId: 'R',
+    changeType: 'UPDATE',
+    resourceType: record.resourceType,
+    propertyChanges: [
+      { path: property, oldValue: { Writable: 'old' }, newValue: undefined, requiresReplacement: false },
+    ],
+  };
+  return (
+    findCcTopLevelRemovalRefusals({
+      changes: new Map([['R', change]]),
+      stateResources: { R: record },
+      routesToCloudControl: () => true,
+    }).length > 0
+  );
+}
+
+describe('the replay keeps by proof exactly what the plan check refuses by proof (#8811)', () => {
+  const rows = population();
+
+  it('derives the population from the snapshot', () => {
+    expect(rows.length).toBeGreaterThanOrEqual(90);
+  });
+
+  it.each(rows)('%s.%s', (type, property, members) => {
+    const record = recordFor(type, property, members);
+    const measured =
+      Object.hasOwn(CC_TOP_LEVEL_REMOVALS.get(type) ?? {}, property) ||
+      topLevelRequiredDecides(type, property);
+    const proof = provenReadOnlyRemovalRefusal(type, property, record);
+    const classified = classifyCcRemovals(
+      type,
+      {},
+      record.properties,
+      CC_TOP_LEVEL_REMOVALS,
+      [],
+      true,
+      record
+    );
+    const keptByProof = Object.hasOwn(classified.readOnlyProven, property);
+    expect(keptByProof).toBe(!measured && proof !== undefined);
+    if (!keptByProof) return;
+    expect([...classified.keep, ...classified.secret]).toContain(property);
+    // The forward plan check refuses the same removal of the same record.
+    expect(forwardRefuses(record, property)).toBe(true);
+    // A read model without the member proves nothing on either side.
+    const bare = { ...record, observedProperties: { [property]: { Writable: 'old' } } };
+    expect(
+      Object.hasOwn(
+        classifyCcRemovals(type, {}, bare.properties, CC_TOP_LEVEL_REMOVALS, [], true, bare)
+          .readOnlyProven,
+        property
+      )
+    ).toBe(false);
+    expect(forwardRefuses(bare, property)).toBe(false);
+  });
+
+  it('proves at least the unmeasured pairs of the #8797 baseline', () => {
+    const proven = rows.filter(([type, property, members]) => {
+      const record = recordFor(type, property, members);
+      return Object.hasOwn(
+        classifyCcRemovals(type, {}, record.properties, CC_TOP_LEVEL_REMOVALS, [], true, record)
+          .readOnlyProven,
+        property
+      );
+    });
+    expect(proven.length).toBeGreaterThanOrEqual(30);
+    expect(proven.map(([t, p]) => `${t}.${p}`)).toContain(`${HARNESS}.Memory`);
+  });
+});
