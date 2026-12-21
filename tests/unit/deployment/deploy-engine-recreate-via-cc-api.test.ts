@@ -78,8 +78,12 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
 
 // Bypass the per-resource-deadline wrapper so the recreate code path
 // runs synchronously without the timer / `Promise.race` plumbing.
-vi.mock('../../../src/deployment/resource-deadline.js', () => ({
+const deadline = vi.hoisted(() => ({ expired: false }));
+vi.mock('../../../src/deployment/resource-deadline.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/deployment/resource-deadline.js')>()),
   withResourceDeadline: vi.fn(async (operation: () => Promise<unknown>) => operation()),
+  // go-to-k/cdkd#8836: a case flips it to simulate the deadline firing.
+  enclosingDeadlineExpired: () => deadline.expired,
 }));
 
 /**
@@ -102,6 +106,7 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
   }>;
 
   beforeEach(() => {
+    deadline.expired = false;
     callOrder = [];
     getProviderForCalls = [];
     ccRouteUnavailable = undefined;
@@ -432,5 +437,28 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
       // The type is routable, so the recreate ran.
       expect(callOrder).toEqual(['sdk.delete', 'cc.create']);
     });
+  });
+
+  it('stops the re-create retry once the deadline timing it fired, without waiting out a backoff (#8836)', async () => {
+    // The re-create collides while the old copy's name is still releasing,
+    // and the deadline fires during that attempt.
+    vi.mocked(ccProvider.create).mockImplementation(async () => {
+      callOrder.push('cc.create');
+      deadline.expired = true;
+      throw new Error('Resource of type AWS::Pipes::Pipe with identifier my-pipe already exists.');
+    });
+
+    const started = Date.now();
+    const err = await invokeProvision(makeEngine(), makeUpdateChange(), makeState(), makeTemplate()).then(
+      () => null,
+      (e: unknown) => e as Error
+    );
+
+    expect(err).not.toBeNull();
+    expect(callOrder).toEqual(['sdk.delete', 'cc.create']);
+    // The 2 s first backoff never ran, and the refusal is the collision,
+    // not the engine's "not started" refusal of a later attempt.
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(String(err)).not.toMatch(/not started/);
   });
 });

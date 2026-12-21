@@ -58,7 +58,8 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 }));
 
 // Bypass the wall-clock deadline wrapper.
-vi.mock('../../../src/deployment/resource-deadline.js', () => ({
+vi.mock('../../../src/deployment/resource-deadline.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/deployment/resource-deadline.js')>()),
   withResourceDeadline: vi.fn(async (operation: () => Promise<unknown>) => operation()),
 }));
 

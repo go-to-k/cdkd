@@ -348,6 +348,8 @@ export async function replaceDeleteFirstAndRecreate(
         ),
       logicalId,
       {
+        // go-to-k/cdkd#8836: part of the operation the deadline times.
+        stopAtResourceDeadline: true,
         maxRetries: 8,
         initialDelayMs: 2_000,
         maxDelayMs: 10_000,

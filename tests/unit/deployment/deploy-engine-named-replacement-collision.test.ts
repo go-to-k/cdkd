@@ -33,8 +33,12 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
   })),
 }));
 
-vi.mock('../../../src/deployment/resource-deadline.js', () => ({
+const deadline = vi.hoisted(() => ({ expired: false }));
+vi.mock('../../../src/deployment/resource-deadline.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/deployment/resource-deadline.js')>()),
   withResourceDeadline: vi.fn(async (operation: () => Promise<unknown>) => operation()),
+  // go-to-k/cdkd#8836: a case flips it to simulate the deadline firing.
+  enclosingDeadlineExpired: () => deadline.expired,
 }));
 
 type StateRecord = {
@@ -97,6 +101,7 @@ describe('DeployEngine — custom-named replacement collision', () => {
     });
 
   beforeEach(() => {
+    deadline.expired = false;
     callOrder = [];
     createFailures = [];
     provider = {
@@ -492,5 +497,32 @@ describe('DeployEngine — custom-named replacement collision', () => {
     expect(err!.cause?.message).toMatch(/AccessDenied/);
     expect(err!.cause?.message).not.toMatch(/custom-named/);
     expect(callOrder).toEqual(['create']);
+  });
+
+  it('stops the delete-first re-create retry once the deadline timing it fired, without waiting out a backoff (#8836)', async () => {
+    // The re-create collides while the old copy's name is still releasing,
+    // and the deadline fires during that attempt: the collision loop must
+    // stop on that refusal, not back off and come back to a refused start.
+    createFailures = [alreadyExists(), alreadyExists()];
+    vi.mocked(provider.create).mockImplementation(async () => {
+      callOrder.push('create');
+      if (callOrder.filter((c) => c === 'create').length === 2) deadline.expired = true;
+      const failure = createFailures.shift();
+      if (failure) throw failure;
+      return { physicalId: 'my-pipe', attributes: {} };
+    });
+
+    const started = Date.now();
+    const err = await invokeProvision(makeEngine({ replace: true })).then(
+      () => null,
+      (e: unknown) => e as Error
+    );
+
+    expect(err).not.toBeNull();
+    expect(callOrder).toEqual(['create', 'delete', 'create']);
+    // The 2 s first backoff never ran, and the refusal is the collision,
+    // not the engine's "not started" refusal of a later attempt.
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(String(err)).not.toMatch(/not started/);
   });
 });

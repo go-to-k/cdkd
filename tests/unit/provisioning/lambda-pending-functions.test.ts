@@ -9,7 +9,8 @@ const interrupted = vi.hoisted(() => ({ value: false }));
 const deadline = vi.hoisted(() => ({ expired: false }));
 const warns = vi.hoisted(() => [] as string[]);
 
-vi.mock('../../../src/deployment/resource-deadline.js', () => ({
+vi.mock('../../../src/deployment/resource-deadline.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/deployment/resource-deadline.js')>()),
   enclosingDeadlineExpired: () => deadline.expired,
 }));
 

@@ -43,6 +43,11 @@ import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-re
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
 import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
 import {
+  enclosingDeadlineExpired,
+  sleepWithinDeadline,
+} from '../../../deployment/resource-deadline.js';
+import { markNotGone } from '../../not-gone.js';
+import {
   holdsIpv6DefaultEgress,
   isAllTrafficIpv6EgressRule,
   keepsIpv4DefaultEgress,
@@ -503,18 +508,24 @@ export async function deleteSecurityGroup(
       // The thrown `ProvisioningError` further down names an AWS-authored
       // failure by its class only (`wrapCaughtError`, go-to-k/cdkd#2319).
       const msg = describeAwsFailure(error).detail;
-      if (msg.includes('dependent object') && attempt < maxAttempts) {
+      // go-to-k/cdkd#8836: no further DeleteSecurityGroup, nor the ENI
+      // cleanup that prepares it, once the per-resource deadline has fired.
+      const retryable = msg.includes('dependent object') && attempt < maxAttempts;
+      let stoppedByDeadline = retryable && enclosingDeadlineExpired();
+      if (retryable && !stoppedByDeadline) {
         // Same side-channel as deleteSubnet: clean up Lambda-managed
         // ENIs that still reference this SG, then sleep and retry.
         await this.cleanupSecurityGroupLambdaEnis(physicalId);
         this.logger.debug(
           `SecurityGroup ${physicalId} has dependent objects (attempt ${attempt}/${maxAttempts}), retrying in ${attempt * 5}s...`
         );
-        await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
-        continue;
+        if (await sleepWithinDeadline(attempt * 5000)) continue;
+        stoppedByDeadline = true;
       }
       const cause = error instanceof Error ? error : undefined;
-      throw this.wrapDeleteError(
+      // A refusal the deadline stopped retrying never shows the group gone,
+      // whatever its message names (#8836).
+      const failure = this.wrapDeleteError(
         maskerOrIdentity(context?.maskSecrets),
         error,
         (text) =>
@@ -526,6 +537,8 @@ export async function deleteSecurityGroup(
             cause
           )
       );
+      if (stoppedByDeadline) markNotGone(failure);
+      throw failure;
     }
   }
 }

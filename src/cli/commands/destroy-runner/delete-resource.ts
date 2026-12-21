@@ -37,7 +37,13 @@ import { slowCcOperationTimeoutMs } from '../../../provisioning/slow-cc-operatio
 import { shouldRetainResource, type ResourceState, type StackState } from '../../../types/state.js';
 import type { ResourceDeleteResult } from '../../../types/resource.js';
 import { extractDeploymentEventError } from '../../../types/deployment-events.js';
-import { formatWarnElapsed, withResourceDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineAllowsRetryAfter,
+  enclosingDeadlineExpired,
+  formatWarnElapsed,
+  sleepUntil,
+  withResourceDeadline,
+} from '../../../deployment/resource-deadline.js';
 import { recordedReferenceRegions } from '../../../deployment/reference-provenance-record.js';
 import {
   isRetryableDeleteFailure,
@@ -50,6 +56,7 @@ import {
 } from '../../../deployment/deploy-engine.js';
 import { ProvisioningError, ResourceTimeoutError } from '../../../utils/error-handler.js';
 import { isAlreadyDeletedFailure } from '../../../deployment/already-deleted.js';
+import { markNotGone } from '../../../provisioning/not-gone.js';
 import {
   destroyStackRecordsView,
   withStackRecords,
@@ -447,64 +454,79 @@ export async function deleteStackResource(
         );
         let lastDeleteError: unknown;
         for (let attempt = 0; attempt <= maxAttempts; attempt++) {
+          const delay = 5000 * Math.pow(2, attempt);
+          // go-to-k/cdkd#8836: no further attempt unless it can START before
+          // the per-resource deadline fires. Asked once per attempt -- by the
+          // compensation during it, else when the failure is classified --
+          // and kept, the backoff end fixed at that moment: a `--remove-protection`
+          // compensation told "a re-entry comes" leaves the guard off for it,
+          // so the loop then backs off to the end fixed here and SENDS that
+          // attempt; told "final", it puts the guard back and the loop stops.
+          let finalAnswer: boolean | undefined;
+          let backoffEndMs = 0;
+          const isFinal = (): boolean => {
+            if (finalAnswer === undefined) {
+              finalAnswer = attempt >= maxAttempts || !deadlineAllowsRetryAfter(delay);
+              backoffEndMs = Date.now() + delay;
+            }
+            return finalAnswer;
+          };
           try {
             // Issue #4318: the attempt scope tells a `--remove-protection`
             // compensation whether this is the LAST attempt, where a
             // retryable failure still ends the delete.
-            const { value: outcome, unaddressed } = await runDeleteAttempt(
-              attempt >= maxAttempts,
-              () =>
-                // go-to-k/cdkd#4492: only a RETAINED record outlives the
-                // destroy, so a resource it shares stays in place.
-                collectNestedChildUnaddressed(
-                  () =>
-                    withStackRecords(destroyStackRecordsView(state.resources), () =>
-                      provider.delete(
-                        logicalId,
-                        resource.physicalId,
-                        resource.resourceType,
-                        deleteProperties,
-                        {
-                          ...(state.region !== undefined && { expectedRegion: state.region }),
-                          ...(ctx.removeProtection === true && { removeProtection: true }),
-                          ...(finalSnapshotIdentifier !== undefined && {
-                            finalSnapshotIdentifier,
-                          }),
-                          // Issue #4029: the EFFECTIVE policy, absent read as
-                          // CloudFormation's `Delete` (RDS's `Snapshot` default is
-                          // already in `policy`).
-                          deletionPolicy: policy ?? 'Delete',
-                          ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
-                          ...(secretPrincipalOptIn !== undefined && {
-                            resolveSecretDerivedPrincipals: secretPrincipalOptIn,
-                          }),
-                          // Issue #4157: the identity evidence of the record deleted.
-                          recordedAttributes: resource.attributes,
-                          recordedCreateOnlyDrops: resource.acceptedCreateOnlyDrops,
-                          // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
-                          recordedNoEchoLeaves: resource.noEchoLeaves,
-                          // go-to-k/cdkd#6309: a custom resource's Delete payload types.
-                          recordedTypedPayloadLeaves: resource.typedPayloadLeaves,
-                          recordedCustomResourceStackId: resource.customResourceStackId, // #7400
-                          ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
-                          ...(ctx.noEchoReresolver !== undefined && {
-                            noEchoReresolver: ctx.noEchoReresolver,
-                          }),
-                          // go-to-k/cdkd#2115: only a whole-stack teardown.
-                          ...(ctx.stackDestroy === true && { stackDestroy: true }),
-                          // go-to-k/cdkd#2007: the printing bag this delete
-                          // runs under, so a provider that asks whether a
-                          // name is secret-derived sees what the sink masks.
-                          maskSecrets: createUnionSecretMasker([printingBagOf(logicalId)]),
-                          // go-to-k/cdkd#6772: printing only, never a judge.
-                          maskStackSecretNames: printingBagOf.stackMaskerFor([
-                            printingBagOf(logicalId),
-                          ]),
-                        }
-                      )
-                    ),
-                  childSlot
-                )
+            const { value: outcome, unaddressed } = await runDeleteAttempt(isFinal, () =>
+              // go-to-k/cdkd#4492: only a RETAINED record outlives the
+              // destroy, so a resource it shares stays in place.
+              collectNestedChildUnaddressed(
+                () =>
+                  withStackRecords(destroyStackRecordsView(state.resources), () =>
+                    provider.delete(
+                      logicalId,
+                      resource.physicalId,
+                      resource.resourceType,
+                      deleteProperties,
+                      {
+                        ...(state.region !== undefined && { expectedRegion: state.region }),
+                        ...(ctx.removeProtection === true && { removeProtection: true }),
+                        ...(finalSnapshotIdentifier !== undefined && {
+                          finalSnapshotIdentifier,
+                        }),
+                        // Issue #4029: the EFFECTIVE policy, absent read as
+                        // CloudFormation's `Delete` (RDS's `Snapshot` default is
+                        // already in `policy`).
+                        deletionPolicy: policy ?? 'Delete',
+                        ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+                        ...(secretPrincipalOptIn !== undefined && {
+                          resolveSecretDerivedPrincipals: secretPrincipalOptIn,
+                        }),
+                        // Issue #4157: the identity evidence of the record deleted.
+                        recordedAttributes: resource.attributes,
+                        recordedCreateOnlyDrops: resource.acceptedCreateOnlyDrops,
+                        // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
+                        recordedNoEchoLeaves: resource.noEchoLeaves,
+                        // go-to-k/cdkd#6309: a custom resource's Delete payload types.
+                        recordedTypedPayloadLeaves: resource.typedPayloadLeaves,
+                        recordedCustomResourceStackId: resource.customResourceStackId, // #7400
+                        ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
+                        ...(ctx.noEchoReresolver !== undefined && {
+                          noEchoReresolver: ctx.noEchoReresolver,
+                        }),
+                        // go-to-k/cdkd#2115: only a whole-stack teardown.
+                        ...(ctx.stackDestroy === true && { stackDestroy: true }),
+                        // go-to-k/cdkd#2007: the printing bag this delete
+                        // runs under, so a provider that asks whether a
+                        // name is secret-derived sees what the sink masks.
+                        maskSecrets: createUnionSecretMasker([printingBagOf(logicalId)]),
+                        // go-to-k/cdkd#6772: printing only, never a judge.
+                        maskStackSecretNames: printingBagOf.stackMaskerFor([
+                          printingBagOf(logicalId),
+                        ]),
+                      }
+                    )
+                  ),
+                childSlot
+              )
             );
             // Assign INSIDE the loop, not after it: the loop can
             // reach this line on a LATER attempt after an earlier one
@@ -560,12 +582,36 @@ export async function deleteStackResource(
             // a `warn` and a `debug`.
             const classify = retryClassificationText(retryError);
             const isRetryable = isRetryableDeleteFailure(retryError, classify);
-            if (!isRetryable || attempt >= maxAttempts) break;
-            const delay = 5000 * Math.pow(2, attempt);
+            if (!isRetryable) break;
+            // Asked already, the answer came from a `--remove-protection`
+            // compensation during the attempt: what it was told is a promise.
+            const promised = finalAnswer !== undefined;
+            if (isFinal()) {
+              if (attempt < maxAttempts) {
+                // Stopped by the deadline, not the budget: the refusal never
+                // shows the resource gone, whatever its message names.
+                lastDeleteError = markNotGone(retryError);
+                logger.warn(
+                  safeMsg`  ${logicalId}: not retrying its delete - the next attempt would start after its --resource-timeout`
+                );
+              }
+              break;
+            }
             logger.debug(
               `  ⏳ Retrying delete ${displaySafe(logicalId)} in ${delay / 1000}s (attempt ${attempt + 1}/${maxAttempts})`
             );
-            await new Promise((resolve) => setTimeout(resolve, delay));
+            await sleepUntil(backoffEndMs);
+            // The margin normally keeps the deadline from firing during that
+            // backoff; an event loop stalled past it can still let it fire.
+            // Then no new attempt goes out -- unless a `--remove-protection`
+            // compensation was told one would, and left the guard off for
+            // it: the promised attempt is what puts the guard back on a
+            // refusal, and a live resource with its guard stripped is the
+            // worse outcome.
+            if (enclosingDeadlineExpired() && !(promised && ctx.removeProtection === true)) {
+              lastDeleteError = markNotGone(retryError);
+              break;
+            }
           }
         }
         if (lastDeleteError) throw lastDeleteError;

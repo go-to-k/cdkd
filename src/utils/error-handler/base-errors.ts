@@ -1,5 +1,6 @@
 import { plainOrDescribed } from '../pasteable-command.js';
 import { safeMsg } from '../display-safe.js';
+import { markNotGone } from '../../provisioning/not-gone.js';
 import { hasResourceTypeShape, TIMEOUT_FLAG_RESOURCE_TYPE } from '../resource-type-shape.js';
 
 /**
@@ -232,6 +233,10 @@ export class ResourceTimeoutError extends CdkdError {
         'underlying provider activity.',
       'RESOURCE_TIMEOUT'
     );
+    // go-to-k/cdkd#8836: the message names the logical id, which a
+    // `*NotFound*` construct id would make read as "already deleted"; a
+    // timed-out delete never shows its resource gone.
+    markNotGone(this);
     this.logicalId = logicalId;
     this.resourceType = resourceType;
     this.region = region;

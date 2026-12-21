@@ -2414,6 +2414,7 @@
         "ref-shape-vector-namespace-attachment",
         "remove-protection",
         "replace-snapshot-failed-rollback",
+        "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
@@ -2763,6 +2764,9 @@
         "replace-snapshot-failed-rollback": [
           "l2"
         ],
+        "resource-timeout-stops-retries": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -2922,6 +2926,7 @@
         "redshift-cluster-getatt",
         "remove-protection",
         "replace-snapshot-failed-rollback",
+        "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
@@ -3251,6 +3256,9 @@
         "replace-snapshot-failed-rollback": [
           "l2"
         ],
+        "resource-timeout-stops-retries": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -3465,6 +3473,7 @@
         "redshift-cluster-getatt",
         "remove-protection",
         "replace-snapshot-failed-rollback",
+        "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
@@ -3801,6 +3810,9 @@
         "replace-snapshot-failed-rollback": [
           "l2"
         ],
+        "resource-timeout-stops-retries": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -3959,6 +3971,7 @@
         "redshift-cluster-getatt",
         "remove-protection",
         "replace-snapshot-failed-rollback",
+        "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
@@ -4298,6 +4311,9 @@
         "replace-snapshot-failed-rollback": [
           "l2"
         ],
+        "resource-timeout-stops-retries": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -4418,6 +4434,7 @@
         "redshift-cluster-getatt",
         "remove-protection",
         "remove-protection-journaled-orphan",
+        "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
@@ -4644,6 +4661,10 @@
         ],
         "remove-protection-journaled-orphan": [
           "l1",
+          "literal"
+        ],
+        "resource-timeout-stops-retries": [
+          "l2",
           "literal"
         ],
         "rollback-failure-injection": [
@@ -4901,6 +4922,7 @@
         "remove-protection-journaled-orphan",
         "replace-snapshot-failed-rollback",
         "replacement-rename-onto-holder",
+        "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
@@ -5330,6 +5352,10 @@
           "l1",
           "literal"
         ],
+        "resource-timeout-stops-retries": [
+          "l2",
+          "literal"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -5518,6 +5544,7 @@
         "redshift-cluster-getatt",
         "remove-protection",
         "replace-snapshot-failed-rollback",
+        "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
@@ -5845,6 +5872,9 @@
         "replace-snapshot-failed-rollback": [
           "l2"
         ],
+        "resource-timeout-stops-retries": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -6036,6 +6066,7 @@
         "remove-protection-journaled-orphan",
         "replace-snapshot-failed-rollback",
         "replacement-rename-onto-holder",
+        "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
@@ -6514,6 +6545,10 @@
           "l1",
           "literal"
         ],
+        "resource-timeout-stops-retries": [
+          "l2",
+          "literal"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -6719,6 +6754,7 @@
         "ref-shape-vector-namespace-attachment",
         "remove-protection",
         "replace-snapshot-failed-rollback",
+        "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
@@ -7069,6 +7105,9 @@
           "l2"
         ],
         "replace-snapshot-failed-rollback": [
+          "l2"
+        ],
+        "resource-timeout-stops-retries": [
           "l2"
         ],
         "rollback-failure-injection": [
@@ -12794,6 +12833,7 @@
         "replaced-queue-topic-failed-rollback",
         "replacement-fanout",
         "replacement-rename-onto-holder",
+        "resource-timeout-stops-retries",
         "retain-orphan-redeploy",
         "role-arn-default-region",
         "rollback-inplace-revert-order",
@@ -13017,6 +13057,10 @@
         ],
         "replacement-rename-onto-holder": [
           "l1",
+          "literal"
+        ],
+        "resource-timeout-stops-retries": [
+          "l2",
           "literal"
         ],
         "retain-orphan-redeploy": [

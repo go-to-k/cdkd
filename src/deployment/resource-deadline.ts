@@ -22,6 +22,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * The underlying provider call keeps running for some additional time
  * after the timer fires — that is documented and accepted; threading
  * `AbortController` through every provider is out of scope for v1.
+ * The retry loops it wraps (`withRetry`, the destroy runner's delete loop,
+ * `retryWhileInUse`) ask `enclosingDeadlineExpired()` and start no NEW
+ * attempt once it fired (go-to-k/cdkd#8836).
  */
 export interface ResourceDeadlineOptions {
   /** Milliseconds after which to fire `onWarn` once. */
@@ -267,4 +270,50 @@ export function enclosingDeadlineExpired(): boolean {
  */
 export function enclosingDeadlineRemainingMs(): number {
   return deadlineScope.getStore()?.remainingMs() ?? Number.POSITIVE_INFINITY;
+}
+
+/**
+ * Margin {@link deadlineAllowsRetryAfter} keeps between a backoff's end and the
+ * deadline, so the attempt after the backoff STARTS before the deadline fires
+ * even when the event loop runs late.
+ */
+export const DEADLINE_RETRY_MARGIN_MS = 1_000;
+
+/**
+ * Whether a retry loop under the per-resource deadline (go-to-k/cdkd#8836)
+ * can back off `ms` and still start its next attempt before the deadline fires
+ * ({@link DEADLINE_RETRY_MARGIN_MS} of margin). `true` outside any deadline.
+ * For a loop that must tell a caller, when an attempt fails, whether a
+ * re-entry follows (the `--remove-protection` compensation's final-attempt
+ * question) and keep to that answer: it then sleeps to an absolute end
+ * ({@link sleepUntil}) and sends the attempt it promised.
+ */
+export function deadlineAllowsRetryAfter(ms: number): boolean {
+  return (
+    !enclosingDeadlineExpired() && enclosingDeadlineRemainingMs() > ms + DEADLINE_RETRY_MARGIN_MS
+  );
+}
+
+/** Sleep until the absolute time `endMs` (`Date.now()` clock); at once if past. */
+export async function sleepUntil(endMs: number): Promise<void> {
+  const ms = endMs - Date.now();
+  if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * A retry loop's backoff under the per-resource deadline (go-to-k/cdkd#8836):
+ * answers whether the loop may send another attempt. Sleeps `ms`, cut short
+ * when the deadline fires first, and answers `false` once it has fired (or at
+ * once if it already had); the caller then rethrows its last error, marked
+ * `markNotGone`, instead of re-sending. Outside any deadline it is a plain
+ * sleep answering `true`. `sleep` is injectable for a provider's
+ * test-swappable sleep.
+ */
+export async function sleepWithinDeadline(
+  ms: number,
+  sleep: (ms: number) => Promise<void> = (t) => new Promise((resolve) => setTimeout(resolve, t))
+): Promise<boolean> {
+  if (enclosingDeadlineExpired()) return false;
+  await sleep(Math.min(ms, enclosingDeadlineRemainingMs()));
+  return !enclosingDeadlineExpired();
 }
