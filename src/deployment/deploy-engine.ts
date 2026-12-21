@@ -874,9 +874,17 @@ export class DeployEngine {
       this.deployChanges,
       logicalId
     );
+    // go-to-k/cdkd#8803: and ANY refusal while a principal it references was
+    // CREATED by this deploy.
+    const freshPrincipalCreatedAtMs = this.freshPrincipalWrites.writtenAtReferencedBy(
+      this.deployChanges,
+      logicalId,
+      true
+    );
     return withRetry(operation, logicalId, {
       ...(maxRetries !== undefined && { maxRetries }),
       ...(freshPrincipalWrittenAtMs !== undefined && { freshPrincipalWrittenAtMs }),
+      ...(freshPrincipalCreatedAtMs !== undefined && { freshPrincipalCreatedAtMs }),
       ...(initialDelayMs !== undefined && { initialDelayMs }),
       ...(replaysAmbiguousCreate(provider, createOfType) && { replayAmbiguousSocketError: true }),
       logger: this.maskingRetryLogger(logicalId),

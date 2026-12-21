@@ -310,6 +310,8 @@ gates:
       - "src/deployment/rollback-executor/replay-observed-refresh.ts"
       - "src/deployment/rollback-executor/replay-orphan-delete.ts"
       - "src/deployment/rollback-executor/replay-retry.ts"
+      - "src/deployment/retry.ts"
+      - "src/deployment/retryable-errors/fresh-principal-provenance.ts"
       - "src/deployment/rollback-executor/forward-removals.ts"
       - "src/deployment/deploy-engine/update-in-place/pending-removal-readds.ts"
       - "src/deployment/deploy-engine/removal-shown-keys.ts"

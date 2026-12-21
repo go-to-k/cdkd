@@ -54,7 +54,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
-const seen: Array<{ logicalId: string; freshPrincipalWrittenAtMs: unknown }> = [];
+const seen: Array<{ logicalId: string; freshPrincipalWrittenAtMs: unknown; freshPrincipalCreatedAtMs?: unknown }> = [];
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
   return {
@@ -64,7 +64,11 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
       logicalId: string,
       opts: Record<string, unknown> = {}
     ) => {
-      seen.push({ logicalId, freshPrincipalWrittenAtMs: opts['freshPrincipalWrittenAtMs'] });
+      seen.push({
+        logicalId,
+        freshPrincipalWrittenAtMs: opts['freshPrincipalWrittenAtMs'],
+        freshPrincipalCreatedAtMs: opts['freshPrincipalCreatedAtMs'],
+      });
       return actual.withRetry(operation, logicalId, { ...opts, sleep: async () => {} });
     },
   };
@@ -113,14 +117,21 @@ const opaque = (): Error =>
     { name: 'CloudControlOperationFailedError', ccOperation: 'CREATE', ccErrorCode: 'GeneralServiceException', physicalId: 'g' }
   );
 
-/** G fails opaque `failures` times, then succeeds. */
-function provider(failures: number): Provider {
+/** go-to-k/cdkd#8803: an informative refusal no wording table lists. */
+const informative = (): Error =>
+  Object.assign(new Error('The provided configuration was rejected by the service'), {
+    name: 'ValidationException',
+    $metadata: { httpStatusCode: 400 },
+  });
+
+/** G fails `failures` times (opaque unless `fail` says otherwise), then succeeds. */
+function provider(failures: number, fail: () => Error = opaque): Provider {
   let gCalls = 0;
   return {
     create: vi.fn((id: string) => {
       if (id === 'Role') return Promise.resolve({ physicalId: 'r', attributes: { Arn: ROLE_ARN } });
       gCalls++;
-      if (gCalls <= failures) return Promise.reject(opaque());
+      if (gCalls <= failures) return Promise.reject(fail());
       return Promise.resolve({ physicalId: `${id}-new`, attributes: {} });
     }),
     delete: vi.fn().mockResolvedValue(undefined),
@@ -192,5 +203,26 @@ describe('DeployEngine: an opaque failure against a principal this deploy wrote 
     expect(p.create.mock.calls.filter((c) => c[0] === 'Role')).toHaveLength(0);
     expect(gCreates(p)).toBe(1);
     expect(seen.find((s) => s.logicalId === 'G')?.freshPrincipalWrittenAtMs).toBeUndefined();
+  });
+});
+
+describe('DeployEngine: any refusal against a principal this deploy CREATED (#8803)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seen.length = 0;
+  });
+
+  it('retries an informative refusal of the consumer of a role created in this deploy', async () => {
+    const p = provider(1, informative);
+    await makeEngine(p, backend(false)).deploy(STACK, template);
+    expect(gCreates(p)).toBe(2);
+    expect(seen.find((s) => s.logicalId === 'G')?.freshPrincipalCreatedAtMs).toEqual(expect.any(Number));
+  });
+
+  it('does not retry it when the role was not created in this deploy (negative control)', async () => {
+    const p = provider(1, informative);
+    await expect(makeEngine(p, backend(true)).deploy(STACK, template)).rejects.toThrow();
+    expect(gCreates(p)).toBe(1);
+    expect(seen.find((s) => s.logicalId === 'G')?.freshPrincipalCreatedAtMs).toBeUndefined();
   });
 });

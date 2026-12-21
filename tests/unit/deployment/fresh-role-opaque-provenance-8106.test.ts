@@ -2,8 +2,11 @@
  * go-to-k/cdkd#8106: an opaque Cloud Control handler failure is retried only
  * when the failing create / update references an IAM principal THIS deploy
  * wrote within the window. The text alone never decides (it is shared by every
- * failure of the handler), and provenance alone never decides (an informative
- * refusal against a fresh role fails at once).
+ * failure of the handler). Here provenance alone never decides either: this
+ * file passes `freshPrincipalWrittenAtMs` only. go-to-k/cdkd#8803 retries an
+ * informative refusal too when the principal was CREATED in this deploy
+ * (`freshPrincipalCreatedAtMs`), tested in
+ * `fresh-principal-refusal-class-8803.test.ts`.
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';

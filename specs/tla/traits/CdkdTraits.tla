@@ -34,6 +34,8 @@
      src/cli/commands/destroy-runner/delete-resource.ts
      src/cli/commands/destroy-runner/delete-dag.ts
      src/provisioning/providers/agentcore-evaluator-provider.ts
+     src/deployment/retry.ts
+     src/deployment/retryable-errors/fresh-principal-provenance.ts
 
    Resources: P (producer: role / function / stream / queue), C (consumer of
    P: subscription / ESM / Version / policy user), F (a sibling whose create
@@ -157,11 +159,17 @@
             FRESH_ROLE_UNNAMED_REFUSALS).  ClassifyPolicyWording TRUE on
             main; FALSE = main before #8534, the `R-8534-prefix` witness:
             the retry classifies that wording as nothing and surfaces it.
-            ClassifyFreshWording: the same for the EARLIER ticks (pc > 1),
-            a service whose only refusal names no role (#8803: Ground
-            Station's "Unable to validate provided Kinesis Data Stream",
-            FRESH_ROLE_UNNAMED_REFUSALS).  TRUE on main; FALSE = main
-            before #8803, the `R-8803-prefix` witness.
+            ClassifyFreshWording: whether the wording table knows the
+            refusal of the EARLIER ticks (pc > 1).  FALSE models a service
+            whose wording no table lists (#8803: Ground Station's "Unable to
+            validate provided Kinesis Data Stream").
+            ProvenanceRetry: the deploy engine retries ANY refusal of a
+            create / update of C that references a P created in this run,
+            whatever its wording (retry.ts `freshPrincipalRefused`,
+            fresh-principal-provenance.ts; #8803, recurrence of #8059 and
+            #8534).  The rollback replay sets no provenance, so its arms
+            (`rb*`) still rely on the wording.  TRUE on main; FALSE = main
+            before #8803, the `R-8803-prefix` and `R-8534-prefix` witnesses.
      asyncC/asyncP  a delete returns, the resource stays "deleting" Bound
             ticks, holding its name and its reference to P            trait 2
      pend   P is "pending" Bound ticks after create; C refused        trait 3
@@ -193,7 +201,7 @@ CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
           DelFirstOldBudget, DelFirstNewBudget, PreFlight, PreFlightReads,
           RefuseRead, RetryConflict, ConflictBudget, RepointReaders,
           RepointRecreated, SettleLost, LateArm, HeldFromSweep,
-          ClassifyPolicyWording, ClassifyFreshWording
+          ClassifyPolicyWording, ClassifyFreshWording, ProvenanceRetry
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
@@ -383,6 +391,17 @@ NextPhaseFromFwd(failed) ==
          \/ /\ phase' = "replace" /\ ops' = ReplaceOps /\ UNCHANGED ended
          \/ /\ phase' = "done" /\ ops' = ops /\ ended' = "fwd" 
 
+\* ProvenanceRetry: an unmatched refusal of C's write is retried like a
+\* transient one when the deploy engine (the forward deploy, or its own
+\* delete-first replacement) sends it and P was created in this run.
+Provenance(o) ==
+  /\ ProvenanceRetry
+  /\ o.r = "C" /\ o.k \in {"cr", "crLate", "upd", "rp"}
+  /\ (phase = "fwd" \/ (phase = "replace" /\ arm = "deploy"))
+  /\ \E i \in DOMAIN created : created[i] = "P"
+
+Retried(o, out) == out = "transient" \/ (out = "unmatched" /\ Provenance(o))
+
 Step ==
   /\ phase # "done"
   /\ idx <= Len(ops)
@@ -398,7 +417,7 @@ Step ==
              ELSE IF idx = Len(ops) /\ phase # "fwd"
                THEN phase' = "done" /\ ended' = phase /\ idx' = idx + 1 /\ UNCHANGED ops
                ELSE idx' = idx + 1 /\ UNCHANGED <<phase, ops, ended>>
-     \/ /\ out = "transient" /\ att < Budget(o)            \* retry after a sleep
+     \/ /\ Retried(o, out) /\ att < Budget(o)              \* retry after a sleep
         /\ att' = att + 1
         /\ TickAws
         /\ UNCHANGED <<phase, ops, idx, st, created, hardFails, p2bad, ended, catt, gen, cref>>
@@ -407,7 +426,7 @@ Step ==
         /\ TickAws
         /\ UNCHANGED <<phase, ops, idx, att, st, created, hardFails, p2bad, ended, gen, cref>>
      \/ /\ (out \in {"perm", "refused"} \/ (out = "lost" /\ ~SettleLost)
-            \/ (out = "transient" /\ att >= Budget(o)) \/ out = "unmatched"
+            \/ (out \in {"transient", "unmatched"} /\ (~Retried(o, out) \/ att >= Budget(o)))
             \/ (out = "conflict" /\ (~RetryConflict \/ catt >= ConflictBudget)))  \* surfaced
         /\ hardFails' = hardFails \cup {[ph |-> phase, op |-> o, cause |-> out]}
         /\ p2bad' = (p2bad \/ out \in {"transient", "conflict", "unmatched"})
@@ -460,6 +479,14 @@ P1 == phase = "done" => \A r \in Res : Exists(r) => st[r]
 \* P2: a transient failure within its bound is never surfaced (trait 7's
 \* refusal included: it clears within Bound ticks, #7653).
 P2 == ~p2bad
+\* DeployRefusalsRetried (#8803): no refusal of C's write that the deploy
+\* engine sent while P, created in this run, propagated is surfaced, whatever
+\* its wording.  Scoped to the deploy engine's arms: the rollback replay
+\* carries no provenance, so there the wording table still decides (P2).
+DeployRefusalsRetried ==
+  \A f \in hardFails :
+    ~(/\ f.cause = "unmatched" /\ f.op.r = "C"
+      /\ (f.ph = "fwd" \/ (f.ph = "replace" /\ arm = "deploy")))
 \* P3 (rollback): no live record references a resource the rollback deleted.
 P3rb == (phase = "done" /\ ended = "rb")
           => ~(st["C"] /\ ~st["P"] /\ aws["P"] \in {"none", "deleting"})

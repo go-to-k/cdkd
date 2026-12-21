@@ -23,6 +23,24 @@
  * (`Property validation failure: ...`) fails at once, and an opaque failure
  * against an older role fails at once.
  *
+ * go-to-k/cdkd#8803 (recurrence of #8059 and #8534) widens this, by the
+ * maintainer's decision, to ANY refusal of a create / update that references
+ * an IAM principal this deploy CREATED (not merely updated): the wording
+ * table had missed one service sentence per audit (Ground Station's
+ * "Unable to validate provided Kinesis Data Stream." the third), and each miss
+ * failed a first deploy that CloudFormation's latency hides. It reverses the
+ * #8106 rule "an informative refusal against a fresh role fails at once" for
+ * that case. Trade-off: a create that is genuinely broken AND references a
+ * role created in the same deploy now surfaces its error after the
+ * IAM-propagation budget (47.75 s of backoff) instead of at once. Still
+ * terminal at once: an explicit deny or `ExternalId` refusal, a name
+ * collision, and a failure after which a replay could leave a second resource
+ * ({@link isFreshPrincipalRefusal}; the auxiliary and created-before-failure marks
+ * are read in `retry.ts`). The wording table stays: the rollback replay and
+ * `cdkd destroy` carry no provenance, a role created by an EARLIER stack of the
+ * same run is not this deploy's, and the table picks the dense grid for a
+ * caller that is not the deploy engine.
+ *
  * A LEAF like the rest of `retryable-errors/`: the template walk is injected.
  */
 
@@ -132,11 +150,13 @@ export class FreshPrincipalWrites {
   /**
    * When the newest principal write that `logicalId`'s create / update
    * references happened, or `undefined` when it references none this deploy
-   * wrote (or it is no create / update, or an excluded type).
+   * wrote (or it is no create / update, or an excluded type). With
+   * `createdOnly` (#8803), only principals whose own change is a CREATE count.
    */
   writtenAtReferencedBy(
     changes: ReadonlyMap<string, ProvenanceChange>,
-    logicalId: string
+    logicalId: string,
+    createdOnly = false
   ): number | undefined {
     this.bind(changes);
     if (this.writes.size === 0) return undefined;
@@ -153,6 +173,7 @@ export class FreshPrincipalWrites {
     for (const ref of this.references(change.desiredProperties)) {
       if (ref === logicalId) continue;
       const at = this.writes.get(ref);
+      if (createdOnly && changes.get(ref)?.changeType !== 'CREATE') continue;
       if (at !== undefined && (newest === undefined || at > newest)) newest = at;
     }
     return newest;
@@ -267,4 +288,53 @@ export function isOpaqueHandlerFailure(error: unknown): boolean {
     current = next;
   }
   return false;
+}
+
+/**
+ * Cloud Control handler codes that refuse a request before the handler made
+ * anything, so a create replayed after one cannot leave a second resource.
+ */
+const REFUSED_BEFORE_CREATE_CODES: ReadonlySet<string> = new Set([
+  'InvalidRequest',
+  'AccessDenied',
+  'InvalidCredentials',
+  'NotFound',
+]);
+
+/**
+ * go-to-k/cdkd#8803: whether `error` is an AWS service's REFUSAL of a create /
+ * update, one a replay cannot turn into a second resource. Walks a bounded
+ * `cause` chain:
+ *
+ *  - a Cloud Control link (`ccOperation`): an UPDATE; or a CREATE refused with
+ *    a code in {@link REFUSED_BEFORE_CREATE_CODES}, or one whose FAILED event
+ *    named the remnant (the provider deletes it before the retry). Any other
+ *    CREATE, and every DELETE, is not;
+ *  - otherwise an AWS SDK client fault (`$metadata.httpStatusCode` 4xx): an SDK
+ *    provider's own call, refused. `retry.ts` reads the created-before-failure
+ *    and auxiliary marks a provider sets when its call made something first.
+ *
+ * Anything else -- cdkd's own refusal (a pre-flight, a validation), a server
+ * fault, a network error -- is not: it is no AWS answer about the role.
+ */
+export function isFreshPrincipalRefusal(error: unknown): boolean {
+  let sdkClientFault = false;
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current !== null && typeof current === 'object'; depth++) {
+    const link = current as Record<string, unknown>;
+    const op = link['ccOperation'];
+    if (op === 'UPDATE') return true;
+    if (op === 'CREATE') {
+      const code = link['ccErrorCode'];
+      if (typeof code === 'string' && REFUSED_BEFORE_CREATE_CODES.has(code)) return true;
+      return typeof link['physicalId'] === 'string' && link['physicalId'] !== '';
+    }
+    if (op !== undefined) return false;
+    const status = (link['$metadata'] as { httpStatusCode?: unknown } | undefined)?.httpStatusCode;
+    if (typeof status === 'number' && status >= 400 && status < 500) sdkClientFault = true;
+    const next = (current as { cause?: unknown }).cause;
+    if (next === current) break;
+    current = next;
+  }
+  return sdkClientFault;
 }
