@@ -239,6 +239,7 @@ export function offFeatureRemovalsFor(
     CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType]!.some(
       (k) => op.path === toPointer([k]) && !declared(desired, k) && !Object.hasOwn(liveModel, k)
     );
-  const kept = patch.some(gone) ? patch.filter((op) => !gone(op)) : patch;
+  const filtered = patch.some(gone) ? patch.filter((op) => !gone(op)) : patch;
+  const kept = filtered.length === 0 ? patch : filtered; // never an empty request
   return withMeasuredOffFeatureSettingsRemoved(resourceType, kept, desired, liveModel);
 }

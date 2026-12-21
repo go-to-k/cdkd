@@ -745,7 +745,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     args.retryNamedUndeclaredMembers === true &&
     args.desiredIsReadBack !== true &&
     args.resourceType !== undefined;
-  args = withOffFeatureSettingsGuard(args, templateBag); // #8800: every send, fail closed
+  args = withOffFeatureSettingsGuard(args, templateBag); // #8800: every send recomputes the removal
   let preRead: Record<string, unknown> | undefined;
   try {
     preRead = await args.readLiveModel();

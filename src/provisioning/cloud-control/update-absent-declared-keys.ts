@@ -156,7 +156,7 @@ export function absentDeclaredKeyResender<T>(args: {
   readonly onResend: (keys: readonly string[]) => void;
   /** Shared across runs of one `update()` call; a fresh one by default. */
   readonly budget?: AbsentKeyBudget;
-  /** The type, so the re-send drops a measured off-feature setting of its fresh read (#8800). */
+  /** The type, so the re-send recomputes a measured off-feature removal against its fresh read (#8800; update.ts passes it from go-to-k/cdkd#8814). */
   readonly resourceType?: string;
 }): (patch: readonly JsonPatchOp[]) => Promise<T> {
   const budget = args.budget ?? { used: false, learned: [] };

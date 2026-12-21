@@ -6,6 +6,7 @@ import {
 } from '../../../src/provisioning/cc-read-model-omitted-enablers.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import { settleClearedSiblings } from '../../../src/provisioning/cloud-control/cleared-sibling-resend.js';
+import { offFeatureRemovalsFor } from '../../../src/provisioning/cc-read-model-omitted-enablers.js';
 import { absentDeclaredKeyResender } from '../../../src/provisioning/cloud-control/update-absent-declared-keys.js';
 
 /**
@@ -284,6 +285,11 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
     expect(send.mock.calls[0]![0]).toContainEqual({ op: 'remove', path: '/LoggingProperties' });
     expect(send.mock.calls[1]![0]).not.toContainEqual({ op: 'remove', path: '/LoggingProperties' });
     expect(send.mock.calls[1]![0]).toContainEqual({ op: 'add', path: '/NodeType', value: 'ra3.large' });
+  });
+
+  it('never turns a patch into an empty request when its only op is a stale removal', () => {
+    const only: JsonPatchOp[] = [{ op: 'remove', path: '/LoggingProperties' }];
+    expect(offFeatureRemovalsFor(RS, only, {}, { ClusterIdentifier: 'c' })).toBe(only);
   });
 
   it('decides every row from declared / held / written, over every read-back shape, exhaustively', () => {
