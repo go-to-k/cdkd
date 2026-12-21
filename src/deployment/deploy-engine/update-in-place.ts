@@ -331,7 +331,7 @@ export async function updateInPlace(
   });
   if (unsettled.has('Tags')) {
     engine.logger.warn(
-      safeMsg`${logicalId} (${resourceType}): an earlier failed update left Tags unsettled. cdkd re-applies the template's tags and removes only the recorded ones the template dropped; a tag that failed update added and no template declares is left on the resource. Remove it by hand if it should not be there.`
+      safeMsg`${logicalId} (${resourceType}): an earlier failed update left Tags unsettled. cdkd re-applies the template's tags and removes the recorded ones the template dropped, plus the ones that failed update was recorded adding. A tag it added stays only if cdkd did not record adding it or cannot read the resource now; remove such a tag by hand if it should not be there.`
     );
   }
 

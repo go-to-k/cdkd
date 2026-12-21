@@ -2531,7 +2531,6 @@
       "integs": [
         "cc-abandoned-create-resume",
         "cc-required-write-only-create-only",
-        "omics-workflow-update",
         "replace-resource-flag"
       ]
     },
