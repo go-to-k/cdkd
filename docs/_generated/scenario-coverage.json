@@ -4098,6 +4098,11 @@
       "scenarios": []
     },
     {
+      "name": "state-bucket-kms",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "state-destroy",
       "annotated": true,
       "scenarios": []
@@ -5548,6 +5553,7 @@
     "stack-id-uuid",
     "stack-lock-renewal",
     "stage-assets",
+    "state-bucket-kms",
     "stepfunctions-removal-keep",
     "stepfunctions-s3-definition",
     "stepfunctions-sync-managed-rule",

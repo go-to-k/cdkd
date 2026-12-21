@@ -29,6 +29,7 @@ vi.mock('@aws-sdk/client-s3', () => ({
   HeadBucketCommand: vi.fn((input) => ({ ...input, _type: 'HeadBucket' })),
   CreateBucketCommand: vi.fn((input) => ({ ...input, _type: 'CreateBucket' })),
   GetBucketLocationCommand: vi.fn((input) => ({ ...input, _type: 'GetBucketLocation' })),
+  GetBucketEncryptionCommand: vi.fn((input) => ({ ...input, _type: 'GetBucketEncryption' })),
   PutBucketEncryptionCommand: vi.fn((input) => ({ ...input, _type: 'PutBucketEncryption' })),
   PutPublicAccessBlockCommand: vi.fn((input) => ({ ...input, _type: 'PutPublicAccessBlock' })),
   PutBucketPolicyCommand: vi.fn((input) => ({ ...input, _type: 'PutBucketPolicy' })),
@@ -632,6 +633,7 @@ describe('ensureAssetStorage', () => {
     await ensureAssetStorage(options);
     expect(s3CallTypes()).toEqual([
       'HeadBucket',
+      'GetBucketEncryption',
       'PutBucketEncryption',
       'PutPublicAccessBlock',
       'PutBucketPolicy',
@@ -835,6 +837,7 @@ describe('cross-region asset-bucket adoption (issue #2240)', () => {
     expect(s3CallTypes()).toEqual([
       'HeadBucket',
       'CreateBucket',
+      'GetBucketEncryption',
       'PutBucketEncryption',
       'PutPublicAccessBlock',
       'PutBucketPolicy',
@@ -994,6 +997,7 @@ describe('cross-region asset-bucket adoption (issue #2240)', () => {
     expect(s3CallTypes()).toEqual([
       'HeadBucket',
       'CreateBucket',
+      'GetBucketEncryption',
       'PutBucketEncryption',
       'PutPublicAccessBlock',
       'PutBucketPolicy',

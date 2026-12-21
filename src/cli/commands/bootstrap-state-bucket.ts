@@ -1,6 +1,5 @@
 import {
   CreateBucketCommand,
-  PutBucketEncryptionCommand,
   PutBucketPolicyCommand,
   PutBucketVersioningCommand,
   type BucketLocationConstraint,
@@ -17,6 +16,10 @@ import {
 } from '../../state/state-bucket-lifecycle.js';
 import { CUSTOM_RESOURCE_RESPONSE_PREFIX } from '../../state/state-prefix.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import {
+  applyBucketDefaultEncryption,
+  describeKmsDefault,
+} from '../../utils/bucket-default-encryption.js';
 
 /**
  * The state-bucket half of `cdkd bootstrap`, shared with the `--aws-emulator`
@@ -35,6 +38,14 @@ export interface StateBucketSetupArgs {
   /** The region the bucket is created in (its `LocationConstraint`). */
   region: string;
   report: (message: string) => void;
+}
+
+/** What the encryption step of {@link configureStateBucket} needs beyond the bucket. */
+export interface StateBucketEncryptionArgs {
+  /** cdkd created the bucket in this run (no default of the user's to keep). */
+  created: boolean;
+  /** `--state-kms-key`, resolved to the key ARN (go-to-k/cdkd#8829). */
+  kmsKeyArn?: string;
 }
 
 /** `CreateBucket`, with the `LocationConstraint` every region but us-east-1 needs. */
@@ -63,10 +74,52 @@ export async function createStateBucket(args: StateBucketSetupArgs): Promise<voi
 }
 
 /**
- * Versioning, AES-256 encryption, the deny-external-access policy and the
+ * The state bucket's default encryption: the `--state-kms-key` key when given,
+ * otherwise SSE-S3, keeping a KMS default the bucket already has
+ * (go-to-k/cdkd#8828). A default that cannot be read is left as it is, with a
+ * warning.
+ */
+export async function applyStateBucketEncryption(
+  args: StateBucketSetupArgs & StateBucketEncryptionArgs
+): Promise<void> {
+  const { s3, bucketName, accountId, report, created, kmsKeyArn } = args;
+  getLogger().debug('Setting bucket encryption...');
+  const outcome = await applyBucketDefaultEncryption({
+    s3,
+    bucket: bucketName,
+    expectedBucketOwner: accountId,
+    created,
+    ...(kmsKeyArn !== undefined && { kms: { algorithm: 'aws:kms', keyId: kmsKeyArn } }),
+  });
+  switch (outcome.kind) {
+    case 'kms-applied':
+      report(safeMsg`✓ Enabled bucket encryption (${describeKmsDefault(outcome.kms)})`);
+      break;
+    case 'aes256-applied':
+      report('✓ Enabled bucket encryption (AES-256)');
+      break;
+    case 'kms-kept':
+      report(
+        safeMsg`✓ Kept bucket encryption (${describeKmsDefault(outcome.kms)}); pass --state-kms-key to change the key`
+      );
+      break;
+    case 'unread':
+      getLogger().warn(
+        safeMsg`Could not read the default encryption of ${bucketName} (${outcome.errorName}), ` +
+          'so it was left unchanged. Grant s3:GetEncryptionConfiguration on the bucket and re-run ' +
+          'to have cdkd bootstrap set it.'
+      );
+      break;
+  }
+}
+
+/**
+ * Versioning, default encryption, the deny-external-access policy and the
  * custom-resource response lifecycle rule.
  */
-export async function configureStateBucket(args: StateBucketSetupArgs): Promise<void> {
+export async function configureStateBucket(
+  args: StateBucketSetupArgs & StateBucketEncryptionArgs
+): Promise<void> {
   const { s3, bucketName, accountId, report } = args;
   const logger = getLogger();
 
@@ -83,25 +136,7 @@ export async function configureStateBucket(args: StateBucketSetupArgs): Promise<
   );
   report('✓ Enabled bucket versioning');
 
-  // Enable server-side encryption (AES-256)
-  logger.debug('Enabling bucket encryption...');
-  await s3.send(
-    new PutBucketEncryptionCommand({
-      Bucket: bucketName,
-      ExpectedBucketOwner: accountId,
-      ServerSideEncryptionConfiguration: {
-        Rules: [
-          {
-            ApplyServerSideEncryptionByDefault: {
-              SSEAlgorithm: 'AES256',
-            },
-            BucketKeyEnabled: true,
-          },
-        ],
-      },
-    })
-  );
-  report('✓ Enabled bucket encryption (AES-256)');
+  await applyStateBucketEncryption(args);
 
   // Set bucket policy to deny external access.
   //

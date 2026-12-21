@@ -7,7 +7,6 @@ import {
   HeadBucketCommand,
   ListObjectVersionsCommand,
   ListObjectsV2Command,
-  PutBucketEncryptionCommand,
   PutBucketPolicyCommand,
   PutBucketVersioningCommand,
   S3Client,
@@ -32,6 +31,12 @@ import { resolveBucketRegion } from '../../utils/aws-region-resolver.js';
 import { getDefaultStateBucketName, getLegacyStateBucketName } from '../config-loader.js';
 import { expectedOwnerParam } from '../../utils/expected-bucket-owner.js';
 import { buildDenyExternalAccessPolicy } from '../../utils/deny-external-access-policy.js';
+import {
+  applyBucketDefaultEncryption,
+  describeKmsDefault,
+  readBucketKmsDefaultEncryption,
+} from '../../utils/bucket-default-encryption.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { LISTING_ENCODING_TYPE, decodeListingKey } from '../../utils/s3-listing-keys.js';
 import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
@@ -221,7 +226,10 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
         }
       }
 
-      const newS3 = await ensureDestinationBucket(newBucket, legacyRegion, accountId, logger);
+      const newS3 = await ensureDestinationBucket(newBucket, legacyRegion, accountId, logger, {
+        s3: legacyS3,
+        bucket: legacyBucket,
+      });
 
       try {
         let copied = 0;
@@ -380,7 +388,9 @@ async function ensureDestinationBucket(
   bucketName: string,
   region: string,
   accountId: string,
-  logger: Logger
+  logger: Logger,
+  /** The legacy bucket, whose KMS default encryption a new bucket inherits (go-to-k/cdkd#8828). */
+  source: { s3: S3Client; bucket: string }
 ): Promise<S3Client> {
   // Probe: if the destination already exists, reuse it (idempotent re-run).
   const probe = new S3Client({ ...ambientClientDefaults(), ...s3ClientDefaults(), region });
@@ -428,20 +438,33 @@ async function ensureDestinationBucket(
       VersioningConfiguration: { Status: 'Enabled' },
     })
   );
-  await s3.send(
-    new PutBucketEncryptionCommand({
-      Bucket: bucketName,
-      ...(await expectedOwnerParam(s3)),
-      ServerSideEncryptionConfiguration: {
-        Rules: [
-          {
-            ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' },
-            BucketKeyEnabled: true,
-          },
-        ],
-      },
-    })
+  // The source's KMS default carries over: an SSE-S3 copy would let a reader
+  // without kms:Decrypt on the user's key read the migrated state.
+  const sourceEncryption = await readBucketKmsDefaultEncryption(
+    source.s3,
+    source.bucket,
+    (await expectedOwnerParam(source.s3)).ExpectedBucketOwner
   );
+  if (sourceEncryption.kind === 'unread') {
+    logger.warn(
+      safeMsg`Could not read the default encryption of ${source.bucket} (${sourceEncryption.errorName}); ` +
+        safeMsg`${bucketName} gets AES-256. If the source used a KMS key, run ` +
+        safeMsg`'cdkd bootstrap --state-bucket ${bucketName} --state-kms-key <key>' after the migration.`
+    );
+  }
+  const destinationOwner = (await expectedOwnerParam(s3)).ExpectedBucketOwner;
+  await applyBucketDefaultEncryption({
+    s3,
+    bucket: bucketName,
+    ...(destinationOwner !== undefined && { expectedBucketOwner: destinationOwner }),
+    created: true,
+    ...(sourceEncryption.kind === 'kms' && { kms: sourceEncryption.kms }),
+  });
+  if (sourceEncryption.kind === 'kms') {
+    logger.info(
+      safeMsg`✓ Carried the source's ${describeKmsDefault(sourceEncryption.kms)} encryption`
+    );
+  }
   await s3.send(
     new PutBucketPolicyCommand({
       Bucket: bucketName,

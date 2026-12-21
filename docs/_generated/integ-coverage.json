@@ -14096,6 +14096,7 @@
         "ssm-typed-parameter-not-found",
         "stack-id-uuid",
         "stale-attribute-heal",
+        "state-bucket-kms",
         "state-info-command",
         "tags-propagation",
         "template-rules",
@@ -14625,6 +14626,10 @@
         ],
         "stale-attribute-heal": [
           "l1",
+          "literal"
+        ],
+        "state-bucket-kms": [
+          "l2",
           "literal"
         ],
         "state-info-command": [

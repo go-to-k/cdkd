@@ -252,6 +252,14 @@ The copy is key for key. No record is rewritten. The
 [stack registry](state-store-registry.md) markers under `_cdkd-registry/` are
 copied with the records.
 
+A destination bucket that cdkd creates gets versioning, the account-only
+bucket policy and the source bucket's default encryption: the same KMS key
+when the source uses one, otherwise SSE-S3. When cdkd cannot read the source's
+setting, the new bucket gets SSE-S3 and cdkd warns, naming the
+[`--state-kms-key`](cli-bootstrap.md#encrypt-the-state-bucket-with-a-kms-key)
+command that sets the key afterwards. An existing destination bucket is not
+reconfigured.
+
 ::: steps
 1. Preview
 

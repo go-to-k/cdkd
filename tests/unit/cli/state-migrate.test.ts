@@ -656,6 +656,81 @@ describe('cdkd state migrate', () => {
     // Source bucket still there: no DeleteBucketCommand was planned for it.
   });
 
+  describe("the new bucket's default encryption (go-to-k/cdkd#8828)", () => {
+    const KEY = 'arn:aws:kms:us-east-1:123456789012:key/abcd';
+    const encryptionPuts: unknown[] = [];
+
+    function planWithSourceEncryption(read: () => unknown): void {
+      encryptionPuts.length = 0;
+      const listing = () => ({ Contents: [{ Key: 'cdkd/StackA/us-east-1/state.json' }] });
+      planS3({
+        HeadBucketCommand: [
+          () => ({}),
+          () => Object.assign(new Error('NotFound'), { name: 'NotFound' }),
+        ],
+        ListObjectsV2Command: [listing],
+        GetBucketEncryptionCommand: [read],
+        CreateBucketCommand: [() => ({})],
+        PutBucketVersioningCommand: [() => ({})],
+        PutBucketEncryptionCommand: [() => ({})],
+        PutBucketPolicyCommand: [() => ({})],
+        CopyObjectCommand: [() => ({})],
+      });
+      const planned = s3SendImpl.getMockImplementation()!;
+      s3SendImpl.mockImplementation((cmd) => {
+        if (cmd.constructor.name === 'PutBucketEncryptionCommand') encryptionPuts.push(cmd.input);
+        return planned(cmd);
+      });
+    }
+
+    it("carries the source bucket's KMS key to the new bucket", async () => {
+      planWithSourceEncryption(() => ({
+        ServerSideEncryptionConfiguration: {
+          Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: KEY } }],
+        },
+      }));
+
+      await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+
+      expect(encryptionPuts).toEqual([
+        expect.objectContaining({
+          ServerSideEncryptionConfiguration: {
+            Rules: [
+              {
+                ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: KEY },
+                BucketKeyEnabled: true,
+              },
+            ],
+          },
+        }),
+      ]);
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('writes AES-256 for an SSE-S3 source', async () => {
+      planWithSourceEncryption(() => ({
+        ServerSideEncryptionConfiguration: {
+          Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } }],
+        },
+      }));
+
+      await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+
+      expect(encryptionPuts).toHaveLength(1);
+      expect(JSON.stringify(encryptionPuts[0])).toContain('"SSEAlgorithm":"AES256"');
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('writes AES-256 and names the remedy when the source cannot be read', async () => {
+      planWithSourceEncryption(() => Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+
+      await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+
+      expect(JSON.stringify(encryptionPuts[0])).toContain('"SSEAlgorithm":"AES256"');
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/AccessDenied.*--state-kms-key/s));
+    });
+  });
+
   it("carries the stack registry marker with the records (go-to-k/cdkd#4705)", async () => {
     const keys = ['cdkd/StackA/us-east-1/state.json', '_cdkd-registry/us-east-1/StackA.json'];
     const listing = () => ({ Contents: keys.map((Key) => ({ Key })) });

@@ -23,6 +23,9 @@ cdkd bootstrap --no-assets
 # a custom asset bucket name
 cdkd bootstrap --asset-bucket my-org-cdkd-assets
 
+# encrypt the state bucket with your KMS key (also on an existing bucket)
+cdkd bootstrap --state-kms-key alias/cdkd-state
+
 # remove that region's asset storage
 cdkd bootstrap --destroy --region us-west-2
 ```
@@ -39,6 +42,7 @@ into a region [creates its asset storage](#auto-create-on-first-deploy).
 | `--no-assets` | off | Skip the asset storage: no asset bucket, ECR repository or marker. |
 | `--asset-bucket <name>` | `cdkd-assets-{accountId}-{region}` | Custom asset bucket name, recorded in the region's marker. |
 | `--container-repo <name>` | `cdkd-container-assets-{accountId}-{region}` | Custom container-asset ECR repository name, recorded in the region's marker. |
+| `--state-kms-key <key>` | SSE-S3 | Encrypt the state bucket with this KMS key. See [Encrypt the state bucket with a KMS key](#encrypt-the-state-bucket-with-a-kms-key). |
 | `--force` | `false` | Create: reconfigure existing buckets and repository. Destroy: skip the check for stacks that still use the storage. |
 | `--destroy` | `false` | Tear down the region's asset storage. |
 | `--include-state-bucket` | `false` | With `--destroy`: also delete the state bucket. |
@@ -64,8 +68,9 @@ rules.
 
 cdkd configures them as follows:
 
-- The state bucket is versioned, encrypted with AES-256, and has a bucket
-  policy that admits this account only.
+- The state bucket is versioned, encrypted with AES-256 (or the
+  [`--state-kms-key`](#encrypt-the-state-bucket-with-a-kms-key) key), and has
+  a bucket policy that admits this account only.
 - The state bucket has a lifecycle rule,
   `cdkd-custom-resource-responses-expiration`, for objects under
   `custom-resource-responses/cdkd-1`. A custom resource's handler writes its
@@ -81,6 +86,41 @@ cdkd configures them as follows:
   existing bucket `cdkd bootstrap` adds the rule and keeps every rule already
   there; without the lifecycle permissions it warns and carries on.
 - The ECR repository has immutable tags.
+
+A re-run with `--force` keeps a KMS default encryption that either bucket
+already has, whether `--state-kms-key` or you set it. When cdkd cannot read
+the current setting, it leaves it unchanged and warns.
+
+## Encrypt the state bucket with a KMS key
+
+`--state-kms-key` sets the state bucket's default encryption to SSE-KMS with
+your key, with an S3 Bucket Key to keep KMS requests low. cdkd never creates
+the key.
+
+```bash
+cdkd bootstrap --state-kms-key alias/cdkd-state
+cdkd bootstrap --state-kms-key arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab
+```
+
+| Rule | Detail |
+| --- | --- |
+| Accepted values | A key id, key ARN, alias name or alias ARN |
+| Key requirements | An enabled symmetric encryption key in the state bucket's region; anything else is refused before any bucket change |
+| Recorded value | The key ARN, so pointing the alias at another key later does not change the bucket |
+| Existing bucket | Applied without `--force`; the bucket's other settings stay as they are |
+| Existing state | Each object keeps its encryption until cdkd next writes it; earlier object versions keep theirs |
+| Asset bucket | Not affected |
+
+Every identity that runs cdkd against the bucket then needs `kms:Decrypt` and
+`kms:GenerateDataKey` on the key, in addition to the
+[bucket permissions](state-management-backup-and-security.md#iam-actions-cdkd-needs-on-the-bucket).
+This includes a role that reads the bucket for a cross-account
+`Fn::GetStackOutput`. `cdkd bootstrap --state-kms-key` itself also needs
+`kms:DescribeKey`.
+
+To go back to SSE-S3, set the default encryption with
+`aws s3api put-bucket-encryption`; cdkd does not turn a KMS default back into
+SSE-S3.
 
 The **bootstrap marker** is a small file in the state bucket that records the
 names of a region's asset bucket and ECR repository. A region that has a
