@@ -74,14 +74,16 @@ cleanup() {
   set +e
   # Audit logs (step 2c on) would keep the bucket, and so the state, from being
   # destroyed. Only once this run deployed: before that, nothing of this run's is there.
+  # The stack name and SSM names are fixed: before this run deployed (a
+  # pre-flight abort), they may be another run's, so nothing is touched.
   if [ "${DEPLOY_STARTED}" = "1" ]; then
     aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
+    if [ -x "${LOCAL_DIST}" ]; then
+      node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
+    fi
+    aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
+    aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  if [ -x "${LOCAL_DIST}" ]; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
-  fi
-  aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
-  aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
   if [ "${DEPLOY_STARTED}" = "1" ] && [ -x "${LOCAL_DIST}" ]; then
     # A late log object can refill the bucket and fail the destroy above. Empty
     # it again and destroy once more: state destroy deletes what remains and
@@ -91,7 +93,7 @@ cleanup() {
     aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
     node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
     if aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" >/dev/null 2>&1; then
-      echo "    state record kept: ${STACK} still lists resources; re-run cdkd state destroy ${STACK} --region ${REGION} --yes" >&2
+      echo "    state record kept: ${STACK} still lists resources; re-run cdkd state destroy ${STACK} --region ${REGION} --state-bucket ${STATE_BUCKET:-} --yes" >&2
     fi
   fi
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
@@ -138,7 +140,7 @@ if [ "${DEPLOY_RC}" -ne 0 ]; then
   # Surface the actual CREATE-failure reason first — a verbose rollback can
   # push it out of a plain `tail`, forcing a manual diagnostic re-deploy.
   echo "--- CREATE failure reason(s) ---" >&2
-  grep -iE "Failed to create|CREATE failed for|Invalid|ValidationException|not valid|not authorized|exceeded|quota" "${DEPLOY_LOG}" >&2 || true
+  grep -iE "Failed to create|CREATE failed for|Invalid|ValidationException|not valid|not authorized|exceeded|quota" "${DEPLOY_LOG}" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2 || true
   echo "--- deploy log tail ---" >&2
   masked_log 60 >&2
   exit 1
