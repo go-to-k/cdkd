@@ -293,7 +293,7 @@ export function undeclaredOffFeatureSettingKeys(
  * that no op writes. Both passes skip on a failed read, and the request then
  * carries the key as the read model holds it: audit logging resumes (#8800),
  * or snapshot copy stays off (#8579). An empty patch or any other type: none.
- * Correctness gave way to availability here, by over-approximating: whether a
+ * Availability gave way to correctness here, by over-approximating: whether a
  * pass has work is known only from the read (a never-logged cluster reads back
  * `{LogExports: []}` and needs no removal), so every such update needs the
  * model, and an ordinary update of a never-logged cluster refuses too when the

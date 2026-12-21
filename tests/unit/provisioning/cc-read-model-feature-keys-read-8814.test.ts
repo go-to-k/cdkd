@@ -292,8 +292,8 @@ describe('a measured feature key never goes out as the read model holds it (go-t
       expect((error as Error).message).toContain('could not read the current');
       expect((error as Error).message).toContain(
         row.kind === 'off-feature'
-          ? `remove ${row.key}, which the template does not declare, not as`
-          : `send ${row.key} as declared, not as`
+          ? `remove ${row.key}, which the template does not declare, so nothing`
+          : `send ${row.key} as declared, not as the read model holds it, so nothing`
       );
       expect((error as Error).message).toContain('nothing was sent to Cloud Control');
       // The read was retried before it counted, and only once for the whole update.
@@ -529,6 +529,23 @@ describe('the #8181 re-send and the #8098 re-send keep the measured keys (go-to-
       confirmLateApplyRevert({ ...input, resend: () => Promise.reject(other) })
     ).rejects.toBe(other);
   });
+  it('warns once per key per update() call, a #8098 re-run included', async () => {
+    const row = ROWS.find((r) => r.kind === 'off-feature')!;
+    const log = { warn: vi.fn() };
+    for (let i = 0; i < 2; i++) {
+      await requireFeatureKeysModel(
+        { logicalId: 'R', resourceType: row.type },
+        [{ op: 'replace', path: `/${OTHER}`, value: 'b' }],
+        { [OTHER]: 'b' },
+        undefined,
+        { readRequired: () => Promise.resolve(undefined) },
+        log
+      );
+    }
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining(`R: ${row.key} sent without its removal`));
+  });
+
   it('a refused re-send never restarts the wait: refused, then made, it settles within the deploy bound', async () => {
     const marked = await refusal();
     let clock = 0;

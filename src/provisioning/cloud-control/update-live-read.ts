@@ -45,6 +45,7 @@ import {
 import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
 
 const refusedBeforeSendErrors = new WeakSet<object>();
+const warnedKeys = new WeakMap<object, Set<string>>();
 
 /**
  * go-to-k/cdkd#8814: whether `error` is {@link requireFeatureKeysModel}'s
@@ -176,19 +177,25 @@ export async function requireFeatureKeysModel(
     (CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType] ?? []).includes(k);
   const purpose = keys
     .map((k) =>
-      off(k) ? `remove ${k}, which the template does not declare` : `send ${k} as declared`
+      off(k)
+        ? `remove ${k}, which the template does not declare`
+        : `send ${k} as declared, not as the read model holds it`
     )
     .join(' and ');
   let model: Record<string, unknown> | undefined;
   try {
-    model = await live.readRequired(`${purpose}, not as the read model holds it`);
+    model = await live.readRequired(purpose);
   } catch (error) {
     if (typeof error === 'object' && error !== null) refusedBeforeSendErrors.add(error);
     throw error;
   }
   if (model !== undefined) return;
   // A read a re-run will not clear (gone, denied, no model) sends as generated (#6294): say so.
-  for (const k of keys) {
+  // Once per key per update() call: a #8098 re-send re-runs this with the same log.
+  const warned = warnedKeys.get(log) ?? new Set<string>();
+  warnedKeys.set(log, warned);
+  for (const k of keys.filter((key) => !warned.has(key))) {
+    warned.add(k);
     log.warn(
       off(k)
         ? safeMsg`${logicalId}: ${k} sent without its removal: the read model could not be read, so the feature the template turned off may resume (for LoggingProperties, audit logging). Check the resource and the cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8814).`
