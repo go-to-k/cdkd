@@ -44,6 +44,7 @@ import type { IdLogSink } from './id-log.js';
 import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifier.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
+import { isRefusedBeforeSend } from './update-live-read.js';
 import { sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
@@ -312,11 +313,20 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
-        result = await input.resend(
-          removals.size === 0
-            ? previous
-            : withRemovalsToResend(previous ?? input.previous, removals, off, live)
-        );
+        try {
+          result = await input.resend(
+            removals.size === 0
+              ? previous
+              : withRemovalsToResend(previous ?? input.previous, removals, off, live)
+          );
+        } catch (error) {
+          // #8814: the re-send needed a model it could not read, and sent nothing.
+          if (!isRefusedBeforeSend(error)) throw error;
+          resends -= 1;
+          input.debug(
+            `${input.logicalId}: the re-send was not made: the model it needs was still throttled (go-to-k/cdkd#8814)`
+          );
+        }
         lastSend = now();
       }
     }

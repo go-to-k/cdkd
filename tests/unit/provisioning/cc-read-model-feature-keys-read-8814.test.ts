@@ -49,6 +49,12 @@ import {
   CC_READ_MODEL_OMITTED_ENABLERS,
   measuredFeatureKeysNeedingModel,
 } from '../../../src/provisioning/cc-read-model-omitted-enablers.js';
+import { absentDeclaredKeyResender } from '../../../src/provisioning/cloud-control/update-absent-declared-keys.js';
+import { confirmLateApplyRevert } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
+import {
+  isRefusedBeforeSend,
+  requireFeatureKeysModel,
+} from '../../../src/provisioning/cloud-control/update-live-read.js';
 
 const throttle = (): Error =>
   Object.assign(new Error('Rate exceeded'), {
@@ -324,5 +330,101 @@ describe('a measured feature key never goes out as the read model holds it (go-t
       expect(sends[1], row.type).toContainEqual({ op: 'add', path: '/NodeType', value: 'dc2.large' });
       expect(sends[1], row.type).not.toContainEqual(correction(row));
     }
+  });
+});
+
+describe('the #8181 re-send and the #8098 re-send keep the measured keys (go-to-k/cdkd#8814 review)', () => {
+  const missing = (): Error =>
+    Object.assign(new Error('Model validation failed (#: required key [NodeType] not found)'), {
+      name: 'ValidationException',
+    });
+
+  it("every send after #8181's re-send recomputes the removal from that re-send's fresh read", async () => {
+    for (const row of ROWS.filter((r) => r.kind === 'off-feature')) {
+      const desired = { NodeType: 'dc2.large', [OTHER]: 'b' };
+      const sends: JsonPatchOp[][] = [];
+      const send = absentDeclaredKeyResender({
+        desired,
+        previous: { NodeType: 'dc2.large', [OTHER]: 'a' },
+        writeOnly: new Set(),
+        schema: () => Promise.resolve({ createOnly: [], readOnly: [] }),
+        // Logging was turned on before the re-send's fresh read.
+        readLiveModel: () => Promise.resolve({ [OTHER]: 'a', [row.key]: SETTING }),
+        onResend: () => undefined,
+        resourceType: row.type,
+        send: (ops) => {
+          sends.push([...ops]);
+          return sends.length === 1 ? Promise.reject(missing()) : Promise.resolve('ok');
+        },
+      });
+      const patch: JsonPatchOp[] = [{ op: 'replace', path: `/${OTHER}`, value: 'b' }];
+      await send(patch);
+      // A later retry (#8145) rebuilds its patch from the earlier read, without the removal.
+      await send(patch);
+      expect(sends[1], row.type).toContainEqual(correction(row));
+      expect(sends[2], row.type).toContainEqual(correction(row));
+      expect(sends[2], row.type).toContainEqual({ op: 'add', path: '/NodeType', value: 'dc2.large' });
+    }
+  });
+
+  async function refusal(): Promise<unknown> {
+    const row = ROWS.find((r) => r.kind === 'off-feature')!;
+    const throttled = Object.assign(new Error('still throttled'), { name: 'ProvisioningError' });
+    return requireFeatureKeysModel(
+      row.type,
+      [{ op: 'replace', path: `/${OTHER}`, value: 'b' }],
+      { [OTHER]: 'b' },
+      undefined,
+      { readRequired: () => Promise.reject(throttled) }
+    ).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+  }
+
+  it("marks only requireFeatureKeysModel's own refusal as made before any send", async () => {
+    const error = await refusal();
+    expect(error).toBeInstanceOf(Error);
+    expect(isRefusedBeforeSend(error)).toBe(true);
+    expect(isRefusedBeforeSend(new Error('x'))).toBe(false);
+    expect(isRefusedBeforeSend(undefined)).toBe(false);
+  });
+
+  it('a #8098 re-send refused before it sent is a re-send not made, never a failed update', async () => {
+    const marked = await refusal();
+    let clock = 0;
+    const debug = vi.fn();
+    const resend = vi.fn(() => Promise.reject(marked));
+    const input = {
+      logicalId: 'Rs',
+      resourceType: 'AWS::Redshift::Cluster',
+      physicalId: 'c',
+      desired: { Schedule: 's1' },
+      context: { unsettledProperties: new Set(['Schedule']) },
+      first: { physicalId: 'c', wasReplaced: false },
+      // AWS never shows the sent value, so the loop keeps re-sending.
+      read: async () => ({ Schedule: 's0' }),
+      resend,
+      sleep: async () => undefined,
+      pause: async (ms: number) => {
+        clock += ms;
+        return true;
+      },
+      now: () => clock,
+      debug,
+      warn: vi.fn(),
+    } as Parameters<typeof confirmLateApplyRevert>[0];
+    const result = await confirmLateApplyRevert(input);
+    expect(resend).toHaveBeenCalled();
+    // The deploy keeps it unsettled for the next deploy, counting no re-send as made.
+    expect(result.leftUnsettled).toEqual(['Schedule']);
+    expect(input.warn).toHaveBeenCalledWith(expect.stringContaining('(0 re-send(s)'));
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining('the re-send was not made'));
+    // Any other re-send failure still fails the update.
+    clock = 0;
+    const other = new Error('boom');
+    await expect(
+      confirmLateApplyRevert({ ...input, resend: () => Promise.reject(other) })
+    ).rejects.toBe(other);
   });
 });

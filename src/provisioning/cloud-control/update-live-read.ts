@@ -41,6 +41,19 @@ import type { UpdateContext } from '../../types/resource.js';
 import { measuredFeatureKeysNeedingModel } from '../cc-read-model-omitted-enablers.js';
 import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
 
+const refusedBeforeSendErrors = new WeakSet<object>();
+
+/**
+ * go-to-k/cdkd#8814: whether `error` is {@link requireFeatureKeysModel}'s
+ * refusal, made before that run of the update wrote anything (no measured type
+ * has a write ahead of it: a reimport, a segment tag step or a pre-send step).
+ * A #8098 re-send refused this way is a re-send not made
+ * (`late-apply-settle.ts`), never a failed update: the first send was applied.
+ */
+export function isRefusedBeforeSend(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && refusedBeforeSendErrors.has(error);
+}
+
 export interface UpdateLiveModel {
   /** The model, read once and shared; `undefined` when it could not be read. */
   read(): Promise<Record<string, unknown> | undefined>;
@@ -155,7 +168,12 @@ export async function requireFeatureKeysModel(
   const keys = measuredFeatureKeysNeedingModel(resourceType, patch, desired);
   if (keys.length === 0) return;
   const them = keys.length === 1 ? 'it' : 'them';
-  await live.readRequired(
-    `send ${keys.join(', ')} as the template has ${them}, not as the read model holds ${them}`
-  );
+  try {
+    await live.readRequired(
+      `send ${keys.join(', ')} as the template has ${them}, not as the read model holds ${them}`
+    );
+  } catch (error) {
+    if (typeof error === 'object' && error !== null) refusedBeforeSendErrors.add(error);
+    throw error;
+  }
 }
