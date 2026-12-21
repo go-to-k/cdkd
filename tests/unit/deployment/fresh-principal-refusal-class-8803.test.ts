@@ -44,6 +44,9 @@ import {
 } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { TemplateParser } from '../../../src/analyzer/template-parser.js';
+import { CloudControlWaitAbandonedError } from '../../../src/provisioning/cloud-control/shared.js';
+import { markReplayMayCollide } from '../../../src/deployment/retryable-errors/name-collision.js';
+import { MAX_CAUSE_CHAIN_DEPTH } from '../../../src/deployment/retryable-errors/marks.js';
 
 const NOW = 10_000_000;
 
@@ -74,6 +77,28 @@ const SHAPES = {
     make: (m: string, s: number) => cc(m, 'CREATE', ['GeneralServiceException', 'NotStabilized', 'ServiceInternalError'][s % 3]!),
   },
   ccDelete: { safe: false, make: (m: string) => cc(m, 'DELETE', 'InvalidRequest') },
+  // The remnant a collision names is kept (it may not be ours).
+  ccCreateCollision: {
+    safe: false,
+    make: (m: string, s: number) => cc(m, 'CREATE', ['AlreadyExists', 'ResourceConflict'][s % 2]!, 'g-1'),
+  },
+  // cdkd stopped waiting; AWS may still apply the create / update.
+  ccWaitAbandoned: {
+    safe: false,
+    make: (m: string, s: number) =>
+      new CloudControlWaitAbandonedError(m, 'AWS::X::Y', 'G', 'tok', (['CREATE', 'UPDATE'] as const)[s % 2]!, s % 3 === 0 ? undefined : 'g-1'),
+  },
+  // An earlier attempt of the same call may have made it.
+  replayMayCollide: { safe: false, make: (m: string, s: number) => markReplayMayCollide(sdk(m, 400 + (s % 100))) },
+  // A refusal wrapped deeper than the marker walks read.
+  wrappedPastMarks: {
+    safe: false,
+    make: (m: string, s: number) => {
+      let e: Error = sdk(m, 400 + (s % 100));
+      for (let i = 0; i < MAX_CAUSE_CHAIN_DEPTH; i++) e = Object.assign(new Error(`wrap ${i}`), { cause: e });
+      return e;
+    },
+  },
   // No AWS answer about the role.
   sdk5xx: { safe: false, make: (m: string, s: number) => sdk(m, 500 + (s % 4)) },
   cdkdOwn: { safe: false, make: (m: string) => new Error(m) },
@@ -146,7 +171,8 @@ const words = fc
   .map((ws) => ws.join(' '));
 const shapes = fc.constantFrom(...(Object.keys(SHAPES) as Shape[]));
 const seeds = fc.nat({ max: 1_000 });
-const ages = fc.integer({ min: 0, max: FRESH_PRINCIPAL_OPAQUE_WINDOW_MS - 60_000 });
+// The whole window: a principal created just inside it still gets the full budget.
+const ages = fc.integer({ min: 0, max: FRESH_PRINCIPAL_OPAQUE_WINDOW_MS - 1 });
 
 /** A failure the wording tables do not retry on their own (the class this test is about). */
 function unmatched(error: Error): boolean {
@@ -208,10 +234,14 @@ describe('fresh-principal refusal class (#8803): retried on provenance, whatever
     );
   });
 
-  it('the #8803 refusal is retried on provenance even with its table row gone (its own wording is incidental)', async () => {
+  it('a Ground Station-shaped refusal no table lists is retried on provenance alone', async () => {
+    // The #8803 sentence itself is in the wording table (the rollback replay
+    // needs it); a sibling sentence the table does not list proves the path.
     const groundStation = (): Error =>
-      cc('Unable to validate provided Kinesis Data Stream. (Service: GroundStation, Status Code: 431)', 'CREATE', 'InvalidRequest');
+      cc('Unable to validate provided Kinesis Firehose delivery target. (Service: GroundStation, Status Code: 431)', 'CREATE', 'InvalidRequest');
+    expect(unmatched(groundStation())).toBe(true);
     expect(await run(groundStation, 2, 1_000)).toMatchObject({ ok: true, calls: 3 });
+    expect(await run(groundStation, 2, undefined)).toMatchObject({ ok: false, calls: 1 });
   });
 });
 
@@ -226,16 +256,19 @@ describe('fresh-principal refusal class (#8803): the provenance a consumer carri
   ];
   const CHANGE_TYPES = ['CREATE', 'UPDATE', 'NO_CHANGE'] as const;
 
-  it('5: carries the newest written CREATED principal it references, and nothing else', () => {
+  it('5: carries the newest time the provider CREATED a principal it references, and nothing else', () => {
     fc.assert(
       fc.property(
         fc.array(
           fc.record({
             type: fc.constantFrom(...FRESH_PRINCIPAL_TYPES, 'AWS::S3::Bucket'),
+            // The planned change: a replacement's new copy is an UPDATE the provider CREATES.
             change: fc.constantFrom(...CHANGE_TYPES),
-            written: fc.boolean(),
+            write: fc.constantFrom('none', 'create', 'update', 'create+update'),
             referenced: fc.boolean(),
             shape: fc.nat({ max: REFERENCE_SHAPES.length - 1 }),
+            // A policy-shaped principal attaching to an earlier one (refreshes its write time only).
+            attachTo: fc.option(fc.nat({ max: 4 }), { nil: undefined }),
           }),
           { minLength: 1, maxLength: 5 }
         ),
@@ -244,23 +277,32 @@ describe('fresh-principal refusal class (#8803): the provenance a consumer carri
           const map = new Map<string, ProvenanceChange>();
           const props: Record<string, unknown> = {};
           producers.forEach((p, i) => {
-            map.set(`P${i}`, { resourceType: p.type, changeType: p.change, desiredProperties: {} });
+            const attach = p.attachTo !== undefined && p.attachTo < i ? { Roles: [{ Ref: `P${p.attachTo}` }] } : {};
+            map.set(`P${i}`, { resourceType: p.type, changeType: p.change, desiredProperties: attach });
             if (p.referenced) props[`R${i}`] = REFERENCE_SHAPES[p.shape]!(`P${i}`);
           });
           map.set('C', { resourceType: 'AWS::SageMaker::Image', changeType: consumerChange, desiredProperties: props });
           let t = 0;
           const writes = new FreshPrincipalWrites(refs, () => t);
+          const createdAt = new Map<string, number>();
+          producers.forEach((p, i) => {
+            for (const kind of p.write === 'none' ? [] : (p.write.split('+') as Array<'create' | 'update'>)) {
+              t += 10;
+              writes.noteWrite(map, `P${i}`, kind);
+              if (kind === 'create' && FRESH_PRINCIPAL_TYPES.has(p.type) && !createdAt.has(`P${i}`)) {
+                createdAt.set(`P${i}`, t);
+              }
+            }
+          });
           let expected: number | undefined;
           producers.forEach((p, i) => {
-            t += 10;
-            if (!p.written || p.change === 'NO_CHANGE') return;
-            writes.noteWrite(map, `P${i}`);
-            if (p.referenced && p.change === 'CREATE' && FRESH_PRINCIPAL_TYPES.has(p.type)) expected = t;
+            const at = createdAt.get(`P${i}`);
+            if (p.referenced && at !== undefined && (expected === undefined || at > expected)) expected = at;
           });
           expect(writes.writtenAtReferencedBy(map, 'C', true)).toBe(expected);
         }
       ),
-      { numRuns: 300 }
+      { numRuns: 400 }
     );
   });
 });

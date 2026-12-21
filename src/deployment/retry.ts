@@ -570,6 +570,7 @@ export async function withRetry<T>(
         !isNameCollisionError(classifyText) &&
         !hasCreatedBeforeFailure(error) &&
         !isAuxiliaryFailure(error) &&
+        !hasReplayMayCollide(error) &&
         // An opaque failure keeps #8106's own, longer schedule below.
         !isOpaqueHandlerFailure(error) &&
         isFreshPrincipalRefusal(error);

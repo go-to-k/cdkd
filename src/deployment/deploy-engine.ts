@@ -782,7 +782,7 @@ export class DeployEngine {
   /** @internal */
   recordInlinePolicyWrite(logicalId: string, write: InlinePolicyWrite): void {
     this.inlinePolicyWriters.set(logicalId, write);
-    this.freshPrincipalWrites.noteWrite(this.deployChanges, logicalId);
+    this.freshPrincipalWrites.noteWrite(this.deployChanges, logicalId, write);
   }
 
   /** @internal */
