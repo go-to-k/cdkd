@@ -288,6 +288,41 @@ describe('go-to-k/cdkd#8798: Omics workflow updates go through the Omics API', (
     expect(models.get('8789728')!['Tags']).toEqual({ k: 'v' });
   });
 
+  it('an empty model converges nothing beside map tags; an empty Tags map in a real model is a read (#8811)', async () => {
+    const attemptedItems = new Map([['Tags', new Set(['n'])]]);
+    let names = new Set(['Tags', 'Description']);
+    const settle = () =>
+      settleUnsettledPrevious({
+        provider,
+        logicalId: 'Wf',
+        physicalId: '8789728',
+        resourceType: WF,
+        recordedProperties: template,
+        names,
+        previous: template,
+        desired: template,
+        attemptedItems,
+      });
+    const base = cc.getMockImplementation()!;
+    // Cloud Control answering `{}` is unanswered: refused, never "AWS holds no tags".
+    cc.mockImplementation(async (cmd) =>
+      cmd.constructor.name === 'GetResourceCommand'
+        ? { ResourceDescription: { Identifier: '8789728', Properties: '{}' } }
+        : base(cmd)
+    );
+    await expect(settle()).rejects.toThrow(/could not be read to converge it/);
+    // Tags alone keep their unreadable path: left as recorded (the caller warns).
+    names = new Set(['Tags']);
+    expect((await settle())['Tags']).toEqual(template['Tags']);
+    cc.mockImplementation(base);
+    // A model that answers, with an empty Tags map: the map branch adds nothing.
+    const held = models.get('8789728')!;
+    models.set('8789728', { ...held, Tags: {} });
+    const previous = await settle();
+    expect(previous['Tags']).toEqual(template['Tags']);
+    models.set('8789728', held);
+  });
+
   it('a read-back with malformed Tags does not confirm an untag', async () => {
     const base = omics.getMockImplementation()!;
     omics.mockImplementation(async (cmd) => {
