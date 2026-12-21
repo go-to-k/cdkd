@@ -69,9 +69,11 @@ async function runArm(
     restored: Record<string, unknown>;
     current: Record<string, unknown>;
     currentExtra?: Partial<ResourceState>;
+    restoredExtra?: Partial<ResourceState>;
     attempted?: Record<string, unknown>;
     live?: Record<string, unknown>;
     route?: 'cc-api' | 'sdk';
+    captureObservedState?: boolean;
   }
 ) {
   const update = vi.fn().mockResolvedValue({ physicalId: 'p' });
@@ -87,6 +89,7 @@ async function runArm(
   } as unknown as RollbackExecutorContext['logger'];
   const ctx: RollbackExecutorContext = {
     region: 'us-east-1',
+    ...(opts.captureObservedState !== undefined && { captureObservedState: opts.captureObservedState }),
     logger,
     providerRegistry: {
       getProviderFor: () => ({
@@ -101,7 +104,7 @@ async function runArm(
     resourceType: HARNESS,
     physicalId: 'p',
     provisionedBy: opts.route ?? 'cc-api',
-    previousState: res(HARNESS, opts.restored),
+    previousState: res(HARNESS, opts.restored, opts.restoredExtra),
     ...(opts.attempted !== undefined && { attemptedProperties: opts.attempted }),
   };
   const state: Record<string, ResourceState> = {
@@ -141,6 +144,42 @@ describe('completed op revert through Cloud Control (#8811)', () => {
     expect(run.warned).not.toContain('EventExpiryDuration');
   });
 
+  it('the carried read model makes the next deploy without the block REFUSE at plan', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: PROVEN,
+      restoredExtra: { observedProperties: { ...BASE } },
+      captureObservedState: false,
+    });
+    // No observed refresh ran: the restored record's own read model must hold
+    // the member for the plan check to prove it.
+    expect(run.readCurrentState).not.toHaveBeenCalled();
+    expect(forwardRefuses(run.record!, 'Memory')).toBe(true);
+    // A record with no read model of its own is never given one.
+    const bare = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: PROVEN,
+      captureObservedState: false,
+    });
+    expect(bare.record?.observedProperties).toBeUndefined();
+  });
+
+  it('a secrecy marker on the record keeps a proven block out of the record', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: {
+        ...PROVEN,
+        noEchoLeaves: [['Memory', 'ManagedMemoryConfiguration', 'EventExpiryDuration']],
+      },
+    });
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'Memory')).toBe(false);
+    expect(run.warned).toContain('Its value is a secret reference or masked');
+    expect(run.warned).not.toContain('kept, not removed');
+  });
+
   it('without the proof the removal is reverted as recorded (the forward plan check sends it too)', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
@@ -165,18 +204,50 @@ describe('completed op revert through Cloud Control (#8811)', () => {
 });
 
 describe('failed op revert through Cloud Control (#8811)', () => {
-  it('keeps the block AWS holds, read back once, warned', async () => {
+  it('proves a block only the attempted bag holds from the readback: kept from AWS, warned', async () => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
       current: { ...BASE },
-      currentExtra: PROVEN,
+      currentExtra: { observedProperties: { ...BASE } },
       attempted: { ...BASE, Memory: MEMORY },
       live: { ...BASE, Memory: OBSERVED_MEMORY },
     });
-    // The record the revert addresses holds no Memory of its own: the proof
-    // is judged on it, as the plan check judges the record, so nothing is
-    // proven from the attempted bag alone.
-    expect(run.warned).not.toContain('Memory is kept, not removed');
+    expect(run.readCurrentState).toHaveBeenCalledTimes(1);
+    expect(run.update.mock.calls[0]![3]['Memory']).toEqual(OBSERVED_MEMORY);
+    expect(run.record?.properties?.['Memory']).toEqual(OBSERVED_MEMORY);
+    expect(run.warned).toContain('Memory is kept, not removed');
+    expect(run.warned).toContain('read-only Memory.ManagedMemoryConfiguration.Arn');
+    expect(run.warned).not.toContain(MEMORY_ARN);
+  });
+
+  it('a block the failed update never landed is not kept: read back once, removed as sent', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: { observedProperties: { ...BASE } },
+      attempted: { ...BASE, Memory: MEMORY },
+      live: { ...BASE },
+    });
+    expect(run.readCurrentState).toHaveBeenCalledTimes(1);
+    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'Memory')).toBe(false);
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'Memory')).toBe(false);
+    expect(run.warned).not.toContain('kept, not removed');
+  });
+
+  it('a secrecy marker on the record keeps a readback-proven block out of the record', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: {
+        observedProperties: { ...BASE },
+        noEchoLeaves: [['Memory', 'ManagedMemoryConfiguration', 'EventExpiryDuration']],
+      },
+      attempted: { ...BASE, Memory: MEMORY },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+    });
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'Memory')).toBe(false);
+    expect(run.warned).toContain('Its value is a secret reference or masked');
+    expect(run.warned).not.toContain('kept, not removed');
   });
 
   it('keeps the block when the record itself holds it and its read-only member', async () => {
@@ -281,7 +352,9 @@ describe('the replay keeps by proof exactly what the plan check refuses by proof
     const keptByProof = Object.hasOwn(classified.readOnlyProven, property);
     expect(keptByProof).toBe(!measured && proof !== undefined);
     if (!keptByProof) return;
-    expect([...classified.keep, ...classified.secret]).toContain(property);
+    // No secrecy marker and no secret-shaped value: copyable, never a secret.
+    expect(classified.keep).toContain(property);
+    expect(classified.secret).not.toContain(property);
     // The forward plan check refuses the same removal of the same record.
     expect(forwardRefuses(record, property)).toBe(true);
     // A read model without the member proves nothing on either side.

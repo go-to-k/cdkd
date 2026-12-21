@@ -83,7 +83,10 @@ import {
   type ReadbackRecord,
 } from '../../provisioning/cc-readback-omitted-removals.js';
 import { supersedingAlternative } from '../../provisioning/cc-write-only-alternatives.js';
-import { provenReadOnlyRemovalRefusal } from '../../provisioning/cc-read-only-removal-proof.js';
+import {
+  provenReadOnlyRemovalRefusal,
+  readOnlyMembersUnder,
+} from '../../provisioning/cc-read-only-removal-proof.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import {
@@ -148,6 +151,8 @@ function markedSecret(records: MarkerRecords, property: string): boolean {
  * `readOnlyProven` holds, for each unmeasured removal of a block whose
  * read-only member `provenance`'s read model holds (go-to-k/cdkd#8811), the
  * refusal the deploy's plan check gives it forward (#8797); it is kept too.
+ * `readOnlyCandidates` lists such removals `provenance` cannot prove, for a
+ * failed op's live readback to prove ({@link keepLiveCcRemovals}).
  */
 export function classifyCcRemovals(
   resourceType: string,
@@ -168,13 +173,15 @@ export function classifyCcRemovals(
   readbackOmitted: string[];
   unproven: string[];
   readOnlyProven: Record<string, CcRemovalMeasurement>;
+  readOnlyCandidates: string[];
 } {
   const keep: string[] = [];
   const secret: string[] = [];
   const readbackOmitted: string[] = [];
   const unproven: string[] = [];
   const readOnlyProven: Record<string, CcRemovalMeasurement> = {};
-  const out = { keep, secret, readbackOmitted, unproven, readOnlyProven };
+  const readOnlyCandidates: string[] = [];
+  const out = { keep, secret, readbackOmitted, unproven, readOnlyProven, readOnlyCandidates };
   const measured = table.get(resourceType) ?? {};
   if (removedFrom === undefined) return out;
   // A `refusedWhenEmptied` row reads an emptied list as removed (#8169): the
@@ -249,6 +256,31 @@ export function classifyCcRemovals(
     if (!decision.refused) continue;
     sort(property);
   }
+  // go-to-k/cdkd#8811: an unmeasured removal of a block whose read-only
+  // member the provenance record's read model holds, which Cloud Control
+  // refuses and the plan check refuses forward (#8797). A measured row (any
+  // verdict) and a required key decide it instead, as on the forward deploy.
+  // One the record cannot prove (a failed op's attempted bag added it) is a
+  // `readOnlyCandidates` entry, which only a live readback can prove.
+  for (const property of Object.keys(removedFrom)) {
+    if (Object.hasOwn(measured, property)) continue;
+    if (topLevelRequiredDecides(resourceType, property)) continue;
+    if (keep.includes(property) || secret.includes(property)) continue;
+    if (restoredHolds(property)) continue;
+    if (holdsNothing(removedFrom[property])) continue;
+    if (superseded(property)) continue;
+    if (readOnlyMembersUnder(resourceType, property).length === 0) continue;
+    const refusal =
+      provenance === undefined
+        ? undefined
+        : provenReadOnlyRemovalRefusal(resourceType, property, provenance);
+    if (refusal === undefined) {
+      readOnlyCandidates.push(property);
+      continue;
+    }
+    readOnlyProven[property] = refusal;
+    sort(property);
+  }
   // go-to-k/cdkd#8184: a key the type's read model omits, by #8171's
   // provenance on the record the revert removes it from. The decision skips
   // write-only, measured and required-decided keys itself. Judged on the
@@ -269,22 +301,6 @@ export function classifyCcRemovals(
     } else if (decision.warned) {
       unproven.push(property);
     }
-  }
-  // go-to-k/cdkd#8811: an unmeasured removal of a block whose read-only
-  // member the provenance record's read model holds, which Cloud Control
-  // refuses and the plan check refuses forward (#8797). A measured row (any
-  // verdict) and a required key decide it instead, as on the forward deploy.
-  for (const property of Object.keys(removedFrom)) {
-    if (Object.hasOwn(measured, property)) continue;
-    if (topLevelRequiredDecides(resourceType, property)) continue;
-    if (keep.includes(property) || secret.includes(property)) continue;
-    if (restoredHolds(property)) continue;
-    if (holdsNothing(removedFrom[property])) continue;
-    if (superseded(property)) continue;
-    const refusal = provenReadOnlyRemovalRefusal(resourceType, property, provenance);
-    if (refusal === undefined) continue;
-    readOnlyProven[property] = refusal;
-    sort(property);
   }
   return out;
 }
@@ -476,10 +492,14 @@ export function keepRecordedCcRemovals(input: {
   // SDK-provisioned previous record) is not kept: the next deploy would drop
   // it silently anyway, so it is warned about like an unproven one.
   const build = (keys: readonly string[]): ResourceState =>
-    withCarriedReadbackProof(
-      withProperties(input.restored, new Map(keys.map((p) => [p, currentProps![p]]))),
-      input.current,
-      keys.filter(omitted)
+    withCarriedReadOnlyProof(
+      withCarriedReadbackProof(
+        withProperties(input.restored, new Map(keys.map((p) => [p, currentProps![p]]))),
+        input.current,
+        keys.filter(omitted)
+      ),
+      input.current.observedProperties,
+      keys.filter((p) => Object.hasOwn(readOnlyProven, p))
     );
   const trial = build(kept);
   const unrefused = kept.filter(
@@ -523,6 +543,29 @@ export function withCarriedReadbackProof(
 }
 
 /**
+ * go-to-k/cdkd#8811: `restored` with the read model `observed` holds for each
+ * kept proven read-only block, so the next deploy without it is refused at
+ * plan time (#8797) even when the revert's observed refresh is skipped. Only
+ * into a record that already holds a read model: never minted.
+ */
+export function withCarriedReadOnlyProof(
+  restored: ResourceState,
+  observed: Record<string, unknown> | undefined,
+  keys: readonly string[]
+): ResourceState {
+  if (restored.observedProperties === undefined || observed === undefined) return restored;
+  const carried = keys.filter((key) => observed[key] !== undefined);
+  if (carried.length === 0) return restored;
+  return {
+    ...restored,
+    observedProperties: {
+      ...restored.observedProperties,
+      ...Object.fromEntries(carried.map((key) => [key, observed[key]])),
+    },
+  };
+}
+
+/**
  * A FAILED op's revert: `removedFrom` is its previous side (the attempted
  * bag, or the record). When a row counts, AWS is read once: each kept
  * property AWS holds is set on `restored` from the readback and warned; one
@@ -561,7 +604,7 @@ export async function keepLiveCcRemovals(
     // only a key the record the revert addresses holds is judged, by its proof.
     options.current
   );
-  const table = withProvenRows(baseTable, resourceType, classified.readOnlyProven);
+  let table = withProvenRows(baseTable, resourceType, classified.readOnlyProven);
   const omitted = (property: string): boolean => classified.readbackOmitted.includes(property);
   // The readback is plaintext: a secret-shaped attempted value is never read
   // into the record.
@@ -596,7 +639,7 @@ export async function keepLiveCcRemovals(
   const candidates = classified.keep.filter(
     (property) => !isWriteOnlyRow(property) && !omitted(property)
   );
-  if (candidates.length === 0) return restored;
+  if (candidates.length === 0 && classified.readOnlyCandidates.length === 0) return restored;
   let live: Record<string, unknown> | undefined;
   try {
     // A throttle is asked again (go-to-k/cdkd#7269): the answer decides what
@@ -627,8 +670,26 @@ export async function keepLiveCcRemovals(
     }
     return restored;
   }
+  // go-to-k/cdkd#8811: a block only the attempted bag holds is proven by the
+  // readback, as the plan check proves it on a record's read model.
+  const liveProven: Record<string, CcRemovalMeasurement> = {};
+  for (const property of classified.readOnlyCandidates) {
+    const refusal = provenReadOnlyRemovalRefusal(resourceType, property, {
+      properties: options.removedFrom ?? {},
+      observedProperties: live,
+    });
+    if (refusal === undefined) continue;
+    liveProven[property] = refusal;
+  }
+  table = withProvenRows(table, resourceType, liveProven);
+  // A secrecy marker on either record makes it a secret, as `sort` does.
+  for (const property of Object.keys(liveProven)) {
+    if (!markedSecret([restored, options.current], property)) continue;
+    delete liveProven[property];
+    options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));
+  }
   const held: string[] = [];
-  for (const property of candidates) {
+  for (const property of [...candidates, ...Object.keys(liveProven)]) {
     if (holdsNothing(live[property])) continue;
     // A readback the op's mask changes is plaintext of a known secret: never
     // copied into the record.
@@ -646,9 +707,10 @@ export async function keepLiveCcRemovals(
   options.held?.push(...held);
   if (held.length === 0) return restored;
   // #8724: a value read from AWS, not declared by a template.
-  return withAwsReadRecordedKeys(
-    withProperties(restored, new Map(held.map((p) => [p, live[p]]))),
-    held
+  return withCarriedReadOnlyProof(
+    withAwsReadRecordedKeys(withProperties(restored, new Map(held.map((p) => [p, live[p]]))), held),
+    live,
+    held.filter((p) => Object.hasOwn(classified.readOnlyProven, p) || Object.hasOwn(liveProven, p))
   );
 }
 
