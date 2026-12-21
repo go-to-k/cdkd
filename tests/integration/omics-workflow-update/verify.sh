@@ -51,16 +51,22 @@ assert_gone "refusing to reuse existing state" aws s3api head-object --bucket "$
 assert_gone "stack is locked" aws s3api head-object --bucket "$STATE_BUCKET" --key "cdkd/$STACK/$REGION/lock.json"
 
 WF=""
+# The sweep below deletes only a workflow of this name created after this run started.
+RUN_START="$(date -u +%Y-%m-%dT%H:%M:%S)"
 cleanup() {
   if [ "${CLEANED_UP:-0}" = 1 ]; then return 0; fi
   CLEANED_UP=1
   echo "==> Cleaning up test stack"
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes || echo "WARN: check remaining stack resources" >&2
-  # A workflow named for this stack that state no longer tracks (a failed create).
+  # A workflow named for this stack, created by this run, that state no longer tracks (a failed create).
   local id
-  for id in $(aws omics list-workflows --name "${STACK}-wf" --query 'items[].id' --output text 2>/dev/null); do
+  for id in $(aws omics list-workflows --name "${STACK}-wf" --output json 2>/dev/null |
+    jq -r --arg t "${RUN_START}" '.items[]? | select((.creationTime // "") >= $t) | .id'); do
     case "${id}" in
-      [0-9]*) aws omics delete-workflow --id "${id}" || echo "WARN: delete workflow ${id} by hand" >&2 ;;
+      [0-9]*)
+        aws omics delete-workflow-version --workflow-id "${id}" --version-name v1 2>/dev/null || true
+        aws omics delete-workflow --id "${id}" || echo "WARN: delete workflow ${id} by hand" >&2
+        ;;
       *) echo "WARN: teardown sweep refused for unexpected workflow id" >&2 ;;
     esac
   done
@@ -90,14 +96,20 @@ echo "==> Phase 1: create the workflow and its version through Cloud Control"
 deploy 1
 STATE_1="$(state)"
 WF="$(jq -er '.outputs.WorkflowId' <<<"${STATE_1}")"
+WFV_ARN="$(jq -er '.outputs.VersionArn' <<<"${STATE_1}")"
 for id in Wf WfV; do
   expect "${id} provisionedBy" "$(jq -r --arg l "${id}" '.resources[$l].provisionedBy // "<absent>"' <<<"${STATE_1}")" cc-api
 done
 # The premise: the read model holds the empty parameter description Cloud Control's schema refuses.
-expect "read-back ParameterTemplate.s.Description" \
-  "$(aws cloudcontrol get-resource --type-name AWS::Omics::Workflow --identifier "${WF}" --query ResourceDescription.Properties --output text | jq -r '.ParameterTemplate.s.Description // "<absent>"')" ""
-expect "phase 1 workflow description" "$(wf | jq -r .description)" d1
-expect "phase 1 workflow tags" "$(wf | tags_of)" '{"gone":"x","k":"v"}'
+for pair in "AWS::Omics::Workflow ${WF}" "AWS::Omics::WorkflowVersion ${WFV_ARN}"; do
+  set -- ${pair}
+  expect "$1 read-back ParameterTemplate.s.Description" \
+    "$(aws cloudcontrol get-resource --type-name "$1" --identifier "$2" --query ResourceDescription.Properties --output text | jq -r '.ParameterTemplate.s.Description // "<absent>"')" ""
+done
+for read in wf wfv; do
+  expect "phase 1 ${read} description" "$(${read} | jq -r .description)" d1
+  expect "phase 1 ${read} tags" "$(${read} | tags_of)" '{"gone":"x","k":"v"}'
+done
 
 echo "==> Phase 2: change Description and Tags in place"
 deploy 2

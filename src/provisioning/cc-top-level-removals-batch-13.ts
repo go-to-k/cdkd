@@ -30,10 +30,16 @@ export function kept8797(omitRemoval: string): CcRemovalMeasurement {
   return { ...MEASURED_8797, verdict: 'kept-cfn-parity', omitRemoval };
 }
 
-const KEPT_8798: CcRemovalMeasurement = {
+/** #8798: Cloud Control refuses every patch of these workflows (an empty parameter description). */
+const OMICS_OMIT =
+  'Cloud Control refuses any patch of a workflow whose read model holds an empty parameter ' +
+  'description, while CloudFormation keeps the value';
+const OMICS_KEPT: CcRemovalMeasurement = { ...KEPT_13, omitRemoval: OMICS_OMIT };
+const OMICS_KEPT_8798: CcRemovalMeasurement = {
   measuredOn: '2026-12-21',
   evidence: '#8798',
   verdict: 'kept-cfn-parity',
+  omitRemoval: OMICS_OMIT,
 };
 
 export function refused13(
@@ -532,16 +538,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     'AWS::NetworkManager::CoreNetwork',
     { Description: KEPT_13, PolicyDocument: KEPT_13, Tags: RESET_13 },
   ],
-  // go-to-k/cdkd#8798: applied through the Omics API (`cloud-control/omics-workflow-update.ts`),
-  // as Cloud Control accepts no patch of a workflow whose read model holds an empty parameter
-  // description; a kept removal sends nothing. Workflow `StorageType` was measured in #8798.
+  // go-to-k/cdkd#8798: updated through the Omics API (`cloud-control/omics-workflow-update.ts`).
+  // A kept removal leaves the patch, so nothing is sent; Workflow `StorageType` measured in #8798.
   [
     'AWS::Omics::Workflow',
-    { Description: KEPT_13, Name: KEPT_13, StorageType: KEPT_8798, Tags: RESET_13 },
+    { Description: OMICS_KEPT, Name: OMICS_KEPT, StorageType: OMICS_KEPT_8798, Tags: RESET_13 },
   ],
   [
     'AWS::Omics::WorkflowVersion',
-    { Description: KEPT_13, StorageCapacity: KEPT_13, StorageType: KEPT_13, Tags: RESET_13 },
+    {
+      Description: OMICS_KEPT,
+      StorageCapacity: OMICS_KEPT,
+      StorageType: OMICS_KEPT,
+      Tags: RESET_13,
+    },
   ],
   [
     'AWS::QBusiness::DataSource',

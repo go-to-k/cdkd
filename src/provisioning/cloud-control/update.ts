@@ -776,7 +776,7 @@ export async function applyUpdateInIdLogScope(
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 
     if (segment) {
-      result.attributes = segment.model;
+      if (segment.model) result.attributes = segment.model;
       if (!segment.sent) result.sentNothing = true;
       if (segment.unsettled) result.leftUnsettled = ['Tags'];
     } else if (progressEvent?.ResourceModel) {

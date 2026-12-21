@@ -54,7 +54,7 @@ export const OMICS_WORKFLOW_FIELDS: ReadonlyMap<string, Readonly<Record<string, 
 
 /** What a service step did instead of the Cloud Control send. */
 export interface ServiceStepResult {
-  readonly model: Model;
+  readonly model?: Model;
   readonly sent: boolean;
   readonly unsettled?: boolean;
   /** Top-level keys the step wrote (`sentTopLevelKeys`); the caller derives them when absent. */
@@ -80,6 +80,8 @@ export function planOmicsWorkflowUpdate(
     if (tokens === undefined || tokens.length === 0) return undefined;
     const key = tokens[0]!;
     if (key === 'Tags') {
+      // The whole map, or one key of it (the #8098 re-send); anything deeper goes to Cloud Control.
+      if (tokens.length > 2 || !['add', 'replace', 'remove'].includes(op.op)) return undefined;
       tags = true;
       continue;
     }
@@ -88,6 +90,11 @@ export function planOmicsWorkflowUpdate(
     if (op.op !== 'add' && op.op !== 'replace') return undefined;
     if (!Object.hasOwn(desired, key)) return undefined; // an op the template does not back
     update[fields[key]!] = desired[key];
+  }
+  // Omics may need the capacity beside a STATIC storage type: send the declared one with it.
+  if ('storageType' in update && Object.hasOwn(fields, 'StorageCapacity')) {
+    if (Object.hasOwn(desired, 'StorageCapacity'))
+      update['storageCapacity'] ??= desired['StorageCapacity'];
   }
   const tagSet: Record<string, string> = {};
   const untag: string[] = [];
@@ -146,9 +153,10 @@ export async function applyOmicsWorkflowUpdate(
   };
   const fieldNames = Object.keys(plan.fields);
   const tagging = Object.keys(plan.tagSet).length > 0 || plan.untag.length > 0;
+  // Only kept removals: nothing to send, and no read either.
+  if (fieldNames.length === 0 && !tagging) return { sent: false, written: [] };
   const before = await live.readRequired('identify the Omics workflow to update');
   if (!before) return fail(`Cannot read ${logicalId} before updating it. Retry the deploy.`);
-  if (fieldNames.length === 0 && !tagging) return { model: before, sent: false, written: [] };
 
   const version = resourceType === 'AWS::Omics::WorkflowVersion';
   const arn = before['Arn'];
@@ -166,14 +174,24 @@ export async function applyOmicsWorkflowUpdate(
     );
   }
 
-  const omics = await import('@aws-sdk/client-omics');
-  const { OmicsClient, UpdateWorkflowCommand, UpdateWorkflowVersionCommand } = omics;
-  const { TagResourceCommand, UntagResourceCommand } = omics;
+  const {
+    OmicsClient,
+    TagResourceCommand,
+    UntagResourceCommand,
+    UpdateWorkflowCommand,
+    UpdateWorkflowVersionCommand,
+  } = await import('@aws-sdk/client-omics');
   const client = new OmicsClient({ ...ambientClientDefaults(), region });
-  const written = [...fieldNames.map((f) => keyOf(resourceType, f)), ...(tagging ? ['Tags'] : [])];
+  const fieldKeys = fieldNames.map((f) => keyOf(resourceType, f));
+  const written = [...fieldKeys, ...(tagging ? ['Tags'] : [])];
+  // Keys AWS gains from this call (neither recorded nor held), for a failed update's record (#5498).
+  const recorded = tagMap(input.previous['Tags']) ?? {};
+  const held = tagMap(before['Tags']) ?? {};
+  const added = Object.keys(plan.tagSet).filter((k) => !(k in recorded) && !(k in held));
   try {
-    for (const key of written) context?.markUnsettled?.(key);
+    // Each key is marked just before the call that writes it: a refused call leaves later keys settled.
     if (fieldNames.length > 0) {
+      for (const key of fieldKeys) context?.markUnsettled?.(key);
       if (version) {
         const input = { workflowId, versionName: versionName as string, ...plan.fields };
         await client.send(new UpdateWorkflowVersionCommand(input));
@@ -181,8 +199,10 @@ export async function applyOmicsWorkflowUpdate(
         await client.send(new UpdateWorkflowCommand({ id: workflowId, ...plan.fields }));
       }
     }
+    if (tagging) context?.markUnsettled?.('Tags');
     if (Object.keys(plan.tagSet).length > 0) {
       await client.send(new TagResourceCommand({ resourceArn: arn, tags: plan.tagSet }));
+      if (added.length > 0) context?.markAttempted?.('Tags', added);
     }
     if (plan.untag.length > 0) {
       await client.send(new UntagResourceCommand({ resourceArn: arn, tagKeys: plan.untag }));
@@ -193,17 +213,18 @@ export async function applyOmicsWorkflowUpdate(
   }
 
   const after = await live.readRequired('confirm the Omics workflow update');
-  const tags = tagMap(after?.['Tags']) ?? {};
-  const held =
+  const tags = tagMap(after?.['Tags']);
+  const confirmed =
     after !== undefined &&
+    (!tagging || tags !== undefined) &&
     fieldNames.every(
       // `readmeMarkdown` is write-only: Cloud Control never reads it back.
       (f) =>
         f === 'readmeMarkdown' || isDeepStrictEqual(after[keyOf(resourceType, f)], plan.fields[f])
     ) &&
-    Object.entries(plan.tagSet).every(([k, v]) => tags[k] === v) &&
-    plan.untag.every((k) => !Object.hasOwn(tags, k));
-  if (!held) {
+    Object.entries(plan.tagSet).every(([k, v]) => tags?.[k] === v) &&
+    plan.untag.every((k) => !Object.hasOwn(tags ?? {}, k));
+  if (!confirmed) {
     return fail(
       `Omics did not confirm the update of ${logicalId} (${written.join(', ')}). Check the workflow and retry the deploy.`
     );

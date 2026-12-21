@@ -158,7 +158,13 @@ describe('go-to-k/cdkd#8798: Omics workflow updates go through the Omics API', (
     expect(sentOmics()).toEqual([
       [
         'UpdateWorkflowVersionCommand',
-        { workflowId: '8789728', versionName: 'v1', description: 'd2', storageType: 'DYNAMIC' },
+        {
+          workflowId: '8789728',
+          versionName: 'v1',
+          description: 'd2',
+          storageType: 'DYNAMIC',
+          storageCapacity: 1200,
+        },
       ],
     ]);
     expect(sentCc()).not.toContain('UpdateResourceCommand');
@@ -197,6 +203,59 @@ describe('go-to-k/cdkd#8798: Omics workflow updates go through the Omics API', (
     ).rejects.toThrow(/Omics did not confirm the update of Wf \(Description\)/);
   });
 
+  it('a partial failure marks only the keys a call was about to write, then propagates', async () => {
+    const marks = () => {
+      const markUnsettled = vi.fn();
+      const markAttempted = vi.fn();
+      return { markUnsettled, markAttempted, context: { markUnsettled, markAttempted } };
+    };
+    const desired = { ...template, Description: 'd2', Tags: { k: 'v', n: 'x' } };
+    // TagResource accepted, then UntagResource refused: Description and Tags marked, `n` attempted.
+    const base = omics.getMockImplementation()!;
+    omics.mockImplementation(async (cmd) => {
+      if (cmd.constructor.name === 'UntagResourceCommand') throw new Error('throttled');
+      return base(cmd);
+    });
+    const a = marks();
+    await expect(
+      provider.update('Wf', '8789728', WF, { ...desired, Tags: { n: 'x' } }, template, a.context as never)
+    ).rejects.toThrow(/throttled/);
+    expect(a.markUnsettled.mock.calls.map(([k]) => k)).toEqual(['Description', 'Tags']);
+    expect(a.markAttempted).toHaveBeenCalledWith('Tags', ['n']);
+    expect(dispose).toHaveBeenCalled();
+    // UpdateWorkflow refused: Tags are never marked, nor sent.
+    omics.mockClear();
+    omics.mockImplementation(async (cmd) => {
+      if (cmd.constructor.name === 'UpdateWorkflowCommand') throw new Error('refused');
+      return base(cmd);
+    });
+    const b = marks();
+    await expect(
+      provider.update('Wf', '8789728', WF, { ...desired, Description: 'd3' }, template, b.context as never)
+    ).rejects.toThrow(/refused/);
+    expect(b.markUnsettled.mock.calls.map(([k]) => k)).toEqual(['Description']);
+    expect(sentOmics().map(([name]) => name)).toEqual(['UpdateWorkflowCommand']);
+  });
+
+  it('a read-back with malformed Tags does not confirm an untag', async () => {
+    const base = omics.getMockImplementation()!;
+    omics.mockImplementation(async (cmd) => {
+      const out = await base(cmd);
+      models.set('8789728', { ...models.get('8789728')!, Tags: 'garbled' });
+      return out;
+    });
+    await expect(
+      provider.update('Wf', '8789728', WF, { ...template, Tags: {} }, template)
+    ).rejects.toThrow(/Omics did not confirm the update of Wf \(Tags\)/);
+  });
+
+  it('a kept removal alone reads nothing before sending nothing', async () => {
+    const { Description: _d, ...desired } = template;
+    void _d;
+    await provider.update('Wf', '8789728', WF, desired, template);
+    expect(sentCc()).not.toContain('GetResourceCommand');
+  });
+
   it('a physical id that does not match the read model is refused before any Omics call', async () => {
     models.set('999', { ...models.get('8789728')! });
     await expect(
@@ -213,6 +272,7 @@ describe('planOmicsWorkflowUpdate', () => {
       [{ op: 'add' as const, path: '/Main', value: 'x' }],
       [{ op: 'add' as const, path: '/Description/x', value: 'x' }],
       [{ op: 'remove' as const, path: '/Description/x' }],
+      [{ op: 'add' as const, path: '/Tags/k/x', value: 'x' }],
     ]) {
       expect(planOmicsWorkflowUpdate(WF, patch, previous, { Description: 'x', Main: 'x' })).toBeUndefined();
     }
@@ -221,6 +281,19 @@ describe('planOmicsWorkflowUpdate', () => {
     expect(
       planOmicsWorkflowUpdate(WF, [{ op: 'add', path: '/StorageCapacity', value: 2 }], {}, { StorageCapacity: 2 })
     ).toBeUndefined();
+  });
+
+  it('a version storage type goes with the declared capacity', () => {
+    const desired = { StorageType: 'STATIC', StorageCapacity: 1200 };
+    expect(
+      planOmicsWorkflowUpdate(WFV, [{ op: 'replace', path: '/StorageType', value: 'STATIC' }], {}, desired)
+    ).toEqual({ fields: { storageType: 'STATIC', storageCapacity: 1200 }, tagSet: {}, untag: [] });
+  });
+
+  it('one tag key of the #8098 re-send is taken', () => {
+    expect(
+      planOmicsWorkflowUpdate(WF, [{ op: 'add', path: '/Tags/k', value: 'v' }], previous, previous, true)
+    ).toEqual({ fields: {}, tagSet: { k: 'v' }, untag: [] });
   });
 
   it('re-tags every desired key when Tags are unsettled (#8098)', () => {
