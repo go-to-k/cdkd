@@ -12,7 +12,18 @@
 import { afterEach, describe, it, expect, vi } from 'vite-plus/test';
 import { RedshiftClient } from '@aws-sdk/client-redshift';
 import { applyRevertUpdate } from '../../../src/cli/commands/drift/revert-apply.js';
-import type { ApplyRevertUpdateArgs } from '../../../src/cli/commands/drift/revert-outcome.js';
+import {
+  revertDriftedOutcome,
+  type ApplyRevertUpdateArgs,
+} from '../../../src/cli/commands/drift/revert-outcome.js';
+import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
+import type { DriftOutcome } from '../../../src/cli/commands/drift/outcome.js';
+import type {
+  RevertDriftedOutcomeArgs,
+  RevertTally,
+} from '../../../src/cli/commands/drift/revert.js';
+import { DriftSecretResolvers } from '../../../src/cli/commands/drift/secret-resolution.js';
+import { ConsoleLogger } from '../../../src/utils/logger.js';
 import {
   offFeatureKeysWithoutReader,
   revertBagWithoutOffFeatureSettings,
@@ -27,7 +38,7 @@ const WINDOW = 'sun:08:00-sun:08:30';
 
 afterEach(() => vi.restoreAllMocks());
 
-function loggingStatus(answer: boolean | Error) {
+function loggingStatus(answer: boolean | Error | undefined) {
   return vi.spyOn(RedshiftClient.prototype, 'send').mockImplementation(((command: {
     constructor: { name: string };
     input: unknown;
@@ -36,7 +47,7 @@ function loggingStatus(answer: boolean | Error) {
     expect(command.input).toEqual({ ClusterIdentifier: 'c' });
     return answer instanceof Error
       ? Promise.reject(answer)
-      : Promise.resolve({ LoggingEnabled: answer });
+      : Promise.resolve(answer === undefined ? {} : { LoggingEnabled: answer });
   }) as never);
 }
 
@@ -130,11 +141,21 @@ describe('drift --revert and a setting the read model keeps for an off feature (
     expect(r.desired?.['LoggingProperties']).toEqual(LOGGED);
   });
 
-  it('sends nothing and fails the resource when the logging status cannot be read', async () => {
-    loggingStatus(Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' }));
-    const r = await revert({ template, aws: LOGGED });
-    expect(r.update).not.toHaveBeenCalled();
-    expect(r.tally.totalFailed).toBe(1);
+  it('sends nothing and fails the resource, naming the permission, when the logging status cannot be read', async () => {
+    for (const answer of [
+      Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' }),
+      undefined, // a successful answer without LoggingEnabled
+    ]) {
+      loggingStatus(answer);
+      const r = await revert({ template, aws: LOGGED });
+      expect(r.update).not.toHaveBeenCalled();
+      expect(r.tally.totalFailed).toBe(1);
+      const said = [...r.logger.warn.mock.calls, ...r.logger.error.mock.calls]
+        .map((c) => String(c[0]))
+        .join('\n');
+      expect(said).toContain('redshift:DescribeLoggingStatus');
+      vi.restoreAllMocks();
+    }
   });
 
   it('asks nothing for a template value that holds a setting: a drifted declared value is restored', async () => {
@@ -156,6 +177,92 @@ describe('drift --revert and a setting the read model keeps for an off feature (
     const sdk = await revert({ template, aws: LOGGED, cc: false });
     expect(sdk.desired?.['LoggingProperties']).toEqual(LOGGED);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('takes the route the registry resolves, not the recorded one, from detection to the update', async () => {
+    // A legacy record carries no route; the registry resolves Cloud Control.
+    const region = 'us-east-1';
+    const producerRegions = { regions: [region], complete: true };
+    const quiet = new ConsoleLogger('error', false);
+    const recorded = { ClusterIdentifier: 'c', PreferredMaintenanceWindow: WINDOW, LoggingProperties: LOGGED };
+    const resource = {
+      physicalId: 'c',
+      resourceType: RS,
+      properties: template,
+      observedProperties: recorded,
+      attributes: {},
+      dependencies: [],
+    } as unknown as ResourceState;
+    for (const [route, expectDropped] of [
+      ['cc-api', true],
+      ['sdk', false],
+    ] as const) {
+      const send = loggingStatus(false);
+      const update = vi.fn<ResourceProvider['update']>(() =>
+        Promise.resolve({ physicalId: 'c', wasReplaced: false, attributes: {} })
+      );
+      const provider = { update } as unknown as ResourceProvider;
+      const outcomes: DriftOutcome[] = [];
+      await compareDriftReadback({
+        region,
+        resource,
+        aws: { ...recorded, PreferredMaintenanceWindow: 'tue:06:00-tue:06:30' },
+        provider,
+        logicalId: 'C',
+        outcomes,
+        logger: quiet,
+        producerRegions,
+        secretResolvers: new DriftSecretResolvers(region),
+        stackSecretNames: new Map(),
+        printing: new Map(),
+        secrets: new Map(),
+        resolvePrincipalUniqueId: async () => undefined,
+        readOnlyPathsLookup: Promise.resolve([]),
+      } as unknown as Parameters<typeof compareDriftReadback>[0]);
+      const outcome = outcomes[0]!;
+      expect(outcome.kind).toBe('drifted');
+      const tally: RevertTally = {
+        totalFailed: 0,
+        totalSucceeded: 0,
+        totalUnsupported: 0,
+        totalUnresolvable: 0,
+        totalSiblingRefused: 0,
+        reverted: [],
+      };
+      await revertDriftedOutcome({
+        logger: quiet,
+        tally,
+        outcome,
+        stackTypes: new Set([RS]),
+        report: {
+          stackName: 'S',
+          region,
+          outcomes: [outcome],
+          producerRegions,
+          etag: 'etag',
+          migrationPending: false,
+          warnings: [],
+          state: { version: 7, stackName: 'S', region, resources: { C: resource }, outputs: {}, lastModified: 0 },
+        },
+        scope: {
+          registry: { getProviderFor: () => ({ provider, provisionedBy: route }) },
+        } as unknown as RevertDriftedOutcomeArgs['scope'],
+        revertSecretResolvers: new DriftSecretResolvers(region),
+        revertProducerRegions: producerRegions,
+        narrowedByLogicalId: new Map(),
+        reRecordedByLogicalId: new Map(),
+        settledByRevert: new Map(),
+        writeOnlyResend: [],
+        writeOnlyLookupFailed: false,
+        createOnlyDrift: [],
+        unsetKeys: undefined,
+      } as unknown as RevertDriftedOutcomeArgs);
+      expect(update, route).toHaveBeenCalledTimes(1);
+      const desired = update.mock.calls[0]![3] as Record<string, unknown>;
+      expect(Object.hasOwn(desired, 'LoggingProperties'), route).toBe(!expectDropped);
+      expect(send.mock.calls.length, route).toBe(expectDropped ? 1 : 0);
+      vi.restoreAllMocks();
+    }
   });
 
   it('decides the asked keys from bag and template, over every shape', () => {

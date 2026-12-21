@@ -24,6 +24,11 @@ import {
 /** Whether the feature a key configures is on, read from the feature's own API. */
 export type OffFeatureLiveState = (physicalId: string, region: string) => Promise<boolean>;
 
+/** The IAM action each type's reader calls, named in the refusal. */
+const OFF_FEATURE_READ_ACTION: Readonly<Record<string, string>> = {
+  'AWS::Redshift::Cluster': 'redshift:DescribeLoggingStatus',
+};
+
 /** One reader per key of {@link CC_READ_MODEL_OFF_FEATURE_SETTINGS}; a test holds the two in step. */
 export const OFF_FEATURE_LIVE_STATE: Readonly<
   Record<string, Readonly<Record<string, OffFeatureLiveState>>>
@@ -35,7 +40,10 @@ export const OFF_FEATURE_LIVE_STATE: Readonly<
         const out = await client.send(
           new DescribeLoggingStatusCommand({ ClusterIdentifier: physicalId })
         );
-        return out.LoggingEnabled === true;
+        if (typeof out.LoggingEnabled !== 'boolean') {
+          throw new Error('DescribeLoggingStatus answered without LoggingEnabled');
+        }
+        return out.LoggingEnabled;
       } finally {
         client.destroy();
       }
@@ -70,8 +78,9 @@ export async function revertBagWithoutOffFeatureSettings(args: {
     } catch (error) {
       throw new Error(
         `${args.resourceType}: cdkd could not read whether the feature ${key} configures is on ` +
-          `(${describeAwsFailure(error).detail}), so nothing was sent. Cloud Control's read model keeps ` +
-          `${key} after the feature is turned off, and sending it would turn the feature back on (go-to-k/cdkd#8807). Re-run the revert.`
+          `(${describeAwsFailure(error).detail}), so this revert sent no update. Cloud Control's read model keeps ` +
+          `${key} after the feature is turned off: sending it could turn the feature on, and leaving it out could turn it off (go-to-k/cdkd#8807). ` +
+          `If access was denied, grant ${OFF_FEATURE_READ_ACTION[args.resourceType] ?? 'the read'}; then re-run the revert.`
       );
     }
     if (!on) dropped.push(key);
