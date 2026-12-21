@@ -17,6 +17,7 @@ import {
   isMaskLeaf,
   mentionsDynamicReference,
 } from '../deployment/secret-redaction/recorded-secrecy.js';
+import { readsInPlaceMovedValue } from './diff-calculator/in-place-promotion.js';
 import { referencedLogicalIds } from './refactor-pairing.js';
 
 /** A previewed value: known, or decided only by the producer's deploy. */
@@ -189,7 +190,9 @@ function isScalar(value: unknown): value is Scalar {
  *
  * - An output referencing a resource the deploy creates or replaces, or a
  *   nested stack it updates (`Outputs.*`), is UNKNOWN: its `Ref` /
- *   `Fn::GetAtt` resolved here against the old record.
+ *   `Fn::GetAtt` resolved here against the old record. So is one reading an
+ *   attribute or physical id an in-place update may move, by the rule that
+ *   promotes a same-stack reader (`readsInPlaceMovedValue`, go-to-k/cdkd#8789).
  * - So is one that failed to resolve because it reads another stack's output:
  *   that stack, diffed earlier in this run, previews it as unknown.
  * - Otherwise an output whose desired value differs from the stored one is
@@ -232,7 +235,12 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
       'output'
     );
     let previewed: PreviewedValue | undefined;
-    if ([...refs].some((id) => renewed.has(id))) {
+    // go-to-k/cdkd#8789: an attribute or physical id an in-place update may
+    // move counts as a renewed one, by the rule a same-stack reader follows.
+    if (
+      [...refs].some((id) => renewed.has(id)) ||
+      readsInPlaceMovedValue(value, input.changes, input.conditions)
+    ) {
       previewed = { kind: 'unknown', producerStack };
     } else if (Object.hasOwn(input.desiredOutputs, outputName)) {
       const desired = input.desiredOutputs[outputName];

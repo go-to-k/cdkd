@@ -14,17 +14,27 @@ interface PhaseProps extends cdk.StackProps {
 /** Exports a queue's ARN and URL (CDK's automatic strong references). */
 export class ProducerStack extends cdk.Stack {
   readonly queue: sqs.Queue;
+  readonly valueParam: ssm.StringParameter;
   constructor(scope: Construct, id: string, props: PhaseProps) {
     super(scope, id, props);
     this.queue = new sqs.Queue(this, 'Queue', {
       queueName: props.updated ? 'cdkd-integ-export-in-use-q2' : 'cdkd-integ-export-in-use-q1',
+    });
+    // go-to-k/cdkd#8789: phase 2 updates the parameter IN PLACE, so the
+    // exported `Fn::GetAtt Value` moves without a replacement.
+    this.valueParam = new ssm.StringParameter(this, 'ValueParam', {
+      stringValue: props.updated ? 'v2' : 'v1',
     });
   }
 }
 
 /** Imports the queue's ARN and URL into two SSM parameters. */
 export class ConsumerStack extends cdk.Stack {
-  constructor(scope: Construct, id: string, props: cdk.StackProps & { queue: sqs.Queue }) {
+  constructor(
+    scope: Construct,
+    id: string,
+    props: cdk.StackProps & { queue: sqs.Queue; valueParam: ssm.StringParameter }
+  ) {
     super(scope, id, props);
     new ssm.StringParameter(this, 'QueueArn', {
       parameterName: '/cdkd-integ/export-in-use/queue-arn',
@@ -44,6 +54,14 @@ export class ConsumerStack extends cdk.Stack {
           { Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' },
         ],
       },
+    });
+    // Named after an imported attribute an in-place update of the producer
+    // moves: `cdkd diff` over both stacks must show its replacement
+    // (go-to-k/cdkd#8789).
+    new ssm.CfnParameter(this, 'NamedByValue', {
+      name: `/cdkd-integ/export-in-use/by-value-${props.valueParam.stringValue}`,
+      type: 'String',
+      value: 'x',
     });
   }
 }

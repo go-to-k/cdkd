@@ -5,9 +5,12 @@
 # together with the consumer goes through.
 #
 # Stacks (lib/stacks.ts):
-#   CdkdExportInUseProd        SQS queue; CDK auto-exports its ARN and URL.
-#   CdkdExportInUseCons        two SSM parameters importing them, and one named
-#                              IAM role named after the imported queue name.
+#   CdkdExportInUseProd        SQS queue; CDK auto-exports its ARN and URL. An
+#                              SSM parameter (v1, phase 2 v2: an in-place
+#                              update) whose GetAtt Value is exported too.
+#   CdkdExportInUseCons        two SSM parameters importing them, one named
+#                              IAM role named after the imported queue name, and
+#                              one SSM parameter named after the imported Value.
 #   CdkdExportInUseEmbraceProd SSM parameter, plus (phase 1) an S3 bucket whose
 #                              name CDK auto-exports.
 #   CdkdExportInUseEmbraceCons SSM parameter importing it (phase 1) or holding
@@ -30,7 +33,9 @@
 #      consumer and "remove"; the bucket still exists.
 #   3b. Phase 2 `cdkd diff` of producer + consumer, --fail-on destructive:
 #      exit 1, listing the consumer's queue-named parameter as replaced and its
-#      two parameters as changed (go-to-k/cdkd#6796); nothing is deployed.
+#      two parameters as changed (go-to-k/cdkd#6796), and its Value-named
+#      parameter as replaced though the producer only updates in place
+#      (go-to-k/cdkd#8789); nothing is deployed.
 #   4. Phase 2 deploy --all: succeeds; the consumer parameters hold q2's ARN /
 #      URL, q1 is gone, the embrace consumer holds the literal and the bucket
 #      is gone.
@@ -96,6 +101,8 @@ P_EMBRACE="/cdkd-integ/export-in-use/embrace-bucket"
 P_KEEP="/cdkd-integ/export-in-use/embrace-keep"
 R_NAMED1="cdkd-integ-eiu-${Q1}"
 R_NAMED2="cdkd-integ-eiu-${Q2}"
+P_BYVAL1="/cdkd-integ/export-in-use/by-value-v1"
+P_BYVAL2="/cdkd-integ/export-in-use/by-value-v2"
 
 cleanup() {
   local rc=$?
@@ -109,7 +116,7 @@ cleanup() {
     url=$(aws sqs get-queue-url --queue-name "${q}" --region "${AWS_REGION}" --query QueueUrl --output text 2>/dev/null)
     [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${AWS_REGION}" >/dev/null 2>&1
   done
-  for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}"; do
+  for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_BYVAL1}" "${P_BYVAL2}"; do
     aws ssm delete-parameter --name "${p}" --region "${AWS_REGION}" >/dev/null 2>&1
   done
   for lg in ${CR_LOG_GROUPS}; do
@@ -169,6 +176,7 @@ echo "==> Step 1: deploy --all (phase 1)"
 ${CDKD} deploy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
 expect_eq "consumer's queue ARN" "$(param "${P_ARN}")" "$(queue_arn "${Q1}")"
 expect_eq "consumer's queue URL" "$(param "${P_URL}")" "$(queue_url "${Q1}")"
+expect_eq "consumer's Value-named parameter" "$(param "${P_BYVAL1}")" "x"
 BUCKET=$(param "${P_EMBRACE}")
 aws s3api head-bucket --bucket "${BUCKET}" --region "${AWS_REGION}"
 
@@ -264,6 +272,10 @@ if ! grep -qE "^  ${CONS}: AWS::IAM::Role .*NamedByQueue.* will be replaced" <<<
   echo "FAIL: the diff does not list ${CONS}'s NamedByQueue as replaced" >&2
   exit 1
 fi
+if ! grep -qE "^  ${CONS}: AWS::SSM::Parameter .*NamedByValue.* (will|may) be replaced" <<<"${DIFF_OUT}"; then
+  echo "FAIL: the diff does not list ${CONS}'s NamedByValue as replaced (go-to-k/cdkd#8789)" >&2
+  exit 1
+fi
 if grep -q "No changes detected for stack ${CONS}" <<<"${DIFF_OUT}"; then
   echo "FAIL: the diff previews ${CONS} as unchanged" >&2
   exit 1
@@ -278,6 +290,8 @@ expect_eq "consumer's queue URL" "$(param "${P_URL}")" "$(queue_url "${Q2}")"
 assert_gone "${Q1} survived its replacement" aws sqs get-queue-url --queue-name "${Q1}" --region "${AWS_REGION}"
 aws iam get-role --role-name "${R_NAMED2}" --query Role.RoleName --output text >/dev/null
 assert_gone "role ${R_NAMED1} survived its replacement" aws iam get-role --role-name "${R_NAMED1}"
+expect_eq "consumer's Value-named parameter" "$(param "${P_BYVAL2}")" "x"
+assert_gone "parameter ${P_BYVAL1} survived its replacement" aws ssm get-parameter --name "${P_BYVAL1}" --region "${AWS_REGION}"
 expect_eq "embrace consumer's value" "$(param "${P_EMBRACE}")" "inlined"
 assert_gone "bucket ${BUCKET} survived its removal" aws s3api head-bucket --bucket "${BUCKET}" --region "${AWS_REGION}"
 
@@ -288,7 +302,7 @@ for s in "${PROD}" "${CONS}" "${EPROD}" "${ECONS}" "${CRPROD}" "${CRCONS}"; do
     --key "cdkd/${s}/${AWS_REGION}/state.json"
 done
 assert_gone "${Q2} survived destroy" aws sqs get-queue-url --queue-name "${Q2}" --region "${AWS_REGION}"
-for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}"; do
+for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_BYVAL2}"; do
   assert_gone "parameter ${p} survived destroy" aws ssm get-parameter --name "${p}" --region "${AWS_REGION}"
 done
 assert_gone "role ${R_NAMED2} survived destroy" aws iam get-role --role-name "${R_NAMED2}"

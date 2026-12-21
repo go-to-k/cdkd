@@ -179,7 +179,10 @@ deleted when it is in it.
 `cdkd diff ProducerStack ConsumerStack` previews the same run: the consumer
 reads the export as the producer's deploy will publish it, shown as
 `(known after deploy)` when it comes from a resource the producer creates or
-replaces. So `--fail-on destructive` and `--fail-on broadening` see a consumer
+replaces, or from an attribute an in-place update of the producer can change
+(an SSM parameter's `Value`, a launch template's `LatestVersionNumber`, a
+custom resource's data), as a reader of that attribute in the producer itself
+is marked `[attribute propagated]`. So `--fail-on destructive` and `--fail-on broadening` see a consumer
 resource the new value replaces, or an IAM statement it widens. A diff of the
 consumer alone reads the producer's current state.
 
