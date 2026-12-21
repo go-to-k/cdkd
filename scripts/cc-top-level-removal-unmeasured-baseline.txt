@@ -185,7 +185,7 @@ AWS::CodeBuild::Fleet ComputeConfiguration
 AWS::CodeCommit::Repository KmsKeyId RepositoryName
 AWS::CodeConnections::Connection Tags
 AWS::CodeConnections::Host Tags VpcConfiguration
-AWS::CodeDeploy::DeploymentGroup Deployment
+AWS::CodeDeploy::DeploymentGroup Deployment DeploymentQueue
 AWS::CodeStarConnections::Connection Tags
 AWS::CodeStarConnections::RepositoryLink EncryptionKeyArn Tags
 AWS::CodeStarConnections::SyncConfiguration PublishDeploymentStatus TriggerResourceUpdateOn
