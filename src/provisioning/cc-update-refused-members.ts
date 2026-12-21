@@ -42,7 +42,7 @@
  * Plan-time only, as `cc-write-only-removals.ts`: a rollback replay never passes
  * the plan checks, and meets the Cloud Control refusal itself.
  */
-import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
+import type { ResourceChange, ResourceState } from '../types/state.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 import { REVERT_RECREATE_REMEDY } from './revert-no-replace.js';
@@ -374,10 +374,6 @@ function mayResolveUnchanged(pc: { oldValue?: unknown; newValue?: unknown }): bo
   return sides.some((value) => mentionsMask(value) || valueMentionsDynamicReference(value));
 }
 
-function isPropagated(pc: PropertyChange): boolean {
-  return pc.inPlacePropagated === true || pc.replacementPropagated === true;
-}
-
 /** One row a plan's in-place Cloud Control update meets. */
 export interface CcUpdateRefusedMemberHit {
   readonly logicalId: string;
@@ -425,10 +421,12 @@ export function findCcUpdateRefusedMembers(input: {
     if (record === undefined || record.resourceType !== change.resourceType) continue;
     if (input.recreateTargetIds?.has(logicalId) === true) continue;
     const propertyChanges = change.propertyChanges ?? [];
-    // A propagated change's `requiresReplacement` is a ceiling the deploy
-    // drops when the read value did not move (go-to-k/cdkd#3662): until then
-    // the resource is updated in place, as `cdkd diff` routes it.
-    if (propertyChanges.some((pc) => pc.requiresReplacement && !isPropagated(pc))) continue;
+    // A propagated `requiresReplacement` is a ceiling the deploy drops only
+    // when the read value did not move (go-to-k/cdkd#3662). A plan cannot tell
+    // which, and a replacement creates the new copy, so the ceiling is read as
+    // a replacement: refusing it would block a deploy CloudFormation applies,
+    // where leaving it lets AWS refuse the rarer unmoved case, as before #8754.
+    if (propertyChanges.some((pc) => pc.requiresReplacement)) continue;
     // Only a row the deploy sends to the provider: an attribute-only UPDATE
     // (a policy toggle) calls no provider, a row whose every difference
     // involves a dynamic reference or a mask may resolve to no change, and an

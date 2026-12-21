@@ -177,7 +177,7 @@ describe('which Project updates reach the refusal (#8754)', () => {
     ).toBe(0);
   });
 
-  it('refuses a certain change beside a replacement ceiling, which the deploy may drop', () => {
+  it('leaves a replacement ceiling alone: the read value may move, and the project is re-created', () => {
     expect(
       refusedWith([
         { path: 'Description', oldValue: 'old', newValue: 'new', requiresReplacement: false },
@@ -187,6 +187,34 @@ describe('which Project updates reach the refusal (#8754)', () => {
           newValue: getAtt,
           requiresReplacement: true,
           inPlacePropagated: true,
+        },
+      ])
+    ).toBe(0);
+  });
+
+  it('leaves the project of a replaced domain alone: its new DomainIdentifier re-creates it', () => {
+    expect(
+      refusedWith([
+        {
+          path: 'DomainIdentifier',
+          oldValue: 'dzd_old',
+          newValue: { 'Fn::GetAtt': ['Domain', 'Id'] },
+          requiresReplacement: true,
+          replacementPropagated: true,
+        },
+      ])
+    ).toBe(0);
+  });
+
+  it('refuses a mutable value naming a replaced resource: its new id is sent in place', () => {
+    expect(
+      refusedWith([
+        {
+          path: 'Description',
+          oldValue: 'arn:old',
+          newValue: { 'Fn::GetAtt': ['Other', 'Arn'] },
+          requiresReplacement: false,
+          replacementPropagated: true,
         },
       ])
     ).toBe(1);
