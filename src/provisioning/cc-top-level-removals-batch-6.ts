@@ -4,6 +4,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-6 (dated in scripts/cfn-verdicts.ts)
  */
+import { refused12 } from './cc-top-level-removals-batch-12.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -128,7 +129,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
   ['AWS::MediaLive::CloudWatchAlarmTemplateGroup', { Description: KEPT }],
   ['AWS::MediaLive::EventBridgeRuleTemplate', { Description: KEPT, EventTargets: RESET_9 }],
   ['AWS::MediaLive::EventBridgeRuleTemplateGroup', { Description: KEPT }],
-  ['AWS::MediaLive::InputSecurityGroup', { Tags: RESET }],
+  [
+    'AWS::MediaLive::InputSecurityGroup',
+    {
+      WhitelistRules: refused12(
+        'MediaLive requires at least one whitelist rule in an input security group',
+        'keep at least one entry in WhitelistRules'
+      ),
+      Tags: RESET,
+    },
+  ],
   // Batch 7 added input switching and output headers.
   [
     'AWS::MediaPackageV2::Channel',
@@ -143,6 +153,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
   [
     'AWS::MediaTailor::SourceLocation',
     {
+      AccessConfiguration: refused12(
+        'MediaTailor does not allow changing the access configuration of an existing source location',
+        'keep AccessConfiguration or create a new source location'
+      ),
       SegmentDeliveryConfigurations: RESET,
       Tags: RESET,
       DefaultSegmentDeliveryConfiguration: RESET_9,

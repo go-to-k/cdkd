@@ -26,8 +26,8 @@
      VerificationPatch  Before #8326, removes the verification setting
                   when omitted. KeepLastVerification keeps it if the
                   desired side has no remaining MFA factor setting
-                  (cc-top-level-removals.ts:797,
-                  cc-top-level-removals-batch-8.ts:205).
+                  (cc-top-level-removals.ts:775,
+                  cc-top-level-removals-batch-8.ts:206).
      CaptureTags  A tag update observes the live verification setting,
                   including a value set outside the stack.
      AddFactor    After the declaration was removed, adding

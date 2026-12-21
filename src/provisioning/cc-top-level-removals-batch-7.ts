@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -98,6 +99,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::Bedrock::DataAutomationProject',
     {
+      CustomOutputConfiguration: RESET_12,
       OverrideConfiguration: RESET,
       ProjectDescription: RESET,
       StandardOutputConfiguration: refused(
@@ -110,6 +112,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::Bedrock::Guardrail',
     {
+      CrossRegionConfig: RESET_12,
       ContentPolicyConfig: RESET,
       ContextualGroundingPolicyConfig: RESET,
       Description: RESET,
@@ -216,9 +219,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::MediaPackageV2::OriginEndpoint',
     {
+      ForceEndpointErrorConfiguration: RESET_12,
       Description: RESET,
-      HlsManifests: RESET,
-      LowLatencyHlsManifests: RESET,
+      // #8040 batch 12: removal succeeds only with another nonempty
+      // manifest list. An empty sibling still fails with NUM_MANIFESTS_LOW,
+      // so neither HLS list is an unconditional reset.
       Segment: RESET,
       StartoverWindowSeconds: RESET,
       StreamNameOutputMode: refused(
@@ -232,6 +237,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::MediaTailor::PlaybackConfiguration',
     {
+      AdConditioningConfiguration: RESET_12,
+      AdsPersonalizationTimeouts: RESET_12,
+      Bumper: RESET_12,
+      ConfigurationAliases: RESET_12,
+      LogConfiguration: refused12(
+        'MediaTailor rejects removal of LogConfiguration with “PlaybackConfigurationName must be provided” even with Name unchanged',
+        'keep LogConfiguration and update its settings explicitly'
+      ),
+      SlateAdUrl: RESET_12,
       AdDecisionServerConfiguration: RESET,
       AdsPersonalizationConcurrency: RESET,
       AvailSuppression: RESET,
@@ -297,7 +311,14 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   ['AWS::ResilienceHubV2::System', { Description: KEPT, Tags: RESET }],
   ['AWS::ResilienceHubV2::UserJourney', { Description: KEPT, PolicyArn: KEPT }],
   ['AWS::SageMaker::ModelCard', { Tags: RESET }],
-  ['AWS::SageMaker::ModelPackage', { CustomerMetadataProperties: RESET }],
+  [
+    'AWS::SageMaker::ModelPackage',
+    {
+      ModelApprovalStatus: KEPT_12,
+      SkipModelValidation: KEPT_12,
+      CustomerMetadataProperties: RESET,
+    },
+  ],
   ['AWS::Wisdom::KnowledgeBase', { Tags: RESET }],
   [
     'AWS::Wisdom::MessageTemplate',

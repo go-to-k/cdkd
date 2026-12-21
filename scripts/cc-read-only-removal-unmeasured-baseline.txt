@@ -43,6 +43,8 @@ AWS::MSK::Configuration.LatestRevision CreationTime Description Revision
 AWS::MWAA::Environment.LoggingConfiguration DagProcessingLogs.CloudWatchLogGroupArn SchedulerLogs.CloudWatchLogGroupArn TaskLogs.CloudWatchLogGroupArn WebserverLogs.CloudWatchLogGroupArn WorkerLogs.CloudWatchLogGroupArn
 AWS::MediaPackage::Asset.EgressEndpoints *.PackagingConfigurationId *.Url
 AWS::MediaPackage::Channel.HlsIngest ingestEndpoints.*.Id ingestEndpoints.*.Password ingestEndpoints.*.Url ingestEndpoints.*.Username
+AWS::MediaPackageV2::OriginEndpoint.HlsManifests *.Url
+AWS::MediaPackageV2::OriginEndpoint.LowLatencyHlsManifests *.Url
 AWS::MemoryDB::Cluster.ClusterEndpoint Address Port
 AWS::ODB::CloudAutonomousVmCluster.IamRoles *.Status
 AWS::ODB::CloudVmCluster.DbNodes *.BackupIpId *.BackupVnic2Id *.CpuCoreCount *.DbNodeArn *.DbNodeId *.DbNodeStorageSizeInGBs *.DbSystemId *.HostIpId *.Hostname *.MemorySizeInGBs *.Ocid *.Status *.Vnic2Id *.VnicId

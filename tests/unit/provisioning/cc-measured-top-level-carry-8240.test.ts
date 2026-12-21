@@ -43,8 +43,9 @@ describe('measured top-level block removals (#8240)', () => {
       }
     }
     expect(unresolved.sort()).toEqual(baseline('cc-read-only-removal-unmeasured-baseline.txt'));
-    // #8540: +1 TargetGroup QuicCidEncryption, whose members are all read-only.
-    expect(unresolved.length).toBeLessThanOrEqual(65);
+    // #8040 batch 12: tighten the cap to the 62 outstanding rows plus both
+    // MediaPackage V2 HLS lists returned to the baseline.
+    expect(unresolved.length).toBeLessThanOrEqual(64);
     // Other measured outcomes (including refusals and omitted removals)
     // belong to their observed shapes. A new descendant needs a fresh A/B.
     expect(measured.sort()).toEqual([
@@ -58,8 +59,6 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::IoTSiteWise::Asset.AssetHierarchies *.Id',
       'AWS::IoTSiteWise::Asset.AssetProperties *.Id',
       'AWS::IoTSiteWise::AssetModel.AssetModelHierarchies *.Id',
-      'AWS::MediaPackageV2::OriginEndpoint.HlsManifests *.Url',
-      'AWS::MediaPackageV2::OriginEndpoint.LowLatencyHlsManifests *.Url',
       'AWS::RDS::DBCluster.MasterUserSecret SecretArn',
       'AWS::RDS::DBInstance.MasterUserSecret SecretArn',
       'AWS::Route53Resolver::FirewallRuleGroup.FirewallRules *.FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId *.FirewallThreatProtectionId *.Status',
