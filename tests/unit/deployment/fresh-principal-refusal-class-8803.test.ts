@@ -171,7 +171,7 @@ const words = fc
   .map((ws) => ws.join(' '));
 const shapes = fc.constantFrom(...(Object.keys(SHAPES) as Shape[]));
 const seeds = fc.nat({ max: 1_000 });
-// The whole window: a principal created just inside it still gets the full budget.
+// The whole window: a principal created just inside it still gets its first retry.
 const ages = fc.integer({ min: 0, max: FRESH_PRINCIPAL_OPAQUE_WINDOW_MS - 1 });
 
 /** A failure the wording tables do not retry on their own (the class this test is about). */

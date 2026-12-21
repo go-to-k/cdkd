@@ -882,6 +882,7 @@ describe('fresh-role consumer ledger (#8049)', () => {
   // fails on the first attempt.
   const ccFailure = (code: string, text: string): Error =>
     Object.assign(new Error(`CREATE failed for R: ${text}`), {
+      name: 'CloudControlOperationFailedError',
       ccOperation: 'CREATE',
       ccErrorCode: code,
       physicalId: 'r-remnant',

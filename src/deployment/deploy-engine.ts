@@ -780,9 +780,15 @@ export class DeployEngine {
    * type is recorded; the predicate reads only the IAM types' records.
    */
   /** @internal */
-  recordInlinePolicyWrite(logicalId: string, write: InlinePolicyWrite): void {
+  recordInlinePolicyWrite(
+    logicalId: string,
+    write: InlinePolicyWrite,
+    // #8803: whether the provider created the principal; differs from `write`
+    // when an in-place update replaced it.
+    provenance: InlinePolicyWrite = write
+  ): void {
     this.inlinePolicyWriters.set(logicalId, write);
-    this.freshPrincipalWrites.noteWrite(this.deployChanges, logicalId, write);
+    this.freshPrincipalWrites.noteWrite(this.deployChanges, logicalId, provenance);
   }
 
   /** @internal */
