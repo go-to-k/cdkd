@@ -54,8 +54,6 @@ ROLE="cdkd-rorb-harness-role"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG=""
 MEMORY_ID=""
-# Set once the pre-checks passed: the trap deletes AWS resources only then.
-DEPLOY_STARTED=""
 
 # An ARN printed in a failure names the account: mask it.
 mask() { sed -E 's/:[0-9]{12}:/:<ACCOUNT_ID>:/g'; }
@@ -86,10 +84,6 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -n "${LOG}" ] && rm -f "${LOG}"
-  if [ -z "${DEPLOY_STARTED}" ]; then
-    set -eu
-    return 0
-  fi
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   local i out id
   aws lightsail delete-instance --instance-name "${INSTANCE}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -129,14 +123,13 @@ cleanup() {
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
-# Only now may the cleanup delete this fixture's fixed-name resources: a
-# missing bucket or build above exits before anything was touched.
-DEPLOY_STARTED=1
-LOG="$(mktemp)"
+# The traps come only now, so a missing bucket or build above exits before
+# the cleanup deletes any of this fixture's fixed-name resources.
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 echo "==> Pre-run cleanup"; cleanup
+LOG="$(mktemp)"
 
 deploy() { # usage: deploy <phase>
   RORB_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes

@@ -19,7 +19,8 @@
 import type { ResourceState } from '../../types/state.js';
 import { MERGE_SEMANTICS_KEYS } from '../unsettled-convergence.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
-import { ccKeptRemovalKeysToOmit } from '../../provisioning/cc-top-level-removals.js';
+import { ccUnsentRemovalReaddKeys } from '../../provisioning/cc-kept-removal-revert.js';
+import { holdsOnlyReadOnlyMembers } from '../../provisioning/cc-read-only-removal-proof.js';
 
 /** The revert's unsettled context, as `unsettledContextOf` returns it. */
 interface UnsettledContext {
@@ -61,9 +62,11 @@ export function snapshotReadModelKeys(record: ResourceState): Set<string> {
  * reverted update sent) omits, and the keys the restored snapshot proves the
  * Cloud Control read returns (`UpdateContext.restoredReadModelKeys`).
  * Unchanged otherwise, or when either bag is missing. A removal the forward
- * update never sent (a measured `omitRemoval` row, `ccKeptRemovalKeysToOmit`)
- * is not named: AWS kept the value and the revert leaves it out of its patch
- * (`dropUnsentReadds`), so there is nothing to confirm (go-to-k/cdkd#8797).
+ * update never sent is not named, as AWS kept the value and there is nothing
+ * to confirm (go-to-k/cdkd#8797): a measured `omitRemoval` row (the revert's
+ * own `ccUnsentRemovalReaddKeys`, which `dropUnsentReadds` leaves out of its
+ * patch), and a value holding read-only members only, which the update drops
+ * from both sides (`dropDeclaredReadOnlyPaths`).
  */
 export function withForwardRemovals<C extends UnsettledContext>(
   context: C,
@@ -73,11 +76,13 @@ export function withForwardRemovals<C extends UnsettledContext>(
 ): C & { unsettledProperties?: ReadonlySet<string>; restoredReadModelKeys?: ReadonlySet<string> } {
   const declared = restored.properties;
   if (revertVia !== 'cc-api' || declared == null || forward == null) return context;
-  const unsent = ccKeptRemovalKeysToOmit(restored.resourceType, forward, declared);
+  const type = restored.resourceType;
+  const unsent = ccUnsentRemovalReaddKeys(type, declared, forward, { replayingState: true });
   const removed = Object.keys(declared).filter(
     (name) =>
       !MERGE_SEMANTICS_KEYS.has(name) &&
       !unsent.has(name) &&
+      !holdsOnlyReadOnlyMembers(type, name, declared[name]) &&
       declared[name] != null &&
       forward[name] == null
   );

@@ -62,6 +62,18 @@ function writablePart(resourceType: string, property: string, value: unknown): u
   return bag[property];
 }
 
+/**
+ * Whether `value` of top-level `property` holds read-only members only: the
+ * update drops them from both sides, so a removal of it sends no `remove`.
+ */
+export function holdsOnlyReadOnlyMembers(
+  resourceType: string,
+  property: string,
+  value: unknown
+): boolean {
+  return value != null && writablePart(resourceType, property, value) === undefined;
+}
+
 /** The value at `path` under `root`, through plain objects only. */
 function valueAt(root: unknown, path: readonly string[]): unknown {
   let node = root;

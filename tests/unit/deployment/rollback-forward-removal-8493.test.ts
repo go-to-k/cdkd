@@ -218,6 +218,9 @@ describe('withForwardRemovals (go-to-k/cdkd#8493)', () => {
     // Only the unsent removal: nothing to confirm, the context is unchanged.
     const onlyUnsent = { ...restored, properties: { InstanceName: 'i', Networking: { Ports: [] } } };
     expect(withForwardRemovals({}, onlyUnsent, { InstanceName: 'i' }, 'cc-api')).toEqual({});
+    // A value holding read-only members only: the update drops it, no remove is sent.
+    const readOnlyOnly = { ...restored, properties: { InstanceName: 'i', Location: { RegionName: 'us-east-1' }, Note: 'n' } };
+    expect(withForwardRemovals({}, readOnlyOnly, { InstanceName: 'i' }, 'cc-api').unsettledProperties).toEqual(new Set(['Note']));
   });
 
   it('adds each name the restored record declares and the forward bag omits, Cloud Control only', () => {
