@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
@@ -335,6 +336,59 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
     expect(unspellable.warnings).toEqual([]);
   });
 
+  it('warns when only a mixed assignment of many unsettled conditions drops every refused key', async () => {
+    const names = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'];
+    const template: CloudFormationTemplate = {
+      Resources: {
+        A: {
+          Type: 'AWS::ApiGateway::Account',
+          Properties: {
+            CloudWatchRoleArn: 'arn:aws:iam::123456789012:role/r',
+            // Lowercase: no flag lifts them. Odd ones drop under true, even under false.
+            ...Object.fromEntries(
+              names.map((n, i) => [
+                `bogus${i}`,
+                { 'Fn::If': i % 2 === 0 ? [n, 'x', { Ref: 'AWS::NoValue' }] : [n, { Ref: 'AWS::NoValue' }, 'x'] },
+              ])
+            ),
+          },
+        },
+      },
+    };
+    const preview = await previewTemplatePreflightRefusals(template, {}, registry(), undefined, identity, {
+      template,
+      conditions: undefined,
+      stillUnknown: names,
+    });
+    expect(preview.blocking).toEqual([]);
+    expect(preview.warnings).toEqual([expect.stringMatching(/^Depending on condition C1, /)]);
+  });
+
+  it('reads each type once, however many times a refusing row is re-checked', async () => {
+    describeType.mockClear();
+    const template: CloudFormationTemplate = {
+      Resources: Object.fromEntries(
+        ['A', 'B'].map((id) => [
+          id,
+          {
+            Type: 'AWS::ApiGateway::Account',
+            Properties: {
+              CloudWatchRoleArn: 'arn:aws:iam::123456789012:role/r',
+              bogus: { 'Fn::If': ['M1', 'x', 'y'] },
+              Bogus: { 'Fn::If': ['M2', 'x', 'y'] },
+            },
+          },
+        ])
+      ),
+    };
+    await previewTemplatePreflightRefusals(template, {}, registry(), undefined, identity, {
+      template,
+      conditions: undefined,
+      stillUnknown: ['M1', 'M2'],
+    });
+    expect(describeType.mock.calls.map(([type]) => type)).toEqual(['AWS::ApiGateway::Account']);
+  });
+
   it('reads a check that crashes (no refusal the template earned) as no refusal', async () => {
     const broken = {} as ProviderRegistry;
     const preview = await previewTemplatePreflightRefusals(
@@ -393,7 +447,7 @@ describe('every caller diffing a template previews the deploy pre-flight (go-to-
   const callers = execFileSync(
     'git',
     ['grep', '-nE', '(computeStackDiff|buildDiffTree)\\(', '--', 'src/'],
-    { encoding: 'utf8' }
+    { encoding: 'utf8', timeout: CONTENDED_CASE_TIMEOUT_MS }
   )
     .split('\n')
     .filter((line) => line !== '' && !/export async function|function buildDiffTree/.test(line));

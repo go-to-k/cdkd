@@ -10,6 +10,7 @@ import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import { partitionByCondition, unsettledConditionOf, type ConditionScope } from './refusals.js';
 import { displayIdent } from '../../../utils/display-safe.js';
 import { injectiveKey } from '../../../state/record-keys.js';
+import { describeTypeWithThrottleRetry } from '../../../provisioning/describe-type.js';
 import { isAcceptedRouteEntry } from '../../options/provisioning-route.js';
 
 /** How `cdkd diff` previews one check of the deploy's template pre-flight. */
@@ -118,22 +119,34 @@ function oneLine(text: string): string {
   return text.replace(/\s*\n\s*/g, ' ').trim();
 }
 
-/** Every condition an `Fn::If` in `value` names that this diff could not settle. */
+/**
+ * Every condition an `Fn::If` in `value` names that this diff could not
+ * settle, mapped to the value that selects its `AWS::NoValue` branch (the
+ * first such `Fn::If` decides; `false` when neither branch is one).
+ */
 function unsettledFnIfConditions(
   value: unknown,
   stillUnknown: readonly string[],
-  found = new Set<string>()
-): Set<string> {
+  found = new Map<string, boolean>()
+): Map<string, boolean> {
   if (stillUnknown.length === 0 || typeof value !== 'object' || value === null) return found;
   const fnIf = Array.isArray(value) ? undefined : (value as Record<string, unknown>)['Fn::If'];
   if (Array.isArray(fnIf) && typeof fnIf[0] === 'string' && stillUnknown.includes(fnIf[0])) {
-    found.add(fnIf[0]);
+    if (!found.has(fnIf[0])) found.set(fnIf[0], isNoValue(fnIf[1]));
   }
   for (const item of Object.values(value)) unsettledFnIfConditions(item, stillUnknown, found);
   return found;
 }
 
-/** Past this many unsettled conditions on one row, only the two uniform assignments are tried. */
+function isNoValue(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as Record<string, unknown>)['Ref'] === 'AWS::NoValue'
+  );
+}
+
+/** Past this many unsettled conditions on one row, only three assignments are tried. */
 const MAX_ASSIGNED_CONDITIONS = 6;
 
 /**
@@ -145,20 +158,25 @@ async function conditionThatMayLiftIt(
   run: CheckRun,
   resource: PropertyCheckResource,
   input: TemplatePreflightInput,
-  unsettled: readonly string[]
+  unsettled: ReadonlyMap<string, boolean>
 ): Promise<string | undefined> {
-  if (unsettled.length === 0) return undefined;
-  // Every assignment up to the cap; past it, the two uniform ones only, so a
-  // refusal no condition touches still blocks.
+  const names = [...unsettled.keys()];
+  if (names.length === 0) return undefined;
+  const assign = (value: (name: string, i: number) => boolean) =>
+    Object.fromEntries(names.map((name, i) => [name, value(name, i)]));
+  // Every assignment up to the cap; past it, the two uniform ones and the one
+  // taking every `AWS::NoValue` branch, so a refusal no condition touches
+  // still blocks and one each removal lifts still warns.
   const assignments =
-    unsettled.length > MAX_ASSIGNED_CONDITIONS
-      ? [0, -1]
-      : Array.from({ length: 1 << unsettled.length }, (_, bits) => bits);
-  for (const bits of assignments) {
-    const conditions = { ...input.conditions };
-    unsettled.forEach((name, i) => (conditions[name] = (bits & (1 << i)) !== 0));
+    names.length > MAX_ASSIGNED_CONDITIONS
+      ? [assign(() => false), assign(() => true), assign((name) => unsettled.get(name)!)]
+      : Array.from({ length: 1 << names.length }, (_, bits) =>
+          assign((_name, i) => (bits & (1 << i)) !== 0)
+        );
+  for (const assignment of assignments) {
+    const conditions = { ...input.conditions, ...assignment };
     if ((await refusalOf(run, [resource], { ...input, conditions })) === undefined) {
-      return unsettled[0];
+      return names[0];
     }
   }
   return undefined;
@@ -203,10 +221,20 @@ export async function previewTemplatePreflightRefusals(
         ? stateResources[logicalId]?.properties
         : undefined,
     }));
+  // One `DescribeType` per type for the whole preview, however many runs.
+  const described = new Map<string, Promise<{ Schema?: string | undefined }>>();
   const input: TemplatePreflightInput = {
     registry,
     conditions,
     allowedUnsupportedProperties: new Set(),
+    describeType: (type) => {
+      let read = described.get(type);
+      if (read === undefined) {
+        read = describeTypeWithThrottleRetry(type);
+        described.set(type, read);
+      }
+      return read;
+    },
   };
   const blocking: Array<readonly [string, string]> = [];
   const warnings: string[] = [];
@@ -223,9 +251,12 @@ export async function previewTemplatePreflightRefusals(
       // Masked BEFORE the line breaks are folded: a value spelled across a
       // line break is still the value.
       const reason = oneLine(maskForLog(raw));
-      const fnIf = await conditionThatMayLiftIt(check.run, resource, input, [
-        ...unsettledFnIfConditions(resource.properties, scope?.stillUnknown ?? []),
-      ]);
+      const fnIf = await conditionThatMayLiftIt(
+        check.run,
+        resource,
+        input,
+        unsettledFnIfConditions(resource.properties, scope?.stillUnknown ?? [])
+      );
       const key = injectiveKey(
         unsettledConditionOf(scope, resource.logicalId) ?? '',
         fnIf ?? '',

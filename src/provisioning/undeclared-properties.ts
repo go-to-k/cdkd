@@ -210,7 +210,7 @@ export const liveRegistrySchemaProperties: LiveSchemaProperties = (resourceType)
   registrySchemaProperties(resourceType, describeTypeWithThrottleRetry);
 
 /** {@link liveRegistrySchemaProperties} reading through `describe`. */
-async function registrySchemaProperties(
+export async function registrySchemaProperties(
   resourceType: string,
   describe: (resourceType: string) => Promise<{ Schema?: string | undefined }>
 ): Promise<ReadonlySet<string> | undefined> {

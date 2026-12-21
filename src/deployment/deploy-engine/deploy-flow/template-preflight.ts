@@ -4,7 +4,11 @@ import {
   type PropertyCheckResource,
   type ResourcePropertyCheckId,
 } from '../../../provisioning/provider-registry/validate.js';
-import { validateUndeclaredProperties } from '../../../provisioning/undeclared-properties.js';
+import {
+  registrySchemaProperties,
+  validateUndeclaredProperties,
+} from '../../../provisioning/undeclared-properties.js';
+import { registryClosedObjects } from '../../../provisioning/nested-undeclared-properties.js';
 import { resolveCfnIgnoredProperties } from '../../../provisioning/cfn-ignored-properties.js';
 import { validateScalarTypes } from '../../../provisioning/schema-scalar-coerce.js';
 
@@ -15,6 +19,12 @@ export interface TemplatePreflightInput {
   readonly conditions: Readonly<Record<string, boolean>> | undefined;
   /** `--allow-unsupported-properties`; `cdkd diff` takes no such flag. */
   readonly allowedUnsupportedProperties: ReadonlySet<string>;
+  /**
+   * `DescribeType`, shared across every run of a check: `cdkd diff` re-runs
+   * one per resource and per condition value, and reads each type once.
+   * Absent: each run reads its own (the deploy runs each check once).
+   */
+  readonly describeType?: (resourceType: string) => Promise<{ Schema?: string | undefined }>;
 }
 
 /**
@@ -36,8 +46,23 @@ export const TEMPLATE_PREFLIGHT_STEPS = [
     // routing report would otherwise announce a Cloud Control route for it.
     // Its only AWS call (DescribeType) is made for a type with such a key.
     id: 'undeclared-properties',
-    run: (resources: PropertyCheckResource[], input: TemplatePreflightInput): Promise<void> =>
-      validateUndeclaredProperties(resources, input.conditions, input.allowedUnsupportedProperties),
+    run: (resources: PropertyCheckResource[], input: TemplatePreflightInput): Promise<void> => {
+      const { describeType } = input;
+      return describeType === undefined
+        ? validateUndeclaredProperties(
+            resources,
+            input.conditions,
+            input.allowedUnsupportedProperties
+          )
+        : validateUndeclaredProperties(
+            resources,
+            input.conditions,
+            input.allowedUnsupportedProperties,
+            (type) => registrySchemaProperties(type, describeType),
+            undefined,
+            (type) => registryClosedObjects(type, describeType)
+          );
+    },
   },
   {
     // Refuses nothing: a key CloudFormation IGNORES on its type (#7587) is
