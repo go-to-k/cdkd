@@ -36,6 +36,7 @@ import {
 import {
   CC_READBACK_OMITTED_ACCEPTED,
   decideCcReadbackOmittedRemoval,
+  readModelOmits,
 } from '../../../src/provisioning/cc-readback-omitted-removals.js';
 import { readModelAliasTarget } from '../../../src/provisioning/cc-read-model-aliases.js';
 import { readCcRoutedTypes } from '../../../scripts/cc-update-population.ts';
@@ -203,29 +204,35 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     const refused: string[] = [];
     for (const { type, property } of population) {
       // #8040 moves defaults such as RoleAlias.CredentialDurationSeconds to
-      // the ledger. Keep exercising their JSON and text spellings there too.
+      // the ledger. Its early return bypasses the default check in the finder,
+      // so exercise that check directly with a non-default control as well.
       const by = owner(type, property);
       if (by !== 'provenance' && by !== 'ledger') continue;
       const defaults = TOP_LEVEL_DEFAULTS.get(type);
       if (defaults === undefined || !Object.hasOwn(defaults, property)) continue;
       const fallback = defaults[property];
+      const proof = {
+        provisionedBy: 'cc-api' as const,
+        observedProperties: {},
+        ccReadModelOmittedKeys: [property],
+      };
+      const control = { ...proof, properties: { [property]: VALUE } };
+      expect(readModelOmits(type, property, control), `${type}.${property}`).toBe('proven');
       const spellings = [fallback];
       if (['string', 'number', 'boolean'].includes(typeof fallback)) spellings.push(String(fallback));
       for (const value of spellings) {
         if (value === null || (Array.isArray(value) && value.length === 0)) continue;
         checked++;
         if (by === 'provenance') provenance++;
-        const hit = refusals(type, property, {
-          provisionedBy: 'cc-api',
-          properties: { [property]: value },
-          observedProperties: {},
-          ccReadModelOmittedKeys: [property],
-        });
+        const record = { ...proof, properties: { [property]: value } };
+        expect(readModelOmits(type, property, record), `${type}.${property}=${JSON.stringify(value)}`).toBe(false);
+        const hit = refusals(type, property, record);
         if (hit.length > 0 || hit.warned.length > 0) refused.push(`${type}.${property}=${JSON.stringify(value)}`);
       }
     }
     expect(checked).toBeGreaterThanOrEqual(80);
-    expect(provenance).toBeGreaterThan(0);
+    // Batch 12 left 79 spellings that still reach the check through the finder.
+    expect(provenance).toBeGreaterThanOrEqual(79);
     expect(refused).toEqual([]);
   });
 
