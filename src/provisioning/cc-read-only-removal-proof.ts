@@ -85,6 +85,36 @@ function valueAt(root: unknown, path: readonly string[]): unknown {
 }
 
 /**
+ * The value-independent half of {@link readOnlyRemovalNeedsProof}: `property`
+ * has a read-only member, no measured removed shape, and is not write-only.
+ * Asked before a value is known (a removal whose value only AWS holds).
+ */
+export function readOnlyRemovalMayNeedProof(resourceType: string, property: string): boolean {
+  if (readOnlyMembersUnder(resourceType, property).length === 0) return false;
+  if (Object.hasOwn(removedObjectEntries(resourceType), property)) return false;
+  // A write-only key is dropped from the previous side, so no `remove` is
+  // sent; the write-only ledger decides it (`cc-write-only-removals.ts`).
+  return !WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some((path) => path[0] === property);
+}
+
+/**
+ * Whether a removal of `property` holding `recorded` sends a `remove` that
+ * could drag a read-only member: the static half of
+ * {@link provenReadOnlyRemovalRefusal}, before any read model is asked
+ * (go-to-k/cdkd#8811 asks it before reading AWS back).
+ */
+export function readOnlyRemovalNeedsProof(
+  resourceType: string,
+  property: string,
+  recorded: unknown
+): boolean {
+  if (!readOnlyRemovalMayNeedProof(resourceType, property)) return false;
+  // A recorded value holding only read-only members leaves both sides of the
+  // patch with them, so no `remove` is sent either.
+  return writablePart(resourceType, property, recorded) !== undefined;
+}
+
+/**
  * The refusal of an unmeasured removal of `property` whose read-only member
  * the record's observed model proves AWS holds, or `undefined`. A property
  * {@link removedObjectEntries} writes as a measured shape is never refused.
@@ -96,17 +126,26 @@ export function provenReadOnlyRemovalRefusal(
   property: string,
   record: Pick<ResourceState, 'observedProperties' | 'properties'>
 ): CcRemovalMeasurement | undefined {
-  if (Object.hasOwn(removedObjectEntries(resourceType), property)) return undefined;
-  // A write-only key is dropped from the previous side, so no `remove` is
-  // sent; the write-only ledger decides it (`cc-write-only-removals.ts`).
-  if (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some((path) => path[0] === property)) {
-    return undefined;
-  }
-  // A recorded value holding only read-only members leaves both sides of the
-  // patch with them, so no `remove` is sent either.
-  const recorded = record.properties?.[property];
-  if (writablePart(resourceType, property, recorded) === undefined) return undefined;
-  const observed = record.observedProperties;
+  return readOnlyRemovalRefusalOn(
+    resourceType,
+    property,
+    record.properties?.[property],
+    record.observedProperties
+  );
+}
+
+/**
+ * {@link provenReadOnlyRemovalRefusal} on a recorded value and a read model
+ * given apart: a rollback proves it on AWS's read-back (go-to-k/cdkd#8811),
+ * which is never written into a record's `observedProperties`.
+ */
+export function readOnlyRemovalRefusalOn(
+  resourceType: string,
+  property: string,
+  recorded: unknown,
+  observed: Record<string, unknown> | undefined
+): CcRemovalMeasurement | undefined {
+  if (!readOnlyRemovalNeedsProof(resourceType, property, recorded)) return undefined;
   if (observed === undefined || !Object.hasOwn(observed, property)) return undefined;
   const member = readOnlyMembersUnder(resourceType, property).find((path) => {
     const value = valueAt(observed[property], path);
@@ -165,4 +204,23 @@ function withoutEmptyMembers(value: unknown): unknown {
     if (!empty) out[key] = kept;
   }
   return out;
+}
+
+/**
+ * The warning row of an unmeasured removal of a block with read-only members
+ * whose value is a secret (go-to-k/cdkd#8811): cdkd never reads it back, so
+ * whether AWS holds such a member is unknown.
+ */
+export function uncheckedReadOnlyRemoval(property: string): CcRemovalMeasurement {
+  return {
+    verdict: 'refuse-cc-cannot',
+    // The class's evidence (#8797's measurement), not a measurement of this pair.
+    measuredOn: '2026-12-21',
+    evidence: '#8797',
+    onlyViaCloudControl: true,
+    cause:
+      `${property} may hold read-only members, whose removal Cloud Control refuses, and cdkd ` +
+      `does not read a secret value back to check`,
+    nextStep: `keep ${property} in the template`,
+  };
 }

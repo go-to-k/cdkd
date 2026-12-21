@@ -668,7 +668,7 @@ export async function replayFailedOperationsUnbound(
           });
           const keptWarnings: string[] = []; // logged once nothing below refused
           const kept: string[] = []; // asked again once the masker is full
-          const keepOp = { ...op, revertVia }; // #8039, #8081: a removal AWS keeps is not sent
+          const keepOp = { ...op, revertVia, unsettledNames: own?.names }; // #8039, #8081, #8811
           prev = await keepLiveCcRemovals(provider, keepOp, current.physicalId, prev, {
             ...{ removedFrom: attemptedBag ?? current.properties, current, mask, held: kept },
             warn: (message) => keptWarnings.push(message),

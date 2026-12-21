@@ -13141,6 +13141,7 @@
         "cc-getatt-readback",
         "cc-kept-removal-omission",
         "cc-late-apply-rollback",
+        "cc-read-only-block-removals",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
@@ -13326,6 +13327,9 @@
         ],
         "cc-late-apply-rollback": [
           "l1",
+          "literal"
+        ],
+        "cc-read-only-block-removals": [
           "literal"
         ],
         "cc-to-sdk-reroute-cloudfront-distribution": [

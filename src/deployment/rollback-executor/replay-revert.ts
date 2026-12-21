@@ -59,7 +59,12 @@ import {
 } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
-import { keepRecordedCcRemovals } from './replay-cc-removal-keep.js';
+import {
+  keepRecordedCcRemovals,
+  classifyRevert,
+  readOnlyProofReadback,
+  refuseKeptPlaintextSecrets,
+} from './replay-cc-removal-keep.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { recordedUnsettledValues, unsettledContextOf } from '../../state/unsettled-properties.js';
@@ -573,14 +578,33 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // `Restoring ...` line, once nothing below has refused.
   const keptWarnings: string[] = [];
   const kept: string[] = [];
+  const readbackKept: string[] = [];
+  const viaCloudControl = revertVia !== 'sdk';
+  const classified = classifyRevert({
+    resourceType: op.resourceType,
+    restored: previousState,
+    current,
+    viaCloudControl,
+  });
   const restored = keepRecordedCcRemovals({
     held: kept,
+    readbackHeld: readbackKept,
     logicalId: op.logicalId,
     resourceType: op.resourceType,
     restored: previousState,
     current,
     warn: (message) => keptWarnings.push(message),
-    viaCloudControl: revertVia !== 'sdk',
+    viaCloudControl,
+    classified,
+    // go-to-k/cdkd#8811: a read-only block the forward record cannot prove.
+    readOnlyProof: await readOnlyProofReadback(
+      provider,
+      op,
+      current.physicalId,
+      previousState,
+      classified.readOnlyCandidates,
+      mask
+    ),
   });
   // go-to-k/cdkd#5380, #8493: what either record names unsettled, plus what
   // the forward update removed on a Cloud Control revert, is converged.
@@ -625,12 +649,6 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const currentProps = noEcho.onPreviousSide(
     await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
   );
-  // Announced only once nothing above refused (go-to-k/cdkd#3203's rule):
-  // the NoEcho readback and the masked-baseline refusal run first.
-  logger.info(
-    `  Rollback: Restoring ${safe(op.logicalId)} (${safe(op.resourceType)}) to previous state`
-  );
-  for (const message of keptWarnings) logger.warn(mask(message));
   // Issue #2291, the UPDATE twin of the reverse-replacement re-create
   // arm's recording, whose note says why a CHILD engine seeded from this
   // bag needs the per-parameter table. Since issue #3754 no child engine
@@ -705,6 +723,16 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     logicalId: op.logicalId,
     physicalIds: [current.physicalId],
   });
+  // go-to-k/cdkd#8811: a block kept on a read-back's proof is refused if the
+  // full masker shows it holds a secret, as the failed-op arm refuses.
+  refuseKeptPlaintextSecrets(desiredProps, readbackKept, mask, op.logicalId);
+  // Announced only once nothing above refused (go-to-k/cdkd#3203's rule):
+  // the NoEcho readback, the masked-baseline refusal and the kept-secret
+  // refusal (go-to-k/cdkd#8811) run first, and the masker is full.
+  logger.info(
+    `  Rollback: Restoring ${safe(op.logicalId)} (${safe(op.resourceType)}) to previous state`
+  );
+  for (const message of keptWarnings) logger.warn(mask(message));
   // go-to-k/cdkd#4225: an `AWS::IAM::Policy` revert keeps a name a
   // completed revert of this replay has put back on a principal.
   const revertClaimed = inlinePolicyWriters.claimedFor(

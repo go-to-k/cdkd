@@ -15,6 +15,10 @@ import type { Construct } from 'constructs';
  * - UNMEASURED with proof: an AgentCore harness's `Memory` whose managed
  *   memory ARN (read-only) the record holds is refused at plan, before any
  *   AWS call.
+ * - ROLLBACK (go-to-k/cdkd#8811): a second harness gains `Memory` beside a
+ *   queue that fails to create; the rollback's revert to the record without
+ *   `Memory` keeps the block (Cloud Control refuses its removal) instead of
+ *   failing, and the next deploy without it is refused at plan.
  *
  * Raw `CfnResource`s, so the properties do not depend on the pinned
  * aws-cdk-lib's L1 models.
@@ -23,10 +27,13 @@ import type { Construct } from 'constructs';
  * covers: AWS::Lightsail::Disk
  * covers: AWS::CustomerProfiles::Domain
  * covers: AWS::BedrockAgentCore::Harness
+ * covers: AWS::SQS::Queue
  *
  * Environment (verify.sh sets each phase inline):
  *   RORB_PHASE  1: every block declared. 2: Hardware and RuleBasedMatching
  *               removed. 3: phase 2 plus the harness Memory removed.
+ *               4: phase 2 plus the rollback harness Memory and a queue that
+ *               fails to create. 5: phase 2 again.
  */
 export class CcReadOnlyBlockRemovalsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -106,5 +113,23 @@ export class CcReadOnlyBlockRemovalsStack extends cdk.Stack {
         Memory: phase === '3' ? undefined : { ManagedMemoryConfiguration: { EventExpiryDuration: 30 } },
       },
     });
+
+    const rollbackHarness = new cdk.CfnResource(this, 'RollbackHarness', {
+      type: 'AWS::BedrockAgentCore::Harness',
+      properties: {
+        HarnessName: 'cdkd_rorb_rb_harness',
+        ExecutionRoleArn: role.roleArn,
+        Model: { BedrockModelConfig: { ModelId: 'amazon.nova-lite-v1:0' } },
+        Memory: phase === '4' ? { ManagedMemoryConfiguration: { EventExpiryDuration: 30 } } : undefined,
+      },
+    });
+    if (phase === '4') {
+      // Below SQS's 60 s minimum: the create fails after the harness update.
+      const failing = new cdk.CfnResource(this, 'FailingQueue', {
+        type: 'AWS::SQS::Queue',
+        properties: { MessageRetentionPeriod: 10 },
+      });
+      failing.addDependency(rollbackHarness);
+    }
   }
 }

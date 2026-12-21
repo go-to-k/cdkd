@@ -70,7 +70,7 @@ cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean
 cc-kept-removal-omission	2026-12-21T03:33:27Z	PASS	496	verify.sh	rc ok, orph clean, state object versions 0, PR #8784 ac09188e8
-cc-late-apply-rollback	2026-12-21T12:15:19Z	PASS	1261	verify.sh	rc ok, orph clean; all 9 arms incl. arm 6 forward-removal-revert (#8812, integ VM)
+cc-late-apply-rollback	2026-12-21T13:47:12Z	PASS	1241	verify.sh	rc ok, orph clean; all 9 arms (#8822, integ VM)
 cc-model-dependent-deletes	2026-12-12T15:20:23Z	PASS	230	verify.sh	final sha 015bd939f rc 0 orph clean
 cc-mrsc-global-table-destroy	2026-12-20T19:46:18Z	PASS	391	verify.sh	rc ok, orph clean (PR #8767)
 cc-nat-secondary-count	2026-12-16T02:53:16Z	PASS	445	verify.sh	us-east-1; count and explicit zero reverted in place, 5 deleted, 0 errors, 0 orphans; all own S3 versions purged
@@ -85,7 +85,7 @@ cc-rds-omissions	2026-12-20T15:24:50Z	PASS	1167	verify.sh	rc ok, orph clean (bat
 cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
 cc-read-back-resends	2026-12-19T13:50:53Z	PASS	291	verify.sh	rc ok, orph clean, destroy 9 deleted 0 errors (#8658)
 cc-read-masked-members	2026-12-20T08:36:08Z	PASS	185	verify.sh	rc ok, orph clean; Phase 3c SSE step (#8729) passed
-cc-read-only-block-removals	2026-12-21T11:51:35Z	PASS	601	verify.sh	rc ok, orph clean; phase2 Hardware reset+RuleBasedMatching kept, phase3 refused at plan
+cc-read-only-block-removals	2026-12-21T14:03:31Z	PASS	831	verify.sh	rc ok, orph clean; #8822 phases 4-5 rollback keep + plan refusal (integ VM)
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-removal-lifted-refusals	2026-12-21T10:11:09Z	PASS	140	verify.sh	rc ok, orph clean; RCS triple/Flow Definition/Q guardrail WordPolicy removals
 cc-removal-read-back-groups	2026-12-19T17:44:29Z	PASS	758	verify.sh	rc ok, orph clean (#8677)
