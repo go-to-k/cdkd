@@ -221,7 +221,11 @@
             records it and warns, so no restored value is ever sent.  So is
             a refused write-only one (#8081, which Cloud Control never reads
             back): kept from the forward record the same way, while on
-            `--revert-failed` it is only warned, never read nor sent.
+            `--revert-failed` it is only warned, never read nor sent.  So is
+            an unmeasured block whose read-only member the forward record's
+            read model holds (#8811, refused forward by #8797's plan check):
+            kept and recorded with that read model, while on
+            `--revert-failed` the readback proves it.
             BlindRollbackReset = TRUE: main before #7513, Default.
           LegacyLevelLess = TRUE adds the record a binary before #7712 left
           for a level-less block: it declares Default yet AWS holds any value,
