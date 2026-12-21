@@ -1,18 +1,13 @@
 /**
- * #8040 batch 3. See `./cc-top-level-removals.ts` for the verdicts.
- * New measurements stay with their type's first batch because
- * `measuredTable` rejects duplicate types.
- *
- * Each row is a one-property removal from a non-default value: the same
- * `cdk synth` template through cdkd (Cloud Control) and through
- * CloudFormation, read back from the service API (us-east-1, 2026-12-12 UTC
- * unless dated separately).
- * The rows left unmeasured stay in
- * `scripts/cc-top-level-removal-unmeasured-baseline.txt`; why each was left
- * is in the #8040 comments.
+ * #8040 batch 3; verdicts in `./cc-top-level-removals.ts`. `measuredTable`
+ * rejects duplicate types, so later rows join a type here (or `IN_BATCH_3`).
+ * Each row removes one non-default property through cdkd (Cloud Control) and
+ * CloudFormation, read back from the service (us-east-1, 2026-12-12 UTC unless
+ * dated separately). Unmeasured rows stay in the removal baseline (scripts/).
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-3 (dated in scripts/cfn-verdicts.ts, #8006)
  */
+import { IN_BATCH_3 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_11 } from './cc-top-level-removals-batch-11.js';
 import {
   MAINTENANCE_TASK_10,
@@ -222,6 +217,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::BedrockAgentCore::Gateway',
     {
+      ...IN_BATCH_3.gateway,
       Description: RESET,
       ExceptionLevel: RESET,
       InterceptorConfigurations: RESET,
@@ -271,7 +267,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   ],
   ['AWS::BedrockAgentCore::Policy', { Description: RESET, EnforcementMode: RESET }],
   ['AWS::BedrockAgentCore::PolicyEngine', { Description: KEPT, Tags: RESET }],
-  ['AWS::BedrockAgentCore::RuntimeEndpoint', { AgentRuntimeVersion: RESET, Description: KEPT }],
+  [
+    'AWS::BedrockAgentCore::RuntimeEndpoint',
+    { ...IN_BATCH_3.runtimeEndpoint, AgentRuntimeVersion: RESET, Description: KEPT },
+  ],
   [
     'AWS::BedrockAgentCore::WorkloadIdentity',
     {
@@ -314,6 +313,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::CloudFormation::StackSet',
     {
+      ...IN_BATCH_3.stackSet,
       Capabilities: KEPT,
       Description: RESET,
       ExecutionRoleName: KEPT,
@@ -790,7 +790,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::RDS::GlobalCluster', { DeletionProtection: KEPT, EngineVersion: KEPT, Tags: RESET }],
+  [
+    'AWS::RDS::GlobalCluster',
+    { ...IN_BATCH_3.globalCluster, DeletionProtection: KEPT, EngineVersion: KEPT, Tags: RESET },
+  ],
   [
     'AWS::RDS::Integration',
     {

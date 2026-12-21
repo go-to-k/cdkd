@@ -8787,6 +8787,7 @@
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
         "cc-read-back-resends",
+        "cc-removal-lifted-refusals",
         "cc-removal-read-back-groups",
         "cc-required-write-only-create-only",
         "cc-to-sdk-reroute-common-types",
@@ -9011,6 +9012,9 @@
           "l1"
         ],
         "cc-read-back-resends": [
+          "l2"
+        ],
+        "cc-removal-lifted-refusals": [
           "l2"
         ],
         "cc-removal-read-back-groups": [
@@ -11992,6 +11996,7 @@
         "cc-handler-default-name",
         "cc-read-back-empty-lists",
         "cc-read-back-resends",
+        "cc-removal-lifted-refusals",
         "cc-to-sdk-reroute-common-types-4",
         "ci-cd",
         "cloudtrail-trail",
@@ -12113,6 +12118,9 @@
         ],
         "cc-read-back-resends": [
           "l2"
+        ],
+        "cc-removal-lifted-refusals": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types-4": [
           "l1"
@@ -12667,6 +12675,7 @@
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-read-back-empty-lists",
+        "cc-removal-lifted-refusals",
         "cc-to-sdk-reroute",
         "cc-update-read-back-defaults",
         "cloudtrail-trail",
@@ -12768,6 +12777,9 @@
         "cc-read-back-empty-lists": [
           "l1",
           "literal"
+        ],
+        "cc-removal-lifted-refusals": [
+          "l1"
         ],
         "cc-to-sdk-reroute": [
           "l2",
@@ -15120,6 +15132,7 @@
     "AWS::Bedrock::AutomatedReasoningPolicy",
     "AWS::Bedrock::DataAutomationLibrary",
     "AWS::Bedrock::DataAutomationProject",
+    "AWS::Bedrock::Flow",
     "AWS::BedrockAgentCore::Gateway",
     "AWS::BedrockAgentCore::RuntimeEndpoint",
     "AWS::Budgets::BudgetsAction",
@@ -15300,7 +15313,9 @@
     "AWS::S3Vectors::Index",
     "AWS::SES::ConfigurationSet",
     "AWS::SES::EmailIdentity",
+    "AWS::SMSVOICE::OptOutList",
     "AWS::SMSVOICE::ProtectConfiguration",
+    "AWS::SMSVOICE::RcsAgent",
     "AWS::SSM::Association",
     "AWS::SSM::MaintenanceWindow",
     "AWS::SSM::MaintenanceWindowTarget",
@@ -15334,6 +15349,8 @@
     "AWS::WAFv2::RegexPatternSet",
     "AWS::WAFv2::RuleGroup",
     "AWS::WAFv2::WebACLAssociation",
+    "AWS::Wisdom::AIGuardrail",
+    "AWS::Wisdom::Assistant",
     "AWS::WorkspacesInstances::Volume",
     "AWS::WorkspacesInstances::VolumeAssociation",
     "AWS::WorkspacesInstances::WorkspaceInstance",

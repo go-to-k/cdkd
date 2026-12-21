@@ -13,6 +13,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts, #8006)
  */
+import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
 import { APPSYNC_FUNCTION_10, KEPT_10, RESET_10 } from './cc-top-level-removals-batch-10.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -36,6 +37,8 @@ const KEPT_8: CcRemovalMeasurement = { ...DEC_13, verdict: 'kept-cfn-parity' };
  * required key [X] not found)"), measured per row. Only for a property the
  * top-level required pre-flight does not enforce (see the batch-1 helper in
  * `./cc-top-level-removals.ts`, go-to-k/cdkd#8100).
+ *
+ * cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts)
  */
 function requiredProperty(property: string): CcRemovalMeasurement {
   return {
@@ -354,6 +357,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::EC2::VPNConnection',
     {
+      TunnelBandwidth: KEPT_13,
       Tags: RESET,
       TransitGatewayId: KEPT,
       VpnGatewayId: KEPT,
@@ -523,6 +527,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::IoT::Authorizer',
     {
+      TokenSigningPublicKeys: KEPT_13,
       AuthorizerFunctionArn: requiredProperty('AuthorizerFunctionArn'),
       EnableCachingForHttp: KEPT,
       Status: KEPT,

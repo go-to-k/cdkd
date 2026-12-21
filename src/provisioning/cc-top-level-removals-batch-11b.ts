@@ -4,6 +4,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-11b (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 import {
   KEPT_11,
@@ -21,6 +22,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::ElastiCache::CacheCluster',
     {
+      NotificationTopicArn: KEPT_13,
       AutoMinorVersionUpgrade: KEPT_11,
       CacheParameterGroupName: KEPT_11,
       EngineVersion: KEPT_11,
@@ -35,6 +37,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::ElastiCache::ReplicationGroup',
     {
+      ReplicasPerNodeGroup: KEPT_13,
       AutoMinorVersionUpgrade: KEPT_11,
       AutomaticFailoverEnabled: KEPT_11,
       CacheNodeType: KEPT_11,
@@ -225,6 +228,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::RDS::DBCluster',
     {
+      BacktrackWindow: KEPT_13,
       AllocatedStorage: refusedViaCc11(
         'RDS needs AllocatedStorage and Iops together to modify Provisioned IOPS storage',
         'remove Iops as well, or keep AllocatedStorage',
@@ -290,6 +294,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::RDS::DBInstance',
     {
+      PubliclyAccessible: KEPT_13,
       AllocatedStorage: KEPT_11,
       AssociatedRoles: RESET_11,
       AutoMinorVersionUpgrade: KEPT_11,

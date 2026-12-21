@@ -7,6 +7,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-12 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_13, RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_12 = { measuredOn: '2026-12-21', evidence: '#8040' } as const;
@@ -65,27 +66,58 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
       Tags: RESET_12,
     },
   ],
-  ['AWS::Bedrock::Blueprint', { Tags: RESET_12 }],
+  [
+    'AWS::Bedrock::Blueprint',
+    { KmsEncryptionContext: RESET_13, KmsKeyId: RESET_13, Tags: RESET_12 },
+  ],
   ['AWS::Bedrock::IntelligentPromptRouter', { Tags: RESET_12 }],
   ['AWS::BedrockAgentCore::BrowserCustom', { Tags: RESET_12 }],
   ['AWS::CleanRooms::AnalysisTemplate', { Description: KEPT_12, Tags: RESET_12 }],
-  ['AWS::CleanRooms::Collaboration', { IsMetricsEnabled: KEPT_12, Tags: RESET_12 }],
-  ['AWS::CleanRooms::Membership', { Tags: RESET_12 }],
+  [
+    'AWS::CleanRooms::Collaboration',
+    { AnalyticsEngine: KEPT_13, IsMetricsEnabled: KEPT_12, Tags: RESET_12 },
+  ],
+  [
+    'AWS::CleanRooms::Membership',
+    { DefaultJobResultConfiguration: KEPT_13, DefaultResultConfiguration: KEPT_13, Tags: RESET_12 },
+  ],
   ['AWS::Connect::AgentStatus', { Description: KEPT_12, DisplayOrder: KEPT_12, Tags: RESET_12 }],
   ['AWS::Connect::ContactFlow', { Description: KEPT_12, Tags: RESET_12 }],
   ['AWS::Connect::DataTable', { Description: RESET_12, Tags: RESET_12 }],
-  ['AWS::Connect::DataTableAttribute', { Description: RESET_12, Validation: RESET_12 }],
-  ['AWS::Connect::HoursOfOperation', { Description: RESET_12, Tags: RESET_12 }],
+  [
+    'AWS::Connect::DataTableAttribute',
+    { Primary: RESET_13, Description: RESET_12, Validation: RESET_12 },
+  ],
+  [
+    'AWS::Connect::HoursOfOperation',
+    {
+      HoursOfOperationOverrides: KEPT_13,
+      ParentHoursOfOperations: RESET_13,
+      Description: RESET_12,
+      Tags: RESET_12,
+    },
+  ],
   [
     'AWS::Connect::PredefinedAttribute',
     {
+      AttributeConfiguration: RESET_13,
       Values: refused12(
         'Amazon Connect requires Values on a predefined attribute update',
         'keep Values and specify the desired list'
       ),
     },
   ],
-  ['AWS::Connect::Queue', { Description: KEPT_12, MaxContacts: RESET_12, Tags: RESET_12 }],
+  [
+    'AWS::Connect::Queue',
+    {
+      OutboundCallerConfig: RESET_13,
+      QuickConnectArns: RESET_13,
+      Status: KEPT_13,
+      Description: KEPT_12,
+      MaxContacts: RESET_12,
+      Tags: RESET_12,
+    },
+  ],
   ['AWS::Connect::QuickConnect', { Description: KEPT_12, Tags: RESET_12 }],
   [
     'AWS::Connect::RoutingProfile',
@@ -99,11 +131,41 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
       Tags: RESET_12,
     },
   ],
-  ['AWS::Connect::SecurityProfile', { Description: KEPT_12, Permissions: KEPT_12, Tags: RESET_12 }],
-  ['AWS::Connect::Workspace', { Description: KEPT_12, Tags: RESET_12, Title: KEPT_12 }],
+  [
+    'AWS::Connect::SecurityProfile',
+    {
+      HierarchyRestrictedResources: KEPT_13,
+      TagRestrictedResources: KEPT_13,
+      Description: KEPT_12,
+      Permissions: KEPT_12,
+      Tags: RESET_12,
+    },
+  ],
+  [
+    'AWS::Connect::Workspace',
+    {
+      Associations: RESET_13,
+      Theme: refused13(
+        'Amazon Connect rejects a workspace theme update without a theme',
+        'keep Theme in the template'
+      ),
+      Visibility: refused13(
+        'Amazon Connect rejects a workspace update without Visibility',
+        'keep Visibility in the template'
+      ),
+      Description: KEPT_12,
+      Tags: RESET_12,
+      Title: KEPT_12,
+    },
+  ],
   [
     'AWS::DMS::Endpoint',
     {
+      CertificateArn: RESET_13,
+      DynamoDbSettings: KEPT_13,
+      IbmDb2Settings: KEPT_13,
+      KinesisSettings: KEPT_13,
+      SybaseSettings: KEPT_13,
       DatabaseName: KEPT_12,
       EndpointIdentifier: KEPT_12,
       MySqlSettings: KEPT_12,
@@ -144,12 +206,28 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   ],
   [
     'AWS::IoT::Command',
-    { Description: KEPT_12, DisplayName: KEPT_12, Payload: KEPT_12, Tags: RESET_12 },
+    {
+      Deprecated: KEPT_13,
+      Description: KEPT_12,
+      DisplayName: KEPT_12,
+      Payload: KEPT_12,
+      Tags: RESET_12,
+    },
   ],
-  ['AWS::IoT::DomainConfiguration', { DomainConfigurationStatus: KEPT_12, Tags: RESET_12 }],
+  [
+    'AWS::IoT::DomainConfiguration',
+    {
+      AuthenticationType: KEPT_13,
+      TlsConfig: KEPT_13,
+      DomainConfigurationStatus: KEPT_12,
+      Tags: RESET_12,
+    },
+  ],
   [
     'AWS::IoT::ProvisioningTemplate',
     {
+      Enabled: KEPT_13,
+      PreProvisioningHook: KEPT_13,
       Description: KEPT_12,
       ProvisioningRoleArn: refused12(
         'CloudFormation and Cloud Control both require ProvisioningRoleArn on update',
@@ -163,7 +241,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
     },
   ],
   ['AWS::IoT::RoleAlias', { CredentialDurationSeconds: KEPT_12, Tags: RESET_12 }],
-  ['AWS::IoT::ThingType', { Tags: RESET_12 }],
+  ['AWS::IoT::ThingType', { DeprecateThingType: RESET_13, Tags: RESET_12 }],
   ['AWS::IoT::TopicRule', { Tags: RESET_12 }],
   [
     'AWS::IoTTwinMaker::ComponentType',
@@ -177,6 +255,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::MediaConnect::Flow',
     {
+      EncodingConfig: KEPT_13,
+      FlowSize: refused13(
+        'MediaConnect cannot change the FlowSize of an existing flow',
+        'keep FlowSize in the template'
+      ),
+      NdiConfig: refused13(
+        'MediaConnect cannot remove the NdiConfig of an existing flow',
+        'keep NdiConfig in the template'
+      ),
       Maintenance: refused12(
         'MediaConnect does not allow removal of a flow maintenance window set by the template',
         'keep Maintenance or specify a different maintenance window'
@@ -189,6 +276,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::MediaConnect::FlowOutput',
     {
+      CidrAllowList: KEPT_13,
+      Destination: KEPT_13,
+      Encryption: RESET_13,
+      MaxLatency: KEPT_13,
+      NdiAudioReferenceLevel: KEPT_13,
+      NdiOutputTimecodeSource: KEPT_13,
+      NdiProgramName: refused13(
+        'MediaConnect cannot remove an NdiProgramName set on an existing output',
+        'keep NdiProgramName in the template'
+      ),
+      Port: KEPT_13,
+      Protocol: KEPT_13,
+      RemoteId: KEPT_13,
       Description: KEPT_12,
       MinLatency: KEPT_12,
       OutputStatus: KEPT_12,
@@ -211,7 +311,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
     { FabricConfiguration: KEPT_12, MaintenanceConfiguration: KEPT_12, Tags: RESET_12 },
   ],
   ['AWS::MediaConnect::SourceEndpoint', { Description: KEPT_12, Tags: RESET_12 }],
-  ['AWS::MediaLive::Input', { Name: KEPT_12, Sources: KEPT_12, Tags: RESET_12 }],
+  [
+    'AWS::MediaLive::Input',
+    {
+      MediaConnectFlows: KEPT_13,
+      MulticastSettings: KEPT_13,
+      RoleArn: KEPT_13,
+      SdiSources: KEPT_13,
+      Smpte2110ReceiverGroupSettings: RESET_13,
+      SrtSettings: KEPT_13,
+      Name: KEPT_12,
+      Sources: KEPT_12,
+      Tags: RESET_12,
+    },
+  ],
   ['AWS::MediaLive::Multiplex', { Tags: RESET_12 }],
   [
     'AWS::MediaPackage::Channel',
@@ -220,6 +333,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::MediaPackage::OriginEndpoint',
     {
+      Authorization: RESET_13,
+      ChannelId: refused13(
+        'CloudFormation requires ChannelId on update',
+        'keep ChannelId in the template'
+      ),
       DashPackage: refused12(
         'MediaPackage requires exactly one packaging type and rejects switching types in place',
         'keep DashPackage or create a new origin endpoint for a different packaging type'
@@ -241,14 +359,45 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
       Whitelist: RESET_12,
     },
   ],
-  ['AWS::MediaPackage::PackagingGroup', { EgressAccessLogs: RESET_12 }],
-  ['AWS::MediaTailor::Channel', { LogConfiguration: RESET_12, Tags: RESET_12 }],
-  ['AWS::MediaTailor::Function', { Description: RESET_12, Tags: RESET_12 }],
-  ['AWS::QBusiness::Application', { Description: KEPT_12, Tags: RESET_12 }],
+  ['AWS::MediaPackage::PackagingGroup', { Authorization: RESET_13, EgressAccessLogs: RESET_12 }],
+  [
+    'AWS::MediaTailor::Channel',
+    {
+      Audiences: RESET_13,
+      FillerSlate: refused13(
+        'MediaTailor requires a filler slate on a linear channel',
+        'keep FillerSlate in the template'
+      ),
+      TimeShiftConfiguration: RESET_13,
+      LogConfiguration: RESET_12,
+      Tags: RESET_12,
+    },
+  ],
+  [
+    'AWS::MediaTailor::Function',
+    {
+      Description: RESET_12,
+      Tags: RESET_12,
+    },
+  ],
+  [
+    'AWS::QBusiness::Application',
+    {
+      AttachmentsConfiguration: KEPT_13,
+      AutoSubscriptionConfiguration: KEPT_13,
+      PersonalizationConfiguration: KEPT_13,
+      QAppsConfiguration: KEPT_13,
+      RoleArn: KEPT_13,
+      Description: KEPT_12,
+      Tags: RESET_12,
+    },
+  ],
   ['AWS::S3Tables::Table', { Compaction: KEPT_12, SnapshotManagement: KEPT_12, Tags: RESET_12 }],
   [
     'AWS::SMSVOICE::ConfigurationSet',
     {
+      EventDestinations: RESET_13,
+      ProtectConfigurationId: RESET_13,
       DefaultSenderId: RESET_12,
       MessageFeedbackEnabled: refused12(
         'AWS End User Messaging SMS rejects a missing messageFeedbackEnabled on a configuration set update',
@@ -258,6 +407,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
     },
   ],
   ['AWS::SMSVOICE::OptOutList', { Tags: RESET_12 }],
-  ['AWS::SMSVOICE::ProtectConfiguration', { Tags: RESET_12 }],
+  [
+    'AWS::SMSVOICE::ProtectConfiguration',
+    { CountryRuleSet: RESET_13, DeletionProtectionEnabled: KEPT_13, Tags: RESET_12 },
+  ],
   ['AWS::SageMaker::AIWorkloadConfig', { Tags: RESET_12 }],
 ];

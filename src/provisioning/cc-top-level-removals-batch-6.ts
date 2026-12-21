@@ -4,6 +4,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-6 (dated in scripts/cfn-verdicts.ts)
  */
+import { RESET_13 } from './cc-top-level-removals-batch-13.js';
 import { refused12 } from './cc-top-level-removals-batch-12.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
@@ -56,6 +57,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
   [
     'AWS::GameLift::GameSessionQueue',
     {
+      LogConfiguration: RESET_13,
       Destinations: KEPT,
       FilterConfiguration: KEPT,
       NotificationTarget: KEPT,

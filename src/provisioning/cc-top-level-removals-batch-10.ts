@@ -13,6 +13,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-10 (dated in scripts/cfn-verdicts.ts)
  */
+import { refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_11 } from './cc-top-level-removals-batch-11.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -317,6 +318,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::EC2::NatGateway',
     {
+      AvailabilityZoneAddresses: refusedViaCc13(
+        'EC2 rejects an empty AvailabilityZoneAddresses on a regional NAT gateway',
+        'keep AvailabilityZoneAddresses in the template'
+      ),
       // The read model pairs each secondary allocation with its private
       // address. With the addresses undeclared too, both are removed and the
       // address is released, as under CloudFormation; a lone remove failed in

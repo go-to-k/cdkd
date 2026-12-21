@@ -14,6 +14,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-11 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_13, RESET_13, refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_11 = { measuredOn: '2026-12-20', evidence: '#8040' } as const;
@@ -169,11 +170,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   ['AWS::DataSync::Agent', { AgentName: KEPT_11, Tags: RESET_11 }],
   [
     'AWS::DataSync::LocationAzureBlob',
-    { AgentArns: KEPT_11, AzureAccessTier: KEPT_11, FederatedIdentity: KEPT_11, Tags: RESET_11 },
+    {
+      AzureBlobType: KEPT_13,
+      CustomSecretConfig: KEPT_13,
+      AgentArns: KEPT_11,
+      AzureAccessTier: KEPT_11,
+      FederatedIdentity: KEPT_11,
+      Tags: RESET_11,
+    },
   ],
   [
     'AWS::DataSync::LocationHDFS',
     {
+      CustomSecretConfig: KEPT_13,
+      QopConfiguration: KEPT_13,
       BlockSize: KEPT_11,
       KerberosPrincipal: KEPT_11,
       KmsKeyProviderUri: KEPT_11,
@@ -186,6 +196,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   [
     'AWS::DataSync::LocationObjectStorage',
     {
+      CustomSecretConfig: KEPT_13,
+      ServerCertificate: KEPT_13,
       AccessKey: KEPT_11,
       AgentArns: KEPT_11,
       FederatedIdentity: KEPT_11,
@@ -201,6 +213,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   [
     'AWS::DataSync::LocationSMB',
     {
+      CustomSecretConfig: KEPT_13,
       AuthenticationType: KEPT_11,
       DnsIpAddresses: KEPT_11,
       Domain: KEPT_11,
@@ -346,6 +359,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   [
     'AWS::EC2::Instance',
     {
+      EbsOptimized: refusedViaCc13(
+        'EC2 rejects the attribute update with nothing to modify',
+        'keep EbsOptimized in the template'
+      ),
+      InstanceType: refusedViaCc13(
+        'EC2 rejects the attribute update with nothing to modify',
+        'keep InstanceType in the template'
+      ),
+      Volumes: RESET_13,
       Affinity: refusedViaCc11(
         'EC2 keeps HostId only on an instance with host affinity',
         'remove HostId as well, or keep Affinity',
@@ -422,7 +444,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   ],
   [
     'AWS::EC2::VerifiedAccessEndpoint',
-    { Description: KEPT_11, PolicyEnabled: KEPT_11, SseSpecification: KEPT_11, Tags: RESET_11 },
+    {
+      PolicyDocument: RESET_13,
+      Description: KEPT_11,
+      PolicyEnabled: KEPT_11,
+      SseSpecification: KEPT_11,
+      Tags: RESET_11,
+    },
   ],
   [
     'AWS::EC2::VerifiedAccessGroup',
@@ -444,6 +472,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   ],
   [
     'AWS::EC2::VerifiedAccessTrustProvider',
-    { Description: KEPT_11, SseSpecification: KEPT_11, Tags: RESET_11 },
+    { OidcOptions: KEPT_13, Description: KEPT_11, SseSpecification: KEPT_11, Tags: RESET_11 },
   ],
 ];

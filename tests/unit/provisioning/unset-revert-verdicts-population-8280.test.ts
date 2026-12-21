@@ -65,9 +65,10 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // beside unmeasured siblings (Cloud Control refuses CREATE for the type).
 // #8040 batch 11: -163 cc-api pairs measured to reset on removal.
 // #8040 batch 12: -124 resets, +2 MediaPackage V2 HLS resets withdrawn.
-const BASELINE_PAIRS = 11721;
+// #8040 batch 13: -225 cc-api pairs measured to reset on removal.
+const BASELINE_PAIRS = 11496;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '3bedc9866d155084b33208aa1339778e0696c953fe67efc5ca8298af96cda991';
+const BASELINE_DIGEST = 'a3d3b39dc693561ffdabf79f398159b3023ac0f8208ebb93f37ec0f671062f32';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

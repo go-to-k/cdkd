@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-5 (dated in scripts/cfn-verdicts.ts)
  */
+import { RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -27,7 +28,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_5: ReadonlyArray<
   ['AWS::NetworkFirewall::FirewallPolicy', { Description: RESET, Tags: RESET }],
   [
     'AWS::NetworkFirewall::RuleGroup',
-    { SummaryConfiguration: RESET, Description: RESET, Tags: RESET },
+    {
+      RuleGroup: refused13(
+        'Network Firewall requires the rule group definition',
+        'keep RuleGroup in the template'
+      ),
+      SummaryConfiguration: RESET,
+      Description: RESET,
+      Tags: RESET,
+    },
   ],
   ['AWS::Route53Resolver::FirewallDomainList', { Tags: RESET }],
   ['AWS::Route53Resolver::FirewallRuleGroup', { FirewallRules: RESET, Tags: RESET }],
@@ -47,7 +56,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_5: ReadonlyArray<
   ['AWS::SageMaker::Context', { Description: KEPT, Properties: RESET, Tags: RESET }],
   ['AWS::SageMaker::Experiment', { Description: KEPT, DisplayName: KEPT, Tags: RESET }],
   ['AWS::SageMaker::Hub', { HubDisplayName: KEPT, HubSearchKeywords: KEPT, Tags: RESET }],
-  ['AWS::SageMaker::ModelPackageGroup', { Tags: RESET }],
+  ['AWS::SageMaker::ModelPackageGroup', { ModelPackageGroupPolicy: RESET_13, Tags: RESET }],
   [
     'AWS::SageMaker::NotebookInstanceLifecycleConfig',
     { OnCreate: RESET, OnStart: RESET, Tags: RESET },

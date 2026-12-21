@@ -10,6 +10,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_10 } from './cc-top-level-removals-batch-10
 import { CC_TOP_LEVEL_REMOVALS_BATCH_11 } from './cc-top-level-removals-batch-11.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_11B } from './cc-top-level-removals-batch-11b.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_12 } from './cc-top-level-removals-batch-12.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_13 } from './cc-top-level-removals-batch-13.js';
 
 /** Batches added after the original removal table. Each owns disjoint resource types. */
 export const LATER_REMOVAL_BATCHES = [
@@ -25,4 +26,5 @@ export const LATER_REMOVAL_BATCHES = [
   CC_TOP_LEVEL_REMOVALS_BATCH_11,
   CC_TOP_LEVEL_REMOVALS_BATCH_11B,
   CC_TOP_LEVEL_REMOVALS_BATCH_12,
+  CC_TOP_LEVEL_REMOVALS_BATCH_13,
 ] as const;

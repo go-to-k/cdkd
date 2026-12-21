@@ -829,6 +829,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-removal-lifted-refusals",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-removal-read-back-groups",
       "annotated": false,
       "scenarios": []
@@ -5144,6 +5149,7 @@
     "cc-read-back-resends",
     "cc-read-masked-members",
     "cc-readback-omitted-removal",
+    "cc-removal-lifted-refusals",
     "cc-removal-read-back-groups",
     "cc-required-name-generation",
     "cc-required-write-only-create-only",

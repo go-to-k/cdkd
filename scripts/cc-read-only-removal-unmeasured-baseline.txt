@@ -5,7 +5,6 @@
 AWS::AmplifyGen3::Environment.Backend DatabaseLogConfig.CloudWatchLogsConfig.LogGroupArn
 AWS::AmplifyGen3::Environment.WafLogConfigs *.CloudWatchLogsConfig.LogGroupArn
 AWS::AmplifyGen3::Environment.Web AccessLogConfig.CloudWatchLogsConfig.LogGroupArn
-AWS::AppStream::Stack.StorageConnectors *.ResourceIdentifier
 AWS::Assurance::Environment.IdentityStore ApplicationArn Region
 AWS::Batch::ComputeEnvironment.EksConfiguration AccessEntry.Status
 AWS::BedrockAgentCore::Harness.Environment AgentCoreRuntimeEnvironment.AgentRuntimeArn AgentCoreRuntimeEnvironment.AgentRuntimeId AgentCoreRuntimeEnvironment.AgentRuntimeName
@@ -34,7 +33,6 @@ AWS::GameLift::Fleet.Locations *.PlayerGatewayStatus
 AWS::IoTFleetWise::SignalCatalog.NodeCounts TotalActuators TotalAttributes TotalBranches TotalNodes TotalSensors
 AWS::Lightsail::Container.PrivateRegistryAccess EcrImagePullerRole.PrincipalArn
 AWS::Lightsail::Disk.Location AvailabilityZone RegionName
-AWS::Lightsail::Domain.DomainEntries *.Id
 AWS::Lightsail::Instance.Hardware CpuCount RamSizeInGb
 AWS::Lightsail::Instance.Location AvailabilityZone RegionName
 AWS::Lightsail::Instance.Networking MonthlyTransfer.GbPerMonthAllocated

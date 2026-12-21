@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_13, RESET_13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_11, RESET_11, refused11, refusedViaCc11 } from './cc-top-level-removals-batch-11.js';
 import {
@@ -141,7 +142,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   ['AWS::Chime::AppInstance', { Metadata: RESET, Tags: RESET }],
   ['AWS::Chime::AppInstanceUser', { ExpirationSettings: RESET, Metadata: RESET, Tags: RESET }],
   ['AWS::Chime::Channel', { ExpirationSettings: RESET, Metadata: RESET, Mode: KEPT, Tags: RESET }],
-  ['AWS::CleanRooms::ConfiguredTable', { AnalysisRules: RESET, Description: KEPT, Tags: RESET }],
+  [
+    'AWS::CleanRooms::ConfiguredTable',
+    { SelectedAnalysisMethods: KEPT_13, AnalysisRules: RESET, Description: KEPT, Tags: RESET },
+  ],
   [
     'AWS::CloudWatch::Alarm',
     {
@@ -305,6 +309,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::EC2::ApplicationStatusCheck',
     {
+      HealthCheckPaths: KEPT_13,
       Aggregation: KEPT,
       DeviceIndex: KEPT,
       FailureThreshold: KEPT,
@@ -355,6 +360,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::EC2::VerifiedAccessInstance',
     {
+      VerifiedAccessTrustProviders: KEPT_13,
       Description: KEPT,
       FipsEnabled: KEPT,
       Tags: RESET,
@@ -502,8 +508,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
     },
   ],
   ['AWS::NetworkMonitor::Monitor', { Tags: RESET }],
-  ['AWS::Omics::RunCache', { Description: KEPT, Name: KEPT }],
-  ['AWS::Omics::SequenceStore', { Description: KEPT, PropagatedSetLevelTags: RESET, Tags: RESET }],
+  [
+    'AWS::Omics::RunCache',
+    { CacheBehavior: KEPT_13, Tags: RESET_13, Description: KEPT, Name: KEPT },
+  ],
+  [
+    'AWS::Omics::SequenceStore',
+    {
+      AccessLogLocation: KEPT_13,
+      FallbackLocation: KEPT_13,
+      Description: KEPT,
+      PropagatedSetLevelTags: RESET,
+      Tags: RESET,
+    },
+  ],
   [
     'AWS::Redshift::EventSubscription',
     {
@@ -522,7 +540,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   ['AWS::ResilienceHub::App', { Description: KEPT, ResiliencyPolicyArn: KEPT, Tags: RESET }],
   ['AWS::Route53::CidrCollection', { Locations: RESET }],
   ['AWS::Route53::TrafficPolicy', { Comment: RESET }],
-  ['AWS::Route53Resolver::ResolverRule', { Name: KEPT, Tags: RESET }],
+  ['AWS::Route53Resolver::ResolverRule', { TargetIps: KEPT_13, Name: KEPT, Tags: RESET }],
   ['AWS::S3::StorageLensGroup', { Tags: RESET }],
   ['AWS::S3Vectors::Index', { Tags: RESET }],
   [
