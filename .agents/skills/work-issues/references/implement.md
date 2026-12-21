@@ -71,7 +71,11 @@ done                                                               # RIGHT
 - **Count the population BEFORE the fix, assert it afterwards** — a checker's
   UNGATED class (`unresolved`) included, asserted by the END STATE, not its
   verdict (#6928). A fix REMOVING
-  a behaviour also counts the assertions that it happens (§8-d).
+  a behaviour also counts the assertions that it happens (§8-d). A gate on a
+  PLANNED change (a plan-time refusal, a ceiling) counts every flag of the
+  change record (`src/types/state/changes.ts`) as a member, each settled as
+  sent-for-certain / maybe / not-sent before the first review: unsettled, each
+  round finds the next one (#7964, #8781).
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
   lane prompt NAMES each one (#5248).
