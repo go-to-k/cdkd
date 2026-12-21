@@ -3,9 +3,10 @@
  * `EncryptionType`, the deprecated `KMSEncrypted`, and `KMSKey`. Measured in
  * #8040 batch 13 (us-east-1) on both share types:
  *
- * - removing `EncryptionType` (with or without `KMSEncrypted`) while `KMSKey`
- *   stays declared: CloudFormation fails ("KMSKey is set, but EncryptionType
- *   is set to SseS3"); Cloud Control exits 0 and AWS keeps SseKms;
+ * - removing the last of `EncryptionType` / `KMSEncrypted` (either one, or
+ *   both) while `KMSKey` stays declared: CloudFormation fails ("KMSKey is set,
+ *   but EncryptionType is set to SseS3"); Cloud Control exits 0 and AWS keeps
+ *   SseKms. With the other spelling kept, both engines keep SseKms;
  * - removing all three in one deploy: both engines reset to SseS3;
  * - removing `KMSKey` (and `EncryptionType`) after `EncryptionType` or
  *   `KMSEncrypted` left the template in an EARLIER deploy: CloudFormation
@@ -69,11 +70,15 @@ describe('a file share EncryptionType removal beside a declared KMSKey is refuse
     }).map((refusal) => refusal.property);
 
   it.each(TYPES)('%s: refuses the measured shapes, and only while KMSKey stays', (type) => {
-    // Measured: CloudFormation fails both, Cloud Control kept SseKms.
+    // Measured: CloudFormation fails each, Cloud Control kept SseKms.
     expect(refusalsFor(type, ['EncryptionType'], { EncryptionType: 'SseKms', KMSKey: KEY })).toEqual([
       'EncryptionType',
     ]);
-    expect(refusalsFor(type, ['EncryptionType', 'KMSEncrypted'], kms)).toEqual(['EncryptionType']);
+    expect(refusalsFor(type, ['KMSEncrypted'], { KMSEncrypted: true, KMSKey: KEY })).toEqual(['KMSEncrypted']);
+    expect(refusalsFor(type, ['EncryptionType', 'KMSEncrypted'], kms)).toEqual(['EncryptionType', 'KMSEncrypted']);
+    // Measured: the other spelling kept, both engines keep SseKms.
+    expect(refusalsFor(type, ['EncryptionType'], kms)).toEqual([]);
+    expect(refusalsFor(type, ['KMSEncrypted'], kms)).toEqual([]);
     // Measured: the trio in one deploy resets on both engines.
     expect(refusalsFor(type, ['EncryptionType', 'KMSEncrypted', 'KMSKey'], kms)).toEqual([]);
     expect(refusalsFor(type, ['EncryptionType', 'KMSKey'], { EncryptionType: 'SseKms', KMSKey: KEY })).toEqual([]);
