@@ -3974,6 +3974,11 @@
       "scenarios": []
     },
     {
+      "name": "sgw-file-share-encryption-removal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "shared-stackname-multi-region",
       "annotated": false,
       "scenarios": []
@@ -5520,6 +5525,7 @@
     "sg-ingress-secret-source",
     "sg-ingress-source-replacement",
     "sg-rule-description-update",
+    "sgw-file-share-encryption-removal",
     "shared-stackname-multi-region",
     "sns-event-source",
     "sns-inline-subscription",
