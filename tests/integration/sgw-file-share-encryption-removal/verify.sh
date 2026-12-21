@@ -80,8 +80,10 @@ run_tagged() {
   jq -e --arg v "${STACK}" 'any(.Tags[]?; .Key == "cdkd-integ-run" and .Value == $v)' <<<"${tags}" >/dev/null
 }
 DESTROYED=0
-# Until when an Activation create may still be running (ActivationFn's 15
-# minute timeout after the first deploy starts); unset before it.
+# Until when an Activation create may still be running: the first deploy
+# reaches Activation after the VPC and the appliance (minutes), then
+# ActivationFn runs up to 15 minutes; 30 minutes from the deploy's start
+# covers both. 0 before it.
 SWEEP_UNTIL=0
 cleanup() {
   # Once: an INT/TERM trap's `exit` would fire the EXIT trap again.
@@ -114,7 +116,7 @@ cleanup() {
         if [ "${tagged}" = 0 ]; then
           aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null && break
         else
-          echo "WARN: gateway ${gw} is named ${STACK} but $([ "${tagged}" = 2 ] && echo 'its tags cannot be read' || echo 'lacks this run tag'): not deleted, delete it by hand" >&2
+          echo "WARN: gateway ${gw} is named ${STACK} but $([ "${tagged}" = 1 ] && echo 'lacks this run tag' || echo 'its tags cannot be read'): not deleted; it may not be this run's, so confirm who owns it before deleting it" >&2
           break
         fi
       elif [ "${activated}" = 1 ] || [ "$(date +%s)" -ge "${SWEEP_UNTIL}" ]; then
@@ -165,7 +167,7 @@ assert_encryption() { # expected-json
 
 echo "==> Deploy the gateway and two SSE-KMS file shares"
 unset CDKD_TEST_PHASE
-SWEEP_UNTIL=$(($(date +%s) + 960))
+SWEEP_UNTIL=$(($(date +%s) + 1800))
 deploy
 GATEWAY="$(gateway_arn)" || fail "cannot list gateways"
 [ -n "${GATEWAY}" ] || fail "no activated gateway named ${STACK}"
