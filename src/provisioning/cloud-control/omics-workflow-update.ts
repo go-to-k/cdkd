@@ -92,7 +92,7 @@ export function planOmicsWorkflowUpdate(
     update[fields[key]!] = desired[key];
   }
   // Omics may need the capacity beside a STATIC storage type: send the declared one with it.
-  if ('storageType' in update && Object.hasOwn(fields, 'StorageCapacity')) {
+  if (update['storageType'] === 'STATIC' && Object.hasOwn(fields, 'StorageCapacity')) {
     if (Object.hasOwn(desired, 'StorageCapacity'))
       update['storageCapacity'] ??= desired['StorageCapacity'];
   }

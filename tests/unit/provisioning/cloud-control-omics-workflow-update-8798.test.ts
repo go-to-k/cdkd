@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 // go-to-k/cdkd#8798: an Omics workflow's Cloud Control read model holds
 // `ParameterTemplate.<input>.Description: ""` for an undescribed WDL input, which
@@ -31,6 +31,7 @@ vi.mock('@aws-sdk/client-omics', async (original) => ({
 }));
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import { planOmicsWorkflowUpdate } from '../../../src/provisioning/cloud-control/omics-workflow-update.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
 
@@ -137,6 +138,10 @@ beforeEach(() => {
   provider = new CloudControlProvider();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 const sentCc = () => cc.mock.calls.map(([c]) => c.constructor.name);
 const sentOmics = () => omics.mock.calls.map(([c]) => [c.constructor.name, c.input]);
 
@@ -163,7 +168,6 @@ describe('go-to-k/cdkd#8798: Omics workflow updates go through the Omics API', (
           versionName: 'v1',
           description: 'd2',
           storageType: 'DYNAMIC',
-          storageCapacity: 1200,
         },
       ],
     ]);
@@ -237,6 +241,47 @@ describe('go-to-k/cdkd#8798: Omics workflow updates go through the Omics API', (
     expect(sentOmics().map(([name]) => name)).toEqual(['UpdateWorkflowCommand']);
   });
 
+  it('a tag a failed update added is untagged by the revert (map-shaped attempted tags, #5498)', async () => {
+    const base = omics.getMockImplementation()!;
+    omics.mockImplementation(async (cmd) => {
+      if (cmd.constructor.name === 'UntagResourceCommand') throw new Error('throttled');
+      return base(cmd);
+    });
+    const markAttempted = vi.fn();
+    const forward = { ...template, Tags: { n: 'x' } };
+    await expect(
+      provider.update('Wf', '8789728', WF, forward, template, { markUnsettled: vi.fn(), markAttempted } as never)
+    ).rejects.toThrow(/throttled/);
+    expect(models.get('8789728')!['Tags']).toEqual({ k: 'v', n: 'x' }); // `n` landed, `k` stayed
+    omics.mockImplementation(base);
+    omics.mockClear();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    provider.sleep = async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+    // The revert to the recorded template: the convergence puts the attempted `n` on the previous side.
+    const names = new Set(['Tags']);
+    const attemptedItems = new Map([['Tags', new Set(markAttempted.mock.calls[0]![1] as string[])]]);
+    const previous = await settleUnsettledPrevious({
+      provider,
+      logicalId: 'Wf',
+      physicalId: '8789728',
+      resourceType: WF,
+      recordedProperties: template,
+      names,
+      previous: template,
+      desired: template,
+      attemptedItems,
+    });
+    expect(previous['Tags']).toEqual({ k: 'v', n: 'x' });
+    await provider.update('Wf', '8789728', WF, template, previous, {
+      unsettledProperties: names,
+      unsettledItems: attemptedItems,
+    });
+    vi.useRealTimers();
+    expect(models.get('8789728')!['Tags']).toEqual({ k: 'v' });
+  });
+
   it('a read-back with malformed Tags does not confirm an untag', async () => {
     const base = omics.getMockImplementation()!;
     omics.mockImplementation(async (cmd) => {
@@ -283,11 +328,15 @@ describe('planOmicsWorkflowUpdate', () => {
     ).toBeUndefined();
   });
 
-  it('a version storage type goes with the declared capacity', () => {
+  it('a STATIC version storage type goes with the declared capacity', () => {
     const desired = { StorageType: 'STATIC', StorageCapacity: 1200 };
     expect(
       planOmicsWorkflowUpdate(WFV, [{ op: 'replace', path: '/StorageType', value: 'STATIC' }], {}, desired)
     ).toEqual({ fields: { storageType: 'STATIC', storageCapacity: 1200 }, tagSet: {}, untag: [] });
+    // A DYNAMIC version has no capacity to send.
+    expect(
+      planOmicsWorkflowUpdate(WFV, [{ op: 'replace', path: '/StorageType', value: 'DYNAMIC' }], {}, { ...desired, StorageType: 'DYNAMIC' })
+    ).toEqual({ fields: { storageType: 'DYNAMIC' }, tagSet: {}, untag: [] });
   });
 
   it('one tag key of the #8098 re-send is taken', () => {

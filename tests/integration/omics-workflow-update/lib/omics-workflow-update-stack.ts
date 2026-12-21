@@ -33,7 +33,11 @@ export class OmicsWorkflowUpdateStack extends cdk.Stack {
       tags,
       ...(description === undefined ? {} : { description }),
     };
-    const workflow = new CfnWorkflow(this, 'Wf', { name: `${this.stackName}-wf`, ...common });
+    const workflow = new CfnWorkflow(this, 'Wf', {
+      // verify.sh's teardown sweep deletes only this run's name (CDKD_RUN_TOKEN).
+      name: `${this.stackName}-wf-${process.env['CDKD_RUN_TOKEN'] ?? 'local'}`,
+      ...common,
+    });
     const version = new CfnWorkflowVersion(this, 'WfV', {
       workflowId: workflow.ref,
       versionName: 'v1',

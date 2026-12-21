@@ -51,17 +51,17 @@ assert_gone "refusing to reuse existing state" aws s3api head-object --bucket "$
 assert_gone "stack is locked" aws s3api head-object --bucket "$STATE_BUCKET" --key "cdkd/$STACK/$REGION/lock.json"
 
 WF=""
-# The sweep below deletes only a workflow of this name created after this run started.
-RUN_START="$(date -u +%Y-%m-%dT%H:%M:%S)"
+# The workflow name carries this run's token, so the sweep below deletes only this run's workflow.
+export CDKD_RUN_TOKEN="r$(date +%s)$$"
 cleanup() {
   if [ "${CLEANED_UP:-0}" = 1 ]; then return 0; fi
   CLEANED_UP=1
   echo "==> Cleaning up test stack"
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes || echo "WARN: check remaining stack resources" >&2
-  # A workflow named for this stack, created by this run, that state no longer tracks (a failed create).
+  # This run's workflow, if state no longer tracks it (a failed create).
   local id
-  for id in $(aws omics list-workflows --name "${STACK}-wf" --output json 2>/dev/null |
-    jq -r --arg t "${RUN_START}" '.items[]? | select((.creationTime // "") >= $t) | .id'); do
+  for id in $(aws omics list-workflows --name "${STACK}-wf-${CDKD_RUN_TOKEN}" --output json 2>/dev/null |
+    jq -r --arg n "${STACK}-wf-${CDKD_RUN_TOKEN}" '.items[]? | select(.name == $n) | .id'); do
     case "${id}" in
       [0-9]*)
         aws omics delete-workflow-version --workflow-id "${id}" --version-name v1 2>/dev/null || true
@@ -103,8 +103,10 @@ done
 # The premise: the read model holds the empty parameter description Cloud Control's schema refuses.
 for pair in "AWS::Omics::Workflow ${WF}" "AWS::Omics::WorkflowVersion ${WFV_ARN}"; do
   set -- ${pair}
-  expect "$1 read-back ParameterTemplate.s.Description" \
-    "$(aws cloudcontrol get-resource --type-name "$1" --identifier "$2" --query ResourceDescription.Properties --output text | jq -r '.ParameterTemplate.s.Description // "<absent>"')" ""
+  MODEL="$(aws cloudcontrol get-resource --type-name "$1" --identifier "$2" --query ResourceDescription.Properties --output text)" ||
+    { echo "FAIL: cannot read $1 through Cloud Control" >&2; exit 1; }
+  jq -e '.ParameterTemplate.s | has("Description") and .Description == ""' <<<"${MODEL}" >/dev/null ||
+    { echo "FAIL: premise gone: $1's read model no longer holds ParameterTemplate.s.Description \"\"" >&2; exit 1; }
 done
 for read in wf wfv; do
   expect "phase 1 ${read} description" "$(${read} | jq -r .description)" d1
