@@ -153,25 +153,9 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
     expect(send).toHaveBeenLastCalledWith([add]);
   });
 
-  it('fails closed when the read threw and no model was read, sending nothing (#8800 review)', async () => {
-    for (const read of [() => Promise.reject(new Error('Rate exceeded'))]) {
-      const send = vi.fn().mockResolvedValue('ok');
-      await expect(
-        sendWithEmptyKeyRetry({
-          patch: [TAGS],
-          desired,
-          resourceType: RS,
-          removable: () => Promise.resolve(() => false),
-          retryNamedUndeclaredMembers: true,
-          send,
-          readLiveModel: read,
-          onRetry: () => undefined,
-        })
-      ).rejects.toThrow(/could not read the Cloud Control model .*LoggingProperties.*#8800/);
-      expect(send).not.toHaveBeenCalled();
-    }
-    // A read that returned nothing sends as generated (#6294, #8073); a declared key
-    // needs no read; nor does another type or a read-back bag.
+  it('sends as generated when no model was read (#6294; the gap is #8814)', async () => {
+    // No model read sends as generated (#6294); a declared key needs no read;
+    // nor does another type or a read-back bag.
     for (const over of [
       {},
       { desired: { ...desired, LoggingProperties: LOGGED } },
@@ -275,6 +259,31 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
       if (expectRemove) expect(last).toContainEqual({ op: 'remove', path: '/LoggingProperties' });
       else expect(last).not.toContainEqual({ op: 'remove', path: '/LoggingProperties' });
     }
+  });
+
+  it("drops a stale removal from #8181's re-send when its fresh read no longer holds the key", async () => {
+    const send = vi
+      .fn<(p: readonly JsonPatchOp[]) => Promise<string>>()
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Model validation failed (#: required key [NodeType] not found)'), {
+          name: 'ValidationException',
+        })
+      )
+      .mockResolvedValueOnce('ok');
+    const resend = absentDeclaredKeyResender({
+      desired: { NodeType: 'ra3.large', Tags: [] },
+      previous: { NodeType: 'ra3.large', Tags: [{ Key: 'k', Value: 'v' }] },
+      writeOnly: new Set(),
+      schema: () => Promise.resolve({ createOnly: [], readOnly: [] }),
+      readLiveModel: () => Promise.resolve({ ClusterIdentifier: 'c' }),
+      send,
+      onResend: () => undefined,
+      resourceType: RS,
+    });
+    await resend([{ op: 'remove', path: '/Tags' }, { op: 'remove', path: '/LoggingProperties' }]);
+    expect(send.mock.calls[0]![0]).toContainEqual({ op: 'remove', path: '/LoggingProperties' });
+    expect(send.mock.calls[1]![0]).not.toContainEqual({ op: 'remove', path: '/LoggingProperties' });
+    expect(send.mock.calls[1]![0]).toContainEqual({ op: 'add', path: '/NodeType', value: 'ra3.large' });
   });
 
   it('decides every row from declared / held / written, over every read-back shape, exhaustively', () => {
