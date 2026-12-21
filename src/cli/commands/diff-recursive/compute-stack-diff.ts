@@ -1,3 +1,4 @@
+import { previewTemplatePreflightRefusals } from './preflight-refusals.js';
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
 import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
 import { stripControlChars, stripForDisplay } from '../../../utils/regexp.js';
@@ -666,6 +667,28 @@ export async function computeStackDiff(
   );
   blocking = [...blocking, ...updatePolicy.blocking];
   for (const warning of updatePolicy.warnings) logger.warn(printing.mask(warning));
+  // go-to-k/cdkd#8796: the deploy's template pre-flight, through the SAME
+  // checks. A nested child's deploy runs only when the child changes.
+  if (
+    options.preflightRegistry !== undefined &&
+    (options.nestedChild !== true ||
+      [...changes.values()].some((change) => change.changeType !== 'NO_CHANGE'))
+  ) {
+    const preflight = await previewTemplatePreflightRefusals(
+      effectiveTemplate,
+      stateForDiff.resources,
+      options.preflightRegistry,
+      conditions === undefined
+        ? undefined
+        : Object.fromEntries(
+            Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
+          ),
+      maskForLog,
+      conditionScope
+    );
+    blocking = [...blocking, ...preflight.blocking];
+    for (const warning of preflight.warnings) logger.warn(printing.mask(warning));
+  }
 
   // The deploy's create-only drop refusal (issue #2790), through the SAME
   // predicate the engine refuses on, over this diff's rows and records. The

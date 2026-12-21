@@ -1,3 +1,4 @@
+import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import type { MovedTo, RefactorSides } from '../../../analyzer/refactor-hints.js';
 import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
 import type { CreateRouteOf } from '../../../deployment/deploy-engine/update-policy.js';
@@ -384,6 +385,18 @@ export interface ComputeStackDiffOptions {
    * checked.
    */
   createRouteOf?: CreateRouteOf;
+  /**
+   * go-to-k/cdkd#8796: the registry the deploy's template pre-flight checks
+   * read, so the preview runs the same checks
+   * (`previewTemplatePreflightRefusals`). Absent: not previewed.
+   */
+  preflightRegistry?: ProviderRegistry;
+  /**
+   * This node is a nested child. Its deploy runs only when it has a change
+   * (an unchanged nested-stack row is skipped), so its template pre-flight is
+   * previewed only then.
+   */
+  nestedChild?: true;
   /**
    * The cloud assembly's producer artifacts, consulted lazily by an
    * `Fn::GetStackOutput` carrying a `RoleArn` only, as the deploy engine's

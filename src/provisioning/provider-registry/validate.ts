@@ -121,14 +121,74 @@ export function validateResourceProperties(
   // is an Iterable — the deploy engine passes an array today, but a
   // generator would be silently empty on the second pass.
   const materialized = [...resources];
-  validatePropertyShapes(materialized);
-  this.validateMutuallyExclusiveProperties(materialized);
-  validateTopLevelRequiredProperties(materialized, conditions);
-  this.validateNestedRequiredProperties(materialized);
-  validateRequiredAlternatives(materialized);
-  this.validateCustomResourceSecureReferences(materialized);
-  this.reportSdkUnwiredDecisions(materialized);
+  for (const check of RESOURCE_PROPERTY_CHECKS) check.run(this, materialized, conditions);
 }
+
+/** One resource as the property checks read it. */
+export interface PropertyCheckResource {
+  logicalId: string;
+  resourceType: string;
+  properties: Record<string, unknown> | undefined;
+  provisionedBy?: 'sdk' | 'cc-api' | undefined;
+  previousProperties?: Record<string, unknown> | undefined;
+}
+
+/**
+ * The checks {@link validateResourceProperties} runs, in ORDER (each throws
+ * one error naming every offending resource). `cdkd diff` previews each entry
+ * through the same `run` (go-to-k/cdkd#8796), so a check added here reaches
+ * both commands; its diff verdict is keyed on `id`.
+ */
+export const RESOURCE_PROPERTY_CHECKS = [
+  {
+    id: 'property-shape',
+    run: (_registry: ProviderRegistry, resources: PropertyCheckResource[]): void =>
+      validatePropertyShapes(resources),
+  },
+  {
+    id: 'mutually-exclusive',
+    run: (registry: ProviderRegistry, resources: PropertyCheckResource[]): void =>
+      registry.validateMutuallyExclusiveProperties(resources),
+  },
+  {
+    id: 'top-level-required',
+    run: (
+      _registry: ProviderRegistry,
+      resources: PropertyCheckResource[],
+      conditions?: Readonly<Record<string, boolean>>
+    ): void => validateTopLevelRequiredProperties(resources, conditions),
+  },
+  {
+    id: 'nested-required',
+    run: (registry: ProviderRegistry, resources: PropertyCheckResource[]): void =>
+      registry.validateNestedRequiredProperties(resources),
+  },
+  {
+    id: 'required-alternatives',
+    run: (_registry: ProviderRegistry, resources: PropertyCheckResource[]): void =>
+      validateRequiredAlternatives(resources),
+  },
+  {
+    id: 'custom-resource-secure-references',
+    run: (registry: ProviderRegistry, resources: PropertyCheckResource[]): void =>
+      registry.validateCustomResourceSecureReferences(resources),
+  },
+  {
+    id: 'sdk-unwired',
+    run: (registry: ProviderRegistry, resources: PropertyCheckResource[]): void =>
+      registry.reportSdkUnwiredDecisions(resources),
+  },
+] as const satisfies ReadonlyArray<{
+  id: string;
+  run: (
+    registry: ProviderRegistry,
+    resources: PropertyCheckResource[],
+    conditions?: Readonly<Record<string, boolean>>
+  ) => void;
+}>;
+
+/** The id of one {@link RESOURCE_PROPERTY_CHECKS} entry. */
+export type ResourcePropertyCheckId = (typeof RESOURCE_PROPERTY_CHECKS)[number]['id'];
 
 /**
  * Reject a template that declares two or more MUTUALLY EXCLUSIVE top-level

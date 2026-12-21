@@ -609,7 +609,7 @@ condition — but it stops because there is nothing left for it to do, while a
 preview that died before printing would be a preview you could not use to
 decide anything.
 
-Five conditions raise it.
+These conditions raise it.
 
 **A rollback-orphan adoption cdkd refuses.** A rollback left a
 `DeletionPolicy: Retain` resource behind, cdkd recorded it so the next deploy
@@ -667,7 +667,20 @@ refuses it then, before invoking any handler, and rolls back (a replaced
 backing Lambda is re-created by that rollback, see
 [a changed custom-resource ServiceToken](cli-deploy-custom-resources.md#a-changed-custom-resource-servicetoken)).
 
-The first, fourth and fifth conditions are raised at every node the preview diffs.
+**A template the deploy's pre-flight refuses.** Before it reads any value or
+plans any row, `cdkd deploy` runs a fixed list of checks over every resource of
+the template, unchanged ones included: a provider for each type, properties the
+type declares, the shape and scalar type of each value, mutually exclusive
+properties, members a block requires, property alternatives, and secure
+dynamic references in a custom resource. The diff runs the same list, so a
+template the deploy refuses there exits `3` with the deploy's own reason. Two
+checks a deploy flag lifts are warnings instead (`--allow-unsupported-types`,
+`--prefer-sdk-route`, neither of which the diff takes), unless the reason names
+no such flag. A nested stack is checked only when it has a change, since a
+deploy skips an unchanged one.
+
+The first, fourth and fifth conditions, and a pre-flight refusal of a stack
+with a change, are raised at every node the preview diffs.
 Only the TOP-LEVEL stack raises the second and third, as a
 conservative choice: a deploy skips an unchanged nested-stack row, and an
 `UPDATE` that moves only `DeletionPolicy` / `UpdateReplacePolicy` never diffs

@@ -378,13 +378,14 @@ Running the diff again does not clear exit `3`. One of these has to be fixed:
 | The record of a resource to adopt from a rollback is damaged | Repair the state record. |
 | A resource's `Type` changes to or from `AWS::CloudFormation::Stack` | Give the new resource a different logical ID, or remove it in one deploy and add the replacement in the next. |
 | A custom resource's `ServiceToken` changes | Give the custom resource a new logical ID. |
+| The template fails a check `cdkd deploy` runs on it before anything else: a custom resource passing a secure dynamic reference, mutually exclusive properties, a block missing a member it requires, a value of the wrong kind or scalar type | Fix the template as the reason says. |
 | A removed property AWS cannot remove, on a type cdkd has measured (an `AWS::VpcLattice::ServiceNetworkVpcAssociation`'s `SecurityGroupIds`) | Follow the next step the reason names, e.g. keep at least one security group. See [Per-Type Behaviour Notes](supported-resources-type-notes.md#vpc-lattice-removing-every-security-group-from-a-vpc-association). |
 
 In CDK, a new logical ID means a new construct ID or a call to
 `overrideLogicalId`. The second and third rows are described under
 [cdkd diff: incomplete or malformed state](cli-diff-state-records.md#when-the-state-record-is-malformed).
 
-Five cases are warnings and do not exit `3`:
+Six cases are warnings and do not exit `3`:
 
 - A `ServiceToken` that refers to a resource this deploy creates or replaces
   is not known until that resource exists. The diff warns, and the deploy
@@ -397,6 +398,10 @@ Five cases are warnings and do not exit `3`:
   cannot serve. A deploy refuses it unless
   [`--prefer-sdk-route`](cli-deploy-safety-routing.md#prefer-sdk-route-deploy)
   names it, and the diff does not take that flag.
+- A resource type cdkd does not support, or a property its type does not
+  declare. A deploy refuses it unless `--allow-unsupported-types` or
+  `--prefer-sdk-route` names it, and the diff takes neither flag; the warning
+  names the flag. A type no flag can deploy exits `3`.
 - A template change that replaces a
   [stateful resource](cli-deploy-safety.md#stateful-resource-guard). The deploy
   refuses it before anything is changed, and the warning names what lifts it:

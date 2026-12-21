@@ -1,3 +1,4 @@
+import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import { ownNameHolderWarnings } from '../../../deployment/own-name-holder.js';
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import { deletedRowRecordTainted, maskDeletedSubtree } from './deleted-subtree-taint.js';
@@ -178,6 +179,8 @@ export async function buildDiffTree(args: {
   replaceResources?: ReadonlySet<string>;
   /** As `computeStackDiff`'s `createRouteOf`; handed to every node of the tree. */
   createRouteOf?: CreateRouteOf;
+  /** As `computeStackDiff`'s `preflightRegistry`; handed to every node of the tree. */
+  preflightRegistry?: ProviderRegistry;
   /** As `computeStackDiff`'s `producerLookup`; handed to every node of the tree. */
   producerLookup?: ProducerLookup;
   /**
@@ -314,6 +317,7 @@ export async function buildDiffTree(args: {
     updatePolicy,
     replaceResources,
     createRouteOf,
+    preflightRegistry,
     producerLookup,
     crossStackPreview,
     consumerAccount,
@@ -448,6 +452,8 @@ export async function buildDiffTree(args: {
           ...(updatePolicy === true && { updatePolicy }),
           ...(replaceResources !== undefined && !isNestedChild && { replaceResources }),
           ...(createRouteOf && { createRouteOf }),
+          ...(preflightRegistry && { preflightRegistry }),
+          ...(isNestedChild && { nestedChild: true }),
           ...(producerLookup && { producerLookup }),
           ...(consumerAccount && { consumerAccount }),
           ...(crossStackPreview && {
@@ -807,6 +813,7 @@ export async function buildDiffTree(args: {
         ...(cfnFallback !== undefined && { cfnFallback }),
         ...(updatePolicy === true && { updatePolicy }),
         ...(createRouteOf && { createRouteOf }),
+        ...(preflightRegistry && { preflightRegistry }),
         ...(producerLookup && { producerLookup }),
         ...(consumerAccount && { consumerAccount }),
         ...(crossStackPreview && { crossStackPreview }),

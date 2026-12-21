@@ -22,6 +22,9 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import { registerAllProviders } from '../../../src/provisioning/register-providers.js';
+import * as providerClasses from '../../../src/provisioning/provider-classes.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -50,6 +53,12 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
 );
 
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+
+function preflightRegistry(): ProviderRegistry {
+  const registry = new ProviderRegistry();
+  registerAllProviders(registry, providerClasses);
+  return registry;
+}
 
 const STACK = 'condition-partition-stack';
 const REGION = 'us-east-1';
@@ -127,6 +136,19 @@ const SOURCES: Source[] = [
       createRouteOf: () => ({ provisionedBy: 'cc-api' }) as never,
     },
     needle: 'would be created through Cloud Control',
+  },
+  {
+    site: 'preflight',
+    // A custom resource passing a secure dynamic reference (go-to-k/cdkd#8796).
+    resource: {
+      Type: 'Custom::Probe',
+      Properties: {
+        ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:x',
+        Secret: '{{resolve:secretsmanager:probe-secret}}',
+      },
+    },
+    options: { preflightRegistry: preflightRegistry() },
+    needle: 'secure dynamic reference',
   },
 ];
 
@@ -282,5 +304,46 @@ describe('the table drives every blocking source compute-stack-diff.ts has', () 
     for (const line of assignments) {
       expect(line).toMatch(/^(let \{ blocking \} = orphanSplice;|blocking = \[\.\.\.blocking, \.\.\.\w+\.blocking\];|blocking: shownBlocking,)$/);
     }
+  });
+});
+
+describe('a nested child previews the deploy pre-flight only when it changes (go-to-k/cdkd#8796)', () => {
+  const SECRET_CR = {
+    Type: 'Custom::Probe',
+    Properties: {
+      ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:x',
+      Secret: '{{resolve:secretsmanager:probe-secret}}',
+    },
+  } as TemplateResource;
+
+  async function nestedDiff(recorded: Record<string, unknown>) {
+    const state = {
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      region: REGION,
+      stackName: STACK,
+      resources: { R: rec('Custom::Probe', recorded) },
+      outputs: {},
+      lastModified: 0,
+    } as StackState;
+    const backend = { getState: async () => ({ state, etag: 'e' }) } as unknown as S3StateBackend;
+    return computeStackDiff(
+      structuredClone(state),
+      { Resources: { R: SECRET_CR } } as CloudFormationTemplate,
+      REGION,
+      STACK,
+      backend,
+      new DiffCalculator(),
+      { preflightRegistry: preflightRegistry(), nestedChild: true }
+    );
+  }
+
+  it('skips an unchanged child, which the deploy skips too', async () => {
+    const result = await nestedDiff(SECRET_CR.Properties as Record<string, unknown>);
+    expect(result.blocking.join('\n')).not.toContain('secure dynamic reference');
+  });
+
+  it('refuses a child with a change, which the deploy reaches', async () => {
+    const result = await nestedDiff({ ...SECRET_CR.Properties, Other: 'old' });
+    expect(result.blocking.join('\n')).toContain('secure dynamic reference');
   });
 });
