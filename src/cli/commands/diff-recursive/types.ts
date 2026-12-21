@@ -1,3 +1,4 @@
+import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import type { MovedTo, RefactorSides } from '../../../analyzer/refactor-hints.js';
 import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
 import type { CreateRouteOf } from '../../../deployment/deploy-engine/update-policy.js';
@@ -385,6 +386,11 @@ export interface ComputeStackDiffOptions {
    */
   createRouteOf?: CreateRouteOf;
   /**
+   * go-to-k/cdkd#8796: the deploy's template pre-flight, previewed through the
+   * same checks (`previewTemplatePreflightRefusals`). Absent: not previewed.
+   */
+  preflight?: NodePreflight;
+  /**
    * The cloud assembly's producer artifacts, consulted lazily by an
    * `Fn::GetStackOutput` carrying a `RoleArn` only, as the deploy engine's
    * resolver does (`IntrinsicFunctionResolverOptions.producerLookup`).
@@ -547,4 +553,21 @@ export interface NodeTrust {
    * input is no evidence.
    */
   resources: ReadonlySet<string>;
+}
+
+/** What a node needs to preview the deploy's template pre-flight (go-to-k/cdkd#8796). */
+export interface NodePreflight {
+  /** The registry the pre-flight checks read. */
+  registry: ProviderRegistry;
+  /**
+   * Runs the checks under the stack's own region clients, as the deploy runs
+   * them (its `DescribeType` reads included). Absent: the ambient clients.
+   */
+  inStackRegion?: <T>(run: () => Promise<T>) => Promise<T>;
+  /**
+   * A nested node's nearest ancestor row `Condition` this diff could not
+   * settle: the deploy prunes that row (and never runs this node) when the
+   * condition is false, so the node's pre-flight refusals are warnings.
+   */
+  underCondition?: string;
 }

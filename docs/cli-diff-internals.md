@@ -609,7 +609,7 @@ condition — but it stops because there is nothing left for it to do, while a
 preview that died before printing would be a preview you could not use to
 decide anything.
 
-Five conditions raise it.
+These conditions raise it.
 
 **A rollback-orphan adoption cdkd refuses.** A rollback left a
 `DeletionPolicy: Retain` resource behind, cdkd recorded it so the next deploy
@@ -667,7 +667,27 @@ refuses it then, before invoking any handler, and rolls back (a replaced
 backing Lambda is re-created by that rollback, see
 [a changed custom-resource ServiceToken](cli-deploy-custom-resources.md#a-changed-custom-resource-servicetoken)).
 
-The first, fourth and fifth conditions are raised at every node the preview diffs.
+**A template the deploy's pre-flight refuses.** Before it reads any value or
+plans any row, `cdkd deploy` runs a fixed list of checks over every resource of
+the template, unchanged ones included: a provider for each type, properties the
+type declares, the shape and scalar type of each value, mutually exclusive
+properties, members a block requires, property alternatives, and secure
+dynamic references in a custom resource. The diff runs the same list, so a
+template the deploy refuses there exits `3` with the deploy's own reason. A
+refusal is a warning instead when the deploy flag the diff does not take would
+lift it (`--allow-unsupported-types`, or `--prefer-sdk-route` for an undeclared
+key the SDK provider does not write: the check runs again as if the flag named
+every key), when the check accepts the resource under some value of a
+condition the diff could not settle (every combination up to six
+conditions, past that all true, all false and the values taking every
+`AWS::NoValue` branch), or when the
+resource's own `Condition` is unsettled. A nested stack is checked only when
+the deploy runs it: a parent row it creates, or updates other than in its
+`DeletionPolicy` / `UpdateReplacePolicy`. Under a nested-stack row whose
+`Condition` the diff could not settle, its refusals are warnings.
+
+The first, fourth and fifth conditions, and a pre-flight refusal of a stack
+the deploy runs, are raised at every node the preview diffs.
 Only the TOP-LEVEL stack raises the second and third, as a
 conservative choice: a deploy skips an unchanged nested-stack row, and an
 `UPDATE` that moves only `DeletionPolicy` / `UpdateReplacePolicy` never diffs

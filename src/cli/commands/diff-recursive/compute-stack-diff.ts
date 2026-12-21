@@ -59,13 +59,8 @@ import {
   previewZonelessDbInstanceHeal,
 } from './preview-record-heals.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
-import {
-  type ConditionScope,
-  conditionSettledIn,
-  deployRefusalWarnings,
-  previewTypeAndServiceTokenRefusals,
-  previewUpdatePolicyRefusals,
-} from './refusals.js';
+import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
+import { previewNodeRefusals } from './node-refusals.js';
 import {
   standInTokensOf,
   credentialAttributeNeedles,
@@ -624,6 +619,14 @@ export async function computeStackDiff(
       safeMsg`Stack ${displayStackName(stackName)}: ${macMoved.sort().join(', ')} read a NoEcho parameter whose value changed since the last deploy (its recorded MAC differs): the deploy sends it.`
     );
   }
+  // The condition verdicts this diff KNOWS: an `Fn::If` on an unknown one is
+  // read as a whole by the positional readers below (review B5).
+  const knownConditions =
+    conditions === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
+        );
   // The deploy reads back every resource a `NoEcho` parameter feeds, since
   // state holds only `***` there; this preview cannot, so it says so once.
   // Informational: it never counts as a change for `--fail`.
@@ -632,12 +635,7 @@ export async function computeStackDiff(
       changes.get(logicalId)?.changeType === 'NO_CHANGE' &&
       readsNoEchoSource(effectiveTemplate.Resources?.[logicalId]?.Properties, {
         parameters: noEchoParametersOf(effectiveTemplate),
-        // Only the verdicts this diff knows narrow an `Fn::If`.
-        ...(conditions !== undefined && {
-          conditions: Object.fromEntries(
-            Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
-          ),
-        }),
+        ...(knownConditions !== undefined && { conditions: knownConditions }),
       })
   );
   if (noEchoReaders.length > 0) {
@@ -646,26 +644,19 @@ export async function computeStackDiff(
     );
   }
 
-  // The deploy's plan refusals, through the SAME finders (`refusals.ts`, #8100).
-  const previewed = previewTypeAndServiceTokenRefusals(
+  // The deploy's plan and template pre-flight refusals (`node-refusals.ts`).
+  const refused = await previewNodeRefusals({
     changes,
-    stateForDiff.resources,
+    stateResources: stateForDiff.resources,
+    stackHasInstanceId: stateForDiff.stackInstanceId !== undefined,
+    template: effectiveTemplate,
+    knownConditions,
     maskForLog,
-    options.createRouteOf,
-    conditionScope
-  );
-  blocking = [...blocking, ...previewed.blocking];
-  for (const warning of previewed.warnings) logger.warn(printing.mask(warning));
-  // go-to-k/cdkd#6437: `cdkd deploy --update-policy`'s plan refusals.
-  const updatePolicy = previewUpdatePolicyRefusals(
-    changes,
-    stateForDiff.resources,
-    stateForDiff.stackInstanceId !== undefined,
-    options.createRouteOf,
-    conditionScope
-  );
-  blocking = [...blocking, ...updatePolicy.blocking];
-  for (const warning of updatePolicy.warnings) logger.warn(printing.mask(warning));
+    scope: conditionScope,
+    options: { ...options, ssmNameHeal },
+  });
+  blocking = [...blocking, ...refused.blocking];
+  for (const warning of refused.warnings) logger.warn(printing.mask(warning));
 
   // The deploy's create-only drop refusal (issue #2790), through the SAME
   // predicate the engine refuses on, over this diff's rows and records. The
@@ -724,14 +715,6 @@ export async function computeStackDiff(
     inheritedForResolver,
     parameters
   );
-  // The condition verdicts this diff KNOWS: an `Fn::If` on an unknown one is
-  // read as a whole by the positional readers below (review B5).
-  const knownConditions =
-    conditions === undefined
-      ? undefined
-      : Object.fromEntries(
-          Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
-        );
   // An attribute the record declares `NoEcho` (a custom resource's, a nested
   // stack's output): the comparison below and the stale-alias gate read it.
   const recordDeclaresNoEchoAttribute = (logicalId: string, attribute: string): boolean => {

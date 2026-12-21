@@ -13,7 +13,7 @@ import {
 } from '../../../utils/nested-template-cycle.js';
 import * as path from 'node:path';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import type { ResourceChange, ResourceState, StackState } from '../../../types/state.js';
+import type { ResourceState, StackState } from '../../../types/state.js';
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import type { CanonicalizePropertiesFn } from '../../../analyzer/diff-calculator.js';
 import type { ProducerLookup } from '../../../deployment/intrinsic-resolver/cdk-cross-account-ref.js';
@@ -58,6 +58,7 @@ import type {
   CcRouteUnavailableReason,
   StackDiffResult,
   SecretTokensByParameter,
+  NodePreflight,
 } from './types.js';
 import {
   EMPTY_TEMPLATE,
@@ -87,14 +88,7 @@ import {
   healerUnderRecordPrintingBag,
 } from './child-parameters.js';
 import { collectCcApiRoutes } from './routes.js';
-
-/** Whether the deploy runs a nested child's engine for its parent's `row`. */
-function childRowRunsEngine(row: ResourceChange | undefined): boolean {
-  if (row?.changeType === 'CREATE') return true;
-  if (row?.changeType === 'UPDATE' && row.nestedChildHeal === true) return true;
-  if (row?.changeType === 'UPDATE' && row.nestedStackTagsChanged === true) return true;
-  return row?.changeType === 'UPDATE' && (row.propertyChanges?.length ?? 0) > 0;
-}
+import { childPreflight, childRowRunsEngine } from './node-refusals.js';
 
 export async function buildDiffTree(args: {
   stackName: string;
@@ -178,6 +172,7 @@ export async function buildDiffTree(args: {
   replaceResources?: ReadonlySet<string>;
   /** As `computeStackDiff`'s `createRouteOf`; handed to every node of the tree. */
   createRouteOf?: CreateRouteOf;
+  preflight?: NodePreflight; // As `computeStackDiff`'s; a child's via `childPreflight`.
   /** As `computeStackDiff`'s `producerLookup`; handed to every node of the tree. */
   producerLookup?: ProducerLookup;
   /**
@@ -314,6 +309,7 @@ export async function buildDiffTree(args: {
     updatePolicy,
     replaceResources,
     createRouteOf,
+    preflight,
     producerLookup,
     crossStackPreview,
     consumerAccount,
@@ -448,6 +444,7 @@ export async function buildDiffTree(args: {
           ...(updatePolicy === true && { updatePolicy }),
           ...(replaceResources !== undefined && !isNestedChild && { replaceResources }),
           ...(createRouteOf && { createRouteOf }),
+          ...(preflight && { preflight }),
           ...(producerLookup && { producerLookup }),
           ...(consumerAccount && { consumerAccount }),
           ...(crossStackPreview && {
@@ -807,6 +804,9 @@ export async function buildDiffTree(args: {
         ...(cfnFallback !== undefined && { cfnFallback }),
         ...(updatePolicy === true && { updatePolicy }),
         ...(createRouteOf && { createRouteOf }),
+        ...(preflight && {
+          preflight: childPreflight(preflight, effectiveTemplate, logicalId, knownConditions),
+        }),
         ...(producerLookup && { producerLookup }),
         ...(consumerAccount && { consumerAccount }),
         ...(crossStackPreview && { crossStackPreview }),

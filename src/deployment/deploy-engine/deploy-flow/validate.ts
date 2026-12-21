@@ -2,9 +2,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import { validateUndeclaredProperties } from '../../../provisioning/undeclared-properties.js';
-import { resolveCfnIgnoredProperties } from '../../../provisioning/cfn-ignored-properties.js';
-import { validateScalarTypes } from '../../../provisioning/schema-scalar-coerce.js';
+import { TEMPLATE_PREFLIGHT_STEPS } from './template-preflight.js';
 import {
   emulatorCcRouteWarnings,
   type EmulatorRoute,
@@ -30,20 +28,12 @@ export async function validateAndBuildGraph(
   dag: ReturnType<DeployEngine['dagBuilder']['buildGraph']>;
   executionLevels: string[][];
 }> {
-  // 3. Validate resource types (before deployment starts)
-  // Skip metadata resources as they don't actually deploy
-  const resourceTypes = new Set(
-    Object.values(effectiveTemplate.Resources || {})
-      .map((r) => r.Type)
-      .filter((type) => type !== 'AWS::CDK::Metadata')
-  );
-  engine.providerRegistry.validateResourceTypes(resourceTypes);
-  engine.logger.debug(`All resource types validated`);
   // go-to-k/cdkd#8351: AWS Emulator's Cloud Control stores some types
   // without creating them, so the deploy would report resources the emulator
   // does not hold. Warn, not refuse: a stack whose emulator test never reads
   // them still deploys. No AWS call, and nothing at all on real AWS.
-  if (awsEndpointOverrideActive()) {
+  const warnEmulatorCcNoopTypes = (): void => {
+    if (!awsEndpointOverrideActive()) return;
     const declared = Object.entries(effectiveTemplate.Resources || {}).map(([logicalId, r]) => ({
       logicalId,
       resourceType: r.Type,
@@ -64,7 +54,7 @@ export async function validateAndBuildGraph(
     })) {
       engine.logger.warn(line);
     }
-  }
+  };
 
   // 3.5. Report top-level resource property routing decisions
   // (#614). For each resource using an SDK-unwired top-level property,
@@ -102,32 +92,23 @@ export async function validateAndBuildGraph(
   // `required` check decides an `Fn::If` that may select `AWS::NoValue` with
   // them (#7571).
   //
-  // A property the type does not have is refused FIRST (#7573): the routing
-  // report below would otherwise announce a Cloud Control route for it. Its
-  // only AWS call (DescribeType) is made for a type with such a key.
-  await validateUndeclaredProperties(
-    resourcesForPropertyCheck,
-    engine.noEchoRun.noEchoConditions,
-    engine.providerRegistry.getAllowedUnsupportedProperties?.() ?? new Set()
-  );
-  // A key CloudFormation IGNORES on its type (#7587) is confirmed against the
-  // live registry schema here, so the routing report below and every later
-  // route decision keep its resource on the SDK provider. Its only AWS call
-  // (DescribeType) is made for a type with such a key.
-  await resolveCfnIgnoredProperties(
-    resourcesForPropertyCheck,
-    engine.noEchoRun.noEchoConditions,
-    engine.providerRegistry.getAllowedUnsupportedProperties?.() ?? new Set()
-  );
-  engine.providerRegistry.validateResourceProperties(
-    resourcesForPropertyCheck,
-    engine.noEchoRun.noEchoConditions
-  );
-  // go-to-k/cdkd#7896: a template literal CloudFormation would not convert to
-  // its schema's scalar type is refused here, all in one error, before any
-  // resource is provisioned; a resolved value is converted or refused per
-  // resource (`coerce-resolved.ts`).
-  await validateScalarTypes(resourcesForPropertyCheck);
+  // 3. The template pre-flight, one ordered list `cdkd diff` previews too
+  // (go-to-k/cdkd#8796): resource types (each has a provider), undeclared
+  // properties, the CloudFormation-ignored keys, the property checks
+  // (`RESOURCE_PROPERTY_CHECKS`, 3.5 above) and scalar types.
+  const preflightInput = {
+    registry: engine.providerRegistry,
+    conditions: engine.noEchoRun.noEchoConditions,
+    allowedUnsupportedProperties:
+      engine.providerRegistry.getAllowedUnsupportedProperties?.() ?? new Set<string>(),
+  };
+  for (const step of TEMPLATE_PREFLIGHT_STEPS) {
+    await step.run(resourcesForPropertyCheck, preflightInput);
+    if (step.id === 'resource-types') {
+      engine.logger.debug(`All resource types validated`);
+      warnEmulatorCcNoopTypes();
+    }
+  }
   engine.logger.debug(`All resource properties validated`);
 
   // 4. Build dependency graph

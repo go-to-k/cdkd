@@ -167,6 +167,9 @@ const DIFF_RECURSIVE_ORDER = [
   'read-once-backend.ts',
   // go-to-k/cdkd#8666: the old copies a deploy of the selection keeps.
   'kept-old-copies.ts',
+  // go-to-k/cdkd#8796: the deploy's template pre-flight, and a node's refusal previews.
+  'preflight-refusals.ts',
+  'node-refusals.ts',
   'build-tree.ts',
   'routes.ts',
   'tree.ts',
