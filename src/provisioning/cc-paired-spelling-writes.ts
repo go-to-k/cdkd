@@ -122,9 +122,16 @@ export function withReplayCompanionsRestored(
     if (keys.some((key) => declared(desired, key))) continue;
     for (const key of keys) {
       const value = snapshot[key];
-      const touched = result.some((op) => op.path === `/${key}` || op.path.startsWith(`/${key}/`));
+      // The failed deploy's own spelling (`EncryptionType: SseS3`) comes back
+      // as a `remove`: the snapshot's value takes its place.
+      const touched = result.some(
+        (op) => (op.path === `/${key}` && op.op !== 'remove') || op.path.startsWith(`/${key}/`)
+      );
       if (!touched && companions[key]!(value))
-        result = [...result, { op: 'add', path: `/${key}`, value }];
+        result = [
+          ...result.filter((op) => op.path !== `/${key}`),
+          { op: 'add', path: `/${key}`, value },
+        ];
     }
   }
   return result;

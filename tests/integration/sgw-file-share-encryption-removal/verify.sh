@@ -34,6 +34,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 # ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
+# Failure output quotes ARNs: mask the account ID in everything on stderr.
+exec 2> >(sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2)
 
 # go-to-k/cdkd#8801: a Storage Gateway file share's EncryptionType removal
 # beside a declared KMSKey is refused before any AWS call (CloudFormation
@@ -43,8 +45,7 @@ cd "$(dirname "$0")"
 # KMSEncrypted, so AWS refused the update).
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# Failure output quotes ARNs: mask the account ID in them.
-fail() { echo "FAIL: $*" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2; exit 1; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
 [ -n "${STATE_BUCKET:-}" ] || fail "STATE_BUCKET required"
 [ -f "${LOCAL_DIST}" ] || fail "build dist first"
 export CDKD_INTEG_RUN_ID="$(openssl rand -hex 8)"
@@ -79,13 +80,18 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}"
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" --region "${REGION}"
   fi
-  # A torn run can leave the activated gateway, which no stack resource names
-  # (an Activation still running when the run was torn may finish later).
-  for n in 1 2 3; do
+  # A torn run can leave the activated gateway, which no stack resource names.
+  # An Activation still running when the run was torn may finish later, so a
+  # torn run watches for ActivationFn's whole timeout (15 minutes); a destroyed
+  # one checks once.
+  local rounds=48
+  [ "${DESTROYED}" = 1 ] && rounds=1
+  for _ in $(seq 1 "${rounds}"); do
     gw="$(gateway_arn)" || { echo "WARN: cannot list gateways to sweep ${STACK}" >&2; break; }
-    [ -n "${gw}" ] || break
-    aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null
-    sleep 20
+    if [ -n "${gw}" ]; then
+      aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null && break
+    fi
+    [ "${rounds}" = 1 ] || sleep 20
   done
   # Safe on a failed run: the CURRENT state.json a later `cdkd state destroy`
   # may need survives.

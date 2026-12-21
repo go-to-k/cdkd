@@ -178,10 +178,18 @@ exports.handler = async (event, context) => {
 };`),
     });
     fetcher.grantInvoke(activator);
+    // Activation only with this run's tag. AWS authorizes a tag at activation
+    // as AddTagsToResource on `gateway/*`, so that action is allowed too, but
+    // only to set this one tag to this run's value (the handler never tags a
+    // gateway it did not activate).
     activator.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['storagegateway:ActivateGateway', 'storagegateway:AddTagsToResource'],
         resources: ['*'],
+        conditions: {
+          StringEquals: { [`aws:RequestTag/${runTag}`]: this.stackName },
+          'ForAllValues:StringEquals': { 'aws:TagKeys': [runTag] },
+        },
       })
     );
     // Every call on a gateway, DeleteGateway included, only on this run's. A

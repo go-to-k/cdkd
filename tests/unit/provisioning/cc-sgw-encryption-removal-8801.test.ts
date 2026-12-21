@@ -295,6 +295,18 @@ describe('a file share KMSKey removal sends what CloudFormation resets (#8801)',
         op: 'remove',
         path: '/EncryptionType',
       });
+      // The failed deploy declared SSE-S3 itself: its removals give way to the snapshot.
+      const declaredS3 = await sentFor(
+        type,
+        s3,
+        restored,
+        { ...base, EncryptionType: 'SseS3', KMSEncrypted: false },
+        replay({ ...base, ...kms })
+      );
+      expect(declaredS3?.filter((op) => op.path !== '/KMSKey')).toEqual([
+        { op: 'add', path: '/EncryptionType', value: 'SseKms' },
+        { op: 'add', path: '/KMSEncrypted', value: true },
+      ]);
       // A masked or SSE-S3 snapshot value, no snapshot, or no replay: nothing restored.
       for (const context of [
         replay({ ...base, EncryptionType: '***', KMSEncrypted: false }),
