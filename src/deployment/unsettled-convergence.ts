@@ -23,9 +23,9 @@
  * only the recorded tags the template dropped and leaves every other tag on
  * the resource, so the record's tags stay the previous side and the key is
  * re-sent (upserting the template's tags) because it is still in
- * `changedProperties`. A tag the failed update added that neither the record
- * nor the template holds cannot be named (the attempted bag is not persisted)
- * and is left in place, which the caller warns about.
+ * `changedProperties`. A tag the failed update recorded adding (#5498, list or
+ * map) that neither the record nor the template holds goes on the previous side
+ * to be removed; an unrecorded one, or any on a failed read, stays (warned).
  */
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
