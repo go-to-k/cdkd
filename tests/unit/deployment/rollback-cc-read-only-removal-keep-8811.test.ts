@@ -27,6 +27,8 @@ import {
   refuseKeptPlaintextSecrets,
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
+import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
   findCcTopLevelRemovalRefusals,
@@ -78,7 +80,8 @@ async function runArm(
     currentExtra?: Partial<ResourceState>;
     restoredExtra?: Partial<ResourceState>;
     attempted?: Record<string, unknown>;
-    live?: Record<string, unknown> | null;
+    /** `'gone'`: the read answers RESOURCE_NOT_FOUND. */
+    live?: Record<string, unknown> | null | 'gone';
     route?: 'cc-api' | 'sdk';
     captureObservedState?: boolean;
     /** The failed deploy's own secret bag for `R` (`logOnlyNeedlesFor`). */
@@ -88,11 +91,14 @@ async function runArm(
     liveThrows?: Error;
     /** The automatic rollback's own unsettled names for `R` (`previousFromRecord`). */
     ownUnsettled?: string[];
+    /** The provider is a real `CloudControlProvider` instance (its methods mocked). */
+    ccInstance?: boolean;
   }
 ) {
   const update = vi.fn().mockResolvedValue({ physicalId: 'p' });
   const readCurrentState = vi.fn(async () => {
     if (opts.liveThrows !== undefined) throw opts.liveThrows;
+    if (opts.live === 'gone') return RESOURCE_NOT_FOUND;
     return opts.live === null ? null : { ...(opts.live ?? BASE) };
   });
   const warn = vi.fn();
@@ -113,7 +119,9 @@ async function runArm(
     logger,
     providerRegistry: {
       getProviderFor: () => ({
-        provider: { update, readCurrentState },
+        provider: opts.ccInstance
+          ? Object.assign(Object.create(CloudControlProvider.prototype) as object, { update, readCurrentState })
+          : { update, readCurrentState },
         provisionedBy: opts.route ?? 'cc-api',
       }),
     } as unknown as RollbackExecutorContext['providerRegistry'],
@@ -233,7 +241,8 @@ describe('completed op revert through Cloud Control (#8811)', () => {
   });
 
   it.each([
-    ['answers nothing', { live: null }, 'the resource was not found or the provider returned nothing'],
+    ['answers nothing', { live: null }, 'the provider returned no model'],
+    ['answers an empty model', { live: {} }, 'the provider returned no model'],
     ['throws', { liveThrows: new Error('Throttling: rate exceeded for kept-secret-ttl') }, 'Throttling: rate exceeded'],
   ])('a forward record without a read model and a read-back that %s: refused before the update, with the cause', async (_label, read, cause) => {
     const run = await runArm('revert', {
@@ -458,7 +467,8 @@ describe('failed op revert through Cloud Control (#8811)', () => {
   });
 
   it.each([
-    ['answers nothing', { live: null }, 'the resource was not found or the provider returned nothing'],
+    ['answers nothing', { live: null }, 'the provider returned no model'],
+    ['answers an empty model', { live: {} }, 'the provider returned no model'],
     ['throws', { liveThrows: new Error('Throttling: rate exceeded') }, 'Throttling: rate exceeded'],
   ])('a read-back that %s refuses the revert before the update, with the cause', async (_label, read, cause) => {
     const run = await runArm('revert-failed', {
@@ -501,6 +511,70 @@ describe('failed op revert through Cloud Control (#8811)', () => {
       ownUnsettled: ['Memory'],
     });
     expect(other.warned).not.toContain('Memory is kept, not removed');
+  });
+
+  it('a resource gone from AWS is not refused for its read-only block: its own not-found path decides', async () => {
+    for (const arm of ['revert', 'revert-failed'] as const) {
+      const run = await runArm(arm, {
+        restored: { ...BASE },
+        current: arm === 'revert' ? { ...BASE, Memory: MEMORY } : { ...BASE },
+        currentExtra: arm === 'revert' ? {} : { observedProperties: { ...BASE } },
+        ...(arm === 'revert' ? { captureObservedState: false } : { attempted: { ...BASE, Memory: MEMORY } }),
+        live: 'gone',
+        
+      });
+      // The update is sent, so its own not-found error surfaces.
+      expect(run.update).toHaveBeenCalled();
+      expect(`${run.errors}\n${run.warned}`).not.toContain('which holds read-only members');
+    }
+  });
+
+  it('the automatic rollback never reads a block its attempted bag held as a secret into the record', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['Memory'] },
+      attempted: {
+        ...BASE,
+        Memory: { ManagedMemoryConfiguration: { EventExpiryDuration: '{{resolve:secretsmanager:x:SecretString:k::}}' } },
+      },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+      ownUnsettled: ['Memory'],
+    });
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'Memory')).toBe(false);
+    expect(run.warned).toContain('Its value is a secret reference or masked');
+    expect(run.warned).not.toContain('kept, not removed');
+  });
+
+  it('an unsettled name the record already holds is judged once, as the record names it', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: MEMORY },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['Memory'] },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+      ownUnsettled: ['Memory'],
+    });
+    expect(run.warned.split('Memory is kept, not removed').length - 1).toBe(1);
+  });
+
+  it.each([
+    ['revert', {}],
+    ['revert-failed', { attempted: { ...BASE } }],
+  ] as const)('%s: an unsettled block only AWS holds, with a read-only member, is refused before the update', async (arm, extra) => {
+    const run = await runArm(arm, {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['Memory'] },
+      live: { ...BASE, Memory: OBSERVED_MEMORY },
+      ccInstance: true,
+      failures: 1,
+      ...extra,
+    });
+    expect(run.update).not.toHaveBeenCalled();
+    const text = `${run.errors}\n${run.warned}`;
+    expect(text).toContain('Rollback refused for R');
+    expect(text).toContain('AWS holds Memory, which the record names unsettled');
+    expect(text).not.toContain('EventExpiryDuration');
   });
 
   it('maskChanges sees a secret the JSON text escapes or one the mask only matches whole', () => {

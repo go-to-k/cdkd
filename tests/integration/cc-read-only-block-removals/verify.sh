@@ -64,6 +64,8 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG=""
 MEMORY_ID=""
 RB_MEMORY_ID=""
+HID=""
+RB_HID=""
 
 
 # Every page of ListHarnesses, then the id of the named harness (default: the
@@ -102,7 +104,8 @@ cleanup() {
   disk="$(owned ExtraDisk)"
   domain="$(owned Domain)"
   role="$(owned HarnessRoleB55BF37F)"
-  harnesses="${HID:-} ${RB_HID:-}"
+  # Only the ids the state records: a name lookup could find another run's.
+  harnesses=""
   for id in "$(owned Harness)" "$(owned RollbackHarness)"; do
     [ -n "${id}" ] && harnesses="${harnesses} ${id##*/}"
   done
@@ -214,8 +217,11 @@ done
 echo "    OK: Instance, Domain and Harness provisioned through Cloud Control"
 ROLE_ID="$(jq -r '.resources.HarnessRoleB55BF37F.physicalId // empty' <<<"${STATE}")"
 [ "${ROLE_ID}" = "${ROLE}" ] || { echo "FAIL: the harness role is '${ROLE_ID}', expected '${ROLE}' (the cleanup sweeps that name)" >&2; exit 1; }
-HID="$(harness_id)"
-[ -n "${HID}" ] || { echo "FAIL: harness ${HARNESS_NAME} not listed after phase 1" >&2; exit 1; }
+# The ids come from this stack's record, never from a name lookup alone.
+HID="$(jq -r '.resources.Harness.physicalId // empty' <<<"${STATE}")"
+HID="${HID##*/}"
+[ -n "${HID}" ] && [ "$(harness_id)" = "${HID}" ] ||
+  { echo "FAIL: harness ${HARNESS_NAME} is not the one the record holds ('${HID}')" >&2; exit 1; }
 wait_for "disk attached after phase 1" True disk_attached
 wait_for "ports after phase 1" '[22,443]' ports
 wait_for "rule-based matching after phase 1" True matching_enabled
@@ -297,8 +303,10 @@ jq -e --arg arn "${MEMORY_ARN}" '.s == "READY" and .m.managedMemoryConfiguration
 echo "    OK: refused at plan with the cause; harness and record untouched"
 
 echo "==> Phase 4: add the rollback harness Memory beside a failing queue: the rollback keeps it"
-RB_HID="$(harness_id "${RB_HARNESS_NAME}")" || exit 1
-[ -n "${RB_HID}" ] || { echo "FAIL: harness ${RB_HARNESS_NAME} not listed" >&2; exit 1; }
+RB_HID="$(state_json | jq -r '.resources.RollbackHarness.physicalId // empty')" || exit 1
+RB_HID="${RB_HID##*/}"
+[ -n "${RB_HID}" ] && [ "$(harness_id "${RB_HARNESS_NAME}")" = "${RB_HID}" ] ||
+  { echo "FAIL: harness ${RB_HARNESS_NAME} is not the one the record holds ('${RB_HID}')" >&2; exit 1; }
 set +e
 deploy 4 >"${LOG}" 2>&1
 RC=$?

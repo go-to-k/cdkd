@@ -36,7 +36,9 @@
  *   it reads the resource back, only when a row counts. A value AWS does not
  *   hold is never sent: that would apply the failed deploy's change. An
  *   unanswered read keeps the pre-#8039 revert and warns that AWS may still
- *   hold the value.
+ *   hold the value, except for a block holding read-only members
+ *   (go-to-k/cdkd#8811): Cloud Control refuses its removal whenever AWS holds
+ *   one, so an unanswered read refuses the op before the update.
  *
  * go-to-k/cdkd#8081: a revert through Cloud Control toward a record without a
  * write-only top-level property the deploy refuses to remove
@@ -476,6 +478,25 @@ function withProperties(
  * value `current` (the record the forward op wrote) holds, warned once per
  * property. `restored` itself when nothing is kept.
  */
+/** A COMPLETED op's revert classification, for {@link keepRecordedCcRemovals}. */
+export function classifyRevert(input: {
+  resourceType: string;
+  restored: ResourceState;
+  current: ResourceState;
+  table?: RemovalTable;
+  viaCloudControl?: boolean;
+}): ReturnType<typeof classifyCcRemovals> {
+  return classifyCcRemovals(
+    input.resourceType,
+    input.restored.properties,
+    input.current.properties,
+    input.table ?? CC_TOP_LEVEL_REMOVALS,
+    [input.restored, input.current],
+    input.viaCloudControl === true,
+    input.current
+  );
+}
+
 export function keepRecordedCcRemovals(input: {
   logicalId: string;
   resourceType: string;
@@ -494,6 +515,11 @@ export function keepRecordedCcRemovals(input: {
    * candidates are judged as computed there, so the two cannot drift.
    */
   readOnlyProof?: ReadOnlyProof | undefined;
+  /**
+   * {@link classifyRevert}'s answer when the caller already computed it (for
+   * {@link readOnlyProofReadback}), so both judge one classification.
+   */
+  classified?: ReturnType<typeof classifyCcRemovals>;
   /** Receives the kept names the read-back proved, for the op's masker check. */
   readbackHeld?: string[];
 }): ResourceState {
@@ -507,15 +533,7 @@ export function keepRecordedCcRemovals(input: {
     readOnlyProven,
     readOnlyCandidates,
     readOnlyUnchecked,
-  } = classifyCcRemovals(
-    input.resourceType,
-    input.restored.properties,
-    currentProps,
-    baseTable,
-    [input.restored, input.current],
-    input.viaCloudControl === true,
-    input.current
-  );
+  } = input.classified ?? classifyRevert(input);
   // go-to-k/cdkd#8811: what the forward record cannot prove, the read-back
   // can; the kept value is still the forward record's.
   const readbackProven: string[] = [];
@@ -638,7 +656,12 @@ function readFailureCause(error: unknown, mask: ((text: string) => string) | und
   return (mask ?? ((t: string) => t))(text);
 }
 
-const NOT_READ = 'the resource was not found or the provider returned nothing';
+const NOT_READ = 'the provider returned no model';
+
+/** A read answering nothing: no model, or an empty one (no resource reads back as `{}`). */
+function answeredNothing(read: unknown): read is null | undefined | Record<string, never> {
+  return read == null || (typeof read === 'object' && Object.keys(read).length === 0);
+}
 
 /** {@link readOnlyProofReadback}'s answer. */
 export interface ReadOnlyProof {
@@ -679,19 +702,10 @@ export async function readOnlyProofReadback(
   op: { readonly logicalId: string; readonly resourceType: string },
   physicalId: string,
   restored: ResourceState,
-  current: ResourceState,
-  viaCloudControl: boolean,
+  /** {@link classifyRevert}'s, the one handed to {@link keepRecordedCcRemovals}. */
+  readOnlyCandidates: readonly string[],
   mask?: (text: string) => string
 ): Promise<ReadOnlyProof | undefined> {
-  const { readOnlyCandidates } = classifyCcRemovals(
-    op.resourceType,
-    restored.properties,
-    current.properties,
-    CC_TOP_LEVEL_REMOVALS,
-    [restored, current],
-    viaCloudControl,
-    current
-  );
   if (readOnlyCandidates.length === 0) return undefined;
   let read: Awaited<ReturnType<NonNullable<ResourceProvider['readCurrentState']>>>;
   try {
@@ -714,7 +728,10 @@ export async function readOnlyProofReadback(
       readFailureCause(error, mask)
     );
   }
-  if (read === RESOURCE_NOT_FOUND || read == null) {
+  // Gone from AWS: the update's own not-found error names that, and the
+  // rollback's gone-resource handling decides what follows.
+  if (read === RESOURCE_NOT_FOUND) return undefined;
+  if (answeredNothing(read)) {
     throw unreadReadOnlyBlockRefusal(op.logicalId, op.resourceType, readOnlyCandidates, NOT_READ);
   }
   return { candidates: readOnlyCandidates, readback: read };
@@ -725,7 +742,9 @@ export async function readOnlyProofReadback(
  * bag, or the record). When a row counts, AWS is read once: each kept
  * property AWS holds is set on `restored` from the readback and warned; one
  * AWS does not hold is left to the revert, which removes nothing live. An
- * unanswered read warns per property and returns `restored` unchanged.
+ * unanswered read warns per property and returns `restored` unchanged, or
+ * refuses the op when a block holding read-only members is among them
+ * (go-to-k/cdkd#8811).
  */
 export async function keepLiveCcRemovals(
   provider: ResourceProvider,
@@ -751,6 +770,12 @@ export async function keepLiveCcRemovals(
      * on the read-back alone.
      */
     unsettledNames?: ReadonlySet<string> | undefined;
+    /**
+     * The op's attempted bag when `removedFrom` is not it (the automatic
+     * rollback): a secret-shaped attempted value still makes a kept block a
+     * secret, never read into the record.
+     */
+    attempted?: Record<string, unknown> | undefined;
   }
 ): Promise<ResourceState> {
   const baseTable = options.table ?? CC_TOP_LEVEL_REMOVALS;
@@ -829,6 +854,7 @@ export async function keepLiveCcRemovals(
   }
   let live: Record<string, unknown> | undefined;
   let readFailure: string = NOT_READ;
+  let gone = false;
   try {
     // A throttle is asked again (go-to-k/cdkd#7269): the answer decides what
     // the record holds. Silent: no retry line names the resource's values.
@@ -839,7 +865,8 @@ export async function keepLiveCcRemovals(
       { silent: true }
     );
     // A provider answering `null` is unanswered too.
-    live = read === RESOURCE_NOT_FOUND || read == null ? undefined : read;
+    gone = read === RESOURCE_NOT_FOUND;
+    live = read === RESOURCE_NOT_FOUND || answeredNothing(read) ? undefined : read;
   } catch (error) {
     // Unanswered, as an absent reader is: warned below, never sent.
     live = undefined;
@@ -849,7 +876,9 @@ export async function keepLiveCcRemovals(
     // go-to-k/cdkd#8811: a removal of a block holding read-only members is
     // refused by Cloud Control whenever AWS holds one, so the op is refused
     // here, with the read's cause, rather than sent.
-    if (readOnlyCandidates.length > 0) {
+    // A resource gone from AWS is not refused here: the rollback's
+    // gone-resource handling decides it.
+    if (readOnlyCandidates.length > 0 && !gone) {
       throw unreadReadOnlyBlockRefusal(logicalId, resourceType, readOnlyCandidates, readFailure);
     }
     for (const property of candidates) {
@@ -885,6 +914,7 @@ export async function keepLiveCcRemovals(
   for (const property of Object.keys(liveProven)) {
     if (
       !secretShaped(options.removedFrom?.[property]) &&
+      !secretShaped(options.attempted?.[property]) &&
       !markedSecret([restored, options.current], property)
     ) {
       continue;

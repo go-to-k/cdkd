@@ -36,7 +36,7 @@
      Update  one Cloud Control `update()` of R, desired d, from the record r:
        - the engine's convergence step (settleUnsettledPrevious,
          unsettled-convergence.ts:129; update-in-place.ts:325,
-         replay-retry.ts:91): an unsettled P's previous side becomes what a
+         replay-retry.ts:125): an unsettled P's previous side becomes what a
          read of AWS returns (unsettled-convergence.ts:191).
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
@@ -60,7 +60,7 @@
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
        the forward record is saved, the journal keeps the pre-deploy record).
-     Revert  (replay-revert.ts:767, :783, :820, desired = the restored record, previous
+     Revert  (replay-revert.ts:775, :791, :828, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
        (classify.ts:585); ClassifyGate = TRUE (main) keeps a record naming

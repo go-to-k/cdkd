@@ -61,6 +61,7 @@ import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import {
   keepRecordedCcRemovals,
+  classifyRevert,
   readOnlyProofReadback,
   refuseKeptPlaintextSecrets,
 } from './replay-cc-removal-keep.js';
@@ -578,6 +579,13 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const keptWarnings: string[] = [];
   const kept: string[] = [];
   const readbackKept: string[] = [];
+  const viaCloudControl = revertVia !== 'sdk';
+  const classified = classifyRevert({
+    resourceType: op.resourceType,
+    restored: previousState,
+    current,
+    viaCloudControl,
+  });
   const restored = keepRecordedCcRemovals({
     held: kept,
     readbackHeld: readbackKept,
@@ -586,15 +594,15 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     restored: previousState,
     current,
     warn: (message) => keptWarnings.push(message),
-    viaCloudControl: revertVia !== 'sdk',
+    viaCloudControl,
+    classified,
     // go-to-k/cdkd#8811: a read-only block the forward record cannot prove.
     readOnlyProof: await readOnlyProofReadback(
       provider,
       op,
       current.physicalId,
       previousState,
-      current,
-      revertVia !== 'sdk',
+      classified.readOnlyCandidates,
       mask
     ),
   });
