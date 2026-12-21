@@ -103,10 +103,14 @@ aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 
 aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
 
 echo "==> Step 1: deploy (Redshift Cluster via Cloud Control)"
-# Confirmed absent (gone_probe exits on any other probe failure), else this run
-# would empty and delete a bucket it did not create.
-if ! gone_probe aws s3api head-bucket --bucket "${LOG_BUCKET}"; then
-  echo "FAIL: log bucket ${LOG_BUCKET} already exists — clean up first." >&2
+# Only HeadBucket's explicit 404 counts as absent: otherwise this run would
+# empty and delete a bucket it did not create.
+set +e
+HEAD_OUT=$(aws s3api head-bucket --bucket "${LOG_BUCKET}" 2>&1)
+HEAD_RC=$?
+set -e
+if [ "${HEAD_RC}" -eq 0 ] || ! grep -q '(404)' <<<"${HEAD_OUT}"; then
+  echo "FAIL: log bucket ${LOG_BUCKET} exists or its absence is unconfirmed (${HEAD_OUT:-exists}) — clean up first." >&2
   exit 1
 fi
 DEPLOY_STARTED=1
