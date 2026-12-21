@@ -202,14 +202,14 @@ verify, clean up.
        --output text
      ```
      If a fixture seeded a secret, grep the surviving versions for it.
+   - After a clean destroy and no peer run (step 7), sweep Lambda's run-time
+     log groups: `bash tests/integration/cr-log-groups.sh <region> <Stack>...`
+     per stack; an A/B stack's `<Stack:0:25>` only if no other name shares it.
    - Verify the AWS resources are gone, per stack name from synth output, for
-     the types the test actually created — the per-service listing commands are
-     in `/cleanup` step 4; run them with this run's stack prefix. An
-     RDS `automated` snapshot outlives its instance: re-poll ~5 min (#5593; #5640 took 4).
-   - FSx tests take an extra check: destroy keeps CFn parity, so
-     `DeleteFileSystem` takes a chargeable FINAL BACKUP by default, and it
-     usually carries NO tags, so a name scan reports clean over a live billing
-     backup. Attribute by the persisted file-system id
+     the types the test created (commands: `/cleanup` step 4). An
+     RDS `automated` snapshot outlives its instance: re-poll ~5 min (#5593).
+   - FSx: destroy keeps CFn parity, so `DeleteFileSystem` takes a chargeable,
+     usually untagged FINAL BACKUP a name scan misses. Attribute by the persisted file-system id
      (`aws fsx describe-backups --region us-east-1 --query 'Backups[?FileSystem.FileSystemId==\`{fs-id}\`].[BackupId,Lifecycle]'`);
      with no fs ids, list ALL backups and flag unattributed ones for review.
 

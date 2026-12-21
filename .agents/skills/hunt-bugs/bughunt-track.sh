@@ -153,6 +153,8 @@ case "${cmd}" in
       exit 0
     fi
     fail=0
+    err_file=$(mktemp)
+    trap 'rm -f "${err_file}"' EXIT
     while IFS= read -r stack; do
       [ -z "${stack}" ] && continue
       key="cdkd/${stack}/${region}/state.json"
@@ -162,12 +164,31 @@ case "${cmd}" in
       else
         echo "ok: ${stack} state.json is gone"
       fi
+      # The log groups Lambda made at run time are no stack's: destroy leaves
+      # them, the shared sweep removes them, and a failed listing proves nothing.
+      # A CloudFormation A/B stack's functions carry its first 25 characters.
+      scopes=("${stack}")
+      [ "${#stack}" -gt 25 ] && scopes+=("${stack:0:25}")
+      for scope in "${scopes[@]}"; do
+        for prefix in "/aws/lambda/${scope}-" "/aws/lambda/capacity-provider/${scope}-"; do
+          if ! left=$(aws logs describe-log-groups --region "${region}" --log-group-name-prefix "${prefix}" \
+            --query 'logGroups[].logGroupName' --output text 2>"${err_file}"); then
+            echo "COULD NOT LIST log groups under ${prefix}: $(cat "${err_file}")" >&2
+            fail=1
+          elif [ -n "${left}" ] && [ "${left}" != "None" ]; then
+            hint="run: bash tests/integration/cr-log-groups.sh ${region} ${scope}"
+            [ "${scope}" != "${stack}" ] && hint="${hint}, once no other stack name starts with '${scope}' (it may own them)"
+            echo "STILL PRESENT: log groups under ${prefix} — ${hint}" >&2
+            fail=1
+          fi
+        done
+      done
     done <"${OWNER_FILE}"
     if [ "${fail}" -ne 0 ]; then
       echo "verify FAILED — destroy the remaining stacks before clearing the gate" >&2
       exit 1
     fi
-    echo "verify OK — every tracked stack's state.json is gone for owner '${OWNER_KEY}'"
+    echo "verify OK — every tracked stack's state.json and Lambda log groups (and an A/B stack's 25-character ones) are gone for owner '${OWNER_KEY}'"
     ;;
 
   clear)

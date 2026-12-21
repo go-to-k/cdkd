@@ -243,9 +243,10 @@ without it**; where one needs it (any `local-*`), verify registry reach FIRST: `
 
 **A fresh deploy is a fresh FIXTURE** (`/new-integ`, then `/run-integ`), its
 stack names UNIQUE: the account may hold production stacks. After teardown
-(A/B too), sweep orphans it cannot reach (`/aws/lambda/*` log groups,
+(A/B too), sweep orphans it cannot reach (Lambda log groups via
+`tests/integration/cr-log-groups.sh`,
 RETAIN resources, Secrets in recovery, KMS keys pending deletion, what ANOTHER
-service made for the stack: a Logs integration's OpenSearch, #8232), then AGENTS.md's leftover check, which the `deployments/` store survives. A
+service made: a Logs integration's OpenSearch, #8232), then AGENTS.md's leftover check, which `deployments/` survives. A
 leftover a delete could not remove (a `DELETE_FAILED` stack, an in-use ENI) is
 a cdkd-bug candidate before it is cleanup: A/B it first (#7934).
 
