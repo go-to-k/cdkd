@@ -144,11 +144,11 @@
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
                     dlRb: the failed op is reverted (replay-failed.ts:598).
-     Revert   (replay-revert.ts:760, replay-failed.ts:785): desired = the
+     Revert   (replay-revert.ts:761, replay-failed.ts:787): desired = the
               restored record (journal previousState), previous side = the
-              failed record or the attempted bag (replay-failed.ts:711),
+              failed record or the attempted bag (replay-failed.ts:713),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:812, replay-failed.ts:808):
+              (replay-revert.ts:813, replay-failed.ts:810):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56, login-profile-restore.ts:70-77).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
@@ -226,7 +226,10 @@
             refused forward by #8797's plan check), proven by the forward
             record's read model or else one read-back: kept, its read model
             left to the post-revert refresh; on `--revert-failed` the
-            read-back is the kept value, as for the other keeps.
+            read-back is the kept value, as for the other keeps, and the
+            automatic rollback judges a block its own unsettled update
+            added the same way.  A failed read-back refuses the op before
+            the update (no value to keep, the removal certain to fail).
             BlindRollbackReset = TRUE: main before #7513, Default.
           LegacyLevelLess = TRUE adds the record a binary before #7712 left
           for a level-less block: it declares Default yet AWS holds any value,
@@ -238,7 +241,7 @@
           when it has one (replay-observed-refresh.ts:115-122); P stays
           unsettled only if declared and not shown, or undeclared while the
           read still shows the forward value, not the snapshot
-          (replay-revert.ts:886, #8464).
+          (replay-revert.ts:887, #8464).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:754 passes the
