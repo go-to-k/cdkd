@@ -45,9 +45,9 @@
               (plan.ts:232 sortRollbackCreates), best-effort continue
               (replay-single.ts:260); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:395,
-              replay-retry.ts:476, budget replay-retry.ts:436)     RbDelBudget
+              replay-retry.ts:473, budget replay-retry.ts:436)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
-     destroy  delete F, C, P (delete-resource.ts:435 maxAttempts 3); a failed
+     destroy  delete F, C, P (delete-resource.ts:431 maxAttempts 3); a failed
               delete still lets its producers run (delete-dag.ts:39-41)
                                                                 DestroyDelBudget
      replace  a destroy-then-create replacement of P.  Every arm runs the
@@ -61,7 +61,7 @@
               check sibling holders before delete-first (#8310). Arm (per run):
               deploy  delete-first.ts (pre :137, preR :142, delete :184,
                       create :327), the update-not-supported fallback
-                      (update-in-place/replace-fallback.ts pre :394,
+                      (update-in-place/replace-fallback.ts pre :395,
                       preR :399, delete :453, create :609) and
                       `--recreate-via-*` (update-replace/recreate.ts
                       pre :100, preR :105, delete :168, create :343): old
