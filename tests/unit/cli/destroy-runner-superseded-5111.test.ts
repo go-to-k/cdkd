@@ -5,6 +5,7 @@ import type {
   SupersededResourceRecord,
 } from '../../../src/types/state.js';
 import { supersededInUseRetry } from '../../../src/deployment/superseded-resources.js';
+import { isTerminalDeleteFailure } from '../../../src/provisioning/providers/deletion-protection-compensation/flip-record.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { LockManager } from '../../../src/state/lock-manager.js';
 import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
@@ -325,6 +326,33 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
 
     expect(mockProviderDelete.mock.calls[0]![4]).toHaveProperty('removeProtection', true);
   });
+
+  it.each([
+    ['a throttle', () => Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })],
+    ['an in-use refusal', () => Object.assign(new Error('in use'), { name: 'ResourceInUseException' })],
+  ])(
+    'under --remove-protection, a failed attempt reads FINAL to the flip compensation: %s (go-to-k/cdkd#8790)',
+    async (_label, make) => {
+      const saved = { ...supersededInUseRetry };
+      supersededInUseRetry.attempts = 2;
+      supersededInUseRetry.delayMs = 0;
+      const seen: boolean[] = [];
+      mockProviderDelete.mockImplementation(() => {
+        const error = make();
+        // What the provider's compensation asks before re-enabling.
+        seen.push(isTerminalDeleteFailure(error));
+        return Promise.reject(error);
+      });
+      const state = makeState({}, { supersededResources: [entry] });
+      try {
+        await runDestroyForStack('TestStack', state, { ...makeCtx(state), removeProtection: true });
+      } finally {
+        Object.assign(supersededInUseRetry, saved);
+      }
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((terminal) => terminal)).toBe(true);
+    }
+  );
 
   it('never deletes an entry another TYPE of record names, and warns', async () => {
     mockProviderDelete.mockResolvedValue(undefined);

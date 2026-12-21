@@ -52,7 +52,7 @@
          unapplied-update.ts:179, #8724; a value the record copied from
          an AWS read keeps the read: assumption A8).  MarkUnsettled = TRUE (main): the result
          names P (`leftUnsettled`, update.ts:885), and the record marks it
-         (update-in-place.ts:702, :905; replay-retry.ts:572).
+         (update-in-place.ts:702, :905; replay-retry.ts:569).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:457;
          update-in-place.ts:689; the revert's withUnprovenUnsettled).

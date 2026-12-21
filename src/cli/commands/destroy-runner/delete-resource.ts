@@ -29,7 +29,6 @@ import {
   ccRoutedFinalSnapshotIdentifier,
   createPreDeleteFinalSnapshot,
   effectiveDeletionPolicy,
-  isFinalSnapshotError,
   unsupportedFinalSnapshotError,
 } from '../../../provisioning/final-snapshot.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
@@ -41,8 +40,7 @@ import { extractDeploymentEventError } from '../../../types/deployment-events.js
 import { formatWarnElapsed, withResourceDeadline } from '../../../deployment/resource-deadline.js';
 import { recordedReferenceRegions } from '../../../deployment/reference-provenance-record.js';
 import {
-  isMarkedNonRetryable,
-  isRetryableTransientError,
+  isRetryableDeleteFailure,
   retryClassificationText,
 } from '../../../deployment/retryable-errors.js';
 import { runDeleteAttempt } from '../../../provisioning/providers/deletion-protection-compensation.js';
@@ -51,9 +49,7 @@ import {
   DEFAULT_RESOURCE_TIMEOUT_MS,
 } from '../../../deployment/deploy-engine.js';
 import { ProvisioningError, ResourceTimeoutError } from '../../../utils/error-handler.js';
-import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
-import { isWaitAbandonedError } from '../../../provisioning/wait-abandoned.js';
-import { isMarkedNotGone } from '../../../provisioning/not-gone.js';
+import { isAlreadyDeletedFailure } from '../../../deployment/already-deleted.js';
 import {
   destroyStackRecordsView,
   withStackRecords,
@@ -563,10 +559,7 @@ export async function deleteStackResource(
             // than kept, unlike `retry.ts`'s, whose `message` still feeds
             // a `warn` and a `debug`.
             const classify = retryClassificationText(retryError);
-            const isRetryable =
-              !isMarkedNonRetryable(retryError) &&
-              (isRetryableTransientError(retryError, classify) ||
-                classify.includes('Too Many Requests'));
+            const isRetryable = isRetryableDeleteFailure(retryError, classify);
             if (!isRetryable || attempt >= maxAttempts) break;
             const delay = 5000 * Math.pow(2, attempt);
             logger.debug(
@@ -800,18 +793,7 @@ export async function deleteStackResource(
     // verdict that the failure is not its resource's not-found. It is
     // apart from `isMarkedNonRetryable` so the retry loop above still
     // retries a transient failure that carries a needle.
-    if (
-      !isInterruptedWaitError(error) &&
-      !isFinalSnapshotError(error) &&
-      !isMarkedNonRetryable(error) &&
-      !isWaitAbandonedError(error) &&
-      !isMarkedNotGone(error) &&
-      (msg.includes('does not exist') ||
-        msg.includes('not found') ||
-        msg.includes('No policy found') ||
-        msg.includes('NoSuchEntity') ||
-        msg.includes('NotFoundException'))
-    ) {
+    if (isAlreadyDeletedFailure(error, msg)) {
       logger.debug(`  ${displaySafe(logicalId)} already deleted, removing from state`);
       result.deletedCount++;
       recordDestroyEvent(ctx.eventRecorder, {

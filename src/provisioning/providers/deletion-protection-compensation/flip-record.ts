@@ -9,7 +9,7 @@ import { ElapsedBudget, monotonicNowMs } from '../../../utils/elapsed-budget.js'
 import { isInterruptedWaitError } from '../../interrupt-watch.js';
 import {
   isMarkedNonRetryable,
-  isRetryableTransientError,
+  isRetryableDeleteFailure,
   retryClassificationText,
 } from '../../../deployment/retryable-errors.js';
 import { injectiveKey } from '../../../state/record-keys.js';
@@ -312,6 +312,5 @@ export function isTerminalDeleteFailure(error: unknown): boolean {
   // (go-to-k/cdkd#2319) -- reads terminal on its top-level message while the
   // loop retries it: read there, the record was released and the retry's
   // refusal went uncompensated (issue #4318).
-  const classify = retryClassificationText(error);
-  return !(isRetryableTransientError(error, classify) || classify.includes('Too Many Requests'));
+  return !isRetryableDeleteFailure(error, retryClassificationText(error));
 }

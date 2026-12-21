@@ -17,7 +17,6 @@ import {
 } from '../replacement.js';
 import { preparePropertiesForCcApi } from '../routing.js';
 import { replacementNameOrigin } from '../name-collision.js';
-import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { markRethrownDeleteFailure } from '../../../provisioning/protection-refusal.js';
 import {
   recordedProtectionEvidence,
@@ -27,8 +26,6 @@ import {
   isStatefulRecreateTargetForReplace,
   renderStatefulReason,
 } from '../../../provisioning/stateful-types.js';
-import { isWaitAbandonedError } from '../../../provisioning/wait-abandoned.js';
-import { isMarkedNotGone } from '../../../provisioning/not-gone.js';
 import type {
   CloudFormationTemplate,
   ResourceCreateResult,
@@ -36,6 +33,11 @@ import type {
   ResourceUpdateResult,
 } from '../../../types/resource.js';
 import { type ResourceState } from '../../../types/state.js';
+import { mayReadAsAlreadyDeleted } from '../../already-deleted.js';
+import {
+  messageReadsAsAlreadyDeleted,
+  REPLACEMENT_FALLBACK_NEEDLES,
+} from '../../../provisioning/already-deleted-message.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
@@ -47,7 +49,6 @@ import {
 } from '../../replacement-name-holder.js';
 import { withCurrentResourceSecrets, withPrintingSecrets } from '../../resource-secrets-scope.js';
 import {
-  isMarkedNonRetryable,
   isNameCollisionErrorFrom,
   markNonRetryable,
   markRedactedCause,
@@ -496,19 +497,11 @@ export async function replaceFallbackFor(
       // `NotFound` needle below. The substring match cannot be
       // made safe; any needle can appear in a user-chosen name.
       //
-      // This arm carried NO typed guard at all, unlike its two
-      // siblings — so `isInterruptedWaitError` and
-      // `isMarkedNonRetryable` join it here for the same reasons
-      // those siblings state, and `isMarkedNotGone` (a provider's
-      // typed "not this resource's not-found", go-to-k/cdkd#5228).
+      // The typed guards are its siblings' (`mayReadAsAlreadyDeleted`,
+      // go-to-k/cdkd#8790); the needles are its own narrower set.
       if (
-        !isWaitAbandonedError(deleteError) &&
-        !isInterruptedWaitError(deleteError) &&
-        !isMarkedNonRetryable(deleteError) &&
-        !isMarkedNotGone(deleteError) &&
-        (deleteMsg.includes('does not exist') ||
-          deleteMsg.includes('not found') ||
-          deleteMsg.includes('NotFound'))
+        mayReadAsAlreadyDeleted(deleteError) &&
+        messageReadsAsAlreadyDeleted(deleteMsg, REPLACEMENT_FALLBACK_NEEDLES)
       ) {
         engine.logger.debug(
           safeMsg`Old resource ${logicalId} already gone, proceeding with CREATE`

@@ -7,9 +7,6 @@ import { prepareFinalSnapshotForDelete, type ReplacementDeps } from './replaceme
 import type { DeployEngine } from '../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../deploy-engine.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
-import { isInterruptedWaitError } from '../../provisioning/interrupt-watch.js';
-import { isWaitAbandonedError } from '../../provisioning/wait-abandoned.js';
-import { isMarkedNotGone } from '../../provisioning/not-gone.js';
 import type { CloudFormationTemplate, ResourceDeleteResult } from '../../types/resource.js';
 import {
   type ResourceChange,
@@ -28,7 +25,7 @@ import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable
 import { formatResourceLine } from '../../utils/resource-line.js';
 import { deleteSkipReason, deleteSkippedMessage } from '../delete-outcome.js';
 import { reportDeleteGuards } from '../delete-guard-scope.js';
-import { isMarkedNonRetryable } from '../retryable-errors.js';
+import { isAlreadyDeletedFailure } from '../already-deleted.js';
 import { nestedChildStackName } from '../nested-child-journal.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import {
@@ -299,19 +296,7 @@ Drop the record with: ${dropCommand}`
     // a provider's typed verdict that this failure is not its resource's
     // not-found, kept apart from retryability so the failure keeps its
     // retries.
-    if (
-      !isInterruptedWaitError(deleteError) &&
-      !isMarkedNonRetryable(deleteError) &&
-      !isWaitAbandonedError(deleteError) &&
-      !isMarkedNotGone(deleteError) &&
-      (msg.includes('does not exist') ||
-        msg.includes('was not found') ||
-        msg.includes('not found') ||
-        msg.includes('No policy found') ||
-        msg.includes('NoSuchEntity') ||
-        msg.includes('NotFoundException') ||
-        msg.includes('ResourceNotFoundException'))
-    ) {
+    if (isAlreadyDeletedFailure(deleteError, msg)) {
       deps.logger.debug(
         safeMsg`Resource ${logicalId} already deleted (${asIsMessage(msg)}), removing from state`
       );
