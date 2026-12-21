@@ -35,6 +35,7 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 }));
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
 import { isTerminalDeleteFailure } from '../../../src/provisioning/providers/deletion-protection-compensation/flip-record.js';
 
@@ -45,7 +46,7 @@ const dependencyViolation = (): Error =>
     name: 'DependencyViolation',
   });
 
-function run(timeoutMs: number, attemptMs = 150, logicalId = 'Sg') {
+function run(timeoutMs: number, attemptMs = 150, logicalId = 'Sg', removeProtection = false) {
   // Each attempt takes `attemptMs` and is refused with a retryable refusal;
   // `terminal` records what the `--remove-protection` compensation would ask
   // of it (is this the loop's last attempt?).
@@ -100,6 +101,7 @@ function run(timeoutMs: number, attemptMs = 150, logicalId = 'Sg') {
     skipConfirmation: true,
     resourceWarnAfterMs: 20,
     resourceTimeoutMs: timeoutMs,
+    ...(removeProtection && { removeProtection: true }),
   };
   return { provider, terminal, sentAt, done: runDestroyForStack('S', state, ctx) };
 }
@@ -194,6 +196,47 @@ describe('destroy runner: no new delete attempt after --resource-timeout (#8836)
       expect(terminal).toEqual([false, true]);
       expect(provider.delete).toHaveBeenCalledTimes(2);
       for (const t of sentAt) expect(t - start).toBeLessThan(7_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // An event loop stalled past the margin: the deadline fires during a
+  // backoff the loop promised an attempt after. Simulated by moving the clock
+  // past the deadline from inside the "Retrying delete" log line.
+  function stallDuringBackoff(): void {
+    vi.mocked(getLogger().debug).mockImplementation((message: string) => {
+      if (String(message).includes('Retrying delete')) vi.advanceTimersByTime(8_000);
+    });
+  }
+
+  it('a stall past the margin: no attempt after the deadline fired', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      stallDuringBackoff();
+      const { provider, terminal, done } = run(7_000, 1);
+      await vi.waitFor(() => expect(provider.delete).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(40_000);
+      const result = await done;
+      expect(terminal).toEqual([false]);
+      expect(provider.delete).toHaveBeenCalledTimes(1);
+      expect(result.errorCount).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a stall past the margin under --remove-protection: the promised attempt still goes, so the guard is put back', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      stallDuringBackoff();
+      const { provider, terminal, done } = run(7_000, 1, 'Sg', true);
+      await vi.waitFor(() => expect(provider.delete).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(40_000);
+      await done;
+      // The second attempt's refusal is final: its compensation restores.
+      expect(terminal).toEqual([false, true]);
+      expect(provider.delete).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

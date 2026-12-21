@@ -707,21 +707,20 @@ export async function deleteVpc(
       const cause = error instanceof Error ? error : undefined;
       // A refusal the deadline stopped retrying never shows the VPC gone,
       // whatever its message names (#8836).
-      const notGone = stoppedByDeadline ? markNotGone : <E>(e: E): E => e;
-      throw notGone(
-        this.wrapDeleteError(
-          maskerOrIdentity(context?.maskSecrets),
-          error,
-          (text) =>
-            new ProvisioningError(
-              `Failed to delete VPC ${logicalId}: ${text}`,
-              resourceType,
-              logicalId,
-              physicalId,
-              cause
-            )
-        )
+      const failure = this.wrapDeleteError(
+        maskerOrIdentity(context?.maskSecrets),
+        error,
+        (text) =>
+          new ProvisioningError(
+            `Failed to delete VPC ${logicalId}: ${text}`,
+            resourceType,
+            logicalId,
+            physicalId,
+            cause
+          )
       );
+      if (stoppedByDeadline) markNotGone(failure);
+      throw failure;
     }
   }
 }

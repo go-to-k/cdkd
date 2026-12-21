@@ -93,10 +93,12 @@ After the timeout, cdkd's own retry of that operation sends no new attempt,
 and neither do `cdkd destroy`'s delete loop and the EC2 security group and VPC
 delete loops: a retry that was waiting stops at the timeout. `cdkd destroy`
 also gives up before the timeout when its next attempt could not start in
-time. An AWS call already in flight when the timeout fired may still finish
-on the AWS side, and some providers' own retry loops may still send further
-attempts. A rollback
-that follows keeps its own retries.
+time. Under `--remove-protection`, a destroy attempt already promised (it is
+what puts the protection back if AWS refuses the delete) is still sent when a
+stalled process wakes up after the timeout. An AWS call already in flight
+when the timeout fired may still finish on the AWS side, and some providers'
+own retry loops may still send further attempts. A rollback that follows
+keeps its own retries.
 
 ### Value format
 

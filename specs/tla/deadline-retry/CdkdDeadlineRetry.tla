@@ -72,9 +72,10 @@ Late ==
 \* deadline was left than its backoff plus `DEADLINE_RETRY_MARGIN_MS`, and it
 \* sleeps to the backoff end fixed at that answer (`sleepUntil`), so its next
 \* attempt starts before the deadline fires. Only an event loop stalled past
-\* the margin breaks that; the code then still sends the promised attempt
-\* (the in-flight residual) rather than stop with the guard left off, and
-\* this model leaves that stall out.
+\* the margin breaks that; the code then re-checks the deadline and sends
+\* nothing, except under `--remove-protection`, where it still sends the
+\* promised attempt (the in-flight residual) rather than stop with the guard
+\* left off. This model leaves that stall out.
 Fire ==
   /\ ~timedOut
   /\ phase # "done"

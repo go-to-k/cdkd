@@ -39,6 +39,7 @@ import type { ResourceDeleteResult } from '../../../types/resource.js';
 import { extractDeploymentEventError } from '../../../types/deployment-events.js';
 import {
   deadlineAllowsRetryAfter,
+  enclosingDeadlineExpired,
   formatWarnElapsed,
   sleepUntil,
   withResourceDeadline,
@@ -596,6 +597,16 @@ export async function deleteStackResource(
               `  ⏳ Retrying delete ${displaySafe(logicalId)} in ${delay / 1000}s (attempt ${attempt + 1}/${maxAttempts})`
             );
             await sleepUntil(backoffEndMs);
+            // The margin normally keeps the deadline from firing during that
+            // backoff; an event loop stalled past it can still let it fire.
+            // Then no new attempt goes out -- unless `--remove-protection`
+            // was told one would, and left the guard off for it: the
+            // promised attempt is what puts the guard back on a refusal, and
+            // a live resource with its guard stripped is the worse outcome.
+            if (enclosingDeadlineExpired() && ctx.removeProtection !== true) {
+              lastDeleteError = markNotGone(retryError);
+              break;
+            }
           }
         }
         if (lastDeleteError) throw lastDeleteError;
