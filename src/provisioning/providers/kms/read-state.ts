@@ -9,6 +9,8 @@ import {
   UnsupportedOperationException,
 } from '@aws-sdk/client-kms';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import { isPendingDeletionKeyState } from './shared.js';
 import {
   type ResourceImportInput,
   type ResourceImportResult,
@@ -25,6 +27,25 @@ import {
   settleDeclaredMember,
   warnUnsettledMember,
 } from '../../settle-after-own-write.js';
+
+/**
+ * go-to-k/cdkd#8786: say why a key AWS still describes reads as gone, and that
+ * it can still be recovered until its deletion date.
+ */
+function warnPendingDeletion(
+  provider: KMSProvider,
+  logicalId: string,
+  keyId: string,
+  deletionDate: Date | undefined
+): void {
+  const when =
+    deletionDate instanceof Date && !Number.isNaN(deletionDate.getTime())
+      ? ` on ${deletionDate.toISOString()}`
+      : '';
+  provider.logger.warn(
+    safeMsg`KMS Key ${logicalId} (${keyId}) is scheduled for deletion${when}, so cdkd treats it as deleted, as CloudFormation does. To keep it, cancel the deletion before then (KMS CancelKeyDeletion), enable the key again, and redeploy.`
+  );
+}
 
 /** One `GetKeyPolicy`, the policy JSON-parsed when it parses; throws what the call throws. */
 async function readKeyPolicy(this: KMSProvider, keyId: string): Promise<MemberRead<unknown>> {
@@ -99,6 +120,8 @@ export async function readCurrentStateKey(
       Enabled?: boolean;
       MultiRegion?: boolean;
       Origin?: string;
+      KeyState?: string;
+      DeletionDate?: Date;
     };
   };
   try {
@@ -111,6 +134,13 @@ export async function readCurrentStateKey(
   }
   const md = resp.KeyMetadata;
   if (!md) return undefined;
+  // go-to-k/cdkd#8786: a key scheduled for deletion is gone to CloudFormation
+  // (drift `DELETED`), refuses every use and update, and KMS deletes it on its
+  // own: read it as gone, never as a live key with `Enabled: false`.
+  if (isPendingDeletionKeyState(md.KeyState)) {
+    warnPendingDeletion(this, logicalId, physicalId, md.DeletionDate);
+    return RESOURCE_NOT_FOUND;
+  }
 
   const result: Record<string, unknown> = {};
   result['Description'] = md.Description ?? '';
@@ -272,7 +302,19 @@ export async function importImpl(
   // AWS::KMS::Key
   if (input.knownPhysicalId) {
     try {
-      await this.getClient().send(new DescribeKeyCommand({ KeyId: input.knownPhysicalId }));
+      const { KeyMetadata } = await this.getClient().send(
+        new DescribeKeyCommand({ KeyId: input.knownPhysicalId })
+      );
+      // go-to-k/cdkd#8786: a key scheduled for deletion is not adopted.
+      if (isPendingDeletionKeyState(KeyMetadata?.KeyState)) {
+        warnPendingDeletion(
+          this,
+          input.logicalId,
+          input.knownPhysicalId,
+          KeyMetadata?.DeletionDate
+        );
+        return null;
+      }
       return { physicalId: input.knownPhysicalId, attributes: {} };
     } catch (err) {
       if (err instanceof NotFoundException) return null;

@@ -328,6 +328,8 @@ gates:
       - "src/provisioning/created-resource-sink.ts"
       - "src/provisioning/providers/custom-resource/delete.ts"
       - "src/provisioning/providers/nested-stack/delete.ts"
+      - "src/provisioning/providers/kms/read-state.ts"
+      - "src/provisioning/providers/kms/delete.ts"
       - "src/provisioning/cc-cognito-removals.ts"
       - "src/provisioning/cc-top-level-removals.ts"
       - "src/provisioning/cc-top-level-removals-batch-8.ts"

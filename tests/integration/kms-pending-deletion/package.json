@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-kms-pending-deletion",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A KMS key scheduled for deletion out of band reads as deleted in cdkd drift, and a deploy removal and cdkd destroy treat it as deleted (#8786)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

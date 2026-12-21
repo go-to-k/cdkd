@@ -11,6 +11,7 @@ import {
   MAX_REPORTED_ORPHANS,
   templateBool,
   keyCreatePreflight,
+  isPendingDeletionKeyState,
 } from './shared.js';
 import {
   CreateKeyCommand,
@@ -406,8 +407,7 @@ export async function reportPossibleOrphanKeys(
         md?.KeyId &&
         md.KeyManager === 'CUSTOMER' &&
         isInsideWindow(md.CreationDate, window) &&
-        md.KeyState !== 'PendingDeletion' &&
-        md.KeyState !== 'PendingReplicaDeletion' &&
+        !isPendingDeletionKeyState(md.KeyState) &&
         (md.KeySpec ?? 'SYMMETRIC_DEFAULT') === wanted.keySpec &&
         (md.KeyUsage ?? 'ENCRYPT_DECRYPT') === wanted.keyUsage &&
         (md.Origin ?? 'AWS_KMS') === wanted.origin &&
