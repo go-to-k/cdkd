@@ -199,6 +199,50 @@ describe('previewProducerValues', () => {
     expect(preview.exportValue('us-east-1', 'b-y')).toBeUndefined();
   });
 
+  it('recordProducerPreview chains an unknown through a re-export whose import name is not a literal (go-to-k/cdkd#8789)', async () => {
+    const reExport = (aExport: 'unknown' | 'none', fwdValue: unknown = { 'Fn::ImportValue': { 'Fn::Sub': '${AWS::Region}-x' } }) => {
+      const preview = new CrossStackPreview();
+      if (aExport === 'unknown') {
+        preview.record('us-east-1', 'A', {
+          exports: new Map([['a-x', { kind: 'unknown', producerStack: 'A' }]]),
+          outputs: new Map(),
+        });
+      }
+      return recordProducerPreview(preview, 'us-east-1', async (v) => v, {
+        stackName: 'B',
+        template: {
+          Resources: {},
+          Outputs: {
+            Fwd: { Value: fwdValue, Export: { Name: 'b-x' } },
+          },
+        },
+        changes: new Map(),
+        desiredOutputs: {},
+        storedOutputs: { Fwd: 'old', 'b-x': 'old' },
+        holdsSecret: () => false,
+      }).then(() => preview.exportValue('us-east-1', 'b-x'));
+    };
+    expect(await reExport('unknown')).toEqual({ kind: 'unknown', producerStack: 'B' });
+    // A stack output read in a region named by an intrinsic.
+    const computedRegion = {
+      'Fn::GetStackOutput': { StackName: 'A', OutputName: 'X', Region: { Ref: 'ProducerRegion' } },
+    };
+    expect(await reExport('unknown', computedRegion)).toEqual({ kind: 'unknown', producerStack: 'B' });
+    // CONTROL: nothing in this run is unknown, so the failed output stays out.
+    expect(await reExport('none')).toBeUndefined();
+    expect(await reExport('none', computedRegion)).toBeUndefined();
+    // CONTROL: a cross-account read never consults the preview.
+    const crossAccount = {
+      'Fn::GetStackOutput': {
+        StackName: 'A',
+        OutputName: 'X',
+        Region: { Ref: 'ProducerRegion' },
+        RoleArn: 'arn:aws:iam::111111111111:role/r',
+      },
+    };
+    expect(await reExport('unknown', crossAccount)).toBeUndefined();
+  });
+
   it('previews an output of a nested stack the deploy updates as unknown', () => {
     const preview = previewProducerValues(
       input({

@@ -904,6 +904,7 @@ export async function computeStackDiff(
     await recordProducerPreview(crossStackPreview, region, resolveFn, {
       ...producer,
       changes,
+      state: stateForDiff,
       ...(knownConditions !== undefined && { conditions: knownConditions }),
       holdsSecret: (text) => printing.mask(text) !== text,
     });

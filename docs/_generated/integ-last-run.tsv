@@ -149,7 +149,7 @@ cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, or
 cross-region-state-bucket	2026-11-29T13:01:40Z	PASS	33	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-cfn-fallback	2026-11-29T12:37:40Z	PASS	116	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-early-delete-consumer	2026-11-29T11:42:12Z	PASS	177	verify.sh	rc ok, orph clean; #7208 full sweep
-cross-stack-export-in-use	2026-12-07T18:08:37Z	PASS	191	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
+cross-stack-export-in-use	2026-12-21T05:52:39Z	PASS	210	verify.sh	rc ok, orph clean; #8789 by-value role arm (in-place SSM Value export) listed replaced by diff --fail-on destructive
 cross-stack-references	2026-12-14T16:13:00Z	PASS	45	standard	PR 8314, destroy 0 errors, 0 orphans
 cross-stack-replace-consumer-rollback	2026-12-19T15:54:30Z	PASS	272	verify.sh	rc ok, orph clean, us-east-1
 cross-stack-secret-import	2026-12-04T19:47:19Z	PASS	741	verify.sh	rc ok, orph clean (PR #7696)

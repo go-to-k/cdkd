@@ -11,6 +11,8 @@ Before that deploy, `cdkd diff` over the producer and its consumer previews the
 consumer against the producer's new exports
 ([#6796](https://github.com/go-to-k/cdkd/issues/6796)): a consumer IAM role
 named after the imported queue name is listed by `--fail-on destructive` as
-replaced.
+replaced, and so is an IAM role named after an exported attribute the
+producer only updates in place (an SSM parameter's `Value`)
+([#8789](https://github.com/go-to-k/cdkd/issues/8789)).
 
 Run: `/run-integ cross-stack-export-in-use`

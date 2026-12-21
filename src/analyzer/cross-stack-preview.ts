@@ -11,12 +11,14 @@
  * sent, and a diff that does not select the producer records nothing.
  */
 import type { CloudFormationTemplate } from '../types/resource.js';
-import type { ResourceChange } from '../types/state.js';
+import type { ResourceChange, StackState } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import {
   isMaskLeaf,
   mentionsDynamicReference,
 } from '../deployment/secret-redaction/recorded-secrecy.js';
+import { readsInPlaceMovedValue } from './diff-calculator/in-place-promotion.js';
+import { siblingMovedValueReader } from './diff-calculator/sibling-moved-attrs.js';
 import { referencedLogicalIds } from './refactor-pairing.js';
 
 /** A previewed value: known, or decided only by the producer's deploy. */
@@ -46,6 +48,18 @@ export class CrossStackPreview {
    * every output of a stack outside these (the app's top-level names) is.
    */
   private nestedOutputsTaintedOutside: ReadonlySet<string> | undefined;
+
+  /**
+   * Did this run preview any export or output as unknown? A read whose name
+   * is not a literal cannot be matched to one, so it is unknown whenever any
+   * is (go-to-k/cdkd#8789).
+   */
+  holdsAnyUnknown(): boolean {
+    for (const map of [this.exports, this.outputs]) {
+      for (const value of map.values()) if (value.kind === 'unknown') return true;
+    }
+    return false;
+  }
 
   /** Is export `name` derived from a secret, by provenance (in any region)? */
   exportTainted(_region: string, name: string): boolean {
@@ -176,6 +190,11 @@ export interface ProducerPreviewInput {
    * failure leaves it out, as before.
    */
   readsUnknownPreview?: (value: unknown) => boolean;
+  /**
+   * The recorded state the diff ran on: its attributes feed the in-place move
+   * tests, and its records the sibling-mover rule (go-to-k/cdkd#8789).
+   */
+  state?: StackState;
 }
 
 type Scalar = string | number | boolean;
@@ -189,7 +208,11 @@ function isScalar(value: unknown): value is Scalar {
  *
  * - An output referencing a resource the deploy creates or replaces, or a
  *   nested stack it updates (`Outputs.*`), is UNKNOWN: its `Ref` /
- *   `Fn::GetAtt` resolved here against the old record.
+ *   `Fn::GetAtt` resolved here against the old record. So is one reading an
+ *   attribute or physical id an in-place update may move, by the rule that
+ *   promotes a same-stack reader (`readsInPlaceMovedValue`, go-to-k/cdkd#8789),
+ *   or one a sibling resource's change moves (`readsSiblingMovedValue`: an
+ *   Elastic IP association moving an instance's `PublicIp`).
  * - So is one that failed to resolve because it reads another stack's output:
  *   that stack, diffed earlier in this run, previews it as unknown.
  * - Otherwise an output whose desired value differs from the stored one is
@@ -203,6 +226,11 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
   const exports = new Map<string, PreviewedValue>();
   const outputs = new Map<string, PreviewedValue>();
   const renewed = new Set<string>();
+  const siblingMoved =
+    input.state === undefined
+      ? undefined
+      : siblingMovedValueReader(input.changes, input.template, input.state);
+  const readsSiblingMoved = (value: unknown): boolean => siblingMoved?.(value) === true;
   for (const change of input.changes.values()) {
     if (
       change.changeType === 'CREATE' ||
@@ -232,7 +260,17 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
       'output'
     );
     let previewed: PreviewedValue | undefined;
-    if ([...refs].some((id) => renewed.has(id))) {
+    // go-to-k/cdkd#8789: an attribute or physical id an in-place update may
+    // move counts as a renewed one, by the rule a same-stack reader follows.
+    if (
+      [...refs].some((id) => renewed.has(id)) ||
+      readsInPlaceMovedValue(value, input.changes, input.conditions, (id) =>
+        input.state && Object.hasOwn(input.state.resources, id)
+          ? input.state.resources[id]?.attributes
+          : undefined
+      ) ||
+      readsSiblingMoved(value)
+    ) {
       previewed = { kind: 'unknown', producerStack };
     } else if (Object.hasOwn(input.desiredOutputs, outputName)) {
       const desired = input.desiredOutputs[outputName];
@@ -338,13 +376,7 @@ export async function recordProducerPreview(
   const exportNameOf = await resolvedExportNames(input.template, resolve);
   await markProducerTaint(preview, resolve, input, exportNameOf);
   const readsUnknownPreview = (value: unknown): boolean =>
-    crossStackReads(value).some((read) => {
-      const found =
-        read.kind === 'export'
-          ? preview.exportValue(region, read.name)
-          : preview.stackOutput(read.region ?? region, read.stackName, read.outputName);
-      return found?.kind === 'unknown';
-    });
+    readsUnknownPreviewValue(preview, region, value);
   preview.record(
     region,
     input.stackName,
@@ -352,9 +384,57 @@ export async function recordProducerPreview(
   );
 }
 
+/**
+ * Does `value` read an export or stack output this run's preview answers
+ * unknown? A read by a non-literal name counts whenever any is unknown.
+ */
+export function readsUnknownPreviewValue(
+  preview: CrossStackPreview,
+  region: string,
+  value: unknown
+): boolean {
+  return (
+    (readsNonLiteralCrossStackName(value) && preview.holdsAnyUnknown()) ||
+    crossStackReads(value).some((read) => {
+      const found =
+        read.kind === 'export'
+          ? preview.exportValue(region, read.name)
+          : preview.stackOutput(read.region ?? region, read.stackName, read.outputName);
+      return found?.kind === 'unknown';
+    })
+  );
+}
+
 type CrossStackRead =
   | { kind: 'export'; name: string }
   | { kind: 'output'; stackName: string; outputName: string; region?: string };
+
+/**
+ * Does `value` read an export or stack output by a name that is not a literal
+ * (an `Fn::ImportValue` of an `Fn::Sub`, an `Fn::GetStackOutput` whose stack
+ * name, output name or region is an intrinsic)?
+ */
+function readsNonLiteralCrossStackName(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(readsNonLiteralCrossStackName);
+  if (value === null || typeof value !== 'object') return false;
+  for (const [key, arg] of Object.entries(value as Record<string, unknown>)) {
+    if (key === 'Fn::ImportValue' && typeof arg !== 'string') return true;
+    if (key === 'Fn::GetStackOutput' && arg !== null && typeof arg === 'object') {
+      const { StackName, OutputName, Region, RoleArn } = arg as Record<string, unknown>;
+      // A cross-account read never consults the preview.
+      if (
+        RoleArn === undefined &&
+        (typeof StackName !== 'string' ||
+          typeof OutputName !== 'string' ||
+          (Region !== undefined && typeof Region !== 'string'))
+      ) {
+        return true;
+      }
+    }
+    if (readsNonLiteralCrossStackName(arg)) return true;
+  }
+  return false;
+}
 
 /** The literal `Fn::ImportValue` / same-account `Fn::GetStackOutput` reads inside `value`. */
 export function crossStackReads(value: unknown): CrossStackRead[] {

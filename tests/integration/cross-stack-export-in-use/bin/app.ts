@@ -17,7 +17,11 @@ const env = { region: process.env.CDK_DEFAULT_REGION ?? process.env.AWS_REGION ?
 const updated = process.env.CDKD_TEST_UPDATE === 'true';
 
 const producer = new ProducerStack(app, 'CdkdExportInUseProd', { env, updated });
-new ConsumerStack(app, 'CdkdExportInUseCons', { env, queue: producer.queue });
+new ConsumerStack(app, 'CdkdExportInUseCons', {
+  env,
+  queue: producer.queue,
+  valueParam: producer.valueParam,
+});
 
 const embraceProducer = new EmbraceProducerStack(app, 'CdkdExportInUseEmbraceProd', { env, updated });
 new EmbraceConsumerStack(app, 'CdkdExportInUseEmbraceCons', {

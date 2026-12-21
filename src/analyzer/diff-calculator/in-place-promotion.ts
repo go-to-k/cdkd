@@ -305,6 +305,71 @@ function readsMovingAttribute(
 }
 
 /**
+ * go-to-k/cdkd#8789: whether `value` (a stack output's `Value`) reads an
+ * attribute or physical id that an IN-PLACE update in `changes` may move, by
+ * the same arms that promote a same-stack reader ({@link readsMovingAttribute}).
+ * The cross-stack preview asks it, so a consumer reading such an output
+ * through `Fn::ImportValue` / `Fn::GetStackOutput` sees what a same-stack
+ * reader of the attribute sees. A replaced or created upstream is the
+ * caller's own case. A computed `Fn::GetAtt` (its attribute an intrinsic)
+ * counts when its owner is updated in place: no static attribute proves it
+ * stable.
+ */
+export function readsInPlaceMovedValue(
+  value: unknown,
+  changes: ReadonlyMap<string, ResourceChange>,
+  conditions?: Readonly<Record<string, boolean>>,
+  recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined
+): boolean {
+  const inPlaceUpdate = (id: string): ResourceChange | undefined => {
+    const change = changes.get(id);
+    if (change?.changeType !== 'UPDATE') return undefined;
+    return (change.propertyChanges ?? []).some((pc) => pc.requiresReplacement) ? undefined : change;
+  };
+  for (const owner of computedGetAttOwners(value)) {
+    if (inPlaceUpdate(owner) !== undefined) return true;
+  }
+  for (const [upstreamId, attrs] of extractGetAttRefs(value)) {
+    const change = inPlaceUpdate(upstreamId);
+    if (change === undefined) continue;
+    const edits = (change.propertyChanges ?? [])
+      .map((pc) => pc.path)
+      .filter((p): p is string => typeof p === 'string');
+    if (
+      readsMovingAttribute(
+        change.resourceType,
+        attrs,
+        edits.length > 0 ? new Set(edits) : undefined,
+        (prop) => recordedAndDesiredOf(change, prop, changes, undefined, conditions),
+        () => recordedAttributesOf?.(upstreamId)
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The owners of every `Fn::GetAtt` whose attribute is not a literal string. */
+function computedGetAttOwners(value: unknown): string[] {
+  const owners: string[] = [];
+  const walk = (v: unknown): void => {
+    if (v === null || typeof v !== 'object') return;
+    if (Array.isArray(v)) {
+      v.forEach(walk);
+      return;
+    }
+    const getAtt = (v as Record<string, unknown>)['Fn::GetAtt'];
+    if (Array.isArray(getAtt) && typeof getAtt[0] === 'string' && typeof getAtt[1] !== 'string') {
+      owners.push(getAtt[0]);
+    }
+    Object.values(v).forEach(walk);
+  };
+  walk(value);
+  return owners;
+}
+
+/**
  * The recorded and desired values of `prop` in an upstream UPDATE, for the
  * value tests of `IN_PLACE_UPDATE_ATTR_MOVE_TESTS`; `undefined` when the change
  * carries no entry for it.
