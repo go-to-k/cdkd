@@ -121,28 +121,29 @@ The user provides a kebab-case test name (e.g., `ses-email-identity`,
      trap '(exit 143); cleanup; exit 143' TERM
      ```
 
-     `trap cleanup EXIT INT TERM` is NOT equivalent and must never be used — a
-     bash signal handler returns to the interrupted point, so the script resumes
-     the interrupted phase and can `exit 0`, reporting PASS while resources leak.
-     The `(exit N)` seed is also load-bearing: inside a handler `$?` is the
-     interrupted command's status, so a `cleanup` opening with `rc=$?` would
-     otherwise see 0 and skip teardown. Disarm with `trap - EXIT INT TERM`.
+     Never `trap cleanup EXIT INT TERM`: a bash signal handler returns to the
+     interrupted point, so the script resumes and can `exit 0`, reporting PASS
+     while resources leak. The `(exit N)` seed matters too: in a handler `$?` is
+     the interrupted command's, so unseeded, a `cleanup` opening with `rc=$?`
+     can see 0 and skip teardown. Disarm: `trap - EXIT INT TERM`.
      Enforced by `tests/unit/scripts/integ-verify-signal-traps.test.ts` (#1097).
 
-     cleanup must `node "${LOCAL_DIST}" state destroy`, delete
-     the AWS resources by deterministic name, remove the `state.json` + `lock.json`,
-     and **sweep `/aws/lambda/${STACK}*` log groups** (Lambda auto-creates them on
-     invoke and neither CFn nor cdkd deletes them — leaving them counts as an
-     orphan; a Lambda logging to an explicit LogGroup takes an explicit role
+     cleanup must `node "${LOCAL_DIST}" state destroy`, delete only what this
+     stack created: what its state records (and ids read from it) or names
+     derived from its stack and region (a fixed name alone matches another
+     run's, #8822), remove the `state.json` + `lock.json`,
+     and **sweep `/aws/lambda/${STACK}*` log groups** (Lambda creates them on
+     invoke and neither CFn nor cdkd deletes them; one left behind is an orphan; a
+     Lambda logging to an explicit LogGroup takes an explicit role
      granting only `logs:CreateLogStream` / `logs:PutLogEvents` on that group,
      since the default role's `logs:CreateLogGroup` lets a late Delete-invocation
      delivery re-create it after destroy, #6309). **Any sweep that DELETES what a `${VAR}`-filtered listing returns
      needs a scope guard that DOMINATES it** — either the sweep sits inside the
      non-catch-all arm, or it sits after an `esac` whose catch-all leaves via
      `exit` / `return`; a `case` that merely warns and falls through stops
-     nothing. An empty variable makes the filter match everything, `cleanup`
-     runs under `set +eu`, and every delete is `|| true`, so the run would wipe
-     unrelated resources and still exit 0. Accepting arm first, a pattern that
+     nothing. An empty variable makes the filter match everything; under `set +eu`
+     with `|| true` deletes, the run wipes unrelated resources yet
+     exits 0. Accepting arm first, a pattern that
      cannot match empty, and a WARN containing `teardown sweep refused`.
      **Write YOUR OWN scope's shortest literal prefix plus `?*`** — `Cdkd?*` is
      NOT a house pattern: copied into a fixture whose stack name does not start

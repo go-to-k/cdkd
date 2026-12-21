@@ -6,7 +6,7 @@
   unpushed commits — the window only the claim covers (§2 owns the probes).
 - **The filer may already have classified the issue**: a `Session-fit: next` body
   names the cycle it needs, so take it only if this run can pay, saying why in
-  the claim (go-to-k/cdkd#1791).
+  the claim (#1791).
 - **Never merge a PR whose destroy path is unverified, and never bypass
   `/run-integ`** (§8-c owns what COUNTS as one).
 - **A Bash cwd silently drifts back to the main tree between calls, and PARALLEL
@@ -38,17 +38,18 @@
   forbidden (SKILL.md "Launch mode"): confirm the PR is MERGED and clear the tree
   only by LEAVING the lane branch (§9's IN-PLACE arm).
 - **AWS credentials expiring mid-run PAUSE the run**: ask the maintainer to run
-  `aws-relogin` (never `aws login` or written credentials) and arm a background
-  until-loop on the probe below to resume. Expiry, or an `aws login` session past ~12 h, may refuse only Cloud Control,
-  SSM instance associations and calls a service forwards (an ACM-certificate ELB
-  listener: bare `AccessDenied`, CloudTrail shows ACM's KMS `CreateGrant`),
-  not STS/EC2/S3/Logs: on a token or caller-credential
-  refusal run `aws cloudcontrol list-resources --type-name
-  AWS::EC2::PlacementGroup --region us-east-1` first (#7132 run). The PARENT
-  runs it before DISPATCHING any AWS lane and before its OWN first CC
-  measurement — `sts get-caller-identity` passes on expiry (#7683 batch 9,
-  #8105). A lane brief carries it before
-  EACH phase, and a stop on "security token invalid" (#7538).
+  `aws-relogin` (never `aws login` or written keys) and arm a background
+  until-loop on the probe below. Expiry (or a session over ~12 h) may refuse
+  only Cloud Control, CloudFormation (describe answers), SSM instance
+  associations and calls a service forwards (an ELB listener's ACM certificate:
+  bare `AccessDenied`, CloudTrail shows ACM's KMS `CreateGrant`; a denied
+  `iam:CreateServiceLinkedRole` the policy simulator allows), not
+  STS/EC2/S3/Logs. On a token or caller-credential refusal, or any of these, run
+  `aws cloudcontrol list-resources --type-name AWS::EC2::PlacementGroup
+  --region us-east-1` first (#7132); the PARENT before DISPATCHING any AWS lane
+  and its OWN first CC measurement — `sts get-caller-identity` passes on expiry
+  (#8105); a lane brief before EACH phase, with a stop on "security token
+  invalid" (#7538).
 - **A usage-limit interruption need not end the run: leave a one-shot checkpoint
   at the reset time**, scheduled when the limit is ANNOUNCED.
 - **Qualify every published issue/PR reference as `owner/repo#N`** — a bare `#N`
@@ -80,7 +81,7 @@
   rule excludes triaged-but-not-picked issues).
 - **Classify every deferral `now` / `next` the moment you defer it**, in the
   issue body (fields: `AGENTS.md`; test: §5-f).
-- **This flow parks a LOT, so the State line carries its weight**: lane
+- **This flow parks a LOT; the State line says where**: lane
   subagents, `gh pr checks --watch` and `/run-integ` are all **WAITING**, one
   line each naming its signal; STOPPED only when every lane is merged.
 - **A user decision (a lane's or a triaged issue's) goes through
@@ -91,5 +92,5 @@
   (#5699), and which option you recommend as the ideal tool behavior and why;
   without those the maintainer asks back instead of choosing (#2868).
   Until it is answered, its answer stays out of every public text, and a reply
-  that asks back is no answer (a post published one, the #5637 run).
+  that asks back is no answer (#5637).
   Everything else you decide.
