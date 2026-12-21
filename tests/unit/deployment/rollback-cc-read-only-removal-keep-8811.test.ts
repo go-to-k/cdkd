@@ -80,6 +80,9 @@ async function runArm(
     live?: Record<string, unknown> | null;
     route?: 'cc-api' | 'sdk';
     captureObservedState?: boolean;
+    /** The failed deploy's own secret bag for `R` (`logOnlyNeedlesFor`). */
+    deployBag?: Map<string, string>;
+    failures?: number;
   }
 ) {
   const update = vi.fn().mockResolvedValue({ physicalId: 'p' });
@@ -96,6 +99,9 @@ async function runArm(
   const ctx: RollbackExecutorContext = {
     region: 'us-east-1',
     ...(opts.captureObservedState !== undefined && { captureObservedState: opts.captureObservedState }),
+    ...(opts.deployBag !== undefined && {
+      logOnlyNeedlesFor: (id: string) => (id === 'R' ? opts.deployBag : undefined),
+    }),
     logger,
     providerRegistry: {
       getProviderFor: () => ({
@@ -120,9 +126,11 @@ async function runArm(
     arm === 'revert'
       ? await replayRollback([op as unknown as CompletedOperation], state, 'S', ctx)
       : await replayFailedOperations([op as unknown as FailedOperation], state, 'S', ctx);
-  expect(outcome.failures).toBe(0);
+  expect(outcome.failures).toBe(opts.failures ?? 0);
   return {
     update,
+    errors: (logger.error as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join('\n'),
+    infos: (logger.info as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join('\n'),
     readCurrentState,
     record: state['R'],
     warned: warn.mock.calls.map((c) => String(c[0])).join('\n'),
@@ -229,6 +237,22 @@ describe('completed op revert through Cloud Control (#8811)', () => {
       captureObservedState: false,
     });
     expect(run.readCurrentState).not.toHaveBeenCalled();
+  });
+
+  it("refuses a read-back-kept block the op's full masker changes, before announcing the revert", async () => {
+    const value = 'kept-secret-ttl';
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Memory: { ManagedMemoryConfiguration: { EventExpiryDuration: value } } },
+      live: { ...BASE, Memory: { ManagedMemoryConfiguration: { EventExpiryDuration: value, Arn: MEMORY_ARN } } },
+      deployBag: new Map([[value, '{{resolve:secretsmanager:x:SecretString:k::}}']]),
+      failures: 1,
+    });
+    expect(run.update).not.toHaveBeenCalled();
+    expect(`${run.errors}\n${run.warned}`).toContain('the value AWS holds for Memory is a secret');
+    expect(`${run.errors}\n${run.warned}\n${run.infos}`).not.toContain(value);
+    expect(run.infos).not.toContain('Restoring R');
+    expect(run.warned).not.toContain('kept, not removed');
   });
 
   it('names a read-back-kept block for the full masker, which refuses a secret one', () => {
