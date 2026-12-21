@@ -705,15 +705,10 @@ export async function applyUpdateInIdLogScope(
         if (reimported && patch.length === 0) return undefined;
         if (resourceType === SEGMENT_TYPE || OMICS_WORKFLOW_FIELDS.has(resourceType)) {
           const step = resourceType === SEGMENT_TYPE ? applySegmentTags : applyOmicsWorkflowUpdate.bind(null, resourceType); // prettier-ignore
+          // prettier-ignore
           segment = await step({
-            logicalId,
-            physicalId,
-            live,
-            previous: cleanPreviousProperties,
-            desired: cleanProperties,
-            context,
-            patch,
-            unapplied: stepUnapplied,
+            logicalId, physicalId, live, context, patch, unapplied: stepUnapplied,
+            previous: cleanPreviousProperties, desired: cleanProperties,
             region: () => this.cloudControlClient.config.region(),
             warn: (message) => idLog.warn(message),
           });
