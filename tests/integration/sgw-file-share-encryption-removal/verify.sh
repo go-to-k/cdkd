@@ -35,7 +35,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 
 cd "$(dirname "$0")"
 # Failure output quotes ARNs: mask the account ID in everything on stderr.
-exec 2> >(sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2)
+# (perl unbuffered: sed block-buffers on a pipe.)
+exec 2> >(perl -pe 'BEGIN { $| = 1 } s/\b\d{12}\b/<ACCOUNT_ID>/g' >&2)
 
 # go-to-k/cdkd#8801: a Storage Gateway file share's EncryptionType removal
 # beside a declared KMSKey is refused before any AWS call (CloudFormation
@@ -63,7 +64,8 @@ PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
-# The gateway the Activation custom resource made, by its name (the stack's).
+# The gateway the Activation custom resource made, by its name (the stack's);
+# GatewayRemoval deletes it.
 gateway_arn() { # fails when the listing itself fails
   local listing
   listing="$(aws storagegateway list-gateways --region "${REGION}" --output json)" || return 1
@@ -74,6 +76,12 @@ cleanup() {
   # Once: an INT/TERM trap's `exit` would fire the EXIT trap again.
   trap - EXIT INT TERM
   set +eu
+  # Activation finished when the record holds its gateway ARN; until then it
+  # may still be running.
+  local activated=0
+  [ "${DESTROYED}" = 1 ] && activated=1
+  state 2>/dev/null | jq -e '.resources.Activation.physicalId // "" | startswith("arn:")' >/dev/null 2>&1 &&
+    activated=1
   # The success path destroys (and sweeps state versions) itself.
   if [ "${DESTROYED}" != 1 ] &&
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes; then
@@ -81,13 +89,13 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" --region "${REGION}"
   fi
   # A torn run can leave the activated gateway, which no stack resource names.
-  # An Activation still running when the run was torn may finish later, so a
-  # torn run watches for ActivationFn's whole timeout (15 minutes); a destroyed
-  # one checks once.
+  # An Activation still running when the run was torn may finish later, so
+  # then watch for ActivationFn's whole timeout (15 minutes); else check once.
   local rounds=48
-  [ "${DESTROYED}" = 1 ] && rounds=1
+  [ "${activated}" = 1 ] && rounds=1
   for _ in $(seq 1 "${rounds}"); do
-    gw="$(gateway_arn)" || { echo "WARN: cannot list gateways to sweep ${STACK}" >&2; break; }
+    # A failed listing retries within the remaining rounds.
+    gw="$(gateway_arn)" || { echo "WARN: cannot list gateways to sweep ${STACK}" >&2; gw=""; }
     if [ -n "${gw}" ]; then
       aws storagegateway delete-gateway --gateway-arn "${gw}" --region "${REGION}" >/dev/null && break
     fi

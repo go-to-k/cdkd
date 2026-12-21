@@ -38,9 +38,10 @@ import type { Construct } from 'constructs';
  * cache volume. `Activation` (a custom resource outside the VPC, for the
  * public API) invokes `KeyFetchFn` (in the VPC), which reads the activation
  * key over port 80 from the private address; it activates the gateway tagged
- * with the stack name, adds the cache and a random SMB guest password, and
- * deletes the gateway on delete (its role reaches only gateways carrying that
- * tag). The file shares read the gateway ARN from it.
+ * with the stack name and adds the cache and a random SMB guest password.
+ * `GatewayRemoval` deletes the gateway on delete; its role can delete only a
+ * gateway carrying that tag and cannot tag one. The file shares read the
+ * gateway ARN from it, so they go first.
  * covers: AWS::StorageGateway::NFSFileShare, AWS::StorageGateway::SMBFileShare
  */
 export class SgwFileShareEncryptionRemovalStack extends Stack {
@@ -139,14 +140,7 @@ async function activationKey(p) {
 exports.handler = async (event, context) => {
   const p = event.ResourceProperties;
   try {
-    if (event.RequestType === 'Delete') {
-      if (event.PhysicalResourceId.startsWith('arn:')) {
-        await client.send(new sg.DeleteGatewayCommand({ GatewayARN: event.PhysicalResourceId })).catch((e) => {
-          if (!(e && (e.name === 'AccessDeniedException' || (e.error && e.error.errorCode === 'GatewayNotFound')))) throw e;
-        });
-      }
-      return respond(event, 'SUCCESS', {}, event.PhysicalResourceId);
-    }
+    if (event.RequestType === 'Delete') return respond(event, 'SUCCESS', {}, event.PhysicalResourceId);
     if (event.RequestType === 'Update') {
       return respond(event, 'SUCCESS', { GatewayARN: event.PhysicalResourceId }, event.PhysicalResourceId);
     }
@@ -154,23 +148,18 @@ exports.handler = async (event, context) => {
       ActivationKey: await activationKey(p), GatewayName: p.Name, GatewayTimezone: 'GMT',
       GatewayRegion: p.Region, GatewayType: 'FILE_S3', Tags: [{ Key: p.TagKey, Value: p.Name }],
     }));
-    try {
-      await until(context, 'the gateway to run', async () =>
-        (await client.send(new sg.DescribeGatewayInformationCommand({ GatewayARN }))).GatewayState === 'RUNNING');
-      const disks = await until(context, 'a local disk', async () => {
-        const all = (await client.send(new sg.ListLocalDisksCommand({ GatewayARN }))).Disks || [];
-        const free = all.filter((d) => d.DiskAllocationType === 'AVAILABLE');
-        return free.length > 0 ? free : undefined;
-      });
-      await client.send(new sg.AddCacheCommand({ GatewayARN, DiskIds: disks.map((d) => d.DiskId) }));
-      await until(context, 'the cache', async () =>
-        ((await client.send(new sg.DescribeCacheCommand({ GatewayARN }))).DiskIds || []).length > 0);
-      const Password = 'G' + crypto.randomBytes(12).toString('hex');
-      await client.send(new sg.SetSMBGuestPasswordCommand({ GatewayARN, Password }));
-    } catch (e) {
-      await client.send(new sg.DeleteGatewayCommand({ GatewayARN })).catch(() => undefined);
-      throw e;
-    }
+    await until(context, 'the gateway to run', async () =>
+      (await client.send(new sg.DescribeGatewayInformationCommand({ GatewayARN }))).GatewayState === 'RUNNING');
+    const disks = await until(context, 'a local disk', async () => {
+      const all = (await client.send(new sg.ListLocalDisksCommand({ GatewayARN }))).Disks || [];
+      const free = all.filter((d) => d.DiskAllocationType === 'AVAILABLE');
+      return free.length > 0 ? free : undefined;
+    });
+    await client.send(new sg.AddCacheCommand({ GatewayARN, DiskIds: disks.map((d) => d.DiskId) }));
+    await until(context, 'the cache', async () =>
+      ((await client.send(new sg.DescribeCacheCommand({ GatewayARN }))).DiskIds || []).length > 0);
+    const Password = 'G' + crypto.randomBytes(12).toString('hex');
+    await client.send(new sg.SetSMBGuestPasswordCommand({ GatewayARN, Password }));
     return respond(event, 'SUCCESS', { GatewayARN }, GatewayARN);
   } catch (e) {
     return respond(event, 'FAILED', {}, event.PhysicalResourceId || 'activation-failed', String(e && e.message));
@@ -192,9 +181,9 @@ exports.handler = async (event, context) => {
         },
       })
     );
-    // Every call on a gateway, DeleteGateway included, only on this run's. A
-    // gateway already gone is then refused (no tag), which Delete accepts:
-    // verify.sh asserts the gateway is gone.
+    // Every call on a gateway only on this run's. No DeleteGateway: the role
+    // that can tag a gateway cannot delete one (GatewayRemoval's can, and
+    // cannot tag). A failed activation's gateway is swept by verify.sh.
     activator.addToRolePolicy(
       new iam.PolicyStatement({
         actions: [
@@ -203,7 +192,6 @@ exports.handler = async (event, context) => {
           'storagegateway:AddCache',
           'storagegateway:DescribeCache',
           'storagegateway:SetSMBGuestPassword',
-          'storagegateway:DeleteGateway',
         ],
         resources: ['*'],
         conditions: { StringEquals: { [`aws:ResourceTag/${runTag}`]: this.stackName } },
@@ -221,7 +209,59 @@ exports.handler = async (event, context) => {
     });
     // The fetcher reaches the appliance through the VPC's routes.
     activation.node.addDependency(vpc);
-    const gatewayArn = activation.getAttString('GatewayARN');
+
+    // Deletes the activated gateway, after the file shares that read its ARN
+    // from here. A gateway already gone is refused (no tag): accepted only
+    // when the gateway listing no longer holds it.
+    const remover = new lambda.Function(this, 'GatewayRemovalFn', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'index.handler',
+      timeout: Duration.minutes(2),
+      code: lambda.Code.fromInline(`
+const https = require('https');
+const sg = require('@aws-sdk/client-storage-gateway');
+${RESPOND}
+const client = new sg.StorageGatewayClient({});
+async function listed(arn) {
+  let marker;
+  do {
+    const out = await client.send(new sg.ListGatewaysCommand({ Marker: marker }));
+    if ((out.Gateways || []).some((g) => g.GatewayARN === arn)) return true;
+    marker = out.Marker;
+  } while (marker);
+  return false;
+}
+exports.handler = async (event) => {
+  const arn = event.RequestType === 'Create' ? event.ResourceProperties.GatewayARN : event.PhysicalResourceId;
+  try {
+    if (event.RequestType === 'Delete' && arn.startsWith('arn:')) {
+      await client.send(new sg.DeleteGatewayCommand({ GatewayARN: arn })).catch(async (e) => {
+        if (e && e.error && e.error.errorCode === 'GatewayNotFound') return;
+        if (e && e.name === 'AccessDeniedException' && !(await listed(arn))) return;
+        throw e;
+      });
+    }
+    return respond(event, 'SUCCESS', { GatewayARN: arn }, arn);
+  } catch (e) {
+    return respond(event, 'FAILED', {}, arn || 'removal-failed', String(e && e.message));
+  }
+};`),
+    });
+    remover.addToRolePolicy(
+      new iam.PolicyStatement({ actions: ['storagegateway:ListGateways'], resources: ['*'] })
+    );
+    remover.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['storagegateway:DeleteGateway'],
+        resources: ['*'],
+        conditions: { StringEquals: { [`aws:ResourceTag/${runTag}`]: this.stackName } },
+      })
+    );
+    const removal = new CustomResource(this, 'GatewayRemoval', {
+      serviceToken: remover.functionArn,
+      properties: { GatewayARN: activation.getAttString('GatewayARN') },
+    });
+    const gatewayArn = removal.getAttString('GatewayARN');
 
     const key = new kms.Key(this, 'Key', { removalPolicy: RemovalPolicy.DESTROY, pendingWindow: Duration.days(7) });
     const role = new iam.Role(this, 'ShareRole', {
