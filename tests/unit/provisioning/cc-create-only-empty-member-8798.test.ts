@@ -36,7 +36,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (original) 
 });
 
 import { sendWithEmptyKeyRetry } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
-import { membersUnderCreateOnly } from '../../../src/provisioning/cc-create-only-empty-member.js';
+import { holdsMember, membersUnderCreateOnly } from '../../../src/provisioning/cc-create-only-empty-member.js';
 import { SPEC_REPLACEMENT_PATHS } from '../../../src/analyzer/replacement-rules/spec-replacement-properties.generated.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 
@@ -118,7 +118,7 @@ async function expectResent(type: string, member: readonly string[], emptyObject
   expect(retried).toHaveBeenCalledTimes(1);
 }
 
-describe('go-to-k/cdkd#8798: an empty member under a create-only path is never re-sent', () => {
+describe('go-to-k/cdkd#8798: an empty member the read model holds under a create-only path is never re-sent', () => {
   it('the Omics refusal propagates with its cause, sent once, in either refusal shape', async () => {
     for (const type of ['AWS::Omics::Workflow', 'AWS::Omics::WorkflowVersion']) {
       const member = ['ParameterTemplate', 's', 'Description'];
@@ -169,6 +169,82 @@ describe('go-to-k/cdkd#8798: an empty member under a create-only path is never r
     expect(resentBeside).toBeGreaterThanOrEqual(200);
     expect(resentAbove).toBeGreaterThanOrEqual(200);
     expect(resentSpec).toBeGreaterThanOrEqual(10);
+  });
+
+  it('an empty member only the template carries keeps the retry (the read model lacks it)', async () => {
+    const member = ['ParameterTemplate', 's', 'Description'];
+    const declared = { s: { Description: '' } };
+    // Absent, or under an ancestor that is not an object: the read model holds no such member.
+    for (const live of [{ Name: 'wf' }, { ParameterTemplate: null }, { ParameterTemplate: { s: 'x' } }]) {
+      const sends: Array<readonly JsonPatchOp[]> = [];
+      const retried = vi.fn();
+      await sendWithEmptyKeyRetry({
+        patch: [{ op: 'add', path: '/ParameterTemplate', value: declared }],
+        desired: { ParameterTemplate: declared },
+        resourceType: 'AWS::Omics::Workflow',
+        removable: () => Promise.resolve(() => false),
+        send: (p) => {
+          sends.push(p);
+          return sends.length === 1 ? Promise.reject(modelRefusal(member)) : Promise.resolve('sent');
+        },
+        readLiveModel: () => Promise.resolve(live as Record<string, unknown>),
+        onRetry: retried,
+      });
+      expect({ live, sends: sends.length }).toEqual({ live, sends: 2 });
+      expect(sends[1]).toEqual([{ op: 'add', path: '/ParameterTemplate', value: { s: {} } }]);
+      expect(retried).toHaveBeenCalledTimes(1);
+    }
+    expect(holdsMember({ a: { b: '' } }, ['a', 'b'])).toBe(true);
+    expect(holdsMember({ a: [''] }, ['a', '0'])).toBe(true);
+    expect(holdsMember({ a: null }, ['a', 'b'])).toBe(false);
+  });
+
+  it('an empty ARRAY: at or below a create-only path is not re-sent; elsewhere it is', async () => {
+    const listRefusal = (path: readonly string[]): Error =>
+      Object.assign(
+        new Error(
+          `Model validation failed (#/${path.join('/')}: expected minimum item count: 1, found: 0)`
+        ),
+        { name: 'ValidationException' }
+      );
+    const run = async (type: string, member: readonly string[]) => {
+      const live: Record<string, unknown> = { Zz8798Changed: 'd1' };
+      let node = live;
+      member.forEach((t, i) => {
+        if (i === member.length - 1) node[t] = [];
+        else node = (node[t] = {}) as Record<string, unknown>;
+      });
+      const sends: Array<readonly JsonPatchOp[]> = [];
+      const error = await sendWithEmptyKeyRetry({
+        patch: [{ op: 'add', path: '/Zz8798Changed', value: 'd2' }],
+        desired: { Zz8798Changed: 'd2' },
+        resourceType: type,
+        removable: () => Promise.resolve(() => false),
+        send: (p) => {
+          sends.push(p);
+          return sends.length === 1 ? Promise.reject(listRefusal(member)) : Promise.resolve('sent');
+        },
+        readLiveModel: () => Promise.resolve(live),
+        onRetry: vi.fn(),
+      }).then(
+        () => undefined,
+        (e: Error) => e
+      );
+      return { sends, error };
+    };
+    // At the create-only list itself (VpcLink SubnetIds), and below a create-only object.
+    for (const [type, member] of [
+      ['AWS::ApiGatewayV2::VpcLink', ['SubnetIds']],
+      ['AWS::Omics::Workflow', ['ParameterTemplate', 's', 'Zz8798List']],
+    ] as const) {
+      const { sends, error } = await run(type, member);
+      expect({ member, sends: sends.length }).toEqual({ member, sends: 1 });
+      expect(error?.message).toContain(`the empty ${member.join('.')}, which is at or under`);
+    }
+    // Control: the same empty list beside the create-only one is re-sent without it.
+    const { sends } = await run('AWS::ApiGatewayV2::VpcLink', ['Zz8798List']);
+    expect(sends).toHaveLength(2);
+    expect(sends[1]).toContainEqual({ op: 'remove', path: '/Zz8798List' });
   });
 
   it('a `*` path matches any index, and a lookup without a type matches nothing', async () => {

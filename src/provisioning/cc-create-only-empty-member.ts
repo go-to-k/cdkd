@@ -43,6 +43,16 @@ export async function membersUnderCreateOnly(
     .map((member) => [...member]);
 }
 
+/** Whether `root` holds `tokens` as an own member, every ancestor an object or array. */
+export function holdsMember(root: unknown, tokens: readonly string[]): boolean {
+  let node = root;
+  for (const token of tokens) {
+    if (node === null || typeof node !== 'object' || !Object.hasOwn(node, token)) return false;
+    node = (node as Record<string, unknown>)[token];
+  }
+  return true;
+}
+
 /**
  * The cause appended to the refusal when a member is under a create-only path.
  * Names only paths (each segment through `displayIdent`), never a value.
@@ -52,9 +62,10 @@ export function createOnlyEmptyMemberCause(members: ReadonlyArray<readonly strin
   return (
     `\ncdkd: the update was refused over the empty ${paths}, which is at or under a ` +
     `create-only property. A re-send without it would change that create-only property, which ` +
-    `Cloud Control refuses, so cdkd did not re-send the update. If the template does not ` +
-    `declare it, Cloud Control's read model supplied the empty value: please report the ` +
-    `resource type at https://github.com/go-to-k/cdkd/issues (go-to-k/cdkd#8798).`
+    `Cloud Control refuses, so cdkd did not re-send the update. If the template declares it ` +
+    `empty, remove that declaration. Otherwise Cloud Control's read model supplied the empty ` +
+    `value: please report the resource type at https://github.com/go-to-k/cdkd/issues ` +
+    `(go-to-k/cdkd#8798).`
   );
 }
 
