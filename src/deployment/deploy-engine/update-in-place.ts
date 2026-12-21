@@ -915,10 +915,10 @@ export async function updateInPlace(
   engine.stackRecordsView?.ccCreateKeys?.record(logicalId, stateResources[logicalId]);
   clearCreatedReport(); // State holds the resource: no later failure journals an orphan (#5511).
   // 'update' even after the replacement fallback: a principal claims only on
-  // its own `Policies` change. Provenance (#8803) records a replacement's create.
+  // its own `Policies` change. Provenance (#8803) records a replacement's create, partial too.
   if (updatePartialReason(result) === undefined) {
     engine.recordInlinePolicyWrite(logicalId, 'update', result.wasReplaced ? 'create' : 'update');
-  }
+  } else if (result.wasReplaced) engine.noteFreshPrincipalCreate(logicalId);
 
   if (keepsParameterRefusal) {
     // No readback is TAKEN, not merely not persisted: a value that is

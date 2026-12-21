@@ -125,7 +125,11 @@ const informative = (): Error =>
   });
 
 /** G fails `failures` times (opaque unless `fail` says otherwise), then succeeds. */
-function provider(failures: number, fail: () => Error = opaque, roleReplaced = false): Provider {
+function provider(
+  failures: number,
+  fail: () => Error = opaque,
+  roleReplaced: false | 'full' | 'partial' = false
+): Provider {
   let gCalls = 0;
   return {
     create: vi.fn((id: string) => {
@@ -139,8 +143,13 @@ function provider(failures: number, fail: () => Error = opaque, roleReplaced = f
     readCurrentState: vi.fn().mockResolvedValue(undefined),
     update: vi.fn((id: string, physicalId: string) =>
       Promise.resolve(
-        id === 'Role' && roleReplaced
-          ? { physicalId: 'r2', wasReplaced: true, attributes: { Arn: ROLE_ARN } }
+        id === 'Role' && roleReplaced !== false
+          ? {
+              physicalId: 'r2',
+              wasReplaced: true,
+              attributes: { Arn: ROLE_ARN },
+              ...(roleReplaced === 'partial' && { outcome: 'partial', reason: 'old role r left behind' }),
+            }
           : { physicalId, wasReplaced: false }
       )
     ),
@@ -233,7 +242,8 @@ describe('DeployEngine: any refusal against a principal this deploy CREATED (#88
   });
 
   // The provider's own replacement during an in-place update (an IAM role's
-  // RoleName / Path change) creates a new role: the same propagation race.
+  // RoleName change) creates a new role: the same propagation race, also when
+  // the old role's delete failed and the update ended partial.
   const updated: CloudFormationTemplate = {
     Resources: {
       ...template.Resources,
@@ -242,12 +252,13 @@ describe('DeployEngine: any refusal against a principal this deploy CREATED (#88
   };
 
   it.each([
-    [true, 2],
-    [false, 1],
+    ['full' as const, 2],
+    ['partial' as const, 2],
+    [false as const, 1],
   ])('a role the provider replaced in an in-place update (%s) counts as created: %i create(s) of G', async (replaced, creates) => {
     const p = provider(1, informative, replaced);
     const run = makeEngine(p, backend(true)).deploy(STACK, updated);
-    if (replaced) await run;
+    if (replaced !== false) await run;
     else await expect(run).rejects.toThrow();
     // The forward update (a failed deploy's rollback adds a second).
     expect(p.update.mock.calls[0]?.[0]).toBe('Role');

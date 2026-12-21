@@ -791,6 +791,15 @@ export class DeployEngine {
     this.freshPrincipalWrites.noteWrite(this.deployChanges, logicalId, provenance);
   }
 
+  /**
+   * go-to-k/cdkd#8803: a principal the provider created without a completed
+   * write to claim (an in-place update that replaced it, then ended partial).
+   */
+  /** @internal */
+  noteFreshPrincipalCreate(logicalId: string): void {
+    this.freshPrincipalWrites.noteWrite(this.deployChanges, logicalId, 'create');
+  }
+
   /** @internal */
   doDeploy(stackName: string, template: CloudFormationTemplate): Promise<DeployResult> {
     return doDeploy.call(this, stackName, template);
