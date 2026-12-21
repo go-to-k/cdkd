@@ -181,6 +181,28 @@ export function withMeasuredFeatureKeysAsDeclared(
   );
 }
 
+type ModelRead = () => Promise<Record<string, unknown> | undefined>;
+const latestModels = new WeakMap<ModelRead, Record<string, unknown>>();
+
+/**
+ * go-to-k/cdkd#8814 review: `read`, recording each model it returns as the
+ * latest one read through it. The guard below and the #8181 re-send
+ * (`update-absent-declared-keys.ts`) get the same `read` from one update, so
+ * whichever read last decides every later send of both.
+ */
+export async function readRecordingLatest(
+  read: ModelRead
+): Promise<Record<string, unknown> | undefined> {
+  const model = await read();
+  if (model !== undefined) latestModels.set(read, model);
+  return model;
+}
+
+/** The latest model {@link readRecordingLatest} returned for `read`, if any. */
+export function latestModelReadThrough(read: ModelRead): Record<string, unknown> | undefined {
+  return latestModels.get(read);
+}
+
 /**
  * go-to-k/cdkd#8800 review: `args` with every send of a template bag passed
  * through {@link offFeatureRemovalsFor} against the LATEST read model any of
@@ -188,9 +210,11 @@ export function withMeasuredFeatureKeysAsDeclared(
  * setting, and drops an undeclared key's `remove` when it no longer holds the
  * key (Cloud Control refuses a `remove` of an absent path). With no model read
  * (the read failed, throttled or not: `UpdateLiveModel.read` answers
- * `undefined` for both), the send goes as generated, as #6294 decided; logging
- * can then resume (go-to-k/cdkd#8814). Every other type, or a non-template
- * bag, gets `args` back.
+ * `undefined` for both), the send goes as generated, as #6294 decided: on a
+ * Cloud Control update a still-throttled read has already refused before this
+ * runs (`requireFeatureKeysModel`, go-to-k/cdkd#8814), so only a failure a
+ * re-run will not clear gets here. Every other type, or a non-template bag,
+ * gets `args` back.
  */
 export function withOffFeatureSettingsGuard<
   A extends {
@@ -204,16 +228,14 @@ export function withOffFeatureSettingsGuard<
   const type = args.resourceType;
   if (!templateBag || type === undefined) return args;
   if (!Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, type)) return args;
-  let latest: Record<string, unknown> | undefined;
+  const read = args.readLiveModel;
   return {
     ...args,
-    readLiveModel: async () => {
-      const model = await args.readLiveModel();
-      if (model !== undefined) latest = model;
-      return model;
-    },
+    readLiveModel: () => readRecordingLatest(read),
     send: (patch: readonly JsonPatchOp[]) =>
-      args.send([...offFeatureRemovalsFor(type, patch, args.desired, latest)]),
+      args.send([
+        ...offFeatureRemovalsFor(type, patch, args.desired, latestModelReadThrough(read)),
+      ]),
   };
 }
 
@@ -261,4 +283,37 @@ export function undeclaredOffFeatureSettingKeys(
   return CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType]!.filter(
     (k) => holdsSetting(desired[k]) && !holdsSetting(template[k])
   );
+}
+
+/**
+ * go-to-k/cdkd#8814: the measured keys of `resourceType` whose pass above
+ * cannot be decided without the read model, on a template bag's update: an
+ * enabler the template declares ({@link CC_READ_MODEL_OMITTED_ENABLERS}) or
+ * an off-feature key it does not ({@link CC_READ_MODEL_OFF_FEATURE_SETTINGS}),
+ * that no op writes. Both passes skip on a failed read, and the request then
+ * carries the key as the read model holds it: audit logging resumes (#8800),
+ * or snapshot copy stays off (#8579). An empty patch or any other type: none.
+ * Availability gave way to correctness here, by over-approximating: whether a
+ * pass has work is known only from the read (a never-logged cluster reads back
+ * `{LogExports: []}` and needs no removal), so every such update needs the
+ * model, and an ordinary update of a never-logged cluster refuses too when the
+ * read stays throttled after its retries. The refusal names the cause and a
+ * re-run clears it; sending instead could silently resume audit logging.
+ */
+export function measuredFeatureKeysNeedingModel(
+  resourceType: string,
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>
+): readonly string[] {
+  if (patch.length === 0) return [];
+  const enabler = Object.hasOwn(CC_READ_MODEL_OMITTED_ENABLERS, resourceType)
+    ? CC_READ_MODEL_OMITTED_ENABLERS[resourceType]!.key
+    : undefined;
+  const off = Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, resourceType)
+    ? CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType]!
+    : [];
+  return [
+    ...(enabler !== undefined && declared(desired, enabler) ? [enabler] : []),
+    ...off.filter((k) => !declared(desired, k)),
+  ].filter((k) => !written(patch, k));
 }

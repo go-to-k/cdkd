@@ -40,7 +40,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { displayIdent } from '../../utils/display-safe.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { parsePointer, toPointer } from '../cc-patch-model.js';
-import { offFeatureRemovalsFor } from '../cc-read-model-omitted-enablers.js';
+import {
+  latestModelReadThrough,
+  offFeatureRemovalsFor,
+  readRecordingLatest,
+} from '../cc-read-model-omitted-enablers.js';
 
 /** `#: required key [K] not found`, top level only (`#/A: ...` is a member). */
 const REQUIRED_TOP_LEVEL_KEY = /(?:^|[^/\w])#: required key \[([A-Za-z0-9_]+)\] not found/g;
@@ -161,6 +165,16 @@ export function absentDeclaredKeyResender<T>(args: {
 }): (patch: readonly JsonPatchOp[]) => Promise<T> {
   const budget = args.budget ?? { used: false, learned: [] };
   const topKey = (op: JsonPatchOp): string | undefined => parsePointer(op.path)?.[0];
+  // #8814: the re-send's removal follows the LATEST model read through `readLiveModel`; the
+  // guard around this sender recomputes every other send from the same model.
+  const recomputed = (ops: readonly JsonPatchOp[]): JsonPatchOp[] => [
+    ...offFeatureRemovalsFor(
+      args.resourceType,
+      ops,
+      args.desired,
+      latestModelReadThrough(args.readLiveModel)
+    ),
+  ];
   return async (patch) => {
     const written = new Set(patch.map(topKey));
     const out = [...patch, ...budget.learned.filter((op) => !written.has(topKey(op)))];
@@ -173,7 +187,10 @@ export function absentDeclaredKeyResender<T>(args: {
       let live: Record<string, unknown> | undefined;
       let schema: AbsentKeySchema | undefined;
       try {
-        [live, schema] = await Promise.all([args.readLiveModel(), args.schema()]);
+        [live, schema] = await Promise.all([
+          readRecordingLatest(args.readLiveModel),
+          args.schema(),
+        ]);
       } catch {
         throw error;
       }
@@ -189,9 +206,7 @@ export function absentDeclaredKeyResender<T>(args: {
       budget.used = true;
       budget.learned = adds;
       args.onResend(keys);
-      return args.send([
-        ...offFeatureRemovalsFor(args.resourceType, [...out, ...adds], args.desired, live),
-      ]);
+      return args.send(recomputed([...out, ...adds]));
     }
   };
 }

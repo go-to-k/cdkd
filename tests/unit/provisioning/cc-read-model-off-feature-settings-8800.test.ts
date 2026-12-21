@@ -154,7 +154,7 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
     expect(send).toHaveBeenLastCalledWith([add]);
   });
 
-  it('sends as generated when no model was read (#6294; the gap is #8814)', async () => {
+  it('sends as generated when no model was read (#6294; update() refuses a throttled one first, #8814)', async () => {
     // No model read sends as generated (#6294); a declared key needs no read;
     // nor does another type or a read-back bag.
     for (const over of [

@@ -91,7 +91,7 @@ import { dropUnsentReadds } from '../cc-kept-removal-revert.js';
 import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-removals.js';
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
-import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
+import { carryPurpose, requireFeatureKeysModel, updateLiveModelOf } from './update-live-read.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
 import { keysCarryingNoWriteOnlyValue, writeOnlyKeysSent } from './nested-write-only-keys.js';
 import { withMaskedReadMembersResent, withoutMaskedPlaceholders } from './read-masked-members.js';
@@ -650,6 +650,8 @@ export async function applyUpdateInIdLogScope(
       )}`
     );
 
+    // #8814: a still-throttled read refuses rather than send without #8579/#8800's keys.
+    await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
     // One UpdateResource and its wait: the update's send, and #8175's one extra send.
     const submit = async (ops: readonly JsonPatchOp[]) => {
       const updateResponse = await this.cloudControlClient.send(
@@ -749,6 +751,7 @@ export async function applyUpdateInIdLogScope(
             onResend: (keys) => idLog.debug(absentDeclaredKeyResendLine(logicalId, keys)),
             // One budget per update() call: its id log is created once and shared by a #8098 re-run.
             budget: absentKeyBudgetOf(idLog),
+            ...(context?.desiredFromAwsReadback === true ? {} : { resourceType }), // #8814
             send: (ops) => {
               // #8175: what a read made before the FIRST send saw (never forces one).
               if (!preSendTaken) [preSendTaken, preSendLive] = [true, live.peek?.()];

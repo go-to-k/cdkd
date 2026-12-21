@@ -44,6 +44,7 @@ import type { IdLogSink } from './id-log.js';
 import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifier.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
+import { isRefusedBeforeSend } from './update-live-read.js';
 import { sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
@@ -274,6 +275,7 @@ export async function confirmLateApplyRevert(
   let result = input.first;
   let heldSince: number | undefined;
   let resends = 0;
+  let unmade = 0; // #8814: re-sends refused before they sent (a throttled model read)
   // The update itself was a send: a value AWS shows before a send could land
   // is not yet evidence against it, so a re-send waits a stable window after
   // the last one (a re-send in flight would only restart the service's write).
@@ -312,12 +314,23 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
-        result = await input.resend(
-          removals.size === 0
-            ? previous
-            : withRemovalsToResend(previous ?? input.previous, removals, off, live)
-        );
-        lastSend = now();
+        try {
+          result = await input.resend(
+            removals.size === 0
+              ? previous
+              : withRemovalsToResend(previous ?? input.previous, removals, off, live)
+          );
+          lastSend = now();
+        } catch (error) {
+          // #8814: the re-send needed a model it could not read, and sent nothing, so
+          // nothing restarts the wait: the next poll tries again.
+          if (!isRefusedBeforeSend(error)) throw error;
+          resends -= 1;
+          unmade += 1;
+          input.debug(
+            `${input.logicalId}: the re-send was not made: the model it needs was still throttled (go-to-k/cdkd#8814)`
+          );
+        }
       }
     }
     if (now() - start >= bound) break;
@@ -329,7 +342,8 @@ export async function confirmLateApplyRevert(
   const what =
     `Cloud Control accepted the update of ${input.logicalId}, but AWS did not hold the sent ` +
     `${unheld.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s within ${bound / 1000}s ` +
-    `(${resends} re-send(s); the service applies these changes after reporting success, go-to-k/cdkd#8098)`;
+    `(${resends} re-send(s)${unmade > 0 ? `; ${unmade} more not made, the model read each needs still throttled after retries (go-to-k/cdkd#8814)` : ''}; ` +
+    `the service applies these changes after reporting success, go-to-k/cdkd#8098)`;
   const accept = proseQuoted(cdkdRemedy('cdkd drift', '--accept'));
   // go-to-k/cdkd#8464: a removal has no spelling to fix; AWS keeping the value is the case.
   const removed = unheld.filter((name) => removals.has(name));
