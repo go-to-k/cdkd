@@ -105,7 +105,18 @@ const EXEMPT: { file: string; sites: number; reason: string }[] = [
   // RDSProvider's `isNotFoundError`, in its companion directory (`rds/`).
   { file: 'provisioning/providers/rds/calls.ts', sites: 1, reason: SDK_PROVIDER_REASON },
   { file: 'provisioning/providers/s3-vectors-provider.ts', sites: 1, reason: SDK_PROVIDER_REASON },
+  {
+    file: 'provisioning/already-deleted-message.ts',
+    sites: 1,
+    reason:
+      'the shared needle list itself (go-to-k/cdkd#8790), with no error in scope. The fence ' +
+      'follows it to its readers: every expression calling messageReadsAsAlreadyDeleted must ' +
+      'test the guard ("the shared needles are read only behind the guard" below).',
+  },
 ];
+
+/** What the engine's classifiers call instead of spelling the guards (go-to-k/cdkd#8790). */
+const SHARED_GUARD = 'mayReadAsAlreadyDeleted';
 
 function tsFiles(dir: string): string[] {
   const out: string[] = [];
@@ -321,27 +332,20 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
     // file if the walk silently stopped recursing, which is the failure mode
     // that would make this whole file green while guarding nothing.
     const byFile = [...new Set(governed.map((s) => s.file))].sort();
+    // The engine's DELETE and update-failure arms, destroy and the CC poll
+    // read the SHARED needles since go-to-k/cdkd#8790; they are held to the
+    // guard by the next case instead.
     expect(byFile).toEqual([
-      // The per-resource delete, split out of `destroy-runner.ts` (#5835).
-      'cli/commands/destroy-runner/delete-resource.ts',
-      'deployment/deploy-engine/delete.ts',
-      'deployment/deploy-engine/update-in-place/replace-fallback.ts',
       'provisioning/cc-protection-properties.ts',
       'provisioning/cloud-control/delete-companions.ts',
-      'provisioning/cloud-control/poll-failure.ts',
     ]);
-    // SIX governed sites (`delete-companions.ts`'s pre-delete read, #8232): the engine's DELETE and UPDATE arms (one each, in
-    // their #4200 split-out modules), plus one each in `destroy-runner/delete-resource.ts`,
-    // `cloud-control/poll-failure.ts` (the CC provider's delete classifier,
-    // split out of `cloud-control-provider.ts` by #5835) and
-    // `cc-protection-properties.ts` (the
-    // `--remove-protection` compensation's not-found arm, issue #2204, whose
-    // input can be an abandoned re-enable wait). Another guard exists
+    // TWO governed inline sites: `cc-protection-properties.ts` (the
+    // `--remove-protection` compensation's not-found arm, issue #2204) and
+    // `delete-companions.ts`'s pre-delete read (#8232). Another guard exists
     // — `cleanupFailedCreateRemnant`'s early return — and is deliberately NOT
     // in this population: its partner classifier is the REGEX helper
-    // `isNotFoundMessage`, which carries no literal needles, so no needle-driven
-    // scan can find it. It has its own behavioural case instead. Say SIX
-    // GOVERNED, never "every classifier".
+    // `isNotFoundMessage`, which carries no literal needles. Say TWO GOVERNED
+    // INLINE, never "every classifier".
     expect(
       governed,
       'the governed population changed. If you ADDED an already-deleted classifier it must ' +
@@ -349,12 +353,36 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
         'into a helper or a const, the site is still governed and still needs the guard — do ' +
         'NOT resolve this by editing the expected list, which drops the site from the ' +
         'population permanently.'
-    ).toHaveLength(6);
-    expect(governed.filter((s) => s.file === 'deployment/deploy-engine/delete.ts')).toHaveLength(1);
-    expect(governed.filter((s) => s.file === 'deployment/deploy-engine/update-in-place/replace-fallback.ts')).toHaveLength(1);
-    expect(
-      governed.filter((s) => s.file === 'cli/commands/destroy-runner/delete-resource.ts')
-    ).toHaveLength(1);
+    ).toHaveLength(2);
+  });
+
+  it('the shared needles are read only behind the guard (go-to-k/cdkd#8790)', () => {
+    const readers: string[] = [];
+    for (const file of tsFiles(SRC_ROOT)) {
+      const source = readFileSync(file, 'utf8');
+      if (!source.includes('messageReadsAsAlreadyDeleted(')) continue;
+      for (const c of candidateExpressions(source, file)) {
+        if (!c.text.includes('messageReadsAsAlreadyDeleted(')) continue;
+        const rel = file.slice(SRC_ROOT.length + 1);
+        readers.push(rel);
+        expect(
+          callsGuard(c.text) || c.text.includes(`${SHARED_GUARD}(`),
+          `${rel}:${c.line} reads the shared needles without testing ${REQUIRED_GUARD} or ${SHARED_GUARD}`
+        ).toBe(true);
+      }
+    }
+    // A floor per reader: a scan finding none would pass the loop above.
+    expect([...new Set(readers)].sort()).toEqual([
+      'deployment/already-deleted.ts',
+      'deployment/deploy-engine/update-in-place/replace-fallback.ts',
+      'provisioning/cloud-control/poll-failure.ts',
+    ]);
+    // And the shared guard tests it.
+    const shared = readFileSync(join(SRC_ROOT, 'deployment/already-deleted.ts'), 'utf8');
+    const body = candidateExpressions(shared, 'already-deleted.ts').find(
+      (c) => c.text.includes('isInterruptedWaitError(') && !c.text.includes('messageReads')
+    );
+    expect(body !== undefined && callsGuard(body.text)).toBe(true);
   });
 
   it.each(EXEMPT.map((e) => [e.file, e] as const))(

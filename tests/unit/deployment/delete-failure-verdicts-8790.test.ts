@@ -7,12 +7,17 @@
  *     Control's poll marks every failure carrying one of its needles that is
  *     not its own not-found (`markNotGoneOnNeedle`).
  *   - "re-send it" (`isRetryableDeleteFailure`): `cdkd destroy`'s loop, the
- *     rollback replay, the deferred delete of a replaced old copy and the
- *     protection flip's prediction of that loop (`isTerminalDeleteFailure`).
+ *     rollback replay and the protection flip's prediction of that loop
+ *     (`isTerminalDeleteFailure`). The deferred delete of a replaced old copy
+ *     re-sends only an in-use refusal, by design (#5111).
  */
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vite-plus/test';
-import { isAlreadyDeletedFailure } from '../../../src/deployment/already-deleted.js';
+import {
+  isAlreadyDeletedFailure,
+  mayReadAsAlreadyDeleted,
+} from '../../../src/deployment/already-deleted.js';
+import { CdkdError } from '../../../src/utils/error-handler.js';
 import {
   isRetryableDeleteFailure,
   markNonRetryable,
@@ -64,6 +69,14 @@ describe('one "already gone" verdict for every delete path (go-to-k/cdkd#8790)',
     expect(isAlreadyDeletedFailure(new Error('x'), 'Rate exceeded')).toBe(false);
   });
 
+  it('keeps the needles every reader acted on before they were shared', () => {
+    // Pinned apart from the module: the deploy's DELETE and destroy matched
+    // these, and a needle added here reads more failures as gone.
+    expect([...ALREADY_DELETED_NEEDLES].sort()).toEqual(
+      ['No policy found', 'NoSuchEntity', 'NotFoundException', 'does not exist', 'not found'].sort()
+    );
+  });
+
   it("marks every failure the gone readers would act on when the CC poll says it is not the resource's", () => {
     for (const needle of ALREADY_DELETED_NEEDLES) {
       const marked = markNotGoneOnNeedle(new Error(`the parent ${needle} here`));
@@ -73,20 +86,39 @@ describe('one "already gone" verdict for every delete path (go-to-k/cdkd#8790)',
   });
 
   it(
-    'no source file but the shared module spells the needle list',
+    'no engine or CLI file spells a needle of its own',
     () => {
-      // `'No policy found'` occurs in no AWS error a second decision reads:
-      // a hit outside the shared module is another copy of the list.
-      const hits = execFileSync('git', ['grep', '--untracked', '-l', "'No policy found'", '--', 'src/'], {
-        encoding: 'utf8',
-        timeout: CONTENDED_CASE_TIMEOUT_MS,
-      })
-        .split('\n')
-        .filter(Boolean);
-      expect(hits).toEqual(['src/provisioning/already-deleted-message.ts']);
+      // Providers keep their own not-found reads (a different decision: a
+      // service's idempotency); every engine and CLI reader goes through the
+      // shared needles.
+      const grep = spawnSync(
+        'git',
+        [
+          'grep',
+          '--untracked',
+          '-nE',
+          "includes\\('(not found|does not exist|No policy found|NoSuchEntity|NotFoundException)'\\)",
+          '--',
+          'src/deployment',
+          'src/cli',
+        ],
+        { encoding: 'utf8', timeout: CONTENDED_CASE_TIMEOUT_MS }
+      );
+      // git grep exits 1 for no match, 0 for a match, >1 on an error.
+      expect(grep.status, grep.stderr).toBe(1);
+      expect(grep.stdout).toBe('');
     },
     CONTENDED_CASE_TIMEOUT_MS
   );
+
+  it('never reads a final-snapshot failure as gone, whatever it quotes', () => {
+    const error = new CdkdError(
+      'Failed while waiting for final snapshot snap-1: InvalidSnapshot.NotFound not found',
+      'FINAL_SNAPSHOT_FAILED'
+    );
+    expect(isAlreadyDeletedFailure(error, error.message)).toBe(false);
+    expect(mayReadAsAlreadyDeleted(error)).toBe(false);
+  });
 });
 
 describe('one "re-send it" verdict for every delete retry (go-to-k/cdkd#8790)', () => {
@@ -112,8 +144,12 @@ describe('one "re-send it" verdict for every delete retry (go-to-k/cdkd#8790)', 
   });
 
   it.each(FAILURES)(
-    'the deferred delete of a replaced old copy re-sends on %s whenever the other paths do',
+    'the deferred delete of a replaced old copy re-sends on %s only when it is an in-use refusal',
     async (_label, make) => {
+      // Deliberately narrower than every other path (#5111): a later deploy
+      // retries the kept copy, while a re-send here would need the delete's
+      // started mark, an ownership re-check and the protection compensation
+      // carried across attempts.
       const saved = { ...supersededInUseRetry };
       supersededInUseRetry.attempts = 2;
       supersededInUseRetry.delayMs = 0;
@@ -127,7 +163,7 @@ describe('one "re-send it" verdict for every delete retry (go-to-k/cdkd#8790)', 
           },
           () => false
         ).catch(() => undefined);
-        expect(calls === 2).toBe(isRetryableDeleteFailure(make()) || isInUseRefusal(make()));
+        expect(calls === 2).toBe(isInUseRefusal(make()));
       } finally {
         Object.assign(supersededInUseRetry, saved);
       }

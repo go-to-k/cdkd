@@ -806,10 +806,11 @@ export function explicitDenyPolicyKind(message: string): string | undefined {
 
 /**
  * Whether a failed DELETE is re-sent: the ONE verdict of `cdkd destroy`'s
- * delete loop, the rollback replay's deletes, the deferred delete of a
- * replaced old copy and the protection flip's "will the loop re-enter"
- * prediction (`isTerminalDeleteFailure`), which must agree (#7532,
- * go-to-k/cdkd#8790). The shared transient table, plus the `Too Many
+ * delete loop, the rollback replay's deletes and the protection flip's "will
+ * the loop re-enter" prediction (`isTerminalDeleteFailure`), which must agree
+ * (#7532, go-to-k/cdkd#8790). The deferred delete of a replaced old copy
+ * re-sends only an in-use refusal (`retryWhileInUse`, #5111): a later deploy
+ * retries the kept copy. The shared transient table, plus the `Too Many
  * Requests` text a wrap keeps when the 429 status is lost; never a cdkd
  * refusal.
  *

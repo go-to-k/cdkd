@@ -21,12 +21,21 @@ import { isMarkedNonRetryable } from './retryable-errors.js';
  *   (`describeAwsFailure(error).detail`).
  */
 export function isAlreadyDeletedFailure(error: unknown, message: string): boolean {
+  return mayReadAsAlreadyDeleted(error) && messageReadsAsAlreadyDeleted(message);
+}
+
+/**
+ * The typed half of {@link isAlreadyDeletedFailure}: `false` for every
+ * failure cdkd raised itself, whose message must never be read. The
+ * update-failure fallback's replacement reads its needles behind it, plus a
+ * bare `NotFound` (`update-in-place/replace-fallback.ts`).
+ */
+export function mayReadAsAlreadyDeleted(error: unknown): boolean {
   return (
     !isInterruptedWaitError(error) &&
     !isFinalSnapshotError(error) &&
     !isMarkedNonRetryable(error) &&
     !isWaitAbandonedError(error) &&
-    !isMarkedNotGone(error) &&
-    messageReadsAsAlreadyDeleted(message)
+    !isMarkedNotGone(error)
   );
 }
