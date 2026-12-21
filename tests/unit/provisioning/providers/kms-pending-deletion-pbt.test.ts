@@ -107,8 +107,12 @@ async function drift(
   return { report: liveEnabled === recordedEnabled ? 'clean' : 'drifted', liveEnabled };
 }
 
+const SEED = Number(process.env['CDKD_PBT_SEED'] ?? 8786);
+const RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 1000);
+
 describe('KMS pending deletion properties (go-to-k/cdkd#8786)', () => {
   it('NoSilentPending and NoStuckDestroy hold over every event sequence', async () => {
+    const reach = { driftAfterPendingAccept: 0, destroyNotLive: 0 };
     const event = fc.constantFrom<Event>(
       'oobSchedule',
       'expire',
@@ -125,6 +129,7 @@ describe('KMS pending deletion properties (go-to-k/cdkd#8786)', () => {
         fakeKms(world);
         let record = true;
         let recordedEnabled = true;
+        let acceptedWhilePending = false;
         for (const e of events) {
           if (e === 'oobSchedule' && world.aws === 'live') world.aws = 'pending';
           else if (e === 'expire' && world.aws === 'pending') world.aws = 'gone';
@@ -133,10 +138,13 @@ describe('KMS pending deletion properties (go-to-k/cdkd#8786)', () => {
             const awsAtRead = world.aws;
             const { report } = await drift(provider, recordedEnabled);
             if (report === 'clean') expect(awsAtRead).toBe('live');
+            if (acceptedWhilePending) reach.driftAfterPendingAccept += 1;
           } else if (e === 'accept' && record) {
+            if (world.aws === 'pending') acceptedWhilePending = true;
             const r = await drift(provider, recordedEnabled);
             if (r.report === 'drifted') recordedEnabled = r.liveEnabled === true;
           } else if (e === 'destroy' && record) {
+            if (world.aws !== 'live') reach.destroyNotLive += 1;
             await expect(
               provider.delete('MyKey', KEY_ID, 'AWS::KMS::Key', {}, { expectedRegion: 'us-east-1' })
             ).resolves.toBeUndefined();
@@ -144,7 +152,11 @@ describe('KMS pending deletion properties (go-to-k/cdkd#8786)', () => {
           }
         }
       }),
-      { numRuns: 300 }
+      { seed: SEED, numRuns: RUNS }
     );
+    // The shapes the fix guards are reached at the CI seed: a drift after an
+    // `--accept` taken on a pending key, and a destroy of a pending or gone key.
+    expect(reach.driftAfterPendingAccept).toBeGreaterThanOrEqual(10);
+    expect(reach.destroyNotLive).toBeGreaterThanOrEqual(10);
   });
 });

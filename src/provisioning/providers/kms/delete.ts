@@ -23,6 +23,16 @@ export async function deleteKey(
 ): Promise<void> {
   this.logger.debug(`Scheduling deletion for KMS Key ${logicalId}: ${physicalId}`);
 
+  // A multi-Region key keeps one id in every Region, so a client in another
+  // Region would schedule the deletion of a replica: check before any call.
+  assertRegionMatch(
+    await this.getClient().config.region(),
+    context?.expectedRegion,
+    resourceType,
+    logicalId,
+    physicalId
+  );
+
   // go-to-k/cdkd#8651: an undeclared window is CloudFormation's 30 days.
   const pendingWindowInDays = kmsPendingWindowDays(properties);
 

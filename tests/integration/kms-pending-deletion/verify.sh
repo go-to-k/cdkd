@@ -71,9 +71,12 @@ key_id() { # construct id
   [ -n "${id}" ] || { echo "FAIL: no $1 record in state" >&2; return 1; }
   printf '%s\n' "${id}"
 }
-logical_id() { # construct id
-  state_json | jq -r --arg p "${STACK}/$1/Resource" \
-    '.resources | to_entries[] | select(.value.constructPath == $p) | .key'
+logical_id() { # construct id; prints nothing for a construct with no record
+  local state
+  state=$(state_json) || return 1
+  jq -er '.resources | type == "object"' <<<"${state}" >/dev/null || return 1
+  jq -r --arg p "${STACK}/$1/Resource" \
+    '.resources | to_entries[] | select(.value.constructPath == $p) | .key' <<<"${state}" || return 1
 }
 key_state() { # key id
   aws kms describe-key --region "${REGION}" --key-id "$1" --query KeyMetadata.KeyState --output text
@@ -105,8 +108,11 @@ node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region
 LIVE_ID=$(key_id LiveKey)
 REMOVED_ID=$(key_id RemovedKey)
 DESTROYED_ID=$(key_id DestroyedKey)
-REMOVED_LOGICAL=$(logical_id RemovedKey)
-DESTROYED_LOGICAL=$(logical_id DestroyedKey)
+REMOVED_LOGICAL=$(logical_id RemovedKey) || exit 1
+DESTROYED_LOGICAL=$(logical_id DestroyedKey) || exit 1
+[ -n "${REMOVED_LOGICAL}" ] && [ -n "${DESTROYED_LOGICAL}" ] || { echo "FAIL: no logical id for a key" >&2; exit 1; }
+[ "$(aws kms list-aliases --region "${REGION}" --key-id "${DESTROYED_ID}" --query 'length(Aliases)' --output text)" = 1 ] ||
+  { echo "FAIL: DestroyedKey has no alias after deploy" >&2; exit 1; }
 expect_drift "||0" "drift clean after deploy"
 
 echo "==> Schedule two keys' deletion out of band: drift reports them deleted (#8786)"
@@ -125,13 +131,18 @@ expect_drift "|${EXPECTED_DELETED}|0" "drift after --accept still reports both d
 
 echo "==> A deploy that removes a pending key succeeds and drops its record"
 CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-[ -z "$(logical_id RemovedKey)" ] || { echo "FAIL: the removed key's record survived the deploy" >&2; exit 1; }
+REMOVED_AFTER=$(logical_id RemovedKey) || { echo "FAIL: state unreadable after the removal deploy" >&2; exit 1; }
+[ -z "${REMOVED_AFTER}" ] || { echo "FAIL: the removed key's record survived the deploy" >&2; exit 1; }
+[ "$(key_id DestroyedKey)" = "${DESTROYED_ID}" ] || { echo "FAIL: DestroyedKey's record did not survive the removal deploy" >&2; exit 1; }
+[ "$(key_id LiveKey)" = "${LIVE_ID}" ] || { echo "FAIL: LiveKey's record did not survive the removal deploy" >&2; exit 1; }
 [ "$(key_state "${REMOVED_ID}")" = PendingDeletion ] || { echo "FAIL: the removed key is not PendingDeletion" >&2; exit 1; }
 echo "    OK: removal deploy dropped the pending key's record"
 
 echo "==> Destroy succeeds over the remaining pending key"
 CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+ALIASES=$(aws kms list-aliases --region "${REGION}" --key-id "${DESTROYED_ID}" --query 'length(Aliases)' --output text) || exit 1
+[ "${ALIASES}" = 0 ] || { echo "FAIL: the pending key's alias survived destroy" >&2; exit 1; }
 # A PendingDeletion key is the terminal state of a deleted key (7 days minimum).
 for id in "${LIVE_ID}" "${DESTROYED_ID}"; do
   [ "$(key_state "${id}")" = PendingDeletion ] || { echo "FAIL: key ${id} is $(key_state "${id}") after destroy" >&2; exit 1; }

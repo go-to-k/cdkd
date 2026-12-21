@@ -52,7 +52,7 @@ Init ==
 DriftOf ==
   CASE aws = "gone" -> "deleted"
     [] aws = "pending" /\ Fix -> "deleted"
-    [] aws = "pending" -> (IF recordedEnabled THEN "drifted" ELSE "clean")
+    [] aws = "pending" /\ ~Fix -> (IF recordedEnabled THEN "drifted" ELSE "clean")
     [] OTHER -> "clean"
 
 OobSchedule ==

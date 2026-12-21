@@ -9,12 +9,14 @@ failed on `KMSInvalidStateException` on every run.
 
 - Stack `CdkdKmsPendingDeletionExample`: three `kms.Key`s (`LiveKey`,
   `RemovedKey`, `DestroyedKey`), each `RemovalPolicy.DESTROY` with a 7-day
-  pending window. `CDKD_TEST_REMOVAL=true` drops `RemovedKey`.
+  pending window; `DestroyedKey` carries the alias
+  `alias/cdkd-integ-kms-pending-deletion`. `CDKD_TEST_REMOVAL=true` drops
+  `RemovedKey`.
 
 `verify.sh` deploys the stack and requires a clean `cdkd drift --json`. It
 schedules `RemovedKey` and `DestroyedKey` for deletion with the AWS CLI and
 requires `cdkd drift` to list both under `deleted`. `cdkd drift --accept` must
 refuse them (exit 2) and the next read must still list them. A deploy with
 `CDKD_TEST_REMOVAL=true` must succeed and drop `RemovedKey`'s record, and
-`cdkd destroy` must succeed over the pending `DestroyedKey` and remove the
-state. Every key ends `PendingDeletion`, the terminal state of a deleted key.
+`cdkd destroy` must succeed over the pending `DestroyedKey`, delete its alias
+and remove the state. Every key ends `PendingDeletion`, the terminal state of a deleted key.

@@ -85,7 +85,8 @@ function fakeKey(state: string): void {
           Origin: 'AWS_KMS',
           MultiRegion: false,
           Description: 'd',
-          ...(PENDING.has(state) && { DeletionDate: DELETION_DATE }),
+          // AWS sets no DeletionDate while a primary waits on its replicas.
+          ...(state === 'PendingDeletion' && { DeletionDate: DELETION_DATE }),
         },
       });
     }
@@ -129,7 +130,11 @@ describe('KMS key pending deletion (go-to-k/cdkd#8786)', () => {
         expect(warn).toHaveBeenCalledTimes(1);
         const line = String(warn.mock.calls[0]![0]);
         expect(line).toContain('MyKey');
-        expect(line).toContain('scheduled for deletion on 2027-01-01T00:00:00.000Z');
+        expect(line).toContain(
+          state === 'PendingDeletion'
+            ? 'scheduled for deletion on 2027-01-01T00:00:00.000Z, so cdkd'
+            : 'scheduled for deletion, so cdkd'
+        );
         expect(line).toContain('CancelKeyDeletion');
       } else {
         expect(read).not.toBe(RESOURCE_NOT_FOUND);
@@ -187,10 +192,16 @@ describe('KMS key pending deletion (go-to-k/cdkd#8786)', () => {
     ).rejects.toThrow(/Failed to schedule deletion for KMS Key MyKey/);
   });
 
-  it('delete refuses a pending key whose client is in another region than recorded', async () => {
-    fakeKey('PendingDeletion');
-    await expect(
-      provider.delete('MyKey', KEY_ID, 'AWS::KMS::Key', {}, { expectedRegion: 'eu-west-1' })
-    ).rejects.toThrow();
-  });
+  it.each(['Enabled', 'PendingDeletion'])(
+    'delete refuses a %s key whose client is in another region than recorded, before any AWS call',
+    async (state) => {
+      // A multi-Region key keeps one id in every Region: a call from the wrong
+      // Region would schedule the deletion of a replica.
+      fakeKey(state);
+      await expect(
+        provider.delete('MyKey', KEY_ID, 'AWS::KMS::Key', {}, { expectedRegion: 'eu-west-1' })
+      ).rejects.toThrow(/region/i);
+      expect(mockSend).not.toHaveBeenCalled();
+    }
+  );
 });
