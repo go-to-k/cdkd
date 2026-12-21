@@ -268,11 +268,11 @@ if ! grep -q "destructive change(s) (--fail-on=destructive)" <<<"${DIFF_OUT}"; t
   echo "FAIL: the --fail-on=destructive summary sentinel is missing" >&2
   exit 1
 fi
-if ! grep -qE "^  ${CONS}: AWS::IAM::Role .*NamedByQueue.* may be replaced" <<<"${DIFF_OUT}"; then
-  echo "FAIL: the diff does not list ${CONS}'s NamedByQueue as may be replaced (the producer's deploy decides the imported name, go-to-k/cdkd#8789)" >&2
+if ! grep -qE "^  ${CONS}: AWS::IAM::Role .*NamedByQueue.* will be replaced" <<<"${DIFF_OUT}"; then
+  echo "FAIL: the diff does not list ${CONS}'s NamedByQueue as replaced" >&2
   exit 1
 fi
-if ! grep -qE "^  ${CONS}: AWS::SSM::Parameter .*NamedByValue.* may be replaced" <<<"${DIFF_OUT}"; then
+if ! grep -qE "^  ${CONS}: AWS::SSM::Parameter .*NamedByValue.* will be replaced" <<<"${DIFF_OUT}"; then
   echo "FAIL: the diff does not list ${CONS}'s NamedByValue as replaced (go-to-k/cdkd#8789)" >&2
   exit 1
 fi

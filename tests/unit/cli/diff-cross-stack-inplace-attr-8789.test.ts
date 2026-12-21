@@ -52,7 +52,6 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
-import { isCertainReplacement } from '../../../src/analyzer/replacement-certainty.js';
 
 const producerState: StackState = {
   stackName: 'Producer',
@@ -140,11 +139,7 @@ describe('a consumer reading an export its producer moves by an in-place update 
     const result = await run(producerTemplate('v2', 'd1'));
     const named = result.changes.get('Named');
     expect(named?.changeType).toBe('UPDATE');
-    const name = named?.propertyChanges?.find((pc) => pc.path === 'Name');
-    expect(name?.requiresReplacement).toBe(true);
-    // A ceiling, as the same-stack reader's: `may be replaced`, not `will`.
-    expect(name?.inPlacePropagated).toBe(true);
-    expect(isCertainReplacement(name!)).toBe(false);
+    expect(named?.propertyChanges?.find((pc) => pc.path === 'Name')?.requiresReplacement).toBe(true);
   });
 
   it('CONTROL: an in-place update that does not move the exported attribute leaves the consumer unchanged', async () => {

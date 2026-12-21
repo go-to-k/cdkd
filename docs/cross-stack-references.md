@@ -183,10 +183,9 @@ replaces, or from an attribute an in-place update of the producer can change
 (an SSM parameter's `Value`, a launch template's `LatestVersionNumber`, a
 custom resource's data) or that a sibling's change moves (an Elastic IP
 association moving an instance's `PublicIp`), as a reader of that attribute in
-the producer itself is marked `[attribute propagated]`. A consumer resource
-whose create-only property reads such a value is listed as `may be replaced`.
-So `--fail-on destructive` and `--fail-on broadening` see a consumer resource
-the new value may replace, or an IAM statement it widens. A diff of the
+the producer itself is marked `[attribute propagated]`. So `--fail-on
+destructive` and `--fail-on broadening` see a consumer resource the new value
+replaces, or an IAM statement it widens. A diff of the
 consumer alone reads the producer's current state.
 
 A stack whose state cannot be read might import the export, so cdkd refuses

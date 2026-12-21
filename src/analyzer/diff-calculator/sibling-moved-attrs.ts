@@ -510,10 +510,28 @@ export function readsSiblingMovedValue(
   desiredTemplate: CloudFormationTemplate,
   state: StackState
 ): boolean {
-  const refs = extractGetAttRefs(value);
-  if (refs.size === 0) return false;
+  return siblingMovedValueReader(changes, desiredTemplate, state)(value);
+}
+
+/**
+ * {@link readsSiblingMovedValue} for many values over one plan: the mover
+ * oracle is built once.
+ */
+export function siblingMovedValueReader(
+  changes: ReadonlyMap<string, ResourceChange>,
+  desiredTemplate: CloudFormationTemplate,
+  state: StackState
+): (value: unknown) => boolean {
   const movesOwner = siblingMoveOracle(changes, desiredTemplate, state);
-  for (const [ownerId, attrs] of refs) {
+  return (value) => readsOwnerMovedBy(value, desiredTemplate, movesOwner);
+}
+
+function readsOwnerMovedBy(
+  value: unknown,
+  desiredTemplate: CloudFormationTemplate,
+  movesOwner: (ownerId: string, movers: readonly SiblingMover[]) => boolean
+): boolean {
+  for (const [ownerId, attrs] of extractGetAttRefs(value)) {
     const ownerType = Object.hasOwn(desiredTemplate.Resources, ownerId)
       ? desiredTemplate.Resources[ownerId]?.Type
       : undefined;

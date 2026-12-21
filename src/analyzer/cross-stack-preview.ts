@@ -18,7 +18,7 @@ import {
   mentionsDynamicReference,
 } from '../deployment/secret-redaction/recorded-secrecy.js';
 import { readsInPlaceMovedValue } from './diff-calculator/in-place-promotion.js';
-import { readsSiblingMovedValue } from './diff-calculator/sibling-moved-attrs.js';
+import { siblingMovedValueReader } from './diff-calculator/sibling-moved-attrs.js';
 import { referencedLogicalIds } from './refactor-pairing.js';
 
 /** A previewed value: known, or decided only by the producer's deploy. */
@@ -226,6 +226,11 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
   const exports = new Map<string, PreviewedValue>();
   const outputs = new Map<string, PreviewedValue>();
   const renewed = new Set<string>();
+  const siblingMoved =
+    input.state === undefined
+      ? undefined
+      : siblingMovedValueReader(input.changes, input.template, input.state);
+  const readsSiblingMoved = (value: unknown): boolean => siblingMoved?.(value) === true;
   for (const change of input.changes.values()) {
     if (
       change.changeType === 'CREATE' ||
@@ -264,8 +269,7 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
           ? input.state.resources[id]?.attributes
           : undefined
       ) ||
-      (input.state !== undefined &&
-        readsSiblingMovedValue(value, input.changes, input.template, input.state))
+      readsSiblingMoved(value)
     ) {
       previewed = { kind: 'unknown', producerStack };
     } else if (Object.hasOwn(input.desiredOutputs, outputName)) {
@@ -401,36 +405,6 @@ export function readsUnknownPreviewValue(
   );
 }
 
-/**
- * go-to-k/cdkd#8789: a consumer's replacement read from an export this run
- * previews as unknown is a CEILING, not certain: the producer's deploy decides
- * the value, and may leave it as it is. Mark such a property change as
- * propagated, as a same-stack reader of the moving attribute is, so the
- * destructive list says `may be replaced`. `cdkd diff` only: a deploy plans a
- * consumer after its producer deployed, with no preview.
- */
-export function markPreviewUnknownReplacementsAsCeilings(
-  changes: ReadonlyMap<string, ResourceChange>,
-  template: CloudFormationTemplate,
-  preview: CrossStackPreview,
-  region: string
-): void {
-  for (const [logicalId, change] of changes) {
-    if (change.changeType !== 'UPDATE') continue;
-    const raw = Object.hasOwn(template.Resources, logicalId)
-      ? template.Resources[logicalId]?.Properties
-      : undefined;
-    if (!raw) continue;
-    for (const pc of change.propertyChanges ?? []) {
-      if (pc.requiresReplacement !== true || typeof pc.path !== 'string') continue;
-      const top = pc.path.split('.')[0]!;
-      if (Object.hasOwn(raw, top) && readsUnknownPreviewValue(preview, region, raw[top])) {
-        pc.inPlacePropagated = true;
-      }
-    }
-  }
-}
-
 type CrossStackRead =
   | { kind: 'export'; name: string }
   | { kind: 'output'; stackName: string; outputName: string; region?: string };
@@ -438,7 +412,7 @@ type CrossStackRead =
 /**
  * Does `value` read an export or stack output by a name that is not a literal
  * (an `Fn::ImportValue` of an `Fn::Sub`, an `Fn::GetStackOutput` whose stack
- * or output name is an intrinsic)?
+ * name, output name or region is an intrinsic)?
  */
 function readsNonLiteralCrossStackName(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(readsNonLiteralCrossStackName);
@@ -446,8 +420,14 @@ function readsNonLiteralCrossStackName(value: unknown): boolean {
   for (const [key, arg] of Object.entries(value as Record<string, unknown>)) {
     if (key === 'Fn::ImportValue' && typeof arg !== 'string') return true;
     if (key === 'Fn::GetStackOutput' && arg !== null && typeof arg === 'object') {
-      const { StackName, OutputName } = arg as Record<string, unknown>;
-      if (typeof StackName !== 'string' || typeof OutputName !== 'string') return true;
+      const { StackName, OutputName, Region } = arg as Record<string, unknown>;
+      if (
+        typeof StackName !== 'string' ||
+        typeof OutputName !== 'string' ||
+        (Region !== undefined && typeof Region !== 'string')
+      ) {
+        return true;
+      }
     }
     if (readsNonLiteralCrossStackName(arg)) return true;
   }

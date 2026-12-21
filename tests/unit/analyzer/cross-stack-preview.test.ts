@@ -200,7 +200,7 @@ describe('previewProducerValues', () => {
   });
 
   it('recordProducerPreview chains an unknown through a re-export whose import name is not a literal (go-to-k/cdkd#8789)', async () => {
-    const reExport = (aExport: 'unknown' | 'none') => {
+    const reExport = (aExport: 'unknown' | 'none', fwdValue: unknown = { 'Fn::ImportValue': { 'Fn::Sub': '${AWS::Region}-x' } }) => {
       const preview = new CrossStackPreview();
       if (aExport === 'unknown') {
         preview.record('us-east-1', 'A', {
@@ -213,10 +213,7 @@ describe('previewProducerValues', () => {
         template: {
           Resources: {},
           Outputs: {
-            Fwd: {
-              Value: { 'Fn::ImportValue': { 'Fn::Sub': '${AWS::Region}-x' } },
-              Export: { Name: 'b-x' },
-            },
+            Fwd: { Value: fwdValue, Export: { Name: 'b-x' } },
           },
         },
         changes: new Map(),
@@ -226,8 +223,14 @@ describe('previewProducerValues', () => {
       }).then(() => preview.exportValue('us-east-1', 'b-x'));
     };
     expect(await reExport('unknown')).toEqual({ kind: 'unknown', producerStack: 'B' });
+    // A stack output read in a region named by an intrinsic.
+    const computedRegion = {
+      'Fn::GetStackOutput': { StackName: 'A', OutputName: 'X', Region: { Ref: 'ProducerRegion' } },
+    };
+    expect(await reExport('unknown', computedRegion)).toEqual({ kind: 'unknown', producerStack: 'B' });
     // CONTROL: nothing in this run is unknown, so the failed output stays out.
     expect(await reExport('none')).toBeUndefined();
+    expect(await reExport('none', computedRegion)).toBeUndefined();
   });
 
   it('previews an output of a nested stack the deploy updates as unknown', () => {
