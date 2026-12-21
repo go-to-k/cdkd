@@ -27,7 +27,7 @@ import {
 import { ProvisioningError, ResourceTimeoutError } from '../../utils/error-handler.js';
 import { resourceDeadlineBudget } from './resource-budget.js';
 import { getLiveRenderer } from '../../utils/live-renderer.js';
-import { isReplacementCeiling } from '../deploy-value-equality.js';
+import { updateReplacesForCertain } from '../../analyzer/replacement-certainty.js';
 import { formatWarnElapsed, withResourceDeadline } from '../resource-deadline.js';
 import {
   maskSecretsInError,
@@ -96,12 +96,9 @@ export async function provisionResource(
   // decided only once the UPDATE arm resolves the value, and a label saying
   // `Replacing` over an in-place update narrates something that does not
   // happen. The UPDATE arm re-labels the resource when the ceiling stands.
+  // The test `cdkd diff`'s routing annotation shares (go-to-k/cdkd#8790).
   const needsReplacement =
-    (change.changeType === 'UPDATE' &&
-      ((change.propertyChanges?.some((pc) => pc.requiresReplacement && !isReplacementCeiling(pc)) ??
-        false) ||
-        (labelRecordedType !== undefined && labelRecordedType !== resourceType))) ||
-    labelRecreateDirection !== undefined;
+    updateReplacesForCertain(change, labelRecordedType) || labelRecreateDirection !== undefined;
   const verb =
     change.changeType === 'CREATE'
       ? 'Creating'
