@@ -19,7 +19,12 @@ import {
   type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import { classifyCcRemovals, keepLiveCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import {
+  classifyCcRemovals,
+  keepLiveCcRemovals,
+  keepRecordedCcRemovals,
+  refuseKeptPlaintextSecrets,
+} from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
@@ -201,6 +206,8 @@ describe('completed op revert through Cloud Control (#8811)', () => {
     });
     expect(run.readCurrentState).not.toHaveBeenCalled();
     expect(run.warned).toContain('Its value is a secret reference or masked');
+    expect(run.warned).toContain('Memory may hold read-only members');
+    expect(run.warned).not.toContain('AWS cannot apply the removal');
   });
 
   it('a forward record without a read model and an unanswered read-back: warned, removed as recorded', async () => {
@@ -222,6 +229,39 @@ describe('completed op revert through Cloud Control (#8811)', () => {
       captureObservedState: false,
     });
     expect(run.readCurrentState).not.toHaveBeenCalled();
+  });
+
+  it('names a read-back-kept block for the full masker, which refuses a secret one', () => {
+    const readbackHeld: string[] = [];
+    const warned: string[] = [];
+    const restored = keepRecordedCcRemovals({
+      logicalId: 'R',
+      resourceType: HARNESS,
+      restored: res(HARNESS, { ...BASE }),
+      current: res(HARNESS, { ...BASE, Memory: MEMORY }),
+      warn: (m) => warned.push(m),
+      viaCloudControl: true,
+      readback: { ...BASE, Memory: OBSERVED_MEMORY },
+      readbackHeld,
+    });
+    expect(readbackHeld).toEqual(['Memory']);
+    expect(restored.properties?.['Memory']).toEqual(MEMORY);
+    const full = (text: string) => text.replaceAll('30', '***');
+    expect(() => refuseKeptPlaintextSecrets(restored.properties, readbackHeld, full, 'R')).toThrow(
+      /the value AWS holds for Memory is a secret/
+    );
+    // A block the forward record proves is not a read-back keep.
+    const fromRecord: string[] = [];
+    keepRecordedCcRemovals({
+      logicalId: 'R',
+      resourceType: HARNESS,
+      restored: res(HARNESS, { ...BASE }),
+      current: res(HARNESS, { ...BASE, Memory: MEMORY }, PROVEN),
+      warn: () => undefined,
+      viaCloudControl: true,
+      readbackHeld: fromRecord,
+    });
+    expect(fromRecord).toEqual([]);
   });
 
   it('no read model is copied: without the observed refresh the warning says Cloud Control refuses', async () => {

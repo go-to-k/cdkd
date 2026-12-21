@@ -130,7 +130,7 @@ export function provenReadOnlyRemovalRefusal(
 /**
  * {@link provenReadOnlyRemovalRefusal} on a recorded value and a read model
  * given apart: a rollback proves it on AWS's read-back (go-to-k/cdkd#8811),
- * which is never written into a record.
+ * which is never written into a record's `observedProperties`.
  */
 export function readOnlyRemovalRefusalOn(
   resourceType: string,
@@ -197,4 +197,23 @@ function withoutEmptyMembers(value: unknown): unknown {
     if (!empty) out[key] = kept;
   }
   return out;
+}
+
+/**
+ * The warning row of an unmeasured removal of a block with read-only members
+ * whose value is a secret (go-to-k/cdkd#8811): cdkd never reads it back, so
+ * whether AWS holds such a member is unknown.
+ */
+export function uncheckedReadOnlyRemoval(property: string): CcRemovalMeasurement {
+  return {
+    verdict: 'refuse-cc-cannot',
+    // The class's evidence (#8797's measurement), not a measurement of this pair.
+    measuredOn: '2026-12-21',
+    evidence: '#8797',
+    onlyViaCloudControl: true,
+    cause:
+      `${property} may hold read-only members, whose removal Cloud Control refuses, and cdkd ` +
+      `does not read a secret value back to check`,
+    nextStep: `keep ${property} in the template`,
+  };
 }

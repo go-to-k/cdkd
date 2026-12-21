@@ -640,12 +640,6 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const currentProps = noEcho.onPreviousSide(
     await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
   );
-  // Announced only once nothing above refused (go-to-k/cdkd#3203's rule):
-  // the NoEcho readback and the masked-baseline refusal run first.
-  logger.info(
-    `  Rollback: Restoring ${safe(op.logicalId)} (${safe(op.resourceType)}) to previous state`
-  );
-  for (const message of keptWarnings) logger.warn(mask(message));
   // Issue #2291, the UPDATE twin of the reverse-replacement re-create
   // arm's recording, whose note says why a CHILD engine seeded from this
   // bag needs the per-parameter table. Since issue #3754 no child engine
@@ -723,6 +717,13 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // go-to-k/cdkd#8811: a block kept on a read-back's proof is refused if the
   // full masker shows it holds a secret, as the failed-op arm refuses.
   refuseKeptPlaintextSecrets(desiredProps, readbackKept, mask, op.logicalId);
+  // Announced only once nothing above refused (go-to-k/cdkd#3203's rule):
+  // the NoEcho readback, the masked-baseline refusal and the kept-secret
+  // refusal (go-to-k/cdkd#8811) run first, and the masker is full.
+  logger.info(
+    `  Rollback: Restoring ${safe(op.logicalId)} (${safe(op.resourceType)}) to previous state`
+  );
+  for (const message of keptWarnings) logger.warn(mask(message));
   // go-to-k/cdkd#4225: an `AWS::IAM::Policy` revert keeps a name a
   // completed revert of this replay has put back on a principal.
   const revertClaimed = inlinePolicyWriters.claimedFor(

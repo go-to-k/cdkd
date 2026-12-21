@@ -89,6 +89,7 @@ import {
   provenReadOnlyRemovalRefusal,
   readOnlyRemovalNeedsProof,
   readOnlyRemovalRefusalOn,
+  uncheckedReadOnlyRemoval,
 } from '../../provisioning/cc-read-only-removal-proof.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
@@ -182,6 +183,7 @@ export function classifyCcRemovals(
   unproven: string[];
   readOnlyProven: Record<string, CcRemovalMeasurement>;
   readOnlyCandidates: string[];
+  readOnlyUnchecked: Record<string, CcRemovalMeasurement>;
 } {
   const keep: string[] = [];
   const secret: string[] = [];
@@ -189,7 +191,16 @@ export function classifyCcRemovals(
   const unproven: string[] = [];
   const readOnlyProven: Record<string, CcRemovalMeasurement> = {};
   const readOnlyCandidates: string[] = [];
-  const out = { keep, secret, readbackOmitted, unproven, readOnlyProven, readOnlyCandidates };
+  const readOnlyUnchecked: Record<string, CcRemovalMeasurement> = {};
+  const out = {
+    keep,
+    secret,
+    readbackOmitted,
+    unproven,
+    readOnlyProven,
+    readOnlyCandidates,
+    readOnlyUnchecked,
+  };
   const measured = table.get(resourceType) ?? {};
   if (removedFrom === undefined) return out;
   // A `refusedWhenEmptied` row reads an emptied list as removed (#8169): the
@@ -307,8 +318,10 @@ export function classifyCcRemovals(
     if (refusal === undefined) {
       // A secret one could never be copied from a read-back: never read.
       const isSecret = secretShaped(removedFrom[property]) || markedSecret(markers, property);
-      if (isSecret) secret.push(property);
-      else readOnlyCandidates.push(property);
+      if (isSecret) {
+        readOnlyUnchecked[property] = uncheckedReadOnlyRemoval(property);
+        secret.push(property);
+      } else readOnlyCandidates.push(property);
       continue;
     }
     readOnlyProven[property] = refusal;
@@ -490,6 +503,7 @@ export function keepRecordedCcRemovals(input: {
     unproven,
     readOnlyProven,
     readOnlyCandidates,
+    readOnlyUnchecked,
   } = classifyCcRemovals(
     input.resourceType,
     input.restored.properties,
@@ -523,7 +537,10 @@ export function keepRecordedCcRemovals(input: {
     (isSecret ? secret : kept).push(property);
     if (!isSecret) readbackProven.push(property);
   }
-  const table = withProvenRows(baseTable, input.resourceType, readOnlyProven);
+  const table = withProvenRows(baseTable, input.resourceType, {
+    ...readOnlyUnchecked,
+    ...readOnlyProven,
+  });
   const omitted = (property: string): boolean => readbackOmitted.includes(property);
   for (const property of secret) {
     input.warn(
@@ -693,7 +710,10 @@ export async function keepLiveCcRemovals(
     // only a key the record the revert addresses holds is judged, by its proof.
     options.current
   );
-  let table = withProvenRows(baseTable, resourceType, classified.readOnlyProven);
+  let table = withProvenRows(baseTable, resourceType, {
+    ...classified.readOnlyUnchecked,
+    ...classified.readOnlyProven,
+  });
   const omitted = (property: string): boolean => classified.readbackOmitted.includes(property);
   // The readback is plaintext: a secret-shaped attempted value is never read
   // into the record.
