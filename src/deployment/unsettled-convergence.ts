@@ -598,7 +598,10 @@ async function keptAfterUpdate(
         if (removed === undefined && !(provider instanceof CloudControlProvider)) {
           const restored = usableRestoredValue(args.restoredObserved, name);
           const forward = args.forwardProperties?.[name];
-          const same = (value: unknown): boolean =>
+          // go-to-k/cdkd#8834: each side folds under the template its value
+          // was written under (forward: the forward template; restored: the
+          // restored one), as `unappliedSentKeys` folds under the baseline's.
+          const same = (value: unknown, declared: Record<string, unknown> | undefined): boolean =>
             calculateResourceDrift(
               canonical({ [name]: value }),
               canonical({ [name]: live[name] }),
@@ -606,16 +609,19 @@ async function keptAfterUpdate(
                 ignorePaths,
                 unorderedPaths,
                 resourceType: args.resourceType,
-                // go-to-k/cdkd#8834: the spelling the forward template (the
-                // only one declaring the name here) chose, as in
-                // `unappliedSentKeys`' comparison of two reads.
-                ...(args.forwardProperties !== undefined && {
-                  declaredProperties: { ...args.forwardProperties },
-                }),
+                ...(declared !== undefined && { declaredProperties: declared }),
                 unionWalkObjects: true,
               }
             ).length === 0;
-          if (restored !== undefined && forward !== undefined && same(forward) && !same(restored)) {
+          if (
+            restored !== undefined &&
+            forward !== undefined &&
+            same(
+              forward,
+              args.forwardProperties === undefined ? undefined : { ...args.forwardProperties }
+            ) &&
+            !same(restored, desired)
+          ) {
             kept.push(name);
             keptOverRestore.add(name);
           }
