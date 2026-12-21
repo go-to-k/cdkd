@@ -8788,6 +8788,7 @@
         "cc-read-back-empty-lists",
         "cc-read-back-resends",
         "cc-removal-read-back-groups",
+        "cc-required-write-only-create-only",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -9013,6 +9014,9 @@
         ],
         "cc-removal-read-back-groups": [
           "l1"
+        ],
+        "cc-required-write-only-create-only": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
