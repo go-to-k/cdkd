@@ -7,17 +7,24 @@ import {
 } from '../../../deployment/deploy-engine/deploy-flow/template-preflight.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
-import { partitionByCondition, type ConditionScope } from './refusals.js';
+import { partitionByCondition, unsettledConditionOf, type ConditionScope } from './refusals.js';
+import { displayIdent } from '../../../utils/display-safe.js';
+import { injectiveKey } from '../../../state/record-keys.js';
 
 /** How `cdkd diff` previews one check of the deploy's template pre-flight. */
 export type PreflightDiffVerdict =
   /** No flag lifts it: exit 3. */
   | { readonly kind: 'blocking' }
   /**
-   * A deploy-only flag the diff does not take may lift it: a warning when
-   * the refusal names that flag, else blocking.
+   * A deploy-only flag the diff does not take may lift it: a warning when the
+   * flag would (the check passes again with `lift`'s input, or, without one,
+   * the refusal names the flag), else blocking.
    */
-  | { readonly kind: 'lifted-by-flag'; readonly flag: string }
+  | {
+      readonly kind: 'lifted-by-flag';
+      readonly flag: string;
+      readonly lift?: (resource: PropertyCheckResource) => Partial<TemplatePreflightInput>;
+    }
   /** It refuses nothing. */
   | { readonly kind: 'not-a-refusal' }
   /** Previewed by the named function, with its own wording. */
@@ -33,12 +40,21 @@ export const PREFLIGHT_DIFF_VERDICTS: Readonly<
   Record<TemplatePreflightCheckId, PreflightDiffVerdict>
 > = {
   'resource-types': { kind: 'lifted-by-flag', flag: '--allow-unsupported-types' },
-  'undeclared-properties': { kind: 'lifted-by-flag', flag: '--prefer-sdk-route' },
+  // The flag lifts only a key the SDK provider does not write
+  // (`findUndeclaredProperties`): the check runs again naming every key.
+  'undeclared-properties': {
+    kind: 'lifted-by-flag',
+    flag: '--prefer-sdk-route',
+    lift: (resource) => ({
+      allowedUnsupportedProperties: new Set(
+        Object.keys(resource.properties ?? {}).map((key) => `${resource.resourceType}:${key}`)
+      ),
+    }),
+  },
   'cfn-ignored-properties': { kind: 'not-a-refusal' },
   'property-shape': { kind: 'blocking' },
   'mutually-exclusive': { kind: 'blocking' },
-  // The diff's own wording since #8100, condition-partitioned the same way.
-  'top-level-required': { kind: 'previewed-elsewhere', by: 'topLevelRequiredRefusals' },
+  'top-level-required': { kind: 'blocking' },
   'nested-required': { kind: 'blocking' },
   'required-alternatives': { kind: 'blocking' },
   'custom-resource-secure-references': { kind: 'blocking' },
@@ -73,7 +89,11 @@ function previewedChecks(): Array<{ id: TemplatePreflightCheckId; run: CheckRun 
   });
 }
 
-/** The refusal text a check throws, or `undefined` when it passes. */
+/**
+ * The refusal a check throws, or `undefined` when it passes. Every check
+ * refuses with a plain `Error`; anything else (a `TypeError`, an AWS SDK
+ * error) is no refusal the template earned, and the deploy reports it itself.
+ */
 async function refusalOf(
   run: CheckRun,
   resources: PropertyCheckResource[],
@@ -83,21 +103,67 @@ async function refusalOf(
     await run(resources, input);
     return undefined;
   } catch (error) {
-    // One line: the checks list their resources on lines of their own.
-    return (error instanceof Error ? error.message : String(error))
-      .replace(/\s*\n\s*/g, ' ')
-      .trim();
+    return error instanceof Error && Object.getPrototypeOf(error) === Error.prototype
+      ? error.message
+      : undefined;
   }
+}
+
+/** One line: the checks list their resources on lines of their own. */
+function oneLine(text: string): string {
+  return text.replace(/\s*\n\s*/g, ' ').trim();
+}
+
+/** Every condition an `Fn::If` in `value` names that this diff could not settle. */
+function unsettledFnIfConditions(
+  value: unknown,
+  stillUnknown: readonly string[],
+  found = new Set<string>()
+): Set<string> {
+  if (stillUnknown.length === 0 || typeof value !== 'object' || value === null) return found;
+  const fnIf = Array.isArray(value) ? undefined : (value as Record<string, unknown>)['Fn::If'];
+  if (Array.isArray(fnIf) && typeof fnIf[0] === 'string' && stillUnknown.includes(fnIf[0])) {
+    found.add(fnIf[0]);
+  }
+  for (const item of Object.values(value)) unsettledFnIfConditions(item, stillUnknown, found);
+  return found;
+}
+
+/** Past this many unsettled conditions on one row, the preview stops trying assignments. */
+const MAX_ASSIGNED_CONDITIONS = 6;
+
+/**
+ * The first unsettled condition under some value of which the check accepts
+ * `resource`, or `undefined` when it refuses under every assignment (a check
+ * reading no condition refuses under all). Run only on a refusal.
+ */
+async function conditionThatMayLiftIt(
+  run: CheckRun,
+  resource: PropertyCheckResource,
+  input: TemplatePreflightInput,
+  unsettled: readonly string[]
+): Promise<string | undefined> {
+  if (unsettled.length === 0) return undefined;
+  if (unsettled.length > MAX_ASSIGNED_CONDITIONS) return unsettled[0];
+  for (let bits = 0; bits < 1 << unsettled.length; bits++) {
+    const conditions = { ...input.conditions };
+    unsettled.forEach((name, i) => (conditions[name] = (bits & (1 << i)) !== 0));
+    if ((await refusalOf(run, [resource], { ...input, conditions })) === undefined) {
+      return unsettled[0];
+    }
+  }
+  return undefined;
 }
 
 /**
  * `cdkd deploy`'s template pre-flight (go-to-k/cdkd#8796), previewed through
  * the SAME checks over the same resources the deploy reads (every template
  * resource but `AWS::CDK::Metadata`, unchanged ones included), so the diff
- * exits 3 wherever the deploy refuses before changing anything. A check runs
- * over every resource at once; only a refusing one runs again per resource,
- * to tell each row's `Condition` apart. A row whose condition this diff could
- * not settle is a warning, as for every other refusal preview.
+ * exits 3 wherever the deploy refuses before changing anything. Each check
+ * runs per resource, so each row keeps its `Condition`. A row whose condition
+ * this diff could not settle is a warning, as is one the check accepts under
+ * some value of a property `Fn::If`'s unsettled condition, and a refusal a
+ * deploy-only flag would lift.
  */
 export async function previewTemplatePreflightRefusals(
   template: CloudFormationTemplate,
@@ -136,24 +202,47 @@ export async function previewTemplatePreflightRefusals(
   const blocking: Array<readonly [string, string]> = [];
   const warnings: string[] = [];
   for (const check of previewedChecks()) {
-    if ((await refusalOf(check.run, resources, input)) === undefined) continue;
     const verdict = PREFLIGHT_DIFF_VERDICTS[check.id];
+    // Keyed with the row's condition, so one refusal under an unsettled
+    // condition never hides the same one standing unconditionally.
     const seen = new Set<string>();
+    // Per resource: a passing template makes no AWS call (DescribeType is
+    // read only for a key a type may lack), and each row keeps its condition.
     for (const resource of resources) {
-      const reason = await refusalOf(check.run, [resource], input);
-      if (reason === undefined || seen.has(reason)) continue;
-      seen.add(reason);
-      const masked = maskForLog(reason);
-      if (verdict.kind === 'lifted-by-flag' && reason.includes(verdict.flag)) {
-        warnings.push(`cdkd deploy refuses this unless ${verdict.flag} lifts it: ${masked}`);
-      } else {
-        blocking.push([resource.logicalId, masked]);
+      const raw = await refusalOf(check.run, [resource], input);
+      if (raw === undefined) continue;
+      // Masked BEFORE the line breaks are folded: a value spelled across a
+      // line break is still the value.
+      const reason = oneLine(maskForLog(raw));
+      const fnIf = await conditionThatMayLiftIt(check.run, resource, input, [
+        ...unsettledFnIfConditions(resource.properties, scope?.stillUnknown ?? []),
+      ]);
+      const key = injectiveKey(
+        unsettledConditionOf(scope, resource.logicalId) ?? '',
+        fnIf ?? '',
+        reason
+      );
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (fnIf !== undefined) {
+        // The check accepts the row under some value of a condition this diff
+        // could not settle, as the deploy may.
+        warnings.push(
+          `Depending on condition ${displayIdent(fnIf)}, which this diff could not settle: ${reason}`
+        );
+        continue;
       }
-    }
-    // A refusal no single resource raises alone still stops the deploy.
-    if (seen.size === 0) {
-      const reason = (await refusalOf(check.run, resources, input)) ?? '';
-      blocking.push(['', maskForLog(reason)]);
+      const lifted =
+        verdict.kind === 'lifted-by-flag' &&
+        (verdict.lift === undefined
+          ? raw.includes(verdict.flag)
+          : (await refusalOf(check.run, [resource], { ...input, ...verdict.lift(resource) })) ===
+            undefined);
+      if (lifted) {
+        warnings.push(`cdkd deploy refuses this unless ${verdict.flag} lifts it: ${reason}`);
+      } else {
+        blocking.push([resource.logicalId, reason]);
+      }
     }
   }
   const partitioned = partitionByCondition(blocking, scope);

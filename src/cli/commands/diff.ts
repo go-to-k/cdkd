@@ -734,7 +734,12 @@ async function runDiff(
           // go-to-k/cdkd#6437: a replacement's create route, as the deploy decides it.
           createRouteOf: (input) => diffProviderRegistry.getProviderFor(input),
           // go-to-k/cdkd#8796: the deploy's template pre-flight, previewed.
-          preflightRegistry: diffProviderRegistry,
+          // Its `DescribeType` reads run in the stack's region, as the deploy's do.
+          preflight: {
+            registry: diffProviderRegistry,
+            inStackRegion: (run) =>
+              runWithStackAwsClients(stackRegionScope(stackRegion).clients, run),
+          },
           ...(assetRedirect && { assetRedirect }),
           // Issue #1697: the diff's best-effort resolvers honor the same
           // CloudFormation fallback opt-out as deploy, so preview and apply

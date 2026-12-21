@@ -386,17 +386,10 @@ export interface ComputeStackDiffOptions {
    */
   createRouteOf?: CreateRouteOf;
   /**
-   * go-to-k/cdkd#8796: the registry the deploy's template pre-flight checks
-   * read, so the preview runs the same checks
-   * (`previewTemplatePreflightRefusals`). Absent: not previewed.
+   * go-to-k/cdkd#8796: the deploy's template pre-flight, previewed through the
+   * same checks (`previewTemplatePreflightRefusals`). Absent: not previewed.
    */
-  preflightRegistry?: ProviderRegistry;
-  /**
-   * This node is a nested child. Its deploy runs only when it has a change
-   * (an unchanged nested-stack row is skipped), so its template pre-flight is
-   * previewed only then.
-   */
-  nestedChild?: true;
+  preflight?: NodePreflight;
   /**
    * The cloud assembly's producer artifacts, consulted lazily by an
    * `Fn::GetStackOutput` carrying a `RoleArn` only, as the deploy engine's
@@ -560,4 +553,21 @@ export interface NodeTrust {
    * input is no evidence.
    */
   resources: ReadonlySet<string>;
+}
+
+/** What a node needs to preview the deploy's template pre-flight (go-to-k/cdkd#8796). */
+export interface NodePreflight {
+  /** The registry the pre-flight checks read. */
+  registry: ProviderRegistry;
+  /**
+   * Runs the checks under the stack's own region clients, as the deploy runs
+   * them (its `DescribeType` reads included). Absent: the ambient clients.
+   */
+  inStackRegion?: <T>(run: () => Promise<T>) => Promise<T>;
+  /**
+   * A nested node's nearest ancestor row `Condition` this diff could not
+   * settle: the deploy prunes that row (and never runs this node) when the
+   * condition is false, so the node's pre-flight refusals are warnings.
+   */
+  underCondition?: string;
 }

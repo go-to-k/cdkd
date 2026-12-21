@@ -673,14 +673,19 @@ the template, unchanged ones included: a provider for each type, properties the
 type declares, the shape and scalar type of each value, mutually exclusive
 properties, members a block requires, property alternatives, and secure
 dynamic references in a custom resource. The diff runs the same list, so a
-template the deploy refuses there exits `3` with the deploy's own reason. Two
-checks a deploy flag lifts are warnings instead (`--allow-unsupported-types`,
-`--prefer-sdk-route`, neither of which the diff takes), unless the reason names
-no such flag. A nested stack is checked only when it has a change, since a
-deploy skips an unchanged one.
+template the deploy refuses there exits `3` with the deploy's own reason. A
+refusal is a warning instead when the deploy flag the diff does not take would
+lift it (`--allow-unsupported-types`, or `--prefer-sdk-route` for an undeclared
+key the SDK provider does not write: the check runs again as if the flag named
+every key), when the check accepts the resource under some value of a
+condition the diff could not settle (each value is tried), or when the
+resource's own `Condition` is unsettled. A nested stack is checked only when
+the deploy runs it: a parent row it creates, or updates other than in its
+`DeletionPolicy` / `UpdateReplacePolicy`. Under a nested-stack row whose
+`Condition` the diff could not settle, its refusals are warnings.
 
 The first, fourth and fifth conditions, and a pre-flight refusal of a stack
-with a change, are raised at every node the preview diffs.
+the deploy runs, are raised at every node the preview diffs.
 Only the TOP-LEVEL stack raises the second and third, as a
 conservative choice: a deploy skips an unchanged nested-stack row, and an
 `UPDATE` that moves only `DeletionPolicy` / `UpdateReplacePolicy` never diffs

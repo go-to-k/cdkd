@@ -12,10 +12,12 @@
  * block reads `compute-stack-diff.ts` and fails on a blocking source this
  * table does not drive, so a new source cannot skip the partition unseen.
  */
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
-import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
+import { buildDiffTree, computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import type { ComputeStackDiffOptions } from '../../../src/cli/commands/diff-recursive/types.js';
 import type { CloudFormationTemplate, TemplateResource } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -116,7 +118,7 @@ const SOURCES: Source[] = [
     needle: '--replace-resource R: this deploy changes no property of R',
   },
   {
-    site: 'previewed',
+    site: 'plan',
     // A nested stack row whose Type changed (go-to-k/cdkd#3453).
     resource: { Type: PARAM_TYPE, Properties: PARAM },
     record: rec('AWS::CloudFormation::Stack', { TemplateURL: 'https://example.com/a.json' }),
@@ -147,7 +149,7 @@ const SOURCES: Source[] = [
         Secret: '{{resolve:secretsmanager:probe-secret}}',
       },
     },
-    options: { preflightRegistry: preflightRegistry() },
+    options: { preflight: { registry: preflightRegistry() } },
     needle: 'secure dynamic reference',
   },
 ];
@@ -288,14 +290,21 @@ describe('the table drives every blocking source compute-stack-diff.ts has', () 
     new URL('../../../src/cli/commands/diff-recursive/compute-stack-diff.ts', import.meta.url),
     'utf8'
   );
+  // `node-refusals.ts`'s previews, which compute-stack-diff.ts takes as `refused`.
+  const nodeRefusals = readFileSync(
+    new URL('../../../src/cli/commands/diff-recursive/node-refusals.ts', import.meta.url),
+    'utf8'
+  );
   // `let { blocking } = <site>;` and every `...<site>.blocking` spread.
+  const spreads = (text: string) => [...text.matchAll(/\.\.\.(\w+)\.blocking\b/g)].map((m) => m[1]!);
   const sites = new Set([
     ...[...source.matchAll(/let \{ blocking \} = (\w+);/g)].map((m) => m[1]!),
-    ...[...source.matchAll(/\.\.\.(\w+)\.blocking\b/g)].map((m) => m[1]!),
+    ...spreads(source).flatMap((site) => (site === 'refused' ? spreads(nodeRefusals) : [site])),
   ]);
 
   it('finds the sources (floor)', () => {
-    expect(sites.size).toBeGreaterThanOrEqual(4);
+    expect(sites.has('refused')).toBe(false);
+    expect(sites.size).toBeGreaterThanOrEqual(5);
   });
 
   it('has a row for each, and no other assignment to blocking', () => {
@@ -307,7 +316,7 @@ describe('the table drives every blocking source compute-stack-diff.ts has', () 
   });
 });
 
-describe('a nested child previews the deploy pre-flight only when it changes (go-to-k/cdkd#8796)', () => {
+describe('a nested child previews the deploy pre-flight only when its engine runs (go-to-k/cdkd#8796)', () => {
   const SECRET_CR = {
     Type: 'Custom::Probe',
     Properties: {
@@ -316,12 +325,12 @@ describe('a nested child previews the deploy pre-flight only when it changes (go
     },
   } as TemplateResource;
 
-  async function nestedDiff(recorded: Record<string, unknown>) {
+  async function nestedDiff(ssmNameHeal: 'apply' | 'pending') {
     const state = {
       version: STATE_SCHEMA_VERSION_CURRENT,
       region: REGION,
       stackName: STACK,
-      resources: { R: rec('Custom::Probe', recorded) },
+      resources: { R: rec('Custom::Probe', SECRET_CR.Properties as Record<string, unknown>) },
       outputs: {},
       lastModified: 0,
     } as StackState;
@@ -333,17 +342,108 @@ describe('a nested child previews the deploy pre-flight only when it changes (go
       STACK,
       backend,
       new DiffCalculator(),
-      { preflightRegistry: preflightRegistry(), nestedChild: true }
+      { preflight: { registry: preflightRegistry() }, ssmNameHeal }
     );
   }
 
-  it('skips an unchanged child, which the deploy skips too', async () => {
-    const result = await nestedDiff(SECRET_CR.Properties as Record<string, unknown>);
+  it('skips a child under a row the deploy leaves alone (no engine runs)', async () => {
+    const result = await nestedDiff('pending');
     expect(result.blocking.join('\n')).not.toContain('secure dynamic reference');
   });
 
-  it('refuses a child with a change, which the deploy reaches', async () => {
-    const result = await nestedDiff({ ...SECRET_CR.Properties, Other: 'old' });
+  it('refuses a child whose engine the deploy runs, unchanged rows included', async () => {
+    const result = await nestedDiff('apply');
     expect(result.blocking.join('\n')).toContain('secure dynamic reference');
+  });
+});
+
+describe('a nested child under an unsettled parent row condition warns (go-to-k/cdkd#8796)', () => {
+  it('turns the child pre-flight refusal into a warning naming the parent row condition', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cdkd-8796-child-'));
+    try {
+      writeFileSync(
+        join(dir, 'child.json'),
+        JSON.stringify({
+          Resources: {
+            Cr: {
+              Type: 'Custom::Probe',
+              Properties: {
+                ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:x',
+                Secret: '{{resolve:secretsmanager:probe-secret}}',
+              },
+            },
+          },
+        })
+      );
+      const run = async (settled: boolean) =>
+        buildDiffTree({
+          stackName: 'S',
+          displayName: 'S',
+          region: REGION,
+          template: {
+            Parameters: { Flag: { Type: 'String', ...(settled && { Default: 'on' }) } },
+            Conditions: { Gate: { 'Fn::Equals': [{ Ref: 'Flag' }, 'on'] } },
+            Resources: {
+              Child: {
+                Type: 'AWS::CloudFormation::Stack',
+                Condition: 'Gate',
+                Metadata: { 'aws:asset:path': 'child.json' },
+                Properties: {},
+              },
+            },
+          } as unknown as CloudFormationTemplate,
+          nestedTemplates: { Child: join(dir, 'child.json') },
+          recursive: true,
+          stateBackend: { getState: async () => null } as unknown as S3StateBackend,
+          diffCalculator: new DiffCalculator(),
+          isNestedChild: false,
+          preflight: { registry: preflightRegistry() },
+        });
+      const blockingOf = (node: { blocking: string[]; children?: Array<{ node?: unknown }> }): string =>
+        JSON.stringify(node);
+      vi.clearAllMocks();
+      const unsettled = await run(false);
+      expect(blockingOf(unsettled as never)).not.toContain('secure dynamic reference');
+      expect(warns().join('\n')).toMatch(/If condition Gate holds on deploy: .*secure dynamic reference/);
+      const settled = await run(true);
+      expect(blockingOf(settled as never)).toContain('secure dynamic reference');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the pre-flight preview runs in the stack region scope (go-to-k/cdkd#8796)', () => {
+  it('runs every check inside the scope the caller hands it', async () => {
+    let inside = false;
+    const seen: boolean[] = [];
+    const registry = preflightRegistry();
+    const validate = registry.validateResourceTypes.bind(registry);
+    registry.validateResourceTypes = (...args) => {
+      seen.push(inside);
+      return validate(...args);
+    };
+    await computeStackDiff(
+      { stackName: 'S', region: REGION, version: 10, resources: {}, outputs: {}, lastModified: 0 } as StackState,
+      { Resources: { Q: { Type: 'AWS::SQS::Queue', Properties: {} } } } as CloudFormationTemplate,
+      REGION,
+      'S',
+      { getState: async () => null } as unknown as S3StateBackend,
+      new DiffCalculator(),
+      {
+        preflight: {
+          registry,
+          inStackRegion: async (run) => {
+            inside = true;
+            try {
+              return await run();
+            } finally {
+              inside = false;
+            }
+          },
+        },
+      }
+    );
+    expect(seen).toEqual([true]);
   });
 });

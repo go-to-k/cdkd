@@ -56,8 +56,10 @@ const VIOLATIONS: Readonly<
       DestinationIpv6CidrBlock: '::/0',
     },
   },
-  // Previewed by `topLevelRequiredRefusals` (#8100), with its own fixtures.
-  'top-level-required': 'no-refusal-to-preview',
+  'top-level-required': {
+    resourceType: 'AWS::Lambda::Permission',
+    properties: { Action: 'lambda:InvokeFunction', Principal: 's3.amazonaws.com' },
+  },
   'nested-required': {
     resourceType: 'AWS::Lambda::Function',
     properties: {
@@ -186,9 +188,13 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
       );
       const verdict = PREFLIGHT_DIFF_VERDICTS[id as TemplatePreflightCheckId];
       const reported = [...preview.blocking, ...preview.warnings].join('\n');
-      // The deploy's own refusal, as one line.
+      // The deploy's own refusal, as one line, on the side its verdict names:
+      // each `lifted-by-flag` fixture here is one the flag would lift.
       expect(reported).toContain(refusal!.replace(/\s*\n\s*/g, ' ').trim());
-      if (verdict.kind === 'blocking') expect(preview.blocking.length).toBeGreaterThan(0);
+      expect({
+        blocking: preview.blocking.length > 0,
+        warning: preview.warnings.length > 0,
+      }).toEqual({ blocking: verdict.kind === 'blocking', warning: verdict.kind !== 'blocking' });
     });
   }
 
@@ -234,5 +240,107 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
     expect(preview.warnings).toEqual([
       expect.stringMatching(/^If condition Maybe holds on deploy: .*secure dynamic reference/),
     ]);
+  });
+
+  it('blocks what no deploy flag lifts: a type Cloud Control refuses outright', async () => {
+    const preview = await previewTemplatePreflightRefusals(
+      { Resources: { P: { Type: 'AWS::LakeFormation::Permissions', Properties: {} } } },
+      {},
+      new ProviderRegistry(),
+      undefined,
+      identity
+    );
+    expect(preview.blocking).toEqual([expect.stringContaining('AWS::LakeFormation::Permissions')]);
+    expect(preview.warnings).toEqual([]);
+  });
+
+  it('warns only when some value of an unsettled Fn::If condition lets the check accept the row', async () => {
+    const unsettled = (template: CloudFormationTemplate) =>
+      previewTemplatePreflightRefusals(template, {}, registry(), undefined, identity, {
+        template,
+        conditions: undefined,
+        stillUnknown: ['Maybe'],
+      });
+    // The secure-reference check reads no condition: the deploy refuses the
+    // row whichever way `Maybe` goes, so the diff blocks.
+    const blind = await unsettled({
+      Resources: {
+        Cr: {
+          Type: 'Custom::Probe',
+          Properties: {
+            ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:x',
+            Secret: { 'Fn::If': ['Maybe', '{{resolve:secretsmanager:s}}', { Ref: 'AWS::NoValue' }] },
+          },
+        },
+      },
+    });
+    expect(blind.blocking).toHaveLength(1);
+    expect(blind.warnings).toEqual([]);
+    // The undeclared-property check reads it: under one value the key is
+    // gone, so the diff only warns, naming the condition.
+    const template: CloudFormationTemplate = {
+      Resources: {
+        A: {
+          Type: 'AWS::ApiGateway::Account',
+          Properties: {
+            CloudWatchRoleArn: 'arn:aws:iam::123456789012:role/r',
+            Bogus: { 'Fn::If': ['Maybe', 'x', { Ref: 'AWS::NoValue' }] },
+          },
+        },
+      },
+    };
+    const open = await unsettled(template);
+    expect(open.blocking).toEqual([]);
+    expect(open.warnings).toEqual([expect.stringMatching(/^Depending on condition Maybe, /)]);
+  });
+
+  it('reads a check that crashes (no refusal the template earned) as no refusal', async () => {
+    const broken = {} as ProviderRegistry;
+    const preview = await previewTemplatePreflightRefusals(
+      { Resources: { Q: { Type: 'AWS::SQS::Queue', Properties: {} } } },
+      {},
+      broken,
+      undefined,
+      identity
+    );
+    expect(preview).toEqual({ blocking: [], warnings: [] });
+  });
+
+  it('masks a value before it folds the line breaks', async () => {
+    const secret = 'alpha\nbeta';
+    const preview = await previewTemplatePreflightRefusals(
+      {
+        Resources: {
+          A: {
+            Type: 'AWS::ApiGateway::Account',
+            Properties: { CloudWatchRoleArn: 'arn:aws:iam::123456789012:role/r', [secret]: 'x' },
+          },
+        },
+      },
+      {},
+      registry(),
+      undefined,
+      (text) => text.split(secret).join('***')
+    );
+    const reported = [...preview.blocking, ...preview.warnings].join('\n');
+    expect(reported).toContain('***');
+    expect(reported).not.toMatch(/alpha|beta/);
+  });
+
+  it('never lets a refusal under an unsettled condition hide the same one standing alone', async () => {
+    const template: CloudFormationTemplate = {
+      Conditions: { Maybe: { 'Fn::Equals': [{ Ref: 'P' }, 'x'] } },
+      Resources: {
+        First: { Type: 'AWS::LakeFormation::Permissions', Condition: 'Maybe', Properties: {} },
+        Second: { Type: 'AWS::LakeFormation::Permissions', Properties: {} },
+      },
+    };
+    const preview = await previewTemplatePreflightRefusals(template, {}, new ProviderRegistry(), undefined, identity, {
+      template,
+      conditions: undefined,
+      stillUnknown: ['Maybe'],
+    });
+    expect(preview.blocking).toHaveLength(1);
+    expect(preview.warnings).toEqual([expect.stringMatching(/^If condition Maybe holds on deploy: /)]);
   });
 });

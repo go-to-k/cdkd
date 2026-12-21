@@ -54,7 +54,10 @@ import {
   TOP_LEVEL_REQUIRED,
 } from '../../../src/provisioning/top-level-required.generated.js';
 import { validateTopLevelRequiredProperties } from '../../../src/provisioning/provider-registry/validate.js';
-import { topLevelRequiredBlockingReasons } from '../../../src/cli/commands/diff-recursive/refusals.js';
+import { previewTemplatePreflightRefusals } from '../../../src/cli/commands/diff-recursive/preflight-refusals.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import { registerAllProviders } from '../../../src/provisioning/register-providers.js';
+import * as providerClasses from '../../../src/provisioning/provider-classes.js';
 import { ccWriteOnlyRemovalLedgerOwns } from '../../../src/provisioning/cc-write-only-removals.js';
 import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../src/types/state.js';
@@ -371,7 +374,9 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(wrong).toEqual([]);
   });
 
-  it('refuses every gate-decided population row through the deploy pre-flight and the diff preview (#8100)', () => {
+  it('refuses every gate-decided population row through the deploy pre-flight and the diff preview (#8100)', async () => {
+    const previewRegistry = new ProviderRegistry();
+    registerAllProviders(previewRegistry, providerClasses);
     const decided = [...population].flatMap(([type, props]) =>
       [...props].filter((p) => gateDecided(type).has(p)).map((property) => ({ type, property }))
     );
@@ -394,26 +399,19 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       if (!message.includes(`R (${type}): missing required property ${property}`)) {
         wrong.push(`${type} ${property}: deploy`);
       }
-      // `cdkd diff` previews the same removal as a blocking reason.
-      const previewed = topLevelRequiredBlockingReasons(
-        new Map([
-          [
-            'R',
-            {
-              logicalId: 'R',
-              changeType: 'UPDATE',
-              resourceType: type,
-              desiredProperties: others,
-              propertyChanges: [
-                { path: property, oldValue: 'x', newValue: undefined, requiresReplacement: false },
-              ],
-            },
-          ],
-        ])
+      // `cdkd diff` previews the same removal as a blocking reason, through
+      // the deploy's own pre-flight list (go-to-k/cdkd#8796).
+      const previewed = await previewTemplatePreflightRefusals(
+        { Resources: { R: { Type: type, Properties: others } } },
+        {},
+        previewRegistry,
+        undefined,
+        (text) => text
       );
       if (
-        previewed.length !== 1 ||
-        !previewed[0]!.startsWith(`R (${type}): missing required property ${property}.`)
+        !previewed.blocking.some((reason) =>
+          reason.includes(`R (${type}): missing required property ${property}`)
+        )
       ) {
         wrong.push(`${type} ${property}: diff preview`);
       }

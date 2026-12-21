@@ -37,7 +37,6 @@ import {
   ccUpdateResentMemberWarning,
   findCcUpdateRefusedMembers,
 } from '../../../provisioning/cc-update-refused-members.js';
-import { findTopLevelRequiredViolation } from '../../../provisioning/top-level-required.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { CcRouteUnavailableReason } from './types.js';
 import { findStatefulTemplateReplacementRefusals } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
@@ -412,54 +411,9 @@ export function previewUpdatePolicyRefusals(
 }
 
 /**
- * The deploy's top-level required pre-flight (`top-level-required.ts`,
- * go-to-k/cdkd#7571, every registry type since #8082), previewed:
- * `[logicalId, reason]` per resource this diff's template leaves without a
- * property its type requires (go-to-k/cdkd#8100). Through the SAME finder the
- * deploy refuses on, over every row the template declares (a `NO_CHANGE` one
- * too, as the deploy checks it); a `DELETE` row has no template properties.
- *
- * The diff passes no condition values, so an `Fn::If` here is PRESENT
- * whichever branch it selects: the preview can miss a removal the deploy
- * refuses through a condition, never refuse one it accepts. A row whose
- * resource `Condition` the diff could not settle is the caller's warning
- * ({@link previewTypeAndServiceTokenRefusals}).
- */
-export function topLevelRequiredRefusals(
-  changes: ReadonlyMap<string, ResourceChange>
-): Array<readonly [string, string]> {
-  const refused: Array<readonly [string, string]> = [];
-  for (const [logicalId, change] of changes) {
-    if (change.changeType === 'DELETE' || change.desiredProperties === undefined) continue;
-    const violation = findTopLevelRequiredViolation(
-      change.resourceType,
-      change.desiredProperties,
-      undefined
-    );
-    if (violation === undefined) continue;
-    refused.push([
-      logicalId,
-      `${displayIdent(logicalId)} (${displayIdent(change.resourceType)}): missing required ` +
-        `${violation.missing.length === 1 ? 'property' : 'properties'} ` +
-        `${violation.missing.map((name) => displayIdent(name)).join(', ')}. CloudFormation refuses the same ` +
-        `template, and cdkd deploy refuses it before any AWS call; declare the property.`,
-    ]);
-  }
-  return refused;
-}
-
-/** {@link topLevelRequiredRefusals}' reasons, as `blocking` lines. */
-export function topLevelRequiredBlockingReasons(
-  changes: ReadonlyMap<string, ResourceChange>
-): string[] {
-  return topLevelRequiredRefusals(changes).map(([, reason]) => reason);
-}
-
-/**
  * The deploy's nested-stack Type-change refusal (go-to-k/cdkd#3453), its
  * ServiceToken refusal (go-to-k/cdkd#4749), its Cloud Control removal
- * refusal (go-to-k/cdkd#8037), its top-level required pre-flight
- * (go-to-k/cdkd#8100) and, with a route, its write-only removal refusal
+ * refusal (go-to-k/cdkd#8037) and, with a route, its write-only removal refusal
  * (go-to-k/cdkd#8081) and its refused-member update refusal and warning
  * (go-to-k/cdkd#8140), through the SAME finders over the
  * same two inputs the engine hands them (this diff's `changes` and the state
@@ -516,10 +470,9 @@ export function previewTypeAndServiceTokenRefusals(
       (refusal) => [refusal.logicalId, ccTopLevelRemovalBlockingReason(refusal)] as const
     )
   );
-  // go-to-k/cdkd#8100: the deploy's top-level required pre-flight, which
-  // refuses such a removal before the Cloud Control table is read. No flag
-  // lifts it, so it blocks.
-  refused.push(...topLevelRequiredRefusals(changes));
+  // The deploy's top-level required pre-flight (go-to-k/cdkd#8100), which
+  // refuses such a removal before the Cloud Control table is read, is
+  // previewed with the rest of its pre-flight (`preflight-refusals.ts`, #8796).
   // go-to-k/cdkd#8081: the deploy's plan-time refusal of a write-only removal
   // Cloud Control cannot send. No flag lifts it, so it blocks.
   // The in-place update's route, the record's sticky `provisionedBy` included.
