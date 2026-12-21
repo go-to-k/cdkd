@@ -42,7 +42,10 @@ import type { EC2Provider } from '../ec2-provider.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
 import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
-import { sleepWithinDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineAllowsRetryAfter,
+  sleepWithinDeadline,
+} from '../../../deployment/resource-deadline.js';
 import {
   holdsIpv6DefaultEgress,
   isAllTrafficIpv6EgressRule,
@@ -504,15 +507,20 @@ export async function deleteSecurityGroup(
       // The thrown `ProvisioningError` further down names an AWS-authored
       // failure by its class only (`wrapCaughtError`, go-to-k/cdkd#2319).
       const msg = describeAwsFailure(error).detail;
-      if (msg.includes('dependent object') && attempt < maxAttempts) {
+      // go-to-k/cdkd#8836: no further DeleteSecurityGroup, nor the ENI
+      // cleanup that prepares it, once the per-resource deadline has fired
+      // or would before the backoff ends.
+      if (
+        msg.includes('dependent object') &&
+        attempt < maxAttempts &&
+        deadlineAllowsRetryAfter(attempt * 5000)
+      ) {
         // Same side-channel as deleteSubnet: clean up Lambda-managed
         // ENIs that still reference this SG, then sleep and retry.
         await this.cleanupSecurityGroupLambdaEnis(physicalId);
         this.logger.debug(
           `SecurityGroup ${physicalId} has dependent objects (attempt ${attempt}/${maxAttempts}), retrying in ${attempt * 5}s...`
         );
-        // go-to-k/cdkd#8836: no further DeleteSecurityGroup once the
-        // per-resource deadline has reported this delete as timed out.
         if (await sleepWithinDeadline(attempt * 5000)) continue;
       }
       const cause = error instanceof Error ? error : undefined;

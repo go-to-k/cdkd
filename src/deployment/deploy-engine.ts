@@ -897,6 +897,8 @@ export class DeployEngine {
       true
     );
     return withRetry(operation, logicalId, {
+      // go-to-k/cdkd#8836: the operation the per-resource deadline times.
+      stopAtResourceDeadline: true,
       ...(maxRetries !== undefined && { maxRetries }),
       ...(freshPrincipalWrittenAtMs !== undefined && { freshPrincipalWrittenAtMs }),
       ...(freshPrincipalCreatedAtMs !== undefined && { freshPrincipalCreatedAtMs }),

@@ -77,11 +77,16 @@ describe('EC2 security group delete under --resource-timeout (#8836)', () => {
   }
 
   it('stops re-sending the delete once the deadline fired', async () => {
-    // 12 s: sends at 0 s and 5 s; the next backoff (10 s) is cut at 12 s.
+    // 12 s: sends at 0 s and 5 s; the next backoff (10 s) would end past
+    // the deadline, so the loop gives up then.
     const { inner, outer } = await run(12_000);
-    await expect(outer).rejects.toThrow('deadline fired');
+    await expect(outer).rejects.toThrow();
     await expect(inner).rejects.toThrow(/dependent object|DependencyViolation/);
     expect(deleteSends()).toBe(2);
+    // Nothing after the last refused delete: not even the ENI cleanup that
+    // prepares a retry (DescribeNetworkInterfaces / DeleteNetworkInterface).
+    expect(mockSend.mock.calls.at(-1)?.[0]).toBeInstanceOf(DeleteSecurityGroupCommand);
+    expect(mockSend.mock.calls.length).toBeGreaterThan(deleteSends());
   });
 
   it('keeps its full retry budget inside the deadline', async () => {
@@ -133,8 +138,8 @@ describe('EC2 security group delete under --resource-timeout (#8836)', () => {
     await vi.advanceTimersByTimeAsync(700_000);
     await settled;
     await expect(inner).rejects.toThrow('dependent object');
-    // Sends at 0 s and 5 s; the 10 s backoff is cut at 12 s (the 10-min budget
-    // would otherwise allow ~60).
+    // Sends at 0 s and 5 s; the 10 s backoff would end past the 12 s deadline
+    // (the 10-min budget would otherwise allow ~60).
     expect(calls).toBe(2);
     const { isMarkedNonRetryable } = await import('../../../src/deployment/retryable-errors.js');
     await inner.catch((e: unknown) => expect(isMarkedNonRetryable(e)).toBe(true));

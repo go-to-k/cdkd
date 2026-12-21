@@ -56,7 +56,7 @@ describe('withRetry under --resource-timeout (property, #8836)', () => {
                   return 'ok';
                 },
                 'Res',
-                { maxRetries: MAX_RETRIES, initialDelayMs: 100, maxDelayMs: 400 }
+                { stopAtResourceDeadline: true, maxRetries: MAX_RETRIES, initialDelayMs: 100, maxDelayMs: 400 }
               );
               return inner;
             },

@@ -187,6 +187,14 @@ export const NAME_COOLDOWN_TOTAL_BUDGET_MS = 64_000;
 
 export interface WithRetryOptions {
   /**
+   * go-to-k/cdkd#8836: start no new attempt once the per-resource deadline
+   * enclosing the call (`--resource-timeout`) has fired. Set ONLY by the deploy
+   * engine's retry of the operation the deadline times. Off for every other
+   * caller, such as a provider's cleanup of a failed create, which must keep
+   * its retries even inside an expired deadline.
+   */
+  stopAtResourceDeadline?: boolean;
+  /**
    * Max number of retries after the first attempt. Defaults to 8.
    *
    * Setting this (or any other schedule knob) opts the call OUT of the dense
@@ -761,8 +769,10 @@ export async function withRetry<T>(
       // and keep the command alive for the rest of this budget. The attempt in
       // flight when it fired is the accepted residual (`resource-deadline.ts`);
       // starting another is not. No-op outside a deadline.
-      if (enclosingDeadlineExpired()) {
-        opts.logger?.debug(`  ${shownId}: not retrying - its --resource-timeout has passed`);
+      const pastDeadline = (): boolean =>
+        opts.stopAtResourceDeadline === true && enclosingDeadlineExpired();
+      if (pastDeadline()) {
+        opts.logger?.debug(safeMsg`  ${shownId}: not retrying - its --resource-timeout has passed`);
         throw settle(error);
       }
 
@@ -827,10 +837,10 @@ export async function withRetry<T>(
           );
         }
         // go-to-k/cdkd#8836: the deadline can pass during the backoff too.
-        if (enclosingDeadlineExpired()) throw settle(error);
+        if (pastDeadline()) throw settle(error);
         await sleep(Math.min(1000, delay - waited));
       }
-      if (enclosingDeadlineExpired()) throw settle(error);
+      if (pastDeadline()) throw settle(error);
 
       // Advanced only after the wait COMPLETED, so an interrupt mid-sleep
       // cannot inflate the summary with a wait that never happened.

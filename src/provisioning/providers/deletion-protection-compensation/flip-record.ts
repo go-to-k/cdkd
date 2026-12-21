@@ -219,7 +219,7 @@ export const PROTECTION_FLIP_REUSE_WINDOW_MS = 30 * 60_000;
  * Whether the `delete()` running in this async chain is the outer retry loop's
  * LAST attempt; `undefined` outside {@link runDeleteAttempt}.
  */
-const finalDeleteAttempt = new AsyncLocalStorage<boolean>();
+const finalDeleteAttempt = new AsyncLocalStorage<boolean | (() => boolean)>();
 
 /**
  * Run one attempt of an outer delete-retry loop, telling
@@ -233,12 +233,19 @@ const finalDeleteAttempt = new AsyncLocalStorage<boolean>();
  * a `DeleteContext` field, so every adopter -- and every delegation between
  * providers -- sees it without threading.
  *
+ * `isFinal` may be a function, asked when a failure is classified: a loop
+ * whose next attempt depends on what is left of the per-resource deadline
+ * (go-to-k/cdkd#8836) answers then, and keeps to that answer.
+ *
  * The caller passes `isFinal` on EVERY attempt, `false` included: a nested
  * stack's child destroy runs inside its parent's attempt, and an explicit
  * scope per attempt is what keeps the child's early attempts from inheriting
  * the parent's "final".
  */
-export function runDeleteAttempt<T>(isFinal: boolean, attempt: () => Promise<T>): Promise<T> {
+export function runDeleteAttempt<T>(
+  isFinal: boolean | (() => boolean),
+  attempt: () => Promise<T>
+): Promise<T> {
   return finalDeleteAttempt.run(isFinal, attempt);
 }
 
@@ -304,7 +311,8 @@ export function runDeleteAttempt<T>(isFinal: boolean, attempt: () => Promise<T>)
  */
 export function isTerminalDeleteFailure(error: unknown): boolean {
   if (isInterruptedWaitError(error)) return true;
-  if (finalDeleteAttempt.getStore() === true) return true;
+  const finalAttempt = finalDeleteAttempt.getStore();
+  if (finalAttempt === true || (typeof finalAttempt === 'function' && finalAttempt())) return true;
   if (isMarkedNonRetryable(error)) return true;
   // The CHAIN text, as the loop reads it (issue #2302). An adopter delete throw
   // stamped with `markRedactedCause` -- the Cloud Control abandoned wait, and

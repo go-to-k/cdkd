@@ -273,18 +273,30 @@ export function enclosingDeadlineRemainingMs(): number {
 }
 
 /**
+ * Whether a retry loop under the per-resource deadline (go-to-k/cdkd#8836) may
+ * wait `ms` and then send another attempt: the deadline has not fired and more
+ * than `ms` of it is left. `true` outside any deadline. A loop that answers a
+ * caller "a re-entry is coming" (the `--remove-protection` compensation's
+ * final-attempt question) asks THIS, so its answer and its loop agree.
+ */
+export function deadlineAllowsRetryAfter(ms: number): boolean {
+  return !enclosingDeadlineExpired() && enclosingDeadlineRemainingMs() > ms;
+}
+
+/**
  * A retry loop's backoff under the per-resource deadline (go-to-k/cdkd#8836):
- * sleeps `ms`, or only what is left of the enclosing deadline, and answers
- * whether the loop may send another attempt. `false` once the deadline has
- * fired, before or during the sleep; the caller then rethrows its last error
- * instead of re-sending. Outside any deadline it is a plain sleep answering
- * `true`. `sleep` is injectable for a provider's test-swappable sleep.
+ * answers whether the loop may send another attempt. `false` at once, with no
+ * wait, when the deadline would pass before the backoff ends
+ * ({@link deadlineAllowsRetryAfter}), or when it passed during the wait; the
+ * caller then rethrows its last error instead of re-sending. Outside any
+ * deadline it is a plain sleep answering `true`. `sleep` is injectable for a
+ * provider's test-swappable sleep.
  */
 export async function sleepWithinDeadline(
   ms: number,
   sleep: (ms: number) => Promise<void> = (t) => new Promise((resolve) => setTimeout(resolve, t))
 ): Promise<boolean> {
-  if (enclosingDeadlineExpired()) return false;
-  await sleep(Math.min(ms, enclosingDeadlineRemainingMs()));
+  if (!deadlineAllowsRetryAfter(ms)) return false;
+  await sleep(ms);
   return !enclosingDeadlineExpired();
 }

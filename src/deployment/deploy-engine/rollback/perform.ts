@@ -46,6 +46,7 @@ import { replayPrintingBag } from './printing-bag.js';
 import type { UnsettledRevertHooks } from './unsettled-revert.js';
 import { revertUnsettledFailedUpdates } from './unsettled-revert.js';
 import { rollbackExecutorContext } from './context.js';
+import { outsideEnclosingDeadlines } from '../../resource-deadline.js';
 
 /**
  * What the automatic rollback hands `execute/rollback-after-failure.ts`.
@@ -100,6 +101,16 @@ export interface PerformRollbackResult {
  * executor context from the engine's collaborators and delegates.
  */
 export async function performRollback(
+  ...args: Parameters<typeof performRollbackBody>
+): Promise<PerformRollbackResult> {
+  // go-to-k/cdkd#8836: a rollback is not part of the operation a per-resource
+  // deadline timed out. A nested child's rollback runs inside its parent row's
+  // deadline, which stops the retry loops that ask it once it fired; the
+  // rollback's deletes and reverts must keep their own retries.
+  return outsideEnclosingDeadlines(() => performRollbackBody(...args));
+}
+
+async function performRollbackBody(
   deps: RollbackDeps,
   completedOperations: CompletedOperation[],
   stateResources: Record<string, ResourceState>,

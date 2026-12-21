@@ -36,6 +36,7 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
 import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
+import { isTerminalDeleteFailure } from '../../../src/provisioning/providers/deletion-protection-compensation/flip-record.js';
 
 await loadProviderClasses();
 
@@ -44,13 +45,19 @@ const dependencyViolation = (): Error =>
     name: 'DependencyViolation',
   });
 
-function run(timeoutMs: number) {
-  // Each attempt takes 150 ms and is refused with a retryable refusal.
+function run(timeoutMs: number, attemptMs = 150) {
+  // Each attempt takes `attemptMs` and is refused with a retryable refusal;
+  // `terminal` records what the `--remove-protection` compensation would ask
+  // of it (is this the loop's last attempt?).
+  const terminal: boolean[] = [];
   const provider = {
-    delete: vi.fn(
-      () =>
-        new Promise((_resolve, reject) => setTimeout(() => reject(dependencyViolation()), 150))
-    ),
+    delete: vi.fn(() => {
+      // Asked in the call's own async context (a fake timer's callback does
+      // not carry it).
+      const error = dependencyViolation();
+      terminal.push(isTerminalDeleteFailure(error));
+      return new Promise((_resolve, reject) => setTimeout(() => reject(error), attemptMs));
+    }),
   };
   const state: StackState = {
     version: 7,
@@ -89,7 +96,7 @@ function run(timeoutMs: number) {
     resourceWarnAfterMs: 20,
     resourceTimeoutMs: timeoutMs,
   };
-  return { provider, done: runDestroyForStack('S', state, ctx) };
+  return { provider, terminal, done: runDestroyForStack('S', state, ctx) };
 }
 
 describe('destroy runner: no new delete attempt after --resource-timeout (#8836)', () => {
@@ -119,6 +126,37 @@ describe('destroy runner: no new delete attempt after --resource-timeout (#8836)
       const result = await done;
       expect(result.errorCount).toBe(1);
       expect(provider.delete).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends no attempt whose backoff would end past the deadline, and calls that attempt final', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      // 3 s deadline, attempts refused at once: the first backoff (5 s) would
+      // end past it, so there is no second attempt and the first is the last.
+      const { provider, terminal, done } = run(3_000, 1);
+      await vi.waitFor(() => expect(provider.delete).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(40_000);
+      const result = await done;
+      expect(result.errorCount).toBe(1);
+      expect(provider.delete).toHaveBeenCalledTimes(1);
+      // The compensation restores a stripped guard on a final failure.
+      expect(terminal).toEqual([true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('inside the deadline, only the last attempt is final', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const { provider, terminal, done } = run(600_000, 1);
+      await vi.waitFor(() => expect(provider.delete).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(60_000);
+      await done;
+      expect(terminal).toEqual([false, false, false, true]);
     } finally {
       vi.useRealTimers();
     }

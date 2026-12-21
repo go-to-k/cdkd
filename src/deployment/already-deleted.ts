@@ -4,6 +4,7 @@ import { isInterruptedWaitError } from '../provisioning/interrupt-watch.js';
 import { isMarkedNotGone } from '../provisioning/not-gone.js';
 import { isWaitAbandonedError } from '../provisioning/wait-abandoned.js';
 import { isMarkedNonRetryable } from './retryable-errors.js';
+import { enclosingDeadlineExpired } from './resource-deadline.js';
 
 /**
  * Whether a failed DELETE means its resource is already gone, so the caller
@@ -15,7 +16,10 @@ import { isMarkedNonRetryable } from './retryable-errors.js';
  * text: a user abort (#2053), a deliberate refusal marked non-retryable
  * (#2301), an abandoned wait (#3236), a provider's "not my not-found"
  * (#5228) and a final-snapshot failure, whose poll NotFound is the
- * snapshot's, not the resource's.
+ * snapshot's, not the resource's. So is any failure surfacing after an
+ * enclosing `--resource-timeout` fired (go-to-k/cdkd#8836): a retry loop it
+ * stopped rethrows its last refusal, which never proves the resource gone;
+ * the record stays for the next run to settle.
  *
  * @param message the failure's text as the caller renders it
  *   (`describeAwsFailure(error).detail`).
@@ -36,6 +40,7 @@ export function mayReadAsAlreadyDeleted(error: unknown): boolean {
     !isFinalSnapshotError(error) &&
     !isMarkedNonRetryable(error) &&
     !isWaitAbandonedError(error) &&
-    !isMarkedNotGone(error)
+    !isMarkedNotGone(error) &&
+    !enclosingDeadlineExpired()
   );
 }

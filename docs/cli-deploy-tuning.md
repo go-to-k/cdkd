@@ -89,9 +89,14 @@ to bump the budget for this resource type only, or --verbose to see the
 underlying provider activity.
 ```
 
-After the timeout, cdkd sends no new attempt for that operation: a retry that
-was waiting stops. An AWS call already in flight when the timeout fired may
-still finish on the AWS side.
+After the timeout, cdkd's own retry of that operation sends no new attempt,
+and neither do `cdkd destroy`'s delete loop and the EC2 security group and VPC
+delete loops: a retry that was waiting stops, and one whose wait would end past
+the timeout gives up at once. An AWS call already in flight when the timeout
+fired may still finish on the AWS side, and some providers' own retry loops
+may still send further attempts
+([#8837](https://github.com/go-to-k/cdkd/issues/8837)). A rollback that follows
+keeps its own retries.
 
 ### Value format
 

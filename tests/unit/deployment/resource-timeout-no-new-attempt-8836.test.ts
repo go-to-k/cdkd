@@ -5,6 +5,8 @@ import {
 } from '../../../src/deployment/resource-deadline.js';
 import { withRetry } from '../../../src/deployment/retry.js';
 import { retryWhileInUse } from '../../../src/deployment/superseded-resources.js';
+import { performRollback } from '../../../src/deployment/deploy-engine/rollback/perform.js';
+import { enclosingDeadlineExpired } from '../../../src/deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#8836: once the per-resource deadline (`--resource-timeout`) has
@@ -53,7 +55,7 @@ describe('withRetry under an expired --resource-timeout (#8836)', () => {
           throw dependencyViolation();
         },
         'Sg1',
-        { sleep: async () => {} }
+        { stopAtResourceDeadline: true, sleep: async () => {} }
       )
     );
     await expect(inner).rejects.toThrow('dependent object');
@@ -69,7 +71,7 @@ describe('withRetry under an expired --resource-timeout (#8836)', () => {
           throw dependencyViolation();
         },
         'Sg1',
-        { initialDelayMs: 5_000, maxRetries: 3, sleep: (ms) => delay(Math.min(ms, 20)) }
+        { stopAtResourceDeadline: true, initialDelayMs: 5_000, maxRetries: 3, sleep: (ms) => delay(Math.min(ms, 20)) }
       )
     );
     await expect(inner).rejects.toThrow('dependent object');
@@ -89,7 +91,7 @@ describe('withRetry under an expired --resource-timeout (#8836)', () => {
               throw dependencyViolation();
             },
             'Sg1',
-            { maxRetries: 2, initialDelayMs: 1, sleep: async () => {} }
+            { stopAtResourceDeadline: true, maxRetries: 2, initialDelayMs: 1, sleep: async () => {} }
           ),
         { warnAfterMs: 60_000, timeoutMs: 120_000, onTimeout: () => new Error('deadline fired') }
       )
@@ -106,7 +108,7 @@ describe('withRetry under an expired --resource-timeout (#8836)', () => {
           throw dependencyViolation();
         },
         'Sg1',
-        { maxRetries: 2, initialDelayMs: 1, sleep: async () => {} }
+        { stopAtResourceDeadline: true, maxRetries: 2, initialDelayMs: 1, sleep: async () => {} }
       )
     ).rejects.toThrow('dependent object');
     expect(calls).toBe(3);
@@ -135,24 +137,93 @@ describe('sleepWithinDeadline (#8836)', () => {
     expect(slept).toEqual([5_000]);
   });
 
-  it('inside a deadline sleeps at most what is left and answers false once it fired', async () => {
-    let answer: boolean | undefined;
+  it('inside a deadline answers false at once when the deadline would pass during the wait', async () => {
     const slept: number[] = [];
+    let answer: boolean | undefined;
+    await withResourceDeadline(
+      async () => {
+        answer = await sleepWithinDeadline(60_000, async (ms) => void slept.push(ms));
+      },
+      { warnAfterMs: 10_000, timeoutMs: 30_000, onTimeout: () => new Error('deadline fired') }
+    );
+    expect(answer).toBe(false);
+    expect(slept).toEqual([]);
+  });
+
+  it('inside a deadline sleeps a wait that ends first and answers true', async () => {
+    const slept: number[] = [];
+    let answer: boolean | undefined;
+    await withResourceDeadline(
+      async () => {
+        answer = await sleepWithinDeadline(5, async (ms) => {
+          slept.push(ms);
+          await delay(ms);
+        });
+      },
+      { warnAfterMs: 10_000, timeoutMs: 30_000, onTimeout: () => new Error('deadline fired') }
+    );
+    expect(answer).toBe(true);
+    expect(slept).toEqual([5]);
+  });
+
+  it('answers false when the deadline fired during the wait', async () => {
+    let answer: boolean | undefined;
     await expect(
       withResourceDeadline(
         async () => {
-          answer = await sleepWithinDeadline(60_000, async (ms) => {
-            slept.push(ms);
-            await delay(ms);
-          });
-          await delay(50);
+          // The deadline is 30 ms; the injected sleep outlives it although
+          // the asked wait (20 ms) did not.
+          answer = await sleepWithinDeadline(20, () => delay(60));
+          await delay(10);
         },
         { warnAfterMs: 10, timeoutMs: 30, onTimeout: () => new Error('deadline fired') }
       )
     ).rejects.toThrow('deadline fired');
     await delay(80);
-    expect(slept).toHaveLength(1);
-    expect(slept[0]).toBeLessThanOrEqual(30);
     expect(answer).toBe(false);
+  });
+});
+
+describe('what keeps its retries inside an expired deadline (#8836)', () => {
+  it('a withRetry not timed by the deadline (a provider cleanup) still retries', async () => {
+    let calls = 0;
+    const { inner } = await underExpiringDeadline(() =>
+      withRetry(
+        async () => {
+          calls++;
+          await delay(60);
+          throw dependencyViolation();
+        },
+        'Cleanup',
+        { maxRetries: 2, initialDelayMs: 1, sleep: async () => {} }
+      )
+    );
+    await expect(inner).rejects.toThrow('dependent object');
+    expect(calls).toBe(3);
+  });
+
+  it("the deploy's automatic rollback runs outside the deadline it inherits", async () => {
+    // A nested child's rollback runs inside its parent row's deadline; the
+    // first thing performRollback reads records what the rollback sees.
+    let seenExpired: boolean | undefined;
+    const deps = {
+      secretsRun: () => {
+        seenExpired = enclosingDeadlineExpired();
+        throw new Error('stop here');
+      },
+    } as unknown as Parameters<typeof performRollback>[0];
+    const { inner } = await underExpiringDeadline(async () => {
+      await delay(60);
+      expect(enclosingDeadlineExpired()).toBe(true);
+      return performRollback(
+        deps,
+        [{ logicalId: 'A' }] as unknown as Parameters<typeof performRollback>[1],
+        {},
+        'S',
+        {} as Parameters<typeof performRollback>[4]
+      );
+    });
+    await expect(inner).rejects.toThrow('stop here');
+    expect(seenExpired).toBe(false);
   });
 });
