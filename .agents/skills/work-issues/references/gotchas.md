@@ -40,14 +40,16 @@
 - **AWS credentials expiring mid-run PAUSE the run**: ask the maintainer to run
   `aws-relogin` (never `aws login` or written credentials) and arm a background
   until-loop on the probe below to resume. Expiry, or an `aws login` session past ~12 h, may refuse only Cloud Control,
-  SSM instance associations and calls a service forwards (an ACM-certificate ELB
-  listener: bare `AccessDenied`, CloudTrail shows ACM's KMS `CreateGrant`),
-  not STS/EC2/S3/Logs: on a token or caller-credential
+  CloudFormation (its describe calls still answer), SSM instance associations
+  and calls a service forwards (an ACM-certificate ELB listener: bare
+  `AccessDenied`, CloudTrail shows ACM's KMS `CreateGrant`; an
+  `iam:CreateServiceLinkedRole` denial the policy simulator allows), not
+  STS/EC2/S3/Logs: on a token, caller-credential or such
   refusal run `aws cloudcontrol list-resources --type-name
   AWS::EC2::PlacementGroup --region us-east-1` first (#7132 run). The PARENT
   runs it before DISPATCHING any AWS lane and before its OWN first CC
-  measurement — `sts get-caller-identity` passes on expiry (#7683 batch 9,
-  #8105). A lane brief carries it before
+  measurement — `sts get-caller-identity` passes on expiry
+  (#8105). A lane brief carries it before
   EACH phase, and a stop on "security token invalid" (#7538).
 - **A usage-limit interruption need not end the run: leave a one-shot checkpoint
   at the reset time**, scheduled when the limit is ANNOUNCED.

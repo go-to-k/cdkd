@@ -130,7 +130,9 @@ The user provides a kebab-case test name (e.g., `ses-email-identity`,
      Enforced by `tests/unit/scripts/integ-verify-signal-traps.test.ts` (#1097).
 
      cleanup must `node "${LOCAL_DIST}" state destroy`, delete
-     the AWS resources by deterministic name, remove the `state.json` + `lock.json`,
+     the AWS resources THIS run made (the ids its state records, or names derived
+     from the run's stack and region; a fixed name alone also matches another
+     run's copy, #8822), remove the `state.json` + `lock.json`,
      and **sweep `/aws/lambda/${STACK}*` log groups** (Lambda auto-creates them on
      invoke and neither CFn nor cdkd deletes them — leaving them counts as an
      orphan; a Lambda logging to an explicit LogGroup takes an explicit role
