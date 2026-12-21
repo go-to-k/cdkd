@@ -58,8 +58,6 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::IoTSiteWise::Asset.AssetHierarchies *.Id',
       'AWS::IoTSiteWise::Asset.AssetProperties *.Id',
       'AWS::IoTSiteWise::AssetModel.AssetModelHierarchies *.Id',
-      'AWS::MediaPackageV2::OriginEndpoint.HlsManifests *.Url',
-      'AWS::MediaPackageV2::OriginEndpoint.LowLatencyHlsManifests *.Url',
       'AWS::RDS::DBCluster.MasterUserSecret SecretArn',
       'AWS::RDS::DBInstance.MasterUserSecret SecretArn',
       'AWS::Route53Resolver::FirewallRuleGroup.FirewallRules *.FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId *.FirewallThreatProtectionId *.Status',

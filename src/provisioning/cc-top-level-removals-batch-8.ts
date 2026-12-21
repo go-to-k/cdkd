@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_12, RESET_12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_11, RESET_11, refused11, refusedViaCc11 } from './cc-top-level-removals-batch-11.js';
 import {
   ALARM_10,
@@ -247,7 +248,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
     },
   ],
   ['AWS::DAX::ParameterGroup', { ParameterNameValues: KEPT }],
-  ['AWS::DMS::EventSubscription', { EventCategories: RESET, SourceType: KEPT }],
+  [
+    'AWS::DMS::EventSubscription',
+    { Enabled: KEPT_12, Tags: RESET_12, EventCategories: RESET, SourceType: KEPT },
+  ],
   [
     'AWS::DeviceFarm::DevicePool',
     {
@@ -408,7 +412,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   ['AWS::FraudDetector::Variable', { Description: KEPT, Tags: RESET, VariableType: KEPT }],
   [
     'AWS::ImageBuilder::InfrastructureConfiguration',
-    { Description: RESET, InstanceTypes: RESET, ResourceTags: RESET, Tags: RESET },
+    {
+      InstanceMetadataOptions: RESET_12,
+      Logging: RESET_12,
+      Placement: RESET_12,
+      SecurityGroupIds: RESET_12,
+      SnsTopicArn: RESET_12,
+      SubnetId: RESET_12,
+      TerminateInstanceOnCompletion: RESET_12,
+      TerminateInstanceOnFailure: RESET_12,
+      Description: RESET,
+      InstanceTypes: RESET,
+      ResourceTags: RESET,
+      Tags: RESET,
+    },
   ],
   [
     'AWS::Lambda::Function',

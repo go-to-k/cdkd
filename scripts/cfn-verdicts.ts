@@ -252,6 +252,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'remove Weight from a weighted Route 53 record, the IAM role name from a directory-joined RDS cluster, or Description from an unchanged OpenSearch Serverless policy',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-12',
+    file: 'src/provisioning/cc-top-level-removals-batch-12.ts',
+    subject: 'the twelfth #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals',
+    kind: 'plan-time',
+    measuredOn: '2026-12-21',
+    evidence: '#8040',
+    remeasure: 'remove Values from a Connect predefined attribute, Maintenance from a MediaConnect flow or TemplateBody from an IoT provisioning template',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:

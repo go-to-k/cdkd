@@ -147,6 +147,8 @@ describe('delete a retained reference before its target (#8260)', () => {
       ['AWS::KinesisVideo::Stream.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
       ['AWS::Logs::LogAnomalyDetector.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
       ['AWS::DocDB::DBCluster.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      // #8040 batch 12: a caller-supplied SRT stream identifier, not a resource reference.
+      ['AWS::MediaConnect::FlowOutput.StreamId', undefined],
       // #8040 batch 10.
       ['AWS::ApiGatewayV2::Stage.DeploymentId', ['AWS::ApiGatewayV2::Deployment', 'abc1234', 'abcdefghij|abc1234']],
       ['AWS::ApiGatewayV2::Stage.ClientCertificateId', ['AWS::ApiGateway::ClientCertificate', 'cert12', 'cert12']],

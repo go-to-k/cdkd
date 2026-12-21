@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-9 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { refused11 } from './cc-top-level-removals-batch-11.js';
 import {
   APPSYNC_RESOLVER_10,
@@ -172,7 +173,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       Tags: RESET_9,
     },
   ],
-  ['AWS::Bedrock::RetrievalInstruction', { Description: RESET_9 }],
+  ['AWS::Bedrock::RetrievalInstruction', { Tags: RESET_12, Description: RESET_9 }],
   [
     'AWS::DocDB::DBCluster',
     {
@@ -360,7 +361,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       WebsiteConfiguration: RESET_10,
     },
   ],
-  ['AWS::S3Tables::TableBucket', { StorageClassConfiguration: KEPT_9, Tags: RESET_9 }],
+  [
+    'AWS::S3Tables::TableBucket',
+    { UnreferencedFileRemoval: KEPT_12, StorageClassConfiguration: KEPT_9, Tags: RESET_9 },
+  ],
   ['AWS::S3Vectors::VectorBucket', { LoggingConfiguration: LOGGING_8389, Tags: RESET_9 }],
   ['AWS::SSM::Parameter', { DataType: KEPT_9, Tags: RESET_9 }],
   ['AWS::ServiceDiscovery::HttpNamespace', { Description: RESET_9, Tags: RESET_9 }],
@@ -397,6 +401,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::WellArchitected::Workload',
     {
+      Industry: KEPT_12,
+      ReviewOwner: refused12(
+        'Well-Architected rejects removal of an assigned review owner as an invalid owner acknowledgement',
+        'keep ReviewOwner or specify a new owner'
+      ),
       AccountIds: KEPT_9,
       ArchitecturalDesign: KEPT_9,
       AwsRegions: KEPT_9,

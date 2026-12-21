@@ -66,20 +66,11 @@
  * the AWS readback overlaid with the record.
  */
 import { KEPT_10, RESET_10, refused10 } from './cc-top-level-removals-batch-10.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
+import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
 import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from './cc-top-level-removals-batch-2.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from './cc-top-level-removals-batch-3.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from './cc-top-level-removals-batch-4.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_5 } from './cc-top-level-removals-batch-5.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_6 } from './cc-top-level-removals-batch-6.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from './cc-top-level-removals-batch-7.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_8 } from './cc-top-level-removals-batch-8.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_10 } from './cc-top-level-removals-batch-10.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_11 } from './cc-top-level-removals-batch-11.js';
-import { CC_TOP_LEVEL_REMOVALS_BATCH_11B } from './cc-top-level-removals-batch-11b.js';
+import { LATER_REMOVAL_BATCHES } from './cc-removal-batches.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 import type { MeasuredValueShape } from './cc-measured-removal-shape.js';
 
@@ -712,20 +703,7 @@ const BATCH_1_ROWS: ReadonlyArray<
 export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcRemovalMeasurement>>
-> = measuredTable(
-  BATCH_1_ROWS,
-  CC_TOP_LEVEL_REMOVALS_BATCH_2,
-  CC_TOP_LEVEL_REMOVALS_BATCH_3,
-  CC_TOP_LEVEL_REMOVALS_BATCH_4,
-  CC_TOP_LEVEL_REMOVALS_BATCH_5,
-  CC_TOP_LEVEL_REMOVALS_BATCH_6,
-  CC_TOP_LEVEL_REMOVALS_BATCH_7,
-  CC_TOP_LEVEL_REMOVALS_BATCH_8,
-  CC_TOP_LEVEL_REMOVALS_BATCH_9,
-  CC_TOP_LEVEL_REMOVALS_BATCH_10,
-  CC_TOP_LEVEL_REMOVALS_BATCH_11,
-  CC_TOP_LEVEL_REMOVALS_BATCH_11B
-);
+> = measuredTable(BATCH_1_ROWS, ...LATER_REMOVAL_BATCHES);
 
 /**
  * Whether the top-level required pre-flight (`./top-level-required.ts`)

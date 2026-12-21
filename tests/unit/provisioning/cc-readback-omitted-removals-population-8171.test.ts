@@ -199,9 +199,13 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
 
   it('refuses no removal of a value equal to the schema default, spelled as JSON or as text', () => {
     let checked = 0;
+    let provenance = 0;
     const refused: string[] = [];
     for (const { type, property } of population) {
-      if (owner(type, property) !== 'provenance') continue;
+      // #8040 moves defaults such as RoleAlias.CredentialDurationSeconds to
+      // the ledger. Keep exercising their JSON and text spellings there too.
+      const by = owner(type, property);
+      if (by !== 'provenance' && by !== 'ledger') continue;
       const defaults = TOP_LEVEL_DEFAULTS.get(type);
       if (defaults === undefined || !Object.hasOwn(defaults, property)) continue;
       const fallback = defaults[property];
@@ -210,6 +214,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
       for (const value of spellings) {
         if (value === null || (Array.isArray(value) && value.length === 0)) continue;
         checked++;
+        if (by === 'provenance') provenance++;
         const hit = refusals(type, property, {
           provisionedBy: 'cc-api',
           properties: { [property]: value },
@@ -220,6 +225,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
       }
     }
     expect(checked).toBeGreaterThanOrEqual(80);
+    expect(provenance).toBeGreaterThan(0);
     expect(refused).toEqual([]);
   });
 

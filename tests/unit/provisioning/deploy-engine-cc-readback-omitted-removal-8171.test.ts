@@ -542,9 +542,9 @@ describe('a generated sample of the population through both entry points (#8171)
   const { FALLBACK_NAME_RULES } = await import('../../../src/provisioning/resource-name/fallback-rules.js');
   const { removalMeasuredToReplace } = await import('../../../src/analyzer/replacement-rules/removal-arm.js');
   const VALUE = 'cdkd-8171-sample';
-  // Every 150th row the module would refuse once proven: spread over the population.
-  const rows: Array<{ type: string; property: string }> = [];
-  let n = 0;
+  // #8040 shrinks the pool as removals are measured. Sample across the
+  // remaining population after filtering so the coverage floor stays fixed.
+  const candidates: Array<{ type: string; property: string }> = [];
   for (const type of tier2) {
     // A type cdkd names itself (#5095) gets a generated name on `template(type, {})`
     // that this sample's record lacks, a record no deploy writes (cdkd records the
@@ -566,9 +566,12 @@ describe('a generated sample of the population through both entry points (#8171)
       if (skip.has(property) || removalMeasuredToReplace(type, [property], VALUE)) continue;
       const proven = { provisionedBy: 'cc-api' as const, properties: { [property]: VALUE }, observedProperties: {}, ccReadModelOmittedKeys: [property] };
       if (!decideCcReadbackOmittedRemoval(type, property, proven).refused) continue;
-      if (n++ % 150 === 0) rows.push({ type, property });
+      candidates.push({ type, property });
     }
   }
+
+  const stride = Math.max(1, Math.floor(candidates.length / 20));
+  const rows = candidates.filter((_, index) => index % stride === 0);
 
   it('samples enough rows', () => {
     expect(rows.length).toBeGreaterThanOrEqual(20);
