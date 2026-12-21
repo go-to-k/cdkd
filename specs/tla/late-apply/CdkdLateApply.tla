@@ -52,15 +52,15 @@
          unapplied-update.ts:179, #8724; a value the record copied from
          an AWS read keeps the read: assumption A8).  MarkUnsettled = TRUE (main): the result
          names P (`leftUnsettled`, update.ts:882), and the record marks it
-         (update-in-place.ts:702, :905; replay-retry.ts:569).
+         (update-in-place.ts:702, :905; replay-retry.ts:609).
        - an already-unsettled P stays unsettled unless a read after the
-         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:472;
+         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:477;
          update-in-place.ts:689; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
        the forward record is saved, the journal keeps the pre-deploy record).
-     Revert  (replay-revert.ts:775, :791, :828, desired = the restored record, previous
+     Revert  (replay-revert.ts:832, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
        (classify.ts:585); ClassifyGate = TRUE (main) keeps a record naming
@@ -142,7 +142,7 @@
    route), re-sender or confirmation (`MarkUnsettled`, `Resend`, `Confirm`
    FALSE).  `ProveRemoval` = TRUE (main): a removed
    unsettled P stays unsettled unless the read shows it gone (the provider's
-   removal verdict, unsettled-convergence.ts:571); FALSE: main before the fix,
+   removal verdict, unsettled-convergence.ts:576); FALSE: main before the fix,
    which skipped a name the template omits.
      SettledShown  right after a deploy's update of an unsettled P (`fresh`;
                    the proof runs only then), a record naming P settled
