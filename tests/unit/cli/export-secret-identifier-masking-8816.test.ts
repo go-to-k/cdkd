@@ -234,6 +234,35 @@ describe('IMPORT failure text masks a credential identifier CloudFormation quote
     expect(inspect(error, { depth: 10 })).not.toContain(KEY);
   });
 
+  it('rethrows a fresh, masked error when a field can be neither masked nor dropped', async () => {
+    const client = cfn({
+      CreateChangeSetCommand: () => ({}),
+      DescribeChangeSetCommand: () => ({ Status: 'CREATE_COMPLETE', ExecutionStatus: 'AVAILABLE' }),
+      ExecuteChangeSetCommand: () => {
+        const sdkError = new Error(QUOTING);
+        Object.defineProperty(sdkError, 'detail', {
+          value: QUOTING,
+          enumerable: true,
+          writable: false,
+          configurable: false,
+        });
+        throw sdkError;
+      },
+      DescribeStackEventsCommand: () => ({ StackEvents: [] }),
+      DeleteChangeSetCommand: () => ({}),
+    });
+    const error = await submitImportChangeSet(
+      client,
+      'S',
+      { Resources: {} },
+      [KEY_IMPORT],
+      []
+    ).catch((e: unknown) => e as Error);
+    expect(error).toBeInstanceOf(Error);
+    expect(error?.message).toBe(`Resource with identifier ${MASKED} could not be found`);
+    expect(inspect(error, { depth: 10 })).not.toContain(KEY);
+  });
+
   it('each per-resource ResourceStatusReason in the execute-failure summary', async () => {
     const client = cfn({
       CreateChangeSetCommand: () => ({}),

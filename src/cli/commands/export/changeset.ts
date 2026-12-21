@@ -444,24 +444,36 @@ export async function submitImportChangeSet(
  */
 function withSecretsMasked(err: unknown, secrets: readonly string[]): unknown {
   if (secrets.length === 0 || !(err instanceof Error)) return err;
-  err.message = maskSecretSegmentsDeep(err.message, secrets);
-  if (typeof err.stack === 'string') err.stack = maskSecretSegmentsDeep(err.stack, secrets);
+  const message = maskSecretSegmentsDeep(err.message, secrets);
+  const stack =
+    typeof err.stack === 'string' ? maskSecretSegmentsDeep(err.stack, secrets) : undefined;
+  // A field the walk cannot copy (a cyclic HTTP response) or cannot rewrite
+  // (read-only) is dropped; one that cannot be dropped either makes the whole
+  // error unsafe to rethrow, so a fresh one carries the masked text instead.
+  let sealed = false;
   const fields = err as unknown as Record<string, unknown>;
-  for (const key of Object.keys(fields)) {
-    // A field the walk cannot copy (a cyclic HTTP response, a read-only
-    // property) must not replace the real failure: drop it instead, and leave
-    // it only when it cannot be dropped either.
+  for (const key of ['message', 'stack', ...Object.keys(fields)]) {
+    if (!Object.hasOwn(fields, key)) continue;
     try {
-      fields[key] = maskSecretSegmentsDeep(fields[key], secrets);
+      fields[key] =
+        key === 'message'
+          ? message
+          : key === 'stack'
+            ? stack
+            : maskSecretSegmentsDeep(fields[key], secrets);
     } catch {
       try {
         delete fields[key];
       } catch {
-        // Non-configurable: nothing more can be done without losing `err`.
+        sealed = true;
       }
     }
   }
-  return err;
+  if (!sealed) return err;
+  const fresh = new Error(message);
+  fresh.name = maskSecretSegmentsDeep(String(err.name), secrets);
+  if (stack !== undefined) fresh.stack = stack;
+  return fresh;
 }
 
 /**
