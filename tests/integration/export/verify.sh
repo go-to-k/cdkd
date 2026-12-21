@@ -220,6 +220,17 @@ assert_composite_id_plan() {
   # `[ApiId, StageName]` splitter), not a pre-delete + re-CREATE row.
   assert_plan_identifier "${log}" 'AWS::ApiGatewayV2::Stage' \
     '\(AWS::ApiGatewayV2::Stage\) ← ApiId=[a-z0-9]+, StageName="\$default"'
+  # Issues #3414 / #8816: the API by the recorded `Arn` (its physical id is the
+  # bare apiId), the key by its composite `[ApiId, ApiKeyId]`. The key id IS the
+  # credential, so the plan prints it masked to its last four characters.
+  assert_plan_identifier "${log}" 'AWS::AppSync::GraphQLApi' \
+    '\(AWS::AppSync::GraphQLApi\).*Arn=arn:aws:appsync:[a-z0-9-]+:[0-9]+:apis/[a-z0-9]+'
+  assert_plan_identifier "${log}" 'AWS::AppSync::ApiKey' \
+    '\(AWS::AppSync::ApiKey\).*ApiId=[a-z0-9]+, ApiKeyId="\*\*\*\*[a-z0-9]{4}"'
+  if grep -qE 'da2-[a-z0-9]{8,}' "${log}"; then
+    echo "[verify] FAIL: the export log carries an unmasked AppSync API key"
+    exit 1
+  fi
   # The pre-delete listing's row shape is `<id> (<Type>) — physicalId: <id>`.
   # Sentinel: the fixture's IAM::Policy IS such a row, so a reworded row
   # cannot turn the absence check below into a silent pass.
@@ -329,10 +340,9 @@ echo "[verify] step 1: install + build cdkd"
 cd "${TEST_DIR}"
 # The versioned state bucket keeps every prior `state.json` readable, so the
 # run sweeps the stack prefix's object versions (cleanup purges noncurrent, the
-# success path sweeps everything and asserts zero). No resource in this fixture
-# records a secret today — the AppSync API key issue #3414 briefly added did,
-# and the sweep it introduced is kept so the class stays closed for whatever
-# is added next. Sourced before the trap is installed so `cleanup` can call it.
+# success path sweeps everything and asserts zero). The AppSync API key
+# (issues #3414, #8816) records a secret. Sourced before the trap is installed
+# so `cleanup` can call it.
 . ../s3-versions.sh
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 NOPHASE2_STATE_PREFIX="$(s3_stack_prefix "${NOPHASE2_STACK}" "${REGION}")"
@@ -395,9 +405,8 @@ cleanup() {
     sweep_site_handler_logs >/dev/null || true
   fi
   # The state bucket is versioned, so every `state.json` write leaves a
-  # readable prior version behind (no secret-bearing resource is in the
-  # fixture today; the sweep is kept for the class — see the note at the
-  # helper's `source`). Purge the NONCURRENT versions from every exit path —
+  # readable prior version behind, and the AppSync API key's record holds the
+  # key (see the note at the helper's `source`). Purge the NONCURRENT versions from every exit path —
   # AFTER the failure-arm
   # destroy above, whose state deletion is what makes the last `state.json`
   # noncurrent (a purge placed before it would leave exactly that version).
@@ -707,7 +716,8 @@ print(" ".join(r["physicalId"] for k, r in rs.items() if k.startswith("Bucket") 
     # + Lambda::Permission, exercising COMPOSITE_ID_SPLITTERS end-to-end.
     # + the four issue #1771 / #1691 EC2 & Lambda composite types.
     for needed in 'AWS::ApiGatewayV2::Api' 'AWS::ApiGatewayV2::Integration' 'AWS::ApiGatewayV2::Route' 'AWS::Lambda::Permission' \
-                  'AWS::EC2::Route' 'AWS::EC2::EIP' 'AWS::EC2::VPCGatewayAttachment' 'AWS::Lambda::EventInvokeConfig'; do
+                  'AWS::EC2::Route' 'AWS::EC2::EIP' 'AWS::EC2::VPCGatewayAttachment' 'AWS::Lambda::EventInvokeConfig' \
+                  'AWS::AppSync::GraphQLApi' 'AWS::AppSync::ApiKey'; do
       if ! grep -q "${needed}" <<<"${RESOURCES}"; then
         echo "[verify] FAIL: ${needed} not found in CFn stack (composite-id splitter regression)"
         exit 1

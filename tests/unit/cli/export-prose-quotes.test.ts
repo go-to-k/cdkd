@@ -51,9 +51,9 @@ const ALLOWED_HAND_QUOTES: Readonly<Record<string, { count: number; reason: stri
   'compositeIdentifier.field': { count: 1, reason: "a field name from cdkd's own registry" },
   f: { count: 1, reason: "a primaryIdentifier field AWS's DescribeType schema declares" },
   resourceType: {
-    count: 2,
+    count: 1,
     reason:
-      "printed in a blocked-resource reason, and safe there: one site runs only on a CFN_IMPORT_REFUSED_DESPITE_REGISTRY hit, so the type is one of that table's cdkd literals; the other only after DescribeType answered, so it is a registry type name AWS accepted",
+      'printed in a blocked-resource reason, and safe there: it runs only after DescribeType answered, so it is a registry type name AWS accepted',
   },
   // The operator-typed values (a stack argument, --stack-region, a template
   // path, --cfn-child-stack-name, --parameter, the state bucket) left this

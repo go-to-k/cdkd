@@ -67,11 +67,7 @@ export {
   blockedMigrationTail,
   groupBlockedReasons,
 } from './export/import-plan.js';
-export {
-  cfnRefusesImportDespiteRegistry,
-  physicalIdIsNotImportIdentifier,
-  fetchPrimaryIdentifier,
-} from './export/type-schema.js';
+export { physicalIdIsNotImportIdentifier, fetchPrimaryIdentifier } from './export/type-schema.js';
 export {
   parseParameterOverrides,
   resolveTemplateParameters,
@@ -182,11 +178,10 @@ export function createExportCommand(): Command {
     .option(
       '--skip-import-support-preflight',
       'Skip the pre-flight that refuses resource types whose CloudFormation registry ' +
-        'schema says CFn cannot IMPORT them (no read handler AND NON_PROVISIONABLE), AND ' +
-        "cdkd's short list of types measured refused by CreateChangeSet despite their " +
-        'registry schema (AWS::AppSync::GraphQLApi), and let CreateChangeSet answer ' +
-        "instead. Neither check is AWS's supported-for-import list, so this is the escape " +
-        'hatch for a type AWS has since made importable. Expect the changeset to be ' +
+        'schema says CFn cannot IMPORT them (no read handler AND NON_PROVISIONABLE), ' +
+        "and let CreateChangeSet answer instead. The check is not AWS's " +
+        'supported-for-import list, so this is the escape hatch for a type AWS has ' +
+        'since made importable. Expect the changeset to be ' +
         'rejected if the check was right.',
       false
     )

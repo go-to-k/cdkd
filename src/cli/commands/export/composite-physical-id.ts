@@ -217,19 +217,16 @@ export interface CompositePhysicalIdIdentifier {
  * `sgr-02345615af6d2db0d`, with `Ref` and `Fn::GetAtt .Id` both returning that
  * same value.
  *
- * All five declare a `read` handler. For four of them CFn genuinely does accept
- * the IMPORT — unlike `AWS::Glue::Table`, the type issue #1659's title names,
- * which CFn rejects outright (see {@link typeIsImportUnsupported}). The fifth,
- * `AWS::AppSync::GraphQLApi`, is measured REFUSED despite its read handler
- * (see {@link CFN_IMPORT_REFUSED_DESPITE_REGISTRY}), so its row below is
- * reachable only under `--skip-import-support-preflight`.
+ * All five declare a `read` handler and CFn accepts each in an IMPORT —
+ * unlike `AWS::Glue::Table`, the type issue #1659's title names, which CFn
+ * rejects outright (see {@link typeIsImportUnsupported}).
+ * `AWS::AppSync::GraphQLApi` was refused despite its read handler on
+ * 2026-09-18 (issue #3414) and accepted by 2026-12-21 (issue #8816).
  */
 export const COMPOSITE_PHYSICAL_ID_IDENTIFIERS: Record<string, CompositePhysicalIdIdentifier> = {
   // cdkd stores the bare `<apiId>` (appsync-provider.ts's `createGraphQLApi`)
   // and records the API ARN as the `Arn` attribute. See the table above for
-  // why the entry tolerates a schema that still reports `ApiId`. Reachable
-  // ONLY under `--skip-import-support-preflight`: the measured refusal list
-  // blocks the type before identifier resolution by default.
+  // why the entry tolerates a schema that still reports `ApiId`.
   'AWS::AppSync::GraphQLApi': recordedArnIdentifier({
     resourceType: 'AWS::AppSync::GraphQLApi',
     field: 'Arn',

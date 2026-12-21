@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vite-plus/test';
 import {
   buildImportPlan,
-  cfnRefusesImportDespiteRegistry,
   COMPOSITE_PHYSICAL_ID_IDENTIFIER_TYPES,
   hasCompositePhysicalIdIdentifier,
   resolveCompositePhysicalIdIdentifier,
@@ -1713,46 +1712,15 @@ describe('buildImportPlan — AWS::AppSync::GraphQLApi / ::ApiKey (issue #3414)'
         },
       },
     };
-    // Under the bypass flag: the measured refusal below blocks the API by
-    // default, and the identifier resolution is what this case pins.
+    // No bypass flag: CloudFormation accepts the type in an IMPORT changeset
+    // (measured 2026-12-21, issue #8816), so nothing blocks it by default.
     const plan = await buildImportPlan(state, template, cfnClientFor(), 'MyStack', {
       recreateImportUnsupported: true,
-      skipImportSupportPreflight: true,
     });
     expect(plan.blocked).toEqual([]);
     expect(plan.phase1Imports).toHaveLength(1);
     expect(plan.phase1Imports[0]!.resourceIdentifier).toEqual({ Arn: GRAPHQL_API_ARN });
     expect(plan.phase1Imports[0]!.propertiesOverlay).toEqual({});
-  });
-
-  it('blocks the API up front from the MEASURED refusal list although its registry passes the read-handler pre-flight', async () => {
-    // us-east-1, 2026-09-18, the `export` integ fixture: registry FULLY_MUTABLE
-    // with a full handler set, and CreateChangeSet --change-set-type IMPORT
-    // still answered `ResourceTypes [AWS::AppSync::GraphQLApi] are not
-    // supported for Import` — after the lock. The heuristic is necessary, not
-    // sufficient, so the type is blocked before any of that happens.
-    expect(cfnRefusesImportDespiteRegistry('AWS::AppSync::GraphQLApi')).toMatch(/measured against AWS/);
-    // The key is NOT on the list: a standalone IMPORT changeset carrying one
-    // reached CREATE_COMPLETE the same day.
-    expect(cfnRefusesImportDespiteRegistry('AWS::AppSync::ApiKey')).toBeUndefined();
-    const state = stateWith({
-      Api: {
-        resourceType: 'AWS::AppSync::GraphQLApi',
-        physicalId: GRAPHQL_API_ID,
-        attributes: { Arn: GRAPHQL_API_ARN },
-      },
-    });
-    const template = {
-      Resources: { Api: { Type: 'AWS::AppSync::GraphQLApi', Properties: { Name: 'my-api' } } },
-    };
-    const plan = await buildImportPlan(state, template, cfnClientFor(), 'MyStack');
-    expect(plan.phase1Imports).toEqual([]);
-    expect(plan.blocked).toHaveLength(1);
-    expect(plan.blocked[0]!.reason).toMatch(/measured against AWS/);
-    expect(plan.blocked[0]!.reason).toMatch(/--skip-import-support-preflight/);
-    // The registry stub DOES declare a read handler, so the older heuristic
-    // did not fire — the case that made the list necessary.
-    expect(plan.blocked[0]!.reason).not.toMatch(/declares no 'read' handler/);
   });
 
   it('blocks an AnomalyDetector up front, even with --skip-import-support-preflight: its physicalId is not the registry identifier (#4668)', async () => {

@@ -787,17 +787,16 @@ assert_eq "retained versioned DS versioned" "True" \
 # handler that takes the key past the IMPORT pre-flight for the first time),
 # and `cdkd export` had no resolution for either. This stack cannot be
 # exported end to end — `AWS::AppSync::GraphQLSchema` still has no read
-# handler and is NON_PROVISIONABLE, and CloudFormation REFUSES
-# `AWS::AppSync::GraphQLApi` for IMPORT although its registry declares a read
-# handler (measured 2026-09-18 by the `export` fixture; cdkd blocks it from a
-# measured list) — but the plan builder resolves every OTHER resource's
-# identifier before it reports the blockers, and a resolution failure is
-# reported as a blocker of its own ("could not resolve resource identifier").
-# So the assertion is on the blocked list: exactly those three (with the #7538 AuthGapApi), and no
-# DataSource / Resolver / ApiKey line among them — the key's composite
+# handler and is NON_PROVISIONABLE — but the plan builder resolves every OTHER
+# resource's identifier before it reports the blockers, and a resolution
+# failure is reported as a blocker of its own ("could not resolve resource
+# identifier"). So the assertion is on the blocked list: exactly the schema,
+# and no GraphQLApi / DataSource / Resolver / ApiKey line among them. Both APIs
+# (with the #7538 AuthGapApi) were blocked by name from 2026-09-18 until
+# CloudFormation accepted the type for IMPORT (#8816). The key's composite
 # `[ApiId, ApiKeyId]` resolution is what would have thrown before #3414.
 # `block migration` is the sentinel that proves the parse is live; if it ever
-# stops appearing (AWS makes both importable), the command exits 0 and the
+# stops appearing (AWS makes the schema importable), the command exits 0 and the
 # plan lines are asserted directly instead.
 echo "==> Phase 3b: cdkd export --dry-run resolves every AppSync identifier"
 set +e
@@ -822,7 +821,7 @@ if [ "${EXPORT_RC}" -eq 0 ]; then
   fi
   grep -qE '\(AWS::AppSync::GraphQLApi\).*Arn=arn:aws:appsync:' <<<"${EXPORT_OUT}" \
     || { echo "FAIL: export plan did not resolve the GraphQLApi identifier from the recorded Arn" >&2; exit 1; }
-  grep -qE "\(AWS::AppSync::ApiKey\).*ApiId=${API_ID}, ApiKeyId=da2-" <<<"${EXPORT_OUT}" \
+  grep -qE "\(AWS::AppSync::ApiKey\).*ApiId=${API_ID}, ApiKeyId=\"\\*\\*\\*\\*[a-z0-9]{4}\"" <<<"${EXPORT_OUT}" \
     || { echo "FAIL: export plan did not resolve the ApiKey composite identifier" >&2; exit 1; }
 else
   if ! grep -q 'block migration' <<<"${EXPORT_OUT}"; then
@@ -830,47 +829,47 @@ else
     printf '%s\n' "${EXPORT_OUT}" | sed 's/^/  /' >&2
     exit 1
   fi
-  for blocker in 'GraphQLSchema (AWS::AppSync::GraphQLSchema)' 'GraphQLApi (AWS::AppSync::GraphQLApi)' 'AuthGapApi (AWS::AppSync::GraphQLApi)'; do
+  for blocker in 'GraphQLSchema (AWS::AppSync::GraphQLSchema)'; do
     if ! grep -qF -- "- ${blocker}" <<<"${EXPORT_OUT}"; then
       echo "FAIL: the blocked list does not name ${blocker} (an expected blocker)" >&2
       printf '%s\n' "${EXPORT_OUT}" | sed 's/^/  /' >&2
       exit 1
     fi
   done
-  # "exactly those three" (the #7538 AuthGapApi is the third) is a COUNT, not the absence of a few strings: the
-  # thrown message carries the number of blocked resources, so pin it at three
-  # — a fourth blocker with any wording the loop below does not know (a masked
+  # "exactly the schema" is a COUNT, not the absence of a few strings: the
+  # thrown message carries the number of blocked resources, so pin it at one
+  # — a second blocker with any wording the loop below does not know (a masked
   # id, a row missing from state) would otherwise pass silently.
-  if ! grep -q '3 resource(s) block migration' <<<"${EXPORT_OUT}"; then
-    echo "FAIL: unexpected blocker count (expected exactly GraphQLSchema + GraphQLApi + AuthGapApi):" >&2
+  if ! grep -qE '(^|[^0-9])1 resource\(s\) block migration' <<<"${EXPORT_OUT}"; then
+    echo "FAIL: unexpected blocker count (expected exactly GraphQLSchema):" >&2
     printf '%s\n' "${EXPORT_OUT}" | grep -E 'block migration|^\s+- ' | sed 's/^/  /' >&2
     exit 1
   fi
-  # Blocked lines render as `  - <logicalId> (<type>): <reason>`; drop the two
-  # expected blockers BY LOGICAL ID so a genuine ApiKey / DataSource /
-  # Resolver failure cannot hide behind a type name quoted in their reasons.
-  # Break-test: the exclusion must actually REMOVE the two lines (it did not,
-  # before the ANSI strip above), or the loop below is comparing the whole
-  # output and the comment two lines up is a lie.
-  OTHER_LINES="$(printf '%s\n' "${EXPORT_OUT}" | grep -vE '^\s+- (GraphQLSchema|GraphQLApi) \(')"
-  if grep -qE '^\s+- (GraphQLSchema|GraphQLApi) \(' <<<"${OTHER_LINES}"; then
-    echo "FAIL: the blocked-line exclusion did not remove the expected blockers (ANSI or format drift)" >&2
+  # Blocked lines render as `  - <logicalId> (<type>): <reason>`; drop the
+  # expected blocker BY LOGICAL ID so a genuine GraphQLApi / ApiKey /
+  # DataSource / Resolver failure cannot hide behind a type name quoted in its
+  # reason. Break-test: the exclusion must actually REMOVE the line (it did
+  # not, before the ANSI strip above), or the loop below is comparing the
+  # whole output and the comment two lines up is a lie.
+  OTHER_LINES="$(printf '%s\n' "${EXPORT_OUT}" | grep -vE '^\s+- GraphQLSchema \(')"
+  if grep -qE '^\s+- GraphQLSchema \(' <<<"${OTHER_LINES}"; then
+    echo "FAIL: the blocked-line exclusion did not remove the expected blocker (ANSI or format drift)" >&2
     exit 1
   fi
-  if [ "$(printf '%s\n' "${EXPORT_OUT}" | grep -cE '^\s+- (GraphQLSchema|GraphQLApi) \(')" != "2" ]; then
-    echo "FAIL: expected exactly two anchored blocker lines in the plain output (format drift?)" >&2
+  if [ "$(printf '%s\n' "${EXPORT_OUT}" | grep -cE '^\s+- GraphQLSchema \(')" != "1" ]; then
+    echo "FAIL: expected exactly one anchored blocker line in the plain output (format drift?)" >&2
     printf '%s\n' "${EXPORT_OUT}" | grep -E -- '- ' | sed 's/^/  /' >&2
     exit 1
   fi
   for unresolved in 'could not resolve resource identifier' 'COMPOSITE_ID_SPLITTERS' \
-    'AWS::AppSync::ApiKey' 'AWS::AppSync::DataSource' 'AWS::AppSync::Resolver'; do
+    'AWS::AppSync::GraphQLApi' 'AWS::AppSync::ApiKey' 'AWS::AppSync::DataSource' 'AWS::AppSync::Resolver'; do
     if grep -qF -- "${unresolved}" <<<"${OTHER_LINES}"; then
       echo "FAIL: export --dry-run reports an unresolved identifier (${unresolved}):" >&2
       printf '%s\n' "${OTHER_LINES}" | grep -F -- "${unresolved}" | sed 's/^/  /' >&2
       exit 1
     fi
   done
-  echo "==> Phase 3b: only GraphQLSchema + GraphQLApi block the export (ApiKey / DataSource / Resolver identifiers resolved)"
+  echo "==> Phase 3b: only GraphQLSchema blocks the export (GraphQLApi / ApiKey / DataSource / Resolver identifiers resolved)"
 fi
 
 # --- Phase 4: destroy -------------------------------------------------------

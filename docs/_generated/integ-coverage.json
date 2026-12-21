@@ -940,10 +940,14 @@
       "resourceType": "AWS::AppSync::ApiKey",
       "integs": [
         "appsync",
+        "export",
         "import-migrate-appsync"
       ],
       "signals": {
         "appsync": [
+          "l1"
+        ],
+        "export": [
           "l1"
         ],
         "import-migrate-appsync": [
@@ -990,6 +994,7 @@
         "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-8",
         "drift-revert-readback-placeholders",
+        "export",
         "getatt-appsync-s3express-s3tables",
         "getatt-cloudtrail-appsync",
         "import-migrate-appsync",
@@ -1017,6 +1022,10 @@
         ],
         "drift-revert-readback-placeholders": [
           "l1"
+        ],
+        "export": [
+          "l1",
+          "literal"
         ],
         "getatt-appsync-s3express-s3tables": [
           "l1",
