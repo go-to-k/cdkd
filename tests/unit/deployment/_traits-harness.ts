@@ -1330,12 +1330,19 @@ export function countReach(): void {
 
 /**
  * The retry waits cdkd takes outside `withRetry`, recorded on the clock, not
- * slept: `cdkd destroy`'s delete loop (`setTimeout(5000 * 2 ** attempt)`,
- * delete-resource.ts) and the superseded copy's in-use loop
- * (`supersededInUseRetry`, 10 s, superseded-resources.ts). Every other timer
- * (deadlines, polls) is real.
+ * slept: `cdkd destroy`'s delete loop (5000 * 2 ** attempt, delete-resource.ts)
+ * and the superseded copy's in-use loop (`supersededInUseRetry`, 10 s,
+ * superseded-resources.ts). Every other timer (deadlines, polls) is real.
+ * The destroy loop sleeps to an end fixed when it decided to retry
+ * (`sleepUntil`, #8836), so its timer is the wait minus the time since then:
+ * on a loaded host a few ms short of it.
  */
 export const RETRY_WAITS_MS = new Set([5_000, 10_000, 20_000]);
+const RETRY_WAIT_SLACK_MS = 1_000;
+export function isRetryWait(ms: number): boolean {
+  for (const wait of RETRY_WAITS_MS) if (ms <= wait && ms > wait - RETRY_WAIT_SLACK_MS) return true;
+  return false;
+}
 
 export async function runWorld(sc: Scenario, s: fc.Scheduler, onWorld?: (world: World) => void): Promise<World> {
   for (const level of ['debug', 'info', 'warn'] as const) {
@@ -1346,7 +1353,7 @@ export async function runWorld(sc: Scenario, s: fc.Scheduler, onWorld?: (world: 
   onWorld?.(world);
   const realSetTimeout = globalThis.setTimeout;
   const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
-    if (ms !== undefined && RETRY_WAITS_MS.has(ms)) {
+    if (ms !== undefined && isRetryWait(ms)) {
       world.aws.sleep(ms);
       void Promise.resolve().then(fn);
       return realSetTimeout(() => undefined, 0);
