@@ -1,0 +1,17 @@
+{
+  "name": "cdkd-integ-cc-read-only-block-removals",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloud Control removals of blocks holding read-only members follow the measured verdict or are refused at plan",
+  "scripts": { "build": "tsc", "watch": "tsc -w" },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

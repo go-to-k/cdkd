@@ -19,6 +19,8 @@
 import type { ResourceState } from '../../types/state.js';
 import { MERGE_SEMANTICS_KEYS } from '../unsettled-convergence.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
+import { ccUnsentRemovalReaddKeys } from '../../provisioning/cc-kept-removal-revert.js';
+import { holdsOnlyReadOnlyMembers } from '../../provisioning/cc-read-only-removal-proof.js';
 
 /** The revert's unsettled context, as `unsettledContextOf` returns it. */
 interface UnsettledContext {
@@ -59,7 +61,12 @@ export function snapshotReadModelKeys(record: ResourceState): Set<string> {
  * name the `restored` record declares and the `forward` bag (what the
  * reverted update sent) omits, and the keys the restored snapshot proves the
  * Cloud Control read returns (`UpdateContext.restoredReadModelKeys`).
- * Unchanged otherwise, or when either bag is missing.
+ * Unchanged otherwise, or when either bag is missing. A removal the forward
+ * update never sent is not named, as AWS kept the value and there is nothing
+ * to confirm (go-to-k/cdkd#8797): a measured `omitRemoval` row (the revert's
+ * own `ccUnsentRemovalReaddKeys`, which `dropUnsentReadds` leaves out of its
+ * patch), and a value holding read-only members only, which the update drops
+ * from both sides (`dropDeclaredReadOnlyPaths`).
  */
 export function withForwardRemovals<C extends UnsettledContext>(
   context: C,
@@ -69,8 +76,15 @@ export function withForwardRemovals<C extends UnsettledContext>(
 ): C & { unsettledProperties?: ReadonlySet<string>; restoredReadModelKeys?: ReadonlySet<string> } {
   const declared = restored.properties;
   if (revertVia !== 'cc-api' || declared == null || forward == null) return context;
+  const type = restored.resourceType;
+  const unsent = ccUnsentRemovalReaddKeys(type, declared, forward, { replayingState: true });
   const removed = Object.keys(declared).filter(
-    (name) => !MERGE_SEMANTICS_KEYS.has(name) && declared[name] != null && forward[name] == null
+    (name) =>
+      !MERGE_SEMANTICS_KEYS.has(name) &&
+      !unsent.has(name) &&
+      !holdsOnlyReadOnlyMembers(type, name, declared[name]) &&
+      declared[name] != null &&
+      forward[name] == null
   );
   if (removed.length === 0) return context;
   const readKeys = snapshotReadModelKeys(restored);

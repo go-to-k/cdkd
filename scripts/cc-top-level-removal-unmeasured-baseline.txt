@@ -116,7 +116,7 @@ AWS::BedrockAgentCore::CapacityProvider Description Tags
 AWS::BedrockAgentCore::ConsentPortal Description Tags
 AWS::BedrockAgentCore::Gateway DomainOverride WafConfiguration WorkloadIdentityTemplateArn
 AWS::BedrockAgentCore::GatewayTarget CertificateConfigurations CredentialProviderConfigurations Name
-AWS::BedrockAgentCore::Harness Environment EnvironmentArtifact Hooks Memory Skills
+AWS::BedrockAgentCore::Harness EnvironmentArtifact Hooks Memory Skills
 AWS::BedrockAgentCore::PaymentConnector CredentialProviderConfigurations Description
 AWS::BedrockAgentCore::PaymentCredentialProvider Tags
 AWS::BedrockAgentCore::PolicyEngine PolicyInformationProviderConfiguration
@@ -239,7 +239,6 @@ AWS::ControlTower::LandingZone RemediationTypes Tags
 AWS::CredentialBroker::CredentialProvider Tags
 AWS::CredentialBroker::CredentialProviderPool EncryptionConfiguration IdentityCenterConfiguration Tags
 AWS::CustomerProfiles::CalculatedAttributeDefinition Conditions Description DisplayName Tags
-AWS::CustomerProfiles::Domain DataStore RuleBasedMatching
 AWS::CustomerProfiles::DomainObjectType Description EncryptionKey Tags
 AWS::CustomerProfiles::EventTrigger IntentFilterDefinition
 AWS::CustomerProfiles::Integration EventTriggerNames ObjectTypeName ObjectTypeNames Scope Tags
@@ -569,11 +568,11 @@ AWS::LicenseManager::LicenseAssetRuleSet Description Tags
 AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider Tags
 AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint Tags
 AWS::Lightsail::Alarm ContactProtocols
-AWS::Lightsail::Container PrivateRegistryAccess PublicDomainNames
+AWS::Lightsail::Container PublicDomainNames
 AWS::Lightsail::Database BackupRetention
 AWS::Lightsail::Disk Location
 AWS::Lightsail::Distribution CertificateName
-AWS::Lightsail::Instance Hardware Location Networking State
+AWS::Lightsail::Instance Location State
 AWS::Lightsail::LoadBalancerTlsCertificate HttpsRedirectionEnabled IsAttached
 AWS::Location::APIKey Description ExpireTime Tags
 AWS::Location::GeofenceCollection PricingPlan PricingPlanDataSource

@@ -1669,9 +1669,14 @@ was never declared (the wire does not change).
 **Cloud Control removals have their own table (#8037).** By default, a
 Cloud Control update sends a `remove` patch for a dropped top-level property.
 The handler can reset the value or keep it. When a removed block contains
-read-only members, a measured exception can send a `replace` with just those
-members. This preserves MediaTailor playback endpoints while restoring DASH
-defaults. Some removals require replacement of the resource itself. For
+read-only members, a plain `remove` would drop them and Cloud Control refuses
+it (#8797). A measured removal CloudFormation keeps sends nothing; one it
+resets sends a `replace` holding the measured writable defaults plus the live
+read-only members (`REMOVED_OBJECT_CARRY`). This preserves MediaTailor playback
+endpoints while restoring DASH defaults, and detaches a Lightsail instance's
+extra disks with `Disks: []`. An unmeasured one is refused before any AWS call
+when the recorded read model shows such a member at a path outside an
+array. Some removals require replacement of the resource itself. For
 example, dropping `ModelCard` or `SourceUri` creates a new SageMaker model
 package version. Write-only keys have separate rules below.
 

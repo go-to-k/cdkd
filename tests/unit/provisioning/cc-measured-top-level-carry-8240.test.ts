@@ -2,11 +2,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
 import {
-  REMOVED_TOP_LEVEL_AS_EMPTY,
+  REMOVED_OBJECT_CARRY,
   carriedLivePaths,
   nestedReadOnlyGaps,
+  removedObjectEntries,
   withCarriedCreateOnlyMembers,
-  withMeasuredRemovalsAsEmpty,
+  withMeasuredRemovedObjects,
 } from '../../../src/provisioning/cc-nested-create-only-patch.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 
@@ -33,7 +34,7 @@ describe('measured top-level block removals (#8240)', () => {
         if (root === undefined || rest.length === 0) continue;
         const key = `${type}.${root}`;
         if (!pending.has(key) && !Object.hasOwn(CC_TOP_LEVEL_REMOVALS.get(type) ?? {}, root)) continue;
-        if (REMOVED_TOP_LEVEL_AS_EMPTY[type]?.includes(root)) continue;
+        if (Object.hasOwn(removedObjectEntries(type), root)) continue;
         const group = children.get(key) ?? [];
         group.push(rest.join('.'));
         children.set(key, group);
@@ -45,13 +46,17 @@ describe('measured top-level block removals (#8240)', () => {
     expect(unresolved.sort()).toEqual(baseline('cc-read-only-removal-unmeasured-baseline.txt'));
     // #8040 batch 13: tighten the cap after AppStream Stack StorageConnectors
     // (kept) and Lightsail Domain DomainEntries (reset) were measured.
-    expect(unresolved.length).toBeLessThanOrEqual(62);
+    // #8797 measured six more rows: 56 outstanding.
+    expect(unresolved.length).toBeLessThanOrEqual(56);
     // Other measured outcomes (including refusals and omitted removals)
     // belong to their observed shapes. A new descendant needs a fresh A/B.
     expect(measured.sort()).toEqual([
       'AWS::AppStream::Stack.StorageConnectors *.ResourceIdentifier',
       'AWS::Batch::ComputeEnvironment.ComputeResources Ec2Configuration.*.BatchImageStatus',
+      'AWS::BedrockAgentCore::Harness.Environment AgentCoreRuntimeEnvironment.AgentRuntimeArn AgentCoreRuntimeEnvironment.AgentRuntimeId AgentCoreRuntimeEnvironment.AgentRuntimeName',
       'AWS::CloudFront::Function.FunctionMetadata FunctionARN',
+      'AWS::CustomerProfiles::Domain.DataStore Readiness',
+      'AWS::CustomerProfiles::Domain.RuleBasedMatching Status',
       'AWS::EKS::Capability.Configuration ArgoCd.AwsIdc.IdcManagedApplicationArn ArgoCd.ServerUrl',
       'AWS::EKS::Cluster.KubernetesNetworkConfig ServiceIpv6Cidr',
       'AWS::Events::Connection.AuthParameters ConnectivityParameters.ResourceParameters.ResourceAssociationArn',
@@ -61,6 +66,7 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::IoTSiteWise::Asset.AssetProperties *.Id',
       'AWS::IoTSiteWise::AssetModel.AssetModelHierarchies *.Id',
       'AWS::Lightsail::Domain.DomainEntries *.Id',
+      'AWS::Lightsail::Instance.Networking MonthlyTransfer.GbPerMonthAllocated',
       'AWS::RDS::DBCluster.MasterUserSecret SecretArn',
       'AWS::RDS::DBInstance.MasterUserSecret SecretArn',
       'AWS::Route53Resolver::FirewallRuleGroup.FirewallRules *.FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId *.FirewallThreatProtectionId *.Status',
@@ -79,34 +85,47 @@ describe('measured top-level block removals (#8240)', () => {
       { op: 'remove', path: '/HlsConfiguration' },
       ...other,
     ] as const;
-    expect(withMeasuredRemovalsAsEmpty(patch, 'AWS::MediaTailor::PlaybackConfiguration')).toEqual([
+    expect(
+      withMeasuredRemovedObjects(patch, {}, 'AWS::MediaTailor::PlaybackConfiguration')
+    ).toEqual([
       { op: 'replace', path: '/DashConfiguration', value: {} },
       { op: 'replace', path: '/HlsConfiguration', value: {} },
       ...other,
     ]);
-    expect(withMeasuredRemovalsAsEmpty(patch, 'AWS::Test::Other')).toEqual(patch);
+    expect(withMeasuredRemovedObjects(patch, {}, 'AWS::Test::Other')).toEqual(patch);
   });
 
-  for (const [type, keys] of Object.entries(REMOVED_TOP_LEVEL_AS_EMPTY)) {
-    it.each(keys)(type + '.%s carries only the live read-only members', (key) => {
+  const setAt = (root: Record<string, unknown>, path: readonly string[], value: unknown): void => {
+    let node = root;
+    for (const segment of path.slice(0, -1)) {
+      node[segment] ??= {};
+      node = node[segment] as Record<string, unknown>;
+    }
+    node[path[path.length - 1]!] = value;
+  };
+  for (const [type, entries] of Object.entries(REMOVED_OBJECT_CARRY)) {
+    const keys = Object.keys(entries).filter((object) => !object.includes('.'));
+    it.each(keys)(type + '.%s carries the measured defaults and the live read-only members', (key) => {
       const paths = READ_ONLY_PATHS_SNAPSHOT.get(type)!;
-      const leaves = paths.filter(([parent]) => parent === key);
+      const leaves = paths.filter(([parent, ...rest]) => parent === key && rest.length > 0);
       expect(leaves.length).toBeGreaterThan(0);
-      expect(leaves.every((path) => path.length === 2)).toBe(true);
-      const readOnly = Object.fromEntries(leaves.map(([, leaf]) => [leaf!, 'live']));
+      const live: Record<string, unknown> = { [key]: { Writable: 'old' } };
+      for (const leaf of leaves) setAt(live, leaf, 'live');
+      const expected = structuredClone(entries[key]!) as Record<string, unknown>;
+      for (const [, ...rest] of leaves) setAt(expected, rest, 'live');
       const previous = { [key]: { Writable: 'old' } };
-      const live = { [key]: { ...readOnly, Writable: 'old' } };
       const path = '/' + key;
       const patch = [{ op: 'remove', path }] as const;
-      const empty = withMeasuredRemovalsAsEmpty(patch, type);
-      const gaps = nestedReadOnlyGaps(empty, paths, previous, type);
+      const written = withMeasuredRemovedObjects(patch, previous, type);
+      expect(written).toEqual([{ op: 'replace', path, value: entries[key] }]);
+      const gaps = nestedReadOnlyGaps(written, paths, previous);
       expect(gaps).toEqual(leaves);
-      const result = withCarriedCreateOnlyMembers(empty, gaps, live);
-      expect(result).toEqual([{ op: 'replace', path, value: readOnly }]);
+      const result = withCarriedCreateOnlyMembers(written, gaps, live);
+      expect(result).toEqual([{ op: 'replace', path, value: expected }]);
       expect(carriedLivePaths(result[0]!)).toEqual(leaves);
       expect(patch).toEqual([{ op: 'remove', path }]);
-      expect(empty[0]!.value).toEqual({});
-      expect(live[key]!.Writable).toBe('old');
+      expect(written[0]!.value).toEqual(entries[key]);
+      expect((live[key] as Record<string, unknown>).Writable).toBe('old');
     });
   }
 });

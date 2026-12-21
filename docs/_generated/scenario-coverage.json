@@ -824,6 +824,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-read-only-block-removals",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-readback-omitted-removal",
       "annotated": false,
       "scenarios": []
@@ -5153,6 +5158,7 @@
     "cc-read-back-empty-lists",
     "cc-read-back-resends",
     "cc-read-masked-members",
+    "cc-read-only-block-removals",
     "cc-readback-omitted-removal",
     "cc-removal-lifted-refusals",
     "cc-removal-read-back-groups",

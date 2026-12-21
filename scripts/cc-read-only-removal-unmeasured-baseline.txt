@@ -7,11 +7,8 @@ AWS::AmplifyGen3::Environment.WafLogConfigs *.CloudWatchLogsConfig.LogGroupArn
 AWS::AmplifyGen3::Environment.Web AccessLogConfig.CloudWatchLogsConfig.LogGroupArn
 AWS::Assurance::Environment.IdentityStore ApplicationArn Region
 AWS::Batch::ComputeEnvironment.EksConfiguration AccessEntry.Status
-AWS::BedrockAgentCore::Harness.Environment AgentCoreRuntimeEnvironment.AgentRuntimeArn AgentCoreRuntimeEnvironment.AgentRuntimeId AgentCoreRuntimeEnvironment.AgentRuntimeName
 AWS::BedrockAgentCore::Harness.Memory ManagedMemoryConfiguration.Arn
 AWS::Config::ConfigRule.Compliance Type
-AWS::CustomerProfiles::Domain.DataStore Readiness
-AWS::CustomerProfiles::Domain.RuleBasedMatching Status
 AWS::DLM::LifecyclePolicy.PolicyDetails CrossRegionCopyConfiguration CrossRegionCopyConfiguration.CopyInterval CrossRegionCopyConfiguration.CopyInterval.Interval CrossRegionCopyConfiguration.CopyInterval.IntervalUnit CrossRegionCopyConfiguration.Destinations CrossRegionCopyConfiguration.Destinations.*.TargetRegion
 AWS::DataSync::LocationAzureBlob.CmkSecretConfig SecretArn
 AWS::DataSync::LocationFSxWindows.CmkSecretConfig SecretArn
@@ -31,11 +28,8 @@ AWS::FraudDetector::Detector.AssociatedModels *.Arn
 AWS::GameLift::ContainerFleet.Locations *.PlayerGatewayStatus
 AWS::GameLift::Fleet.Locations *.PlayerGatewayStatus
 AWS::IoTFleetWise::SignalCatalog.NodeCounts TotalActuators TotalAttributes TotalBranches TotalNodes TotalSensors
-AWS::Lightsail::Container.PrivateRegistryAccess EcrImagePullerRole.PrincipalArn
 AWS::Lightsail::Disk.Location AvailabilityZone RegionName
-AWS::Lightsail::Instance.Hardware CpuCount RamSizeInGb
 AWS::Lightsail::Instance.Location AvailabilityZone RegionName
-AWS::Lightsail::Instance.Networking MonthlyTransfer.GbPerMonthAllocated
 AWS::Lightsail::Instance.State Code Name
 AWS::MSK::Configuration.LatestRevision CreationTime Description Revision
 AWS::MWAA::Environment.LoggingConfiguration DagProcessingLogs.CloudWatchLogGroupArn SchedulerLogs.CloudWatchLogGroupArn TaskLogs.CloudWatchLogGroupArn WebserverLogs.CloudWatchLogGroupArn WorkerLogs.CloudWatchLogGroupArn

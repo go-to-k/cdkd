@@ -66,9 +66,10 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8040 batch 11: -163 cc-api pairs measured to reset on removal.
 // #8040 batch 12: -124 resets, +2 MediaPackage V2 HLS resets withdrawn.
 // #8040 batch 13: -225 cc-api pairs measured to reset on removal.
-const BASELINE_PAIRS = 11496;
+// #8797: -2 Lightsail cc-api pairs (Hardware, PrivateRegistryAccess) measured.
+const BASELINE_PAIRS = 11494;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = 'a3d3b39dc693561ffdabf79f398159b3023ac0f8208ebb93f37ec0f671062f32';
+const BASELINE_DIGEST = 'a8bd3779419726cf03c2e04b8013df186063da493def4b198cc207449d443234';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
