@@ -34,7 +34,6 @@ import { type NestedStackRow } from './stack-tree.js';
 import {
   type PrimaryIdentifierCacheEntry,
   cachedTypeSchemaInfo,
-  cfnRefusesImportDespiteRegistry,
   physicalIdIsNotImportIdentifier,
   resolveResourceIdentifier,
   typeIsImportUnsupported,
@@ -457,27 +456,6 @@ export async function buildImportPlan(
             `addressed by it would fail after the stack was locked. Remove the resource from the ` +
             `stack before exporting (it stays in AWS and can be re-declared in CloudFormation ` +
             `afterwards), or destroy it first and let CloudFormation create it fresh.`,
-        });
-        continue;
-      }
-      // The measured list needs no schema, so it is consulted BEFORE the
-      // DescribeType fetch: a fetch failure (permissions, throttle) would otherwise
-      // report `could not resolve resource identifier` in place of the
-      // refusal that actually applies.
-      const measuredRefusal = cfnRefusesImportDespiteRegistry(resourceType);
-      if (!options.skipImportSupportPreflight && measuredRefusal !== undefined) {
-        blocked.push({
-          logicalId,
-          resourceType,
-          reason:
-            `AWS CloudFormation does not support ${resourceType} in IMPORT changesets, ` +
-            `${measuredRefusal}. Its registry schema passes cdkd's read-handler pre-flight, so ` +
-            `without this list CreateChangeSet would reject the whole export with ` +
-            `"ResourceTypes [${resourceType}] are not supported for Import" after the stack was ` +
-            `locked. Remove the resource from the stack before exporting (it stays in AWS and can ` +
-            `be re-declared in CloudFormation afterwards), or destroy it first and let ` +
-            `CloudFormation create it fresh. If AWS has since added IMPORT support for this ` +
-            `type, re-run with --skip-import-support-preflight and please open a cdkd issue.`,
         });
         continue;
       }

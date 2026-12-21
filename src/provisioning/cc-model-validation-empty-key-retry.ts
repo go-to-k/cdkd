@@ -14,6 +14,14 @@ import {
   type Json,
 } from './cc-patch-model.js';
 import { carriedLivePaths } from './cc-nested-create-only-patch.js';
+import {
+  createOnlyEmptyMemberCause,
+  declaredEmptyReadBackCause,
+  holdsMember,
+  membersUnderCreateOnly,
+  withAppendedCause,
+} from './cc-create-only-empty-member.js';
+export { declaredEmptyReadBackCause }; // go-to-k/cdkd#8062
 import { withoutParentEmptyingRemovals } from './cc-emptied-parent-removals.js';
 import {
   withMeasuredFeatureKeysAsDeclared,
@@ -319,7 +327,10 @@ function decideEmptyMemberRetry(
   desired: Record<string, unknown>,
   liveModel: Record<string, unknown> | undefined,
   refusals: readonly EmptyMemberRefusal[]
-): { retry: JsonPatchOp[] } | { declaredEmpty: readonly string[] } | undefined {
+):
+  | { retry: JsonPatchOp[]; members: string[][] }
+  | { declaredEmpty: readonly string[] }
+  | undefined {
   if (liveModel === undefined || refusals.length === 0) return undefined;
   const sent = appliedModel(liveModel, patch);
   if (sent === undefined) return undefined;
@@ -373,7 +384,7 @@ function decideEmptyMemberRetry(
     delete container[last];
     out = out.map((o, i) => (i === index ? { ...o, value: pruned } : o));
   }
-  return { retry: out };
+  return { retry: out, members: targets.map((t) => t.tokens) };
 }
 
 /**
@@ -394,25 +405,6 @@ export function emptyKeyRetryPatch(
 /** `Tags`, `Match.HttpMatch.HeaderMatches`: a refusal's path for a log line (names only, never values). */
 export function describeRefusals(refusals: readonly EmptyMemberRefusal[]): string {
   return refusals.map((r) => `${r.path.join('.')} (${r.empty})`).join(', ');
-}
-
-/**
- * go-to-k/cdkd#8062: the cause appended to a refusal the declared gate
- * declined. `tokens` is the member's path; each segment is a schema key or a
- * map key, shown through `displayIdent`. The declared VALUE is never shown: it
- * may be secret-derived.
- */
-export function declaredEmptyReadBackCause(tokens: readonly string[]): string {
-  const path = tokens.map((t) => displayIdent(t)).join('.');
-  return (
-    `\ncdkd: the template declares ${path}, but Cloud Control's read model holds it empty: ` +
-    `AWS did not keep the declared value, or it was emptied outside cdkd. Cloud Control ` +
-    `applies the update on top of that read model, so it is refused (for a value AWS drops, ` +
-    `every update is); CloudFormation compares against the previous template instead. ` +
-    `Unless it was emptied outside cdkd, please report the resource type at ` +
-    `https://github.com/go-to-k/cdkd/issues (go-to-k/cdkd#8062 lists this class; ` +
-    `AWS::SSM::Document is deployed through an SDK provider for this reason).`
-  );
 }
 
 /**
@@ -858,16 +850,15 @@ async function retryEmptyMemberRefusal<T>(
   // The empty-value shape matched, but the member holds a non-empty value (or
   // maps nowhere): the named-member retry, gated by its own (a)-(d), decides.
   if (decision === undefined) return retryNamedMemberRefusal(args, patch, error);
+  // The same error object keeps its name, fields and cause for every classifier downstream.
   if ('declaredEmpty' in decision) {
-    // AWS's text stays first and whole; the same error object keeps its
-    // name, fields and cause for every classifier downstream.
-    try {
-      (error as { message: string }).message += declaredEmptyReadBackCause(decision.declaredEmpty);
-    } catch {
-      // A frozen error: propagate it as AWS sent it.
-    }
-    throw error;
+    throw withAppendedCause(error, declaredEmptyReadBackCause(decision.declaredEmpty));
   }
+  // go-to-k/cdkd#8798: an empty member the read model holds under a create-only path cannot
+  // be re-sent without (a refused create-only change); a template-borne one keeps the retry.
+  const held = decision.members.filter((m) => holdsMember(liveModel, m));
+  const fixed = await membersUnderCreateOnly(args.resourceType, held);
+  if (fixed.length > 0) throw withAppendedCause(error, createOnlyEmptyMemberCause(fixed));
   args.onRetry(refusals);
   // go-to-k/cdkd#8168: the same single re-send carries the declared spelling
   // of each document the read model respells (an empty member it removes is

@@ -2992,7 +2992,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::CodeDeploy::DeploymentGroup',
-    '{"Deployment":{"$":["Revision"],"Revision":{"GitHubLocation":{"$":["CommitId","Repository"]},"S3Location":{"$":["Bucket","Key"]}}},"ECSServices":{"$":["ClusterName","ServiceName"]},"Tags":{"$":["Key","Value"]}}',
+    '{"Deployment":{"$":["Revision"],"Revision":{"GitHubLocation":{"$":["CommitId","Repository"]},"S3Location":{"$":["Bucket","Key"]}}},"DeploymentQueue":{"$":["Status"]},"ECSServices":{"$":["ClusterName","ServiceName"]},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::CodePipeline::CustomActionType',

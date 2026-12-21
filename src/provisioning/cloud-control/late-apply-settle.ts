@@ -23,7 +23,8 @@
  *
  * A name the update REMOVES (the desired side omits it) is confirmed the same
  * way (go-to-k/cdkd#8464): held once the read shows what a removal leaves —
- * the key absent or empty, or at the type's schema `default` — or, on a
+ * the key absent or empty, at the type's schema `default`, as a measured
+ * `REMOVED_OBJECT_CARRY` shape plus read-only members (#8797) — or, on a
  * rollback revert, the restored snapshot value a restore helper sends in its
  * place (`cc-cognito-removals.ts`). Before, such a name was never confirmed,
  * and a forward write still pending under the removal landed after it. A
@@ -43,11 +44,14 @@ import type { IdLogSink } from './id-log.js';
 import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifier.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
+import { isRefusedBeforeSend } from './update-live-read.js';
 import { sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
+import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
+import { showsMeasuredRemovedShape } from '../cc-read-only-removal-proof.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 
 /** How long every unsettled property must keep showing the sent value. */
@@ -159,6 +163,7 @@ export function showsRemoved(
   context: UpdateContext | undefined
 ): boolean {
   if (holdsNothing(live)) return true;
+  if (showsMeasuredRemovedShape(resourceType, name, live)) return true;
   const defaults = TOP_LEVEL_DEFAULTS.get(resourceType);
   if (defaults !== undefined && Object.hasOwn(defaults, name)) {
     if (sameUncutValue(defaults[name], live)) return true;
@@ -183,13 +188,27 @@ export function showsRemoved(
  * - on a rollback revert, shown when the read equals the restored snapshot's
  *   value, a read respelling the sent value (a YAML document read back as
  *   JSON) included. Never on a deploy, whose snapshot is the value before it.
+ *
+ * A read at a measured removal's written shape (`showsMeasuredRemovedShape`,
+ * go-to-k/cdkd#8797) shows exactly a sent value of that same shape, read-only
+ * members aside: the read may omit the emptied member (`Hardware` without
+ * `Disks`), which the members-both-hold cut of {@link showsDesired} would
+ * read as shown, and a restored snapshot at that shape proves nothing about
+ * another sent shape.
  */
 function showsSent(
+  resourceType: string,
   name: string,
   sent: unknown,
   live: Record<string, unknown>,
   context: UpdateContext | undefined
 ): boolean {
+  // Before the snapshot branch: a restored snapshot at the removed shape would
+  // otherwise confirm a re-add of another shape. The sent value's read-only
+  // members are dropped by the patch, so they are not compared.
+  if (showsMeasuredRemovedShape(resourceType, name, live[name])) {
+    return showsMeasuredRemovedShape(resourceType, name, sent);
+  }
   if (context?.restoredReadModelKeys?.has(name) === true) {
     // An empty sent value is one a read model may leave out.
     if (live[name] === undefined && !holdsNothing(sent)) return false;
@@ -239,7 +258,10 @@ export async function confirmLateApplyRevert(
   const { desired, context } = input;
   // Customer Profiles merges individual tag keys. A removal of the last
   // managed key must also settle, even if somebody else's tags remain.
-  const segmentTags = (name: string) => name === 'Tags' && input.resourceType === SEGMENT_TYPE;
+  // #8798: Omics tags settle by key too, against the baseline a failed update's additions extend.
+  const omics = OMICS_WORKFLOW_FIELDS.has(input.resourceType);
+  const segmentTags = (name: string) =>
+    name === 'Tags' && (input.resourceType === SEGMENT_TYPE || omics);
   const removals = new Set(
     confirmableRemovals(input.resourceType, desired, context?.unsettledProperties)
   );
@@ -257,6 +279,7 @@ export async function confirmLateApplyRevert(
   let result = input.first;
   let heldSince: number | undefined;
   let resends = 0;
+  let unmade = 0; // #8814: re-sends refused before they sent (a throttled model read)
   // The update itself was a send: a value AWS shows before a send could land
   // is not yet evidence against it, so a re-send waits a stable window after
   // the last one (a re-send in flight would only restart the service's write).
@@ -267,17 +290,23 @@ export async function confirmLateApplyRevert(
     const previous =
       live && input.resourceType === SEGMENT_TYPE
         ? segmentTagBaseline(input.previous ?? {}, live, context)
-        : undefined;
+        : live && omics
+          ? omicsTagBaseline(input.previous ?? {}, live, desired, context)
+          : undefined;
     // A failed read is never evidence that AWS holds the value.
     off =
       live === undefined
         ? names
         : names.filter((name) =>
             segmentTags(name)
-              ? !segmentTagsHeld(previous?.[name], desired[name], live[name])
+              ? !(omics ? omicsTagsHeld : segmentTagsHeld)(
+                  previous?.[name],
+                  desired[name],
+                  live[name]
+                )
               : removals.has(name)
                 ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsSent(name, desired[name], live, context)
+                : !showsSent(input.resourceType, name, desired[name], live, context)
           );
     const t = now();
     if (off.length === 0) {
@@ -295,12 +324,23 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
-        result = await input.resend(
-          removals.size === 0
-            ? previous
-            : withRemovalsToResend(previous ?? input.previous, removals, off, live)
-        );
-        lastSend = now();
+        try {
+          result = await input.resend(
+            removals.size === 0
+              ? previous
+              : withRemovalsToResend(previous ?? input.previous, removals, off, live)
+          );
+          lastSend = now();
+        } catch (error) {
+          // #8814: the re-send needed a model it could not read, and sent nothing, so
+          // nothing restarts the wait: the next poll tries again.
+          if (!isRefusedBeforeSend(error)) throw error;
+          resends -= 1;
+          unmade += 1;
+          input.debug(
+            `${input.logicalId}: the re-send was not made: the model it needs was still throttled (go-to-k/cdkd#8814)`
+          );
+        }
       }
     }
     if (now() - start >= bound) break;
@@ -312,7 +352,8 @@ export async function confirmLateApplyRevert(
   const what =
     `Cloud Control accepted the update of ${input.logicalId}, but AWS did not hold the sent ` +
     `${unheld.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s within ${bound / 1000}s ` +
-    `(${resends} re-send(s); the service applies these changes after reporting success, go-to-k/cdkd#8098)`;
+    `(${resends} re-send(s)${unmade > 0 ? `; ${unmade} more not made, the model read each needs still throttled after retries (go-to-k/cdkd#8814)` : ''}; ` +
+    `the service applies these changes after reporting success, go-to-k/cdkd#8098)`;
   const accept = proseQuoted(cdkdRemedy('cdkd drift', '--accept'));
   // go-to-k/cdkd#8464: a removal has no spelling to fix; AWS keeping the value is the case.
   const removed = unheld.filter((name) => removals.has(name));

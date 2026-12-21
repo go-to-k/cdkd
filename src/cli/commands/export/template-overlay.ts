@@ -4,7 +4,14 @@ import { type Tag as CfnTag } from '@aws-sdk/client-cloudformation';
 import { getLogger } from '../../../utils/logger.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { type ImportPlanEntry } from './plan-types.js';
-import { plainOrNotShown, quotedOrNotShown, rowIdent, showRecordValue } from './render.js';
+import {
+  plainOrNotShown,
+  quotedOrNotShown,
+  rowIdent,
+  secretImportIdentifierValues,
+  showRecordValue,
+} from './render.js';
+import { maskSecretSegmentsDeep } from '../../../provisioning/secret-physical-id.js';
 import {
   noEchoParametersOf,
   omittedFromPhase1,
@@ -759,6 +766,8 @@ export function printPlan(plan: ImportPlanEntry[], cfnStackName: string): void {
   const logger = getLogger();
   logger.info('');
   logger.info(`Import plan for CloudFormation stack ${quotedOrNotShown(cfnStackName)}:`);
+  // An identifier that IS a credential (an AppSync API key id) prints masked.
+  const secrets = secretImportIdentifierValues(plan);
   for (const entry of plan) {
     // Every value on this row is rendered with its own boundary: the plan is
     // printed directly above the destructive confirmation, and each identifier
@@ -767,7 +776,7 @@ export function printPlan(plan: ImportPlanEntry[], cfnStackName: string): void {
     // logical id and type are template- or schema-supplied and plain in every
     // real template, so they render unchanged there.
     const idStr = Object.entries(entry.resourceIdentifier)
-      .map(([k, v]) => `${displayIdent(k)}=${showRecordValue(v)}`)
+      .map(([k, v]) => `${displayIdent(k)}=${showRecordValue(maskSecretSegmentsDeep(v, secrets))}`)
       .join(', ');
     logger.info(`  ${rowIdent(entry.logicalId)} (${rowIdent(entry.resourceType)}) ← ${idStr}`);
   }

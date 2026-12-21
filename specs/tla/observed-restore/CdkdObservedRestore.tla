@@ -77,7 +77,7 @@
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
             value read as Default.
           - t declared, P unsettled: the previous side is what AWS holds now
-            (settleUnsettledPrevious, unsettled-convergence.ts:129,
+            (settleUnsettledPrevious, unsettled-convergence.ts:134,
             update-in-place.ts:325), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
             (apply-diffs.ts:613, kinesis/update.ts:226, retention-restore.ts:39,
@@ -118,9 +118,9 @@
           (update-in-place.ts:857-914) and kicks off a capture
           (update-in-place.ts:955) that only the success path drains.  P stays
           unsettled only when it was, the template declares it and AWS does
-          not show it yet (update-in-place.ts:689, unsettled-convergence.ts:457;
+          not show it yet (update-in-place.ts:689, unsettled-convergence.ts:477;
           an undeclared name is proven unless the provider's removal verdict
-          sees the read still holding it, unsettled-convergence.ts:556; a
+          sees the read still holding it, unsettled-convergence.ts:576; a
           keep-on-removal property sends nothing and has none).
           (A Cloud Control update also marks a name its read-back showed
           unapplied, update-in-place.ts:702; no provider here routes through
@@ -144,11 +144,11 @@
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
                     dlRb: the failed op is reverted (replay-failed.ts:598).
-     Revert   (replay-revert.ts:741, replay-failed.ts:785): desired = the
+     Revert   (replay-revert.ts:769, replay-failed.ts:785): desired = the
               restored record (journal previousState), previous side = the
               failed record or the attempted bag (replay-failed.ts:711),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:793, replay-failed.ts:808):
+              (replay-revert.ts:821, replay-failed.ts:808):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56, login-profile-restore.ts:70-77).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
@@ -221,7 +221,17 @@
             records it and warns, so no restored value is ever sent.  So is
             a refused write-only one (#8081, which Cloud Control never reads
             back): kept from the forward record the same way, while on
-            `--revert-failed` it is only warned, never read nor sent.
+            `--revert-failed` it is only warned, never read nor sent.  So is
+            an unmeasured block whose read-only member AWS holds (#8811,
+            refused forward by #8797's plan check), proven by the forward
+            record's read model or else one read-back: kept, its read model
+            left to the post-revert refresh; on `--revert-failed` the
+            read-back is the kept value, as for the other keeps, and the
+            automatic rollback judges a block its own unsettled update
+            added the same way.  A failed read-back refuses the op before
+            the update (no value to keep, the removal certain to fail), as
+            does an unsettled name only the convergence's read shows
+            holding one.
             BlindRollbackReset = TRUE: main before #7513, Default.
           LegacyLevelLess = TRUE adds the record a binary before #7712 left
           for a level-less block: it declares Default yet AWS holds any value,
@@ -233,7 +243,7 @@
           when it has one (replay-observed-refresh.ts:115-122); P stays
           unsettled only if declared and not shown, or undeclared while the
           read still shows the forward value, not the snapshot
-          (replay-revert.ts:867, #8464).
+          (replay-revert.ts:895, #8464).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:754 passes the
@@ -304,7 +314,7 @@
    FIXED IN ITS PR (#8765; RX.cfg holds, RX-prefix.cfg is the witness with
    SkipUnsentReadd = FALSE): a Cloud Control keep-on-removal property (an
    `omitRemoval` row of cc-top-level-removals.ts, which the forward update
-   leaves out of its patch: cloud-control/update.ts:201) whose handler
+   leaves out of its patch: cloud-control/update.ts:200) whose handler
    refuses ANY re-send of P once created (ImmutableReadd: an RDS instance's
    restore input DBClusterSnapshotIdentifier, "Resource is immutable").  A
    template can then only keep or remove P (a changed P is a replacement,
@@ -312,7 +322,7 @@
    resource fails: the revert's desired side declares P, the failed side
    omits it, so the revert re-sent `add /P`; the handler refused it and the
    rollback failed -- RevertCompletes.  The fix (cc-kept-removal-revert.ts,
-   called at cloud-control/update.ts:230) leaves P out of the revert when
+   called at cloud-control/update.ts:229) leaves P out of the revert when
    the failed side omits it and left it settled: its deploy sent nothing,
    AWS holds the pre-deploy value, the record is restored only.  It is the
    Kinesis skip (LiveReadOnAbsent) on the Cloud Control route.
@@ -344,8 +354,8 @@
          (cluster-rollback-restore.ts:63) is a snapshot holding Default.
      A6  A readback always reports P and AWS is never mid-change at the next
          deploy: the code also keeps a name unsettled when it is moving or the
-         read fails (unsettled-convergence.ts:531-533, :541-542), and refuses the update
-         while it moves (unsettled-convergence.ts:129); neither writes P. *)
+         read fails (unsettled-convergence.ts:551-553, :561-562), and refuses the update
+         while it moves (unsettled-convergence.ts:134); neither writes P. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, Default, MaxDeploys, MaxOob, DeclareDefault, Lag,

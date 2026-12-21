@@ -36,7 +36,27 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { IdLogSink } from './id-log.js';
+import type { JsonPatchOp } from '../json-patch-generator.js';
+import type { UpdateContext } from '../../types/resource.js';
+import {
+  CC_READ_MODEL_OFF_FEATURE_SETTINGS,
+  measuredFeatureKeysNeedingModel,
+} from '../cc-read-model-omitted-enablers.js';
 import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
+
+const refusedBeforeSendErrors = new WeakSet<object>();
+const warnedKeys = new WeakMap<object, Set<string>>();
+
+/**
+ * go-to-k/cdkd#8814: whether `error` is {@link requireFeatureKeysModel}'s
+ * refusal, made before that run of the update wrote anything (no measured type
+ * has a write ahead of it: a reimport, a segment tag step or a pre-send step).
+ * A #8098 re-send refused this way is a re-send not made
+ * (`late-apply-settle.ts`), never a failed update: the first send was applied.
+ */
+export function isRefusedBeforeSend(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && refusedBeforeSendErrors.has(error);
+}
 
 export interface UpdateLiveModel {
   /** The model, read once and shared; `undefined` when it could not be read. */
@@ -129,4 +149,57 @@ export function updateLiveModelOf(
 /** The purpose line of a carry read: the paths the op must hold, by name. */
 export function carryPurpose(gaps: ReadonlyArray<readonly string[]>): string {
   return `carry ${gaps.map((gap) => gap.join('.')).join(', ')} into the op rewriting the object that holds ${gaps.length === 1 ? 'it' : 'them'}`;
+}
+
+/**
+ * go-to-k/cdkd#8814: reads the model through `readRequired` when the update of
+ * a template bag (a deploy or a rollback replay, not `drift --revert`) leaves a
+ * measured feature key to a pass that needs it
+ * ({@link measuredFeatureKeysNeedingModel}), so a read still throttled after
+ * its retries refuses the update before anything is sent instead of sending
+ * the key as the read model holds it (audit logging resumed, #8800). A read
+ * failure a re-run will not clear still sends as generated (#6294). The read is
+ * the shared one the send's passes use, so a successful one costs nothing extra.
+ */
+export async function requireFeatureKeysModel(
+  target: { logicalId: string; resourceType: string },
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>,
+  context: UpdateContext | undefined,
+  live: Pick<UpdateLiveModel, 'readRequired'>,
+  log: Pick<IdLogSink, 'warn'>
+): Promise<void> {
+  if (context?.desiredFromAwsReadback === true) return;
+  const { logicalId, resourceType } = target;
+  const keys = measuredFeatureKeysNeedingModel(resourceType, patch, desired);
+  if (keys.length === 0) return;
+  const off = (k: string): boolean =>
+    (CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType] ?? []).includes(k);
+  const purpose = keys
+    .map((k) =>
+      off(k)
+        ? `remove ${k}, which the template does not declare`
+        : `send ${k} as declared, not as the read model holds it`
+    )
+    .join(' and ');
+  let model: Record<string, unknown> | undefined;
+  try {
+    model = await live.readRequired(purpose);
+  } catch (error) {
+    if (typeof error === 'object' && error !== null) refusedBeforeSendErrors.add(error);
+    throw error;
+  }
+  if (model !== undefined) return;
+  // A read a re-run will not clear (gone, denied, no model) sends as generated (#6294): say so.
+  // Once per key per update() call: a #8098 re-send re-runs this with the same log.
+  const warned = warnedKeys.get(log) ?? new Set<string>();
+  warnedKeys.set(log, warned);
+  for (const k of keys.filter((key) => !warned.has(key))) {
+    warned.add(k);
+    log.warn(
+      off(k)
+        ? safeMsg`${logicalId}: ${k} sent without its removal: the read model could not be read, so the feature the template turned off may resume (for LoggingProperties, audit logging). Check the resource and the cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8814).`
+        : safeMsg`${logicalId}: ${k} sent as the read model holds it: the read model could not be read, so the feature the template declares may stay off. Check the resource and the cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8814).`
+    );
+  }
 }

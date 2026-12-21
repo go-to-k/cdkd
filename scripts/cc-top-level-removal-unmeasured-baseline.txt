@@ -116,7 +116,7 @@ AWS::BedrockAgentCore::CapacityProvider Description Tags
 AWS::BedrockAgentCore::ConsentPortal Description Tags
 AWS::BedrockAgentCore::Gateway DomainOverride WafConfiguration WorkloadIdentityTemplateArn
 AWS::BedrockAgentCore::GatewayTarget CertificateConfigurations CredentialProviderConfigurations Name
-AWS::BedrockAgentCore::Harness Environment EnvironmentArtifact Hooks Memory Skills
+AWS::BedrockAgentCore::Harness EnvironmentArtifact Hooks Memory Skills
 AWS::BedrockAgentCore::PaymentConnector CredentialProviderConfigurations Description
 AWS::BedrockAgentCore::PaymentCredentialProvider Tags
 AWS::BedrockAgentCore::PolicyEngine PolicyInformationProviderConfiguration
@@ -185,7 +185,7 @@ AWS::CodeBuild::Fleet ComputeConfiguration
 AWS::CodeCommit::Repository KmsKeyId RepositoryName
 AWS::CodeConnections::Connection Tags
 AWS::CodeConnections::Host Tags VpcConfiguration
-AWS::CodeDeploy::DeploymentGroup Deployment
+AWS::CodeDeploy::DeploymentGroup Deployment DeploymentQueue
 AWS::CodeStarConnections::Connection Tags
 AWS::CodeStarConnections::RepositoryLink EncryptionKeyArn Tags
 AWS::CodeStarConnections::SyncConfiguration PublishDeploymentStatus TriggerResourceUpdateOn
@@ -239,7 +239,6 @@ AWS::ControlTower::LandingZone RemediationTypes Tags
 AWS::CredentialBroker::CredentialProvider Tags
 AWS::CredentialBroker::CredentialProviderPool EncryptionConfiguration IdentityCenterConfiguration Tags
 AWS::CustomerProfiles::CalculatedAttributeDefinition Conditions Description DisplayName Tags
-AWS::CustomerProfiles::Domain DataStore RuleBasedMatching
 AWS::CustomerProfiles::DomainObjectType Description EncryptionKey Tags
 AWS::CustomerProfiles::EventTrigger IntentFilterDefinition
 AWS::CustomerProfiles::Integration EventTriggerNames ObjectTypeName ObjectTypeNames Scope Tags
@@ -569,11 +568,11 @@ AWS::LicenseManager::LicenseAssetRuleSet Description Tags
 AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider Tags
 AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint Tags
 AWS::Lightsail::Alarm ContactProtocols
-AWS::Lightsail::Container PrivateRegistryAccess PublicDomainNames
+AWS::Lightsail::Container PublicDomainNames
 AWS::Lightsail::Database BackupRetention
 AWS::Lightsail::Disk Location
 AWS::Lightsail::Distribution CertificateName
-AWS::Lightsail::Instance Hardware Location Networking State
+AWS::Lightsail::Instance Location State
 AWS::Lightsail::LoadBalancerTlsCertificate HttpsRedirectionEnabled IsAttached
 AWS::Location::APIKey Description ExpireTime Tags
 AWS::Location::GeofenceCollection PricingPlan PricingPlanDataSource
@@ -688,8 +687,6 @@ AWS::Omics::AnnotationStore Description
 AWS::Omics::Configuration Description Tags
 AWS::Omics::SequenceStore S3AccessPolicy
 AWS::Omics::VariantStore Description
-AWS::Omics::Workflow Description Name StorageType Tags
-AWS::Omics::WorkflowVersion Description StorageCapacity StorageType Tags
 AWS::OpenSearch::DataSource Description
 AWS::OpenSearchMemory::Space EventExpiryDays ExtractionModelId MemoryExpiryDays MemoryStrategies Tags
 AWS::OpenSearchServerless::SecurityConfig Description IamFederationOptions IamIdentityCenterOptions SamlOptions

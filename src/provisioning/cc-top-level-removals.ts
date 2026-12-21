@@ -4,8 +4,10 @@
  * and CloudFormation (go-to-k/cdkd#8037).
  *
  * By default cdkd sends a Cloud Control `remove` patch. For blocks listed in
- * `REMOVED_TOP_LEVEL_AS_EMPTY`, a `replace` carries just the read-only members
- * instead (see `cc-nested-create-only-patch.ts`). Cloud
+ * `REMOVED_OBJECT_CARRY`, a `replace` carries the measured writable defaults
+ * and the live read-only members instead (see `cc-nested-create-only-patch.ts`),
+ * and an unmeasured block whose read-only member the record proves AWS
+ * holds is refused (`cc-read-only-removal-proof.ts`, #8797). Cloud
  * Control applies it to the type's READ model, and the handler decides what
  * that means: it may reset the property, keep the old value, or (where the
  * read model still holds a sibling) send an update the API reads as "leave
@@ -72,6 +74,7 @@ import { updateReplacesForCertain } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { LATER_REMOVAL_BATCHES } from './cc-removal-batches.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
+import { provenReadOnlyRemovalRefusal } from './cc-read-only-removal-proof.js';
 import type { MeasuredValueShape } from './cc-measured-removal-shape.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
@@ -902,8 +905,7 @@ export function findCcTopLevelRemovalRefusals(input: {
   const refused: CcTopLevelRemovalRefusal[] = [];
   for (const [logicalId, change] of input.changes) {
     if (change.changeType !== 'UPDATE') continue;
-    const measured = table.get(change.resourceType);
-    if (measured === undefined) continue;
+    const measured = table.get(change.resourceType) ?? {};
     if (!Object.hasOwn(input.stateResources, logicalId)) continue;
     const record = input.stateResources[logicalId];
     // A replaced row removes nothing (go-to-k/cdkd#8790's one replace test).
@@ -911,9 +913,13 @@ export function findCcTopLevelRemovalRefusals(input: {
     if (input.recreateTargetIds?.has(logicalId) === true) continue;
     const propertyChanges = change.propertyChanges ?? [];
     for (const pc of propertyChanges) {
-      if (!Object.hasOwn(measured, pc.path)) continue;
-      const measurement = measured[pc.path]!;
-      if (!refusesRemoval(measurement)) continue;
+      // #8797: an unmeasured removal refused only on proof; see the helper.
+      const measurement = Object.hasOwn(measured, pc.path)
+        ? measured[pc.path]
+        : topLevelRequiredDecides(change.resourceType, pc.path)
+          ? undefined
+          : provenReadOnlyRemovalRefusal(change.resourceType, pc.path, record);
+      if (measurement === undefined || !refusesRemoval(measurement)) continue;
       const emptied = emptiedAndRefused(measurement, pc.newValue);
       if (declaresCcProperty(pc.newValue) && !emptied) continue;
       if (nothingRecorded(record.properties?.[pc.path])) continue;

@@ -296,6 +296,23 @@ describe('stampRemovalShownKeys (go-to-k/cdkd#8509)', () => {
     expect(t.ccRemovalShownKeys).toEqual([key]);
   });
 
+  it('names nothing for a key the read shows at a measured removal\'s written shape (go-to-k/cdkd#8797)', () => {
+    // Lightsail Instance `Hardware` is written as `{ Disks: [] }` plus its read-only members.
+    const type = 'AWS::Lightsail::Instance';
+    const t = target(type, {});
+    const prior = target(type, { Hardware: { Disks: [{ DiskName: 'd', Path: '/dev/xvdf' }] } });
+    stampRemovalShownKeys(t, prior, { Hardware: { Disks: [], CpuCount: 2, RamSizeInGb: 1 } });
+    expect(t.ccRemovalShownKeys).toBeUndefined();
+    stampRemovalShownKeys(t, prior, { Hardware: { Disks: [{ DiskName: 'd', Path: '/dev/xvdf' }], CpuCount: 2 } });
+    expect(t.ccRemovalShownKeys).toEqual(['Hardware']);
+    // A previous value holding read-only members only sent no remove.
+    const location = target(type, {});
+    stampRemovalShownKeys(location, target(type, { Location: { RegionName: 'us-east-1' } }), {
+      Location: { RegionName: 'us-east-1', AvailabilityZone: 'us-east-1a' },
+    });
+    expect(location.ccRemovalShownKeys).toBeUndefined();
+  });
+
   it('drops a stale list when nothing applies, and with no prior record', () => {
     const t = { ...target(TYPE, {}), ccRemovalShownKeys: ['Old'] };
     stampRemovalShownKeys(t, undefined, { Old: 'x' });

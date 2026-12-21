@@ -824,6 +824,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-read-only-block-removals",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-readback-omitted-removal",
       "annotated": false,
       "scenarios": []
@@ -3117,6 +3122,11 @@
       "scenarios": []
     },
     {
+      "name": "omics-workflow-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "opaque-fresh-role",
       "annotated": false,
       "scenarios": []
@@ -5153,6 +5163,7 @@
     "cc-read-back-empty-lists",
     "cc-read-back-resends",
     "cc-read-masked-members",
+    "cc-read-only-block-removals",
     "cc-readback-omitted-removal",
     "cc-removal-lifted-refusals",
     "cc-removal-read-back-groups",
@@ -5421,6 +5432,7 @@
     "noecho-named-producer",
     "noecho-parameter-masking",
     "noecho-restapi-body-mac",
+    "omics-workflow-update",
     "opaque-fresh-role",
     "opensearch-application-tags",
     "opensearch-domain-aiml",

@@ -28,6 +28,12 @@ import { runDeleteAttempt } from '../../provisioning/providers/deletion-protecti
 import { replaysAmbiguousCreate } from '../idempotent-create.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from '../retryable-errors/marks.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { CloudControlProvider } from '../../provisioning/cloud-control-provider.js';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  declaresCcProperty,
+} from '../../provisioning/cc-top-level-removals.js';
+import { readOnlyRemovalRefusalOn } from '../../provisioning/cc-read-only-removal-proof.js';
 import {
   withLeftUnsettled,
   withoutUnsettledProperties,
@@ -55,6 +61,39 @@ const RECREATE_RETRY_SCHEDULE = {
   initialDelayMs: 2_000,
   maxDelayMs: 10_000,
 } as const;
+
+/**
+ * go-to-k/cdkd#8811: an unsettled name the convergence put back from AWS,
+ * which the revert removes, holding a read-only member: Cloud Control refuses
+ * that removal, so the revert is refused before the update, on every arm.
+ * The arms' keeps run first ({@link keepLiveCcRemovals},
+ * {@link keepRecordedCcRemovals}); this is what none of them could see (a
+ * name in neither record, or a value only the convergence's read answered).
+ * Names schema names only.
+ */
+function refuseConvergedReadOnlyRemovals(
+  provider: ResourceProvider,
+  logicalId: string,
+  resourceType: string,
+  previous: Record<string, unknown>,
+  sent: Record<string, unknown>,
+  unsettled: ReadonlySet<string> | undefined
+): void {
+  if (unsettled === undefined) return;
+  const rows = CC_TOP_LEVEL_REMOVALS.get(resourceType) ?? {};
+  for (const name of unsettled) {
+    // A null is stripped by Cloud Control, so it is sent as a removal too.
+    if (declaresCcProperty(sent[name]) || Object.hasOwn(rows, name)) continue;
+    const refusal = readOnlyRemovalRefusalOn(resourceType, name, previous[name], previous);
+    // The route is asked last: only a refused removal needs it.
+    if (refusal === undefined || !(provider instanceof CloudControlProvider)) continue;
+    throw new Error(
+      `Rollback refused for ${safe(logicalId)} (${safe(resourceType)}): AWS holds ${safe(name)}, ` +
+        `which the record names unsettled and the revert removes. ${refusal.cause}. Next: ${refusal.nextStep}, ` +
+        `and deploy again.`
+    );
+  }
+}
 
 export async function updateWithRollbackRetry(
   provider: ResourceProvider,
@@ -100,6 +139,7 @@ export async function updateWithRollbackRetry(
     ...(context?.unsettledItems !== undefined && { attemptedItems: context.unsettledItems }),
   });
   const removal = prepareRemovalForUpdate(provider, resourceType, desired, previous);
+  refuseConvergedReadOnlyRemovals(provider, args[0], resourceType, previous, removal.properties, context?.unsettledProperties); // prettier-ignore
   const revertArgs: Parameters<ResourceProvider['update']> = [
     args[0],
     args[1],

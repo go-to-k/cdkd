@@ -453,7 +453,8 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
     const wrong: string[] = [];
     let proven = 0;
     let attemptedOnly = 0;
-    const readCurrentState = vi.fn(async () => ({}));
+    // A model holding none of the judged keys (an empty one is unanswered, #8811).
+    const readCurrentState = vi.fn(async () => ({ Id: "p" }));
     const provider = { readCurrentState } as unknown as ResourceProvider;
     for (const { type, property } of population) {
       // A key only the attempted bag holds (the record never had it) is never

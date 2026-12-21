@@ -389,7 +389,7 @@ cc-api AWS::CodeConnections::Connection ConnectionName HostArn ProviderEndpoint 
 cc-api AWS::CodeConnections::Host Name ProviderEndpoint ProviderType Tags VpcConfiguration
 cc-api AWS::CodeDeploy::Application ApplicationName ComputePlatform
 cc-api AWS::CodeDeploy::DeploymentConfig ComputePlatform DeploymentConfigName MinimumHealthyHosts TrafficRoutingConfig ZonalConfig
-cc-api AWS::CodeDeploy::DeploymentGroup AlarmConfiguration ApplicationName AutoRollbackConfiguration AutoScalingGroups BlueGreenDeploymentConfiguration Deployment DeploymentConfigName DeploymentGroupName DeploymentStyle ECSServices LoadBalancerInfo OutdatedInstancesStrategy ServiceRoleArn TerminationHookEnabled
+cc-api AWS::CodeDeploy::DeploymentGroup AlarmConfiguration ApplicationName AutoRollbackConfiguration AutoScalingGroups BlueGreenDeploymentConfiguration Deployment DeploymentConfigName DeploymentGroupName DeploymentQueue DeploymentStyle ECSServices LoadBalancerInfo OutdatedInstancesStrategy ServiceRoleArn TerminationHookEnabled
 cc-api AWS::CodeGuruProfiler::ProfilingGroup AnomalyDetectionNotificationConfiguration ComputePlatform ProfilingGroupName
 cc-api AWS::CodeGuruReviewer::RepositoryAssociation BucketName Name Tags Type
 cc-api AWS::CodePipeline::CustomActionType Category ConfigurationProperties InputArtifactDetails OutputArtifactDetails Provider Settings Version
@@ -1163,14 +1163,14 @@ cc-api AWS::Lightsail::Alarm AlarmName ComparisonOperator ContactProtocols Datap
 cc-api AWS::Lightsail::Bucket BucketName BundleId
 cc-api AWS::Lightsail::Certificate CertificateName DomainName SubjectAlternativeNames
 cc-api AWS::Lightsail::ContactMethod ContactEndpoint Protocol
-cc-api AWS::Lightsail::Container ContainerServiceDeployment Power PrivateRegistryAccess PublicDomainNames Scale ServiceName
+cc-api AWS::Lightsail::Container ContainerServiceDeployment Power PublicDomainNames Scale ServiceName
 cc-api AWS::Lightsail::Database AvailabilityZone BackupRetention CaCertificateIdentifier MasterDatabaseName MasterUsername PreferredBackupWindow PreferredMaintenanceWindow PubliclyAccessible RelationalDatabaseBlueprintId RelationalDatabaseBundleId RelationalDatabaseName
 cc-api AWS::Lightsail::DatabaseSnapshot RelationalDatabaseName RelationalDatabaseSnapshotName
 cc-api AWS::Lightsail::Disk AvailabilityZone DiskName Location SizeInGb
 cc-api AWS::Lightsail::DiskSnapshot DiskName DiskSnapshotName
 cc-api AWS::Lightsail::Distribution BundleId CertificateName DefaultCacheBehavior DistributionName IpAddressType IsEnabled Origin
 cc-api AWS::Lightsail::Domain DomainName
-cc-api AWS::Lightsail::Instance AvailabilityZone BlueprintId BundleId Hardware InstanceName KeyPairName Location Networking State
+cc-api AWS::Lightsail::Instance AvailabilityZone BlueprintId BundleId InstanceName KeyPairName Location Networking State
 cc-api AWS::Lightsail::InstanceSnapshot InstanceName InstanceSnapshotName
 cc-api AWS::Lightsail::KeyPair KeyPairName
 cc-api AWS::Lightsail::LoadBalancer HealthCheckPath InstancePort IpAddressType LoadBalancerName SessionStickinessLBCookieDurationSeconds TlsPolicyName
@@ -1373,8 +1373,8 @@ cc-api AWS::Omics::RunCache CacheBehavior CacheBucketOwnerId Description Name
 cc-api AWS::Omics::RunGroup MaxCpus MaxDuration MaxGpus MaxRuns Name
 cc-api AWS::Omics::SequenceStore AccessLogLocation Description ETagAlgorithmFamily FallbackLocation Name S3AccessPolicy SseConfig
 cc-api AWS::Omics::VariantStore Description Name Reference SseConfig Tags
-cc-api AWS::Omics::Workflow Accelerators ContainerRegistryMap Description Engine Main Name ParameterTemplate StorageCapacity StorageType Tags readmePath
-cc-api AWS::Omics::WorkflowVersion Accelerators ContainerRegistryMap Description Engine Main ParameterTemplate StorageCapacity StorageType Tags VersionName WorkflowBucketOwnerId WorkflowId readmePath
+cc-api AWS::Omics::Workflow Accelerators ContainerRegistryMap Description Engine Main Name ParameterTemplate StorageCapacity StorageType readmePath
+cc-api AWS::Omics::WorkflowVersion Accelerators ContainerRegistryMap Description Engine Main ParameterTemplate StorageCapacity StorageType VersionName WorkflowBucketOwnerId WorkflowId readmePath
 cc-api AWS::OpenSearch::DataSource DataSourceType Description DomainName Name
 cc-api AWS::OpenSearchMemory::Space EncryptionConfiguration EventExpiryDays ExtractionModelId MemoryExpiryDays MemoryStrategies Name Tags
 cc-api AWS::OpenSearchServerless::AccessPolicy Description Name Policy Type

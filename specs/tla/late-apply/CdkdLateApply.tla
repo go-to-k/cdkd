@@ -35,15 +35,15 @@
    CODE MAP (main):
      Update  one Cloud Control `update()` of R, desired d, from the record r:
        - the engine's convergence step (settleUnsettledPrevious,
-         unsettled-convergence.ts:129; update-in-place.ts:325,
-         replay-retry.ts:91): an unsettled P's previous side becomes what a
-         read of AWS returns (unsettled-convergence.ts:191).
+         unsettled-convergence.ts:134; update-in-place.ts:325,
+         replay-retry.ts:130): an unsettled P's previous side becomes what a
+         read of AWS returns (unsettled-convergence.ts:196).
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
          patch gets an add of it, of its declared leaves when the read holds
          members beside them (resender, unapplied-update.ts:248,
          update.ts:260).  The previous side itself is left as it is.
-       - the read-back right after the call (update.ts:786) may lag
+       - the read-back right after the call (update.ts:783) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
          keeps the previous side's value (withPreviousAtPaths,
@@ -51,16 +51,16 @@
          value rather than the read (recordedPreviousOf,
          unapplied-update.ts:179, #8724; a value the record copied from
          an AWS read keeps the read: assumption A8).  MarkUnsettled = TRUE (main): the result
-         names P (`leftUnsettled`, update.ts:885), and the record marks it
-         (update-in-place.ts:702, :905; replay-retry.ts:569).
+         names P (`leftUnsettled`, update.ts:882), and the record marks it
+         (update-in-place.ts:702, :905; replay-retry.ts:609).
        - an already-unsettled P stays unsettled unless a read after the
-         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:457;
+         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:477;
          update-in-place.ts:689; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
        the forward record is saved, the journal keeps the pre-deploy record).
-     Revert  (replay-revert.ts:804, desired = the restored record, previous
+     Revert  (replay-revert.ts:832, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
        (classify.ts:585); ClassifyGate = TRUE (main) keeps a record naming
@@ -108,7 +108,7 @@
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
-         unapplied member (update.ts:875) instead of keeping it.
+         unapplied member (update.ts:871) instead of keeping it.
      A6  DetectRemoval stays FALSE in LA.cfg (main): #7099's detector leaves
          a removal out, as CloudFormation keeps some removed values by design.
          #8493 (revert) and #8509 (deploy) confirm the re-add instead.
@@ -142,7 +142,7 @@
    route), re-sender or confirmation (`MarkUnsettled`, `Resend`, `Confirm`
    FALSE).  `ProveRemoval` = TRUE (main): a removed
    unsettled P stays unsettled unless the read shows it gone (the provider's
-   removal verdict, unsettled-convergence.ts:556); FALSE: main before the fix,
+   removal verdict, unsettled-convergence.ts:576); FALSE: main before the fix,
    which skipped a name the template omits.
      SettledShown  right after a deploy's update of an unsettled P (`fresh`;
                    the proof runs only then), a record naming P settled
@@ -233,7 +233,7 @@ Update(d, r, u, lagged, drop, vis, pend) ==
   IN <<vis1, pend1, RecO(val1, uns1, read)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:236;
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:255;
 \* update.ts:140): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps

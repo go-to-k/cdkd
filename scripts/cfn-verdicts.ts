@@ -552,7 +552,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     file: 'src/provisioning/providers/dynamodb-table/update-preflight.ts',
     subject: 'AWS::DynamoDB::Table: a RecoveryPeriodInDays spelling the handler rejects',
     kind: 'plan-time',
-    measuredOn: '2026-09-16',
+    measuredOn: '2026-12-21',
     evidence: '#3255',
     remeasure: 'an UPDATE with the spelling; expect the refusal',
   },
@@ -1182,16 +1182,6 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     measuredOn: '2026-11-14',
     evidence: '#6242, #8329, #8625 (WaitCondition and RecordSetGroup `Id`, 2026-12-18)',
     remeasure: 'per listed attribute, a change set whose template reads it with `Fn::GetAtt`; expect a validation error "does not support attribute type"',
-  },
-  {
-    id: 'export-import-refused-despite-registry',
-    file: 'src/cli/commands/export/type-schema.ts',
-    subject:
-      '`CFN_IMPORT_REFUSED_DESPITE_REGISTRY`: `cdkd export` refuses `AWS::AppSync::GraphQLApi`, which an IMPORT change set refused although its registry schema reads importable',
-    kind: 'plan-time',
-    measuredOn: '2026-09-18',
-    evidence: '#3414',
-    remeasure: 'an IMPORT change set carrying one AppSync GraphQL API by its ARN; expect "ResourceTypes [AWS::AppSync::GraphQLApi] are not supported for Import"',
   },
   {
     id: 'lambda-inline-code-runtime-removal',

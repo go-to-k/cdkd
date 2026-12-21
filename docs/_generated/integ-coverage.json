@@ -940,10 +940,14 @@
       "resourceType": "AWS::AppSync::ApiKey",
       "integs": [
         "appsync",
+        "export",
         "import-migrate-appsync"
       ],
       "signals": {
         "appsync": [
+          "l1"
+        ],
+        "export": [
           "l1"
         ],
         "import-migrate-appsync": [
@@ -990,6 +994,7 @@
         "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-8",
         "drift-revert-readback-placeholders",
+        "export",
         "getatt-appsync-s3express-s3tables",
         "getatt-cloudtrail-appsync",
         "import-migrate-appsync",
@@ -1017,6 +1022,10 @@
         ],
         "drift-revert-readback-placeholders": [
           "l1"
+        ],
+        "export": [
+          "l1",
+          "literal"
         ],
         "getatt-appsync-s3express-s3tables": [
           "l1",
@@ -8827,6 +8836,7 @@
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
         "cc-read-back-resends",
+        "cc-read-only-block-removals",
         "cc-removal-lifted-refusals",
         "cc-removal-read-back-groups",
         "cc-required-write-only-create-only",
@@ -9053,6 +9063,9 @@
           "l1"
         ],
         "cc-read-back-resends": [
+          "l2"
+        ],
+        "cc-read-only-block-removals": [
           "l2"
         ],
         "cc-removal-lifted-refusals": [
@@ -13184,6 +13197,7 @@
         "cc-getatt-readback",
         "cc-kept-removal-omission",
         "cc-late-apply-rollback",
+        "cc-read-only-block-removals",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
@@ -13369,6 +13383,9 @@
         ],
         "cc-late-apply-rollback": [
           "l1",
+          "literal"
+        ],
+        "cc-read-only-block-removals": [
           "literal"
         ],
         "cc-to-sdk-reroute-cloudfront-distribution": [
@@ -15190,6 +15207,7 @@
     "AWS::Bedrock::DataAutomationProject",
     "AWS::Bedrock::Flow",
     "AWS::BedrockAgentCore::Gateway",
+    "AWS::BedrockAgentCore::Harness",
     "AWS::BedrockAgentCore::RuntimeEndpoint",
     "AWS::Budgets::BudgetsAction",
     "AWS::Cassandra::Keyspace",
@@ -15342,6 +15360,8 @@
     "AWS::NetworkManager::Device",
     "AWS::NetworkManager::GlobalNetwork",
     "AWS::NetworkManager::Site",
+    "AWS::Omics::Workflow",
+    "AWS::Omics::WorkflowVersion",
     "AWS::OpenSearchServerless::AccessPolicy",
     "AWS::OpenSearchServerless::Collection",
     "AWS::OpenSearchServerless::Index",

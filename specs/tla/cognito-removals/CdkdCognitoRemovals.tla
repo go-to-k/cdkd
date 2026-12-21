@@ -26,7 +26,7 @@
      VerificationPatch  Before #8326, removes the verification setting
                   when omitted. KeepLastVerification keeps it if the
                   desired side has no remaining MFA factor setting
-                  (cc-top-level-removals.ts:775,
+                  (cc-top-level-removals.ts:778,
                   cc-top-level-removals-batch-8.ts:210).
      CaptureTags  A tag update observes the live verification setting,
                   including a value set outside the stack.
@@ -40,7 +40,7 @@
                   adding the factor, or the explicitly written value
                   (cc-cognito-removals.ts:39). A factor added by the
                   update remains an addition if replay copied it into
-                  the restored bag (replay-revert.ts:794, replay-failed.ts:809).
+                  the restored bag (replay-revert.ts:822, replay-failed.ts:809).
 
    ASSUMPTIONS: model an accepted patch and its immediate read-back. The
    single-update cases and the retained-verification sequence are separate

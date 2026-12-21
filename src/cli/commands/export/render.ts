@@ -23,6 +23,7 @@ import {
 } from '../../../state/malformed-resources-bag.js';
 import { type LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { type StackState } from '../../../types/state.js';
+import { SECRET_PHYSICAL_ID_TYPES } from '../../../provisioning/secret-physical-id.js';
 
 /**
  * Recursive tree of cdkd-state stacks rooted at a parent. Mirror of
@@ -493,4 +494,32 @@ export function spacedAccountClause(
 ): string {
   const clause = withheldAccountClause(recovery, where).trimEnd();
   return clause === '' ? '' : ` ${clause}`;
+}
+
+/**
+ * The bearer-credential values among the import identifiers cdkd sends
+ * CloudFormation (go-to-k/cdkd#5868): an `AWS::AppSync::ApiKey`'s `ApiKeyId`
+ * IS the `x-api-key` value. The import plan prints these identifiers, and a
+ * changeset or stack-event reason can quote them back, so every such channel
+ * masks them through `maskSecretSegmentsDeep` (#8816). The ApiKey's `ApiId` is
+ * public; any other `SECRET_PHYSICAL_ID_TYPES` member masks every identifier
+ * value, erring toward over-masking.
+ */
+export function secretImportIdentifierValues(
+  entries: Iterable<{
+    resourceType: string | undefined;
+    resourceIdentifier: Record<string, unknown> | undefined;
+  }>
+): string[] {
+  const out: string[] = [];
+  for (const { resourceType, resourceIdentifier } of entries) {
+    if (resourceType === undefined || !SECRET_PHYSICAL_ID_TYPES.has(resourceType)) continue;
+    const identifier = resourceIdentifier ?? {};
+    const values =
+      resourceType === 'AWS::AppSync::ApiKey'
+        ? [identifier['ApiKeyId']]
+        : Object.values(identifier);
+    for (const value of values) if (typeof value === 'string' && value !== '') out.push(value);
+  }
+  return out;
 }

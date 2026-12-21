@@ -70,8 +70,7 @@ import {
   nestedCreateOnlyGaps,
   nestedReadOnlyGaps,
   withCarriedCreateOnlyMembers,
-  withMeasuredRemovalsAsEmpty,
-  withRemovedBlockDefaults,
+  withMeasuredRemovedObjects,
   writesTopLevelObject,
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
@@ -83,6 +82,7 @@ import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './elb-classic-policy-detach.js';
 import { applySegmentTags, SEGMENT_TYPE } from './segment-tags.js';
+import { applyOmicsWorkflowUpdate, OMICS_WORKFLOW_FIELDS, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { confirmNatClear } from './nat-clear.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
@@ -92,7 +92,7 @@ import { dropUnsentReadds } from '../cc-kept-removal-revert.js';
 import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-removals.js';
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
-import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
+import { carryPurpose, requireFeatureKeysModel, updateLiveModelOf } from './update-live-read.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
 import { keysCarryingNoWriteOnlyValue, writeOnlyKeysSent } from './nested-write-only-keys.js';
 import { withMaskedReadMembersResent, withoutMaskedPlaceholders } from './read-masked-members.js';
@@ -258,7 +258,7 @@ export async function applyUpdateInIdLogScope(
       }
     }
     // go-to-k/cdkd#8098: every patch sends an unsettled name again; see the helper.
-    const gen = resender(this.patchGenerator, cleanProperties, context);
+    const gen = resender(this.patchGenerator, cleanProperties, context, whole(resourceType));
 
     // go-to-k/cdkd#6437: under `--update-policy`, an alias's `FunctionVersion`
     // change goes through CodeDeploy first; the patch then leaves it alone
@@ -336,7 +336,7 @@ export async function applyUpdateInIdLogScope(
         const desired = { ...cleanProperties };
         const paths = getSettledWriteOnlyPropertyPaths(resourceType).map((path) => path.join('.'));
         if (dropDeclaredReadOnlyPaths([previous, desired], paths)) {
-          changesBeforeReplay = resender(this.patchGenerator, desired, context)(previous);
+          changesBeforeReplay = resender(this.patchGenerator, desired, context, whole(resourceType))(previous); // prettier-ignore
         }
       }
       const keptWhileUnchanged = new Set([
@@ -570,12 +570,13 @@ export async function applyUpdateInIdLogScope(
     // go-to-k/cdkd#6561: an object above such a member that neither side
     // declares (an Athena workgroup's `EngineVersion`) is carried whole from
     // the live model; under one the previous side holds (removed), only a
-    // measured leaf is carried, inside its measured writable defaults
-    // (`REMOVED_BLOCK_LEAF_CARRY`).
-    // go-to-k/cdkd#6690: a measured top-level removal Cloud Control refuses
-    // over a read-only member is sent as an empty object, which the carry
-    // below completes with that member.
-    patch = withMeasuredRemovalsAsEmpty(patch, resourceType);
+    // measured object is written, as its measured writable defaults plus the
+    // live read-only members (`REMOVED_OBJECT_CARRY`, go-to-k/cdkd#6690,
+    // #8797), a top-level `remove` included. The defaults are written before
+    // the gap check below, so a nested Athena removal sends them even when no
+    // read-only gap follows (it was gated on a gap before #8797): they are the
+    // measured shape of the removal either way, and the read stays gated.
+    patch = withMeasuredRemovedObjects(patch, cleanPreviousProperties, resourceType);
     if (writesTopLevelObject(patch)) {
       const [createOnlyPaths, readOnlyPaths] = await Promise.all([
         getCreateOnlyPropertyPaths(resourceType),
@@ -598,12 +599,10 @@ export async function applyUpdateInIdLogScope(
         ...nestedReadOnlyGaps(
           patch,
           (readOnlyPaths ?? []).map((path) => path.split('.')),
-          cleanPreviousProperties,
-          resourceType
+          cleanPreviousProperties
         ),
       ];
       if (gaps.length > 0) {
-        patch = withRemovedBlockDefaults(patch, cleanPreviousProperties, resourceType);
         const liveModel = await live.readRequired(carryPurpose(gaps));
         if (liveModel !== undefined) {
           patch = withCarriedCreateOnlyMembers(patch, gaps, liveModel);
@@ -652,6 +651,8 @@ export async function applyUpdateInIdLogScope(
       )}`
     );
 
+    // #8814: a still-throttled read refuses rather than send without #8579/#8800's keys.
+    await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
     // One UpdateResource and its wait: the update's send, and #8175's one extra send.
     const submit = async (ops: readonly JsonPatchOp[]) => {
       const updateResponse = await this.cloudControlClient.send(
@@ -685,7 +686,7 @@ export async function applyUpdateInIdLogScope(
     let preSendLive: Record<string, unknown> | undefined; // #8175: a completed pre-send read
     let preSendTaken = false;
     let updateSent = false; // #8175: this update's own UpdateResource ran
-    let segment: Awaited<ReturnType<typeof applySegmentTags>>;
+    let segment: Awaited<ReturnType<typeof applyOmicsWorkflowUpdate>>; // #8242, #8798: a service step
     const progressEvent = await runUpdateSteps(
       this,
       {
@@ -702,22 +703,18 @@ export async function applyUpdateInIdLogScope(
       },
       async () => {
         if (reimported && patch.length === 0) return undefined;
-        if (resourceType === SEGMENT_TYPE) {
-          segment = await applySegmentTags({
-            logicalId,
-            physicalId,
-            live,
-            previous: cleanPreviousProperties,
-            desired: cleanProperties,
-            context,
-            patch,
-            unapplied: stepUnapplied,
+        if (resourceType === SEGMENT_TYPE || OMICS_WORKFLOW_FIELDS.has(resourceType)) {
+          const step = resourceType === SEGMENT_TYPE ? applySegmentTags : applyOmicsWorkflowUpdate.bind(null, resourceType); // prettier-ignore
+          // prettier-ignore
+          segment = await step({
+            logicalId, physicalId, live, context, patch, unapplied: stepUnapplied,
+            previous: cleanPreviousProperties, desired: cleanProperties,
             region: () => this.cloudControlClient.config.region(),
             warn: (message) => idLog.warn(message),
           });
           if (segment) {
             if (segment.sent)
-              sent.push(...patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')));
+              sent.push(...(segment.written ?? patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')))); // prettier-ignore
             return undefined;
           }
         }
@@ -751,6 +748,7 @@ export async function applyUpdateInIdLogScope(
             onResend: (keys) => idLog.debug(absentDeclaredKeyResendLine(logicalId, keys)),
             // One budget per update() call: its id log is created once and shared by a #8098 re-run.
             budget: absentKeyBudgetOf(idLog),
+            ...(context?.desiredFromAwsReadback === true ? {} : { resourceType }), // #8814
             send: (ops) => {
               // #8175: what a read made before the FIRST send saw (never forces one).
               if (!preSendTaken) [preSendTaken, preSendLive] = [true, live.peek?.()];
@@ -773,6 +771,7 @@ export async function applyUpdateInIdLogScope(
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 
     if (segment) {
+      if (!segment.model) return { ...result, sentNothing: true }; // #8798: kept-only, no read
       result.attributes = segment.model;
       if (!segment.sent) result.sentNothing = true;
       if (segment.unsettled) result.leftUnsettled = ['Tags'];

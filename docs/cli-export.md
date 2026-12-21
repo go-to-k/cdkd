@@ -166,7 +166,7 @@ blocks, including a damaged state record and a recorded value of `***`.
 | `--parameter <key=value>` | template `Default` | Template Parameter value. Repeatable. |
 | `--accept-transient-context` | off | Allow `-c` overrides at export time. |
 | `--strict-cross-stack` | off | Refuse when other stacks in the app read this one through `Fn::GetStackOutput`. |
-| `--skip-import-support-preflight` | off | Skip the checks for types CloudFormation cannot import. |
+| `--skip-import-support-preflight` | off | Skip the check for types CloudFormation cannot import. |
 | `-y`, `--yes` | off | Answer the confirmation prompts automatically. |
 | `-a`, `--app <command>` | `cdk.json` / `CDKD_APP` | CDK app command, or a synthesized cloud assembly directory. |
 | `--output <path>` | `cdk.out` | Synthesis output directory. |
