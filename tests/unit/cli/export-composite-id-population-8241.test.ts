@@ -25,7 +25,6 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vite-plus/test';
 import { COMPOSITE_ID_SPLITTERS } from '../../../src/cli/commands/export/composite-id-splitters.js';
 import {
-  cfnRefusesImportDespiteRegistry,
   MEASURED_WITHOUT_READ_HANDLER,
   physicalIdIsNotImportIdentifier,
 } from '../../../src/cli/commands/export/type-schema.js';
@@ -71,7 +70,6 @@ const hasSplitter = (type: string): boolean => Object.hasOwn(COMPOSITE_ID_SPLITT
 /** A verdict read from the code: export never builds this type's import identifier. */
 function mechanicalVerdict(type: string): string | undefined {
   if (isNonProvisionable(type)) return 'not provisionable';
-  if (cfnRefusesImportDespiteRegistry(type) !== undefined) return 'CloudFormation refuses its IMPORT';
   if (IMPORT_UNSUPPORTED_RECREATABLE_TYPES.has(type)) return 'export re-creates it, never imports';
   if (MEASURED_WITHOUT_READ_HANDLER.has(type)) return 'no read handler, so CloudFormation refuses its IMPORT';
   if (physicalIdIsNotImportIdentifier(type) !== undefined) return 'export refuses it: its physical id is not the import identifier';

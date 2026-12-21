@@ -97,10 +97,11 @@ agree before cdkd refuses, so a partial or unusual registry response falls back
 to letting AWS answer.
 
 The registry heuristic is necessary but not sufficient: a type can declare a
-read handler and still be refused. `AWS::AppSync::GraphQLApi` is the measured
-case (us-east-1, September 2026: registry `FULLY_MUTABLE` with a full handler
-set, changeset rejected all the same), so cdkd also blocks it up front from a
-short list of dated measurements, with the same remedies.
+read handler and still be refused. `AWS::AppSync::GraphQLApi` was such a type
+from September 2026 (registry `FULLY_MUTABLE` with a full handler set,
+changeset rejected all the same) until CloudFormation accepted it in December
+2026, and cdkd blocked it by name in between. No type is blocked that way
+today.
 
 `AWS::AppSync::ApiKey` left the non-importable class in September 2026, when
 AWS re-published the type with a read handler. It imports, and cdkd resolves

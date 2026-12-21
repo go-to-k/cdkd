@@ -32,7 +32,6 @@ first, so that you see all such resources at once.
 | `AWS::Route53::RecordSet` |
 | `AWS::Route53::RecordSetGroup` |
 | `AWS::AppSync::GraphQLSchema` |
-| `AWS::AppSync::GraphQLApi` |
 | `AWS::EC2::NetworkAclEntry` |
 
 For each such resource, do one of these before you export:
@@ -54,14 +53,11 @@ no `read` handler and reports `ProvisioningType: NON_PROVISIONABLE`. The check
 therefore also covers types that are not listed here, and it stops applying to
 a type once AWS makes that type importable.
 
-`AWS::AppSync::GraphQLApi` is the one exception. Its registry schema looks
-importable, but CloudFormation refuses it, so cdkd blocks it by name.
-
 ### `--skip-import-support-preflight`
 
-Neither check is AWS's published list of importable types. If AWS has made a
+The check is not AWS's published list of importable types. If AWS has made a
 type importable and cdkd still refuses it, pass
-`--skip-import-support-preflight`. cdkd then skips both checks and lets
+`--skip-import-support-preflight`. cdkd then skips the check and lets
 CloudFormation answer.
 
 ## Resources cdkd cannot plan
@@ -123,8 +119,6 @@ the resource at deploy time.
 | `AWS::AppSync::GraphQLApi` | `Arn` | `<apiId>` |
 | `AWS::EC2::SecurityGroupIngress` | `Id` (the `sgr-…` rule id) | `<groupId>\|<ipProtocol>\|<fromPort>\|<toPort>` |
 
-`AWS::AppSync::GraphQLApi` reaches this table only when you pass
-`--skip-import-support-preflight`, because it is blocked by default.
 [State Store](state-management.md) describes the `|`-joined physical ids.
 
 ### When the record lacks the attribute

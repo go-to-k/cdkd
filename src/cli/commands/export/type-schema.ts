@@ -238,47 +238,6 @@ export function typeIsImportUnsupported(entry: PrimaryIdentifierCacheEntry): boo
 }
 
 /**
- * Types CloudFormation REFUSES in an IMPORT changeset although their registry
- * schema passes {@link typeIsImportUnsupported} — a `read` handler declared,
- * `ProvisioningType: FULLY_MUTABLE` — so the registry heuristic lets them
- * through and `CreateChangeSet` answers `ResourceTypes [<T>] are not
- * supported for Import` after the lock, the prompt and the template
- * preprocessing have already happened. The heuristic is NECESSARY (a type
- * with no read handler is never importable) but the 2026-09-18 measurement
- * showed it is not SUFFICIENT: AWS's supported-for-import list is a separate
- * fact the registry does not carry.
- *
- * Each entry is a dated measurement, and the map is the `blocked` message's
- * evidence. `--skip-import-support-preflight` bypasses this set together with
- * the heuristic, for the same reason it exists there: AWS may add support
- * without cdkd noticing, and the changeset is then the authority.
- *
- * | Type | measured |
- * |---|---|
- * | `AWS::AppSync::GraphQLApi` | us-east-1, 2026-09-18, the `export` integ fixture: registry `[read, create, update, delete, list]` / `FULLY_MUTABLE` / identifier `Arn`; `CreateChangeSet --change-set-type IMPORT` carrying the API (resolved to its ARN) rejected with `ResourceTypes [AWS::AppSync::GraphQLApi] are not supported for Import`. `AWS::AppSync::ApiKey` is NOT here: a standalone IMPORT changeset carrying one key with `{ApiId, ApiKeyId}` reached `CREATE_COMPLETE` the same day. (issue #3414) |
- *
- * cfn-verdict: export-import-refused-despite-registry (dated in scripts/cfn-verdicts.ts, #8006)
- */
-const CFN_IMPORT_REFUSED_DESPITE_REGISTRY: ReadonlyMap<string, string> = new Map([
-  [
-    'AWS::AppSync::GraphQLApi',
-    'measured against AWS: the registry schema declares a read handler and ' +
-      'FULLY_MUTABLE, yet CreateChangeSet --change-set-type IMPORT rejected the type',
-  ],
-]);
-
-/**
- * The measurement behind a {@link CFN_IMPORT_REFUSED_DESPITE_REGISTRY}
- * entry, or `undefined` when CloudFormation has not been measured refusing the
- * type. Exported for unit tests.
- *
- * cfn-verdict: export-import-refused-despite-registry (dated in scripts/cfn-verdicts.ts, #8006)
- */
-export function cfnRefusesImportDespiteRegistry(resourceType: string): string | undefined {
-  return CFN_IMPORT_REFUSED_DESPITE_REGISTRY.get(resourceType);
-}
-
-/**
  * Types whose cdkd physicalId is NOT the registry `primaryIdentifier` value,
  * and for which cdkd records nothing that is. The single-key path would send
  * the physicalId as the identifier and CreateChangeSet fails after the lock.

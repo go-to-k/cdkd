@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as path from 'node:path';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
+import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as apigwv2_integ from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -253,18 +254,20 @@ export class ExportStack extends cdk.Stack {
       integration: new apigwv2_integ.HttpLambdaIntegration('EchoIntegration', handler),
     });
 
-    // No AppSync resources, on purpose (issue #3414), and — like the SG-ingress
-    // note below — deliberately NOT spelled as type literals, because the integ
-    // coverage-matrix generator reads fully-qualified type names out of this
-    // file as claimed coverage. A GraphQL API + API key pair was added to prove
-    // the identifiers AWS re-declared in September 2026 against a real IMPORT
-    // changeset, and the run measured (us-east-1, 2026-09-18) that
-    // CloudFormation refuses the API type for IMPORT outright although its
-    // registry schema declares a read handler. The key alone imports (a
-    // standalone IMPORT changeset carrying one reached CREATE_COMPLETE the same
-    // day), but it cannot live in a stack without its API, so neither can live
-    // here until CloudFormation accepts the API. `cdkd export` now blocks the
-    // API up front from a measured list rather than failing at CreateChangeSet.
+    // AppSync GraphQL API + API key (issues #3414, #8816). CloudFormation
+    // refused AWS::AppSync::GraphQLApi in an IMPORT changeset when measured on
+    // 2026-09-18, so cdkd blocked it by name; it accepted the type by
+    // 2026-12-21, and this pair proves the export end to end: the API imports
+    // by its recorded `Arn` (COMPOSITE_PHYSICAL_ID_IDENTIFIERS) and the key by
+    // its composite `[ApiId, ApiKeyId]` (COMPOSITE_ID_SPLITTERS). L1 only: the
+    // L2 always adds an AWS::AppSync::GraphQLSchema, which has no read handler
+    // and would block the export. The key records a secret, which the
+    // versioned-state sweep in verify.sh covers.
+    const graphqlApi = new appsync.CfnGraphQLApi(this, 'GraphqlApi', {
+      name: `cdkd-export-test-${suffix}`,
+      authenticationType: 'API_KEY',
+    });
+    new appsync.CfnApiKey(this, 'GraphqlApiKey', { apiId: graphqlApi.attrApiId });
 
     // ── EC2 networking (composite-id splitters, issue #1771) ───────
     // A VPC + Internet Gateway + attachment + route table + default route is

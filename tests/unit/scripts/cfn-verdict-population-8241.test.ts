@@ -100,18 +100,9 @@ const NOT_A_ROW: Readonly<Record<string, { readonly tokens: number; readonly rea
     tokens: 1,
     reason: 'Checks the held-key-creates.ts guards; a takeover guard, not a handler verdict.',
   },
-  'src/cli/commands/export.ts': {
-    tokens: 1,
-    reason: 'Calls the import refusal; dated at export-import-refused-despite-registry.',
-  },
-  'src/cli/commands/export/composite-physical-id.ts': {
-    tokens: 1,
-    reason: 'Names the import refusal in a comment; dated at export-import-refused-despite-registry.',
-  },
-  'src/cli/commands/export/import-plan.ts': {
-    tokens: 2,
-    reason: 'Calls the import refusal; dated at export-import-refused-despite-registry.',
-  },
+
+
+
   'src/cli/commands/import/deployed-properties.ts': {
     tokens: 3,
     reason: '`cfnFailureText` renders a CloudFormation stack\'s own failure events; not a verdict.',
@@ -210,7 +201,7 @@ describe('cfn-verdict population: refusals named in code (#8241)', () => {
         }
       });
     }
-    expect(declarations).toBeGreaterThan(10);
+    expect(declarations).toBeGreaterThanOrEqual(10);
     expect(
       unmarked,
       'Each refusal table or check needs its own marker, even beside another: put "cfn-verdict: <id>" next to the declaration.'
