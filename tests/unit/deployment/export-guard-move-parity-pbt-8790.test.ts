@@ -113,27 +113,68 @@ const VALUES: unknown[] = [
   { StreamEnabled: false },
 ];
 
-/** A recorded `Arn` at the root path or under `/team/`, or none. */
-const RECORDED_ARNS = [
-  undefined,
-  'arn:aws:iam::123456789012:user/up',
-  'arn:aws:iam::123456789012:user/team/up',
-];
+/** The recorded `Arn`'s IAM path, or no recorded `Arn`. */
+const RECORDED_PATHS = [undefined, '/', '/team/'] as const;
 
-/** The rare arms' types, drawn more often than a uniform draw over every table type would. */
-const RARE_TYPES = TYPES.filter(
-  ({ type }) =>
-    Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES, type) ||
-    Object.hasOwn(IN_PLACE_UPDATE_ATTR_MOVE_TESTS, type) ||
-    Object.hasOwn(SIBLING_MOVED_ATTRS, type) ||
-    type.startsWith('Custom::') ||
-    type === 'AWS::CloudFormation::CustomResource'
+function recordedArnOf(type: string, path: string | undefined): string | undefined {
+  if (path === undefined) return undefined;
+  const kind = type === 'AWS::IAM::Group' ? 'group' : 'user';
+  return `arn:aws:iam::123456789012:${kind}${path}up`;
+}
+
+/**
+ * The mover of `type`'s `attr` that names its owner by a top-level property
+ * (an Elastic IP association's `InstanceId`), as `[moverType, property]`.
+ */
+function simpleMoverOf(type: string, attr: string): [string, string] | undefined {
+  const movers = Object.hasOwn(SIBLING_MOVED_ATTRS, type)
+    ? SIBLING_MOVED_ATTRS[type]![attr]
+    : undefined;
+  const mover = movers?.find(
+    (m) =>
+      m.viaOwnerPath === undefined &&
+      m.applies === undefined &&
+      m.paths.length === 1 &&
+      !m.paths[0]!.includes('.')
+  );
+  return mover ? [mover.moverType, mover.paths[0]!] : undefined;
+}
+
+const isCustom = (type: string): boolean =>
+  type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource';
+
+/** Each type with only the attributes of one rare arm, drawn beside the uniform draw. */
+const focused = (pick: (type: string, attr: string) => boolean): typeof TYPES =>
+  TYPES.map(({ type, attrs, props }) => ({
+    type,
+    attrs: attrs.filter((attr) => pick(type, attr)),
+    props,
+  })).filter(({ attrs }) => attrs.length > 0);
+
+const PREFIX_CASES = focused(
+  (type, attr) =>
+    Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES, type) &&
+    IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES[type]!.some((p) => attr.startsWith(p))
 );
+const MOVE_TEST_CASES = focused((type, attr) => hasAttr(IN_PLACE_UPDATE_ATTR_MOVE_TESTS, type, attr));
+const SIBLING_CASES = focused((type, attr) => simpleMoverOf(type, attr) !== undefined);
+const CUSTOM_CASES = TYPES.filter(({ type }) => isCustom(type));
+
+function hasAttr(
+  table: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  type: string,
+  attr: string
+): boolean {
+  return Object.hasOwn(table, type) && Object.hasOwn(table[type]!, attr);
+}
 
 const caseArb = fc
   .oneof(
-    { arbitrary: fc.constantFrom(...TYPES), weight: 3 },
-    { arbitrary: fc.constantFrom(...RARE_TYPES), weight: 1 }
+    { arbitrary: fc.constantFrom(...TYPES), weight: 4 },
+    { arbitrary: fc.constantFrom(...PREFIX_CASES), weight: 1 },
+    { arbitrary: fc.constantFrom(...MOVE_TEST_CASES), weight: 1 },
+    { arbitrary: fc.constantFrom(...SIBLING_CASES), weight: 1 },
+    { arbitrary: fc.constantFrom(...CUSTOM_CASES), weight: 1 }
   )
   .chain(({ type, attrs, props }) =>
     fc.record({
@@ -148,22 +189,80 @@ const caseArb = fc
         { maxLength: 3 }
       ),
       shape: fc.constantFrom(...SHAPES),
-      recordedArn: fc.constantFrom(...RECORDED_ARNS),
+      recordedPath: fc.constantFrom(...RECORDED_PATHS),
+      withMover: fc.boolean(),
     })
   );
 
 type Case = typeof caseArb extends fc.Arbitrary<infer T> ? T : never;
 
-const hasAttr = (
-  table: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
-  type: string,
-  attr: string
-): boolean => Object.hasOwn(table, type) && Object.hasOwn(table[type]!, attr);
+/** Both sides' verdicts for one generated producer. */
+function verdicts({ type, attr, changed, shape, recordedPath, withMover }: Case) {
+  const value = valueOf(shape, attr);
+  // One row per path, as the diff emits.
+  const rows = [...new Map(changed.map((c) => [c.path, c])).values()];
+  const changes = new Map<string, ResourceChange>([
+    [
+      UP,
+      {
+        logicalId: UP,
+        changeType: 'UPDATE',
+        resourceType: type,
+        propertyChanges: rows.map((c) => ({ ...c, requiresReplacement: false })),
+      },
+    ],
+  ]);
+  const recordedArn = recordedArnOf(type, recordedPath);
+  // The read attribute's recorded value first: `Arn` must stay the ARN.
+  const attributes: Record<string, unknown> =
+    recordedArn === undefined ? {} : { [attr]: 'recorded', Arn: recordedArn };
+  const template: CloudFormationTemplate = {
+    Resources: { [UP]: { Type: type, Properties: {} } },
+    Outputs: { Out: { Value: value, Export: { Name: 'Producer:Out' } } },
+  };
+  const mover = withMover ? simpleMoverOf(type, attr) : undefined;
+  if (mover !== undefined) {
+    const [moverType, path] = mover;
+    template.Resources['Mover'] = { Type: moverType, Properties: { [path]: { Ref: UP } } };
+    changes.set('Mover', { logicalId: 'Mover', changeType: 'CREATE', resourceType: moverType });
+  }
+  const state = {
+    version: 2,
+    stackName: 'Producer',
+    region: 'us-east-1',
+    resources: {
+      [UP]: {
+        physicalId: 'up-id',
+        resourceType: type,
+        properties: Object.fromEntries(rows.map((c) => [c.path, c.oldValue])),
+        attributes,
+      },
+    },
+    outputs: {},
+    lastModified: 0,
+  } as unknown as StackState;
+  const guard = outputsDependOnPendingChanges(template, changes, state, {});
+  const diff =
+    readsInPlaceMovedValue(value, changes, {}, (id) => state.resources[id]?.attributes) ||
+    readsSiblingMovedValue(value, changes, template, state);
+  return { value, rows, attributes, mover, guard, diff };
+}
+
+/** go-to-k/cdkd#7575: a declared path equal to the recorded ARN's moves nothing. */
+const IAM_PATH_KEPT: Case[] = (['AWS::IAM::User', 'AWS::IAM::Group'] as const).flatMap((type) =>
+  (['getAtt', 'sub'] as const).map((shape) => ({
+    type,
+    attr: 'Arn',
+    changed: [{ path: 'Path', oldValue: undefined, newValue: '/team/' }],
+    shape,
+    recordedPath: '/team/' as const,
+    withMover: false,
+  }))
+);
 
 describe('export-change guard vs diff: one in-place move rule (go-to-k/cdkd#8790)', () => {
   it('the guard keeps an output exactly when the diff previews it as moving', () => {
     const seen = {
-      compared: 0,
       moved: 0,
       notMoved: 0,
       noEdits: 0,
@@ -172,120 +271,79 @@ describe('export-change guard vs diff: one in-place move rule (go-to-k/cdkd#8790
       prefix: 0,
       movedByProperty: 0,
       movedByPropertyKept: 0,
+      keptByRecordedArn: 0,
       siblingMoved: 0,
     };
     fc.assert(
-      fc.property(caseArb, ({ type, attr, changed, shape, recordedArn }) => {
-        const value = valueOf(shape, attr);
-        // One row per path, as the diff emits.
-        const rows = [...new Map(changed.map((c) => [c.path, c])).values()];
-        const change: ResourceChange = {
-          logicalId: UP,
-          changeType: 'UPDATE',
-          resourceType: type,
-          propertyChanges: rows.map((c) => ({ ...c, requiresReplacement: false })),
-        };
-        const changes = new Map([[UP, change]]);
-        const attributes: Record<string, unknown> =
-          recordedArn === undefined ? {} : { Arn: recordedArn, [attr]: 'recorded' };
-        const state = {
-          version: 2,
-          stackName: 'Producer',
-          region: 'us-east-1',
-          resources: {
-            [UP]: {
-              physicalId: 'up-id',
-              resourceType: type,
-              properties: Object.fromEntries(rows.map((c) => [c.path, c.oldValue])),
-              attributes,
-            },
-          },
-          outputs: {},
-          lastModified: 0,
-        } as unknown as StackState;
-        const template: CloudFormationTemplate = {
-          Resources: { [UP]: { Type: type, Properties: {} } },
-          Outputs: { Out: { Value: value, Export: { Name: 'Producer:Out' } } },
-        };
-
-        const guard = outputsDependOnPendingChanges(template, changes, state, {});
-        const diff =
-          readsInPlaceMovedValue(value, changes, {}, (id) => state.resources[id]?.attributes) ||
-          readsSiblingMovedValue(value, changes, template, state);
-
-        const read = shape === 'ref' ? REF_READ : attr;
-        seen.compared++;
+      fc.property(caseArb, (c) => {
+        const { rows, attributes, mover, guard, diff } = verdicts(c);
+        const read = c.shape === 'ref' ? REF_READ : c.attr;
+        const paths = new Set(rows.map((r) => r.path));
         if (diff) seen.moved++;
         else seen.notMoved++;
         if (rows.length === 0) seen.noEdits++;
-        if (type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource') {
+        if (isCustom(c.type)) {
           seen.customResource++;
         } else if (
           inPlaceMoveVerdict(
-            type,
+            c.type,
             new Set([read]),
-            new Set(rows.map((c) => c.path)),
-            (prop) => rows.find((c) => c.path === prop),
+            paths,
+            (prop) => rows.find((r) => r.path === prop),
             () => attributes
           ) === 'after-update'
         ) {
           seen.afterUpdate++;
         }
         if (
-          Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES, type) &&
-          IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES[type]!.some((p) => read.startsWith(p))
+          Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES, c.type) &&
+          IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES[c.type]!.some((p) => read.startsWith(p))
         ) {
           seen.prefix++;
         }
-        if (hasAttr(IN_PLACE_UPDATE_ATTRS_MOVED_BY, type, read) && rows.length > 0) {
+        // A named property of the attribute changed: the move test decides.
+        const movingProps = hasAttr(IN_PLACE_UPDATE_ATTRS_MOVED_BY, c.type, read)
+          ? IN_PLACE_UPDATE_ATTRS_MOVED_BY[c.type]![read]!
+          : undefined;
+        if (movingProps !== undefined && [...movingProps].some((p) => paths.has(p))) {
           seen.movedByProperty++;
-          if (hasAttr(IN_PLACE_UPDATE_ATTR_MOVE_TESTS, type, read) && !diff) {
-            seen.movedByPropertyKept++;
-          }
+          if (!diff) seen.movedByPropertyKept++;
+          const pathRow = rows.find((r) => r.path === 'Path');
+          if (!diff && pathRow !== undefined && pathRow.oldValue == null) seen.keptByRecordedArn++;
         }
-        if (hasAttr(SIBLING_MOVED_ATTRS, type, read)) seen.siblingMoved++;
+        if (mover !== undefined && diff) seen.siblingMoved++;
 
-        expect({ type, attr: read, rows, shape, recordedArn, guard }).toEqual({
-          type,
-          attr: read,
-          rows,
-          shape,
-          recordedArn,
-          guard: diff,
-        });
+        expect({ case: c, read, guard }).toEqual({ case: c, read, guard: diff });
       }),
-      {
-        numRuns: 6000,
-        // go-to-k/cdkd#7575: a newly declared path equal to the one the
-        // recorded ARN carries moves nothing, which only the record's
-        // attributes can tell; too rare for the random draw to reach.
-        examples: (['AWS::IAM::User', 'AWS::IAM::Group'] as const).flatMap((type) =>
-          (['getAtt', 'sub'] as const).map((shape): [Case] => [
-            {
-              type,
-              attr: 'Arn',
-              changed: [{ path: 'Path', oldValue: undefined, newValue: '/team/' }],
-              shape,
-              recordedArn: `arn:aws:iam::123456789012:${type === 'AWS::IAM::User' ? 'user' : 'group'}/team/up`,
-            },
-          ])
-        ),
-      }
+      { numRuns: 6000, examples: IAM_PATH_KEPT.map((c): [Case] => [c]) }
     );
     // A floor per input class the property claims to cover.
-    expect(seen.compared).toBe(6000);
-    expect(seen.moved).toBeGreaterThan(200);
-    expect(seen.notMoved).toBeGreaterThan(200);
-    expect(seen.noEdits).toBeGreaterThan(100);
-    for (const key of [
-      'customResource',
-      'afterUpdate',
-      'prefix',
-      'movedByProperty',
-      'movedByPropertyKept',
-      'siblingMoved',
+    expect(seen.moved + seen.notMoved).toBe(6000);
+    for (const [key, floor] of [
+      ['moved', 200],
+      ['notMoved', 200],
+      ['noEdits', 100],
+      ['customResource', 100],
+      ['afterUpdate', 100],
+      ['prefix', 100],
+      ['movedByProperty', 100],
+      ['movedByPropertyKept', 20],
+      ['keptByRecordedArn', 4],
+      ['siblingMoved', 50],
     ] as const) {
-      expect({ key, count: seen[key] > 10 }).toEqual({ key, count: true });
+      expect({ key, reached: seen[key] >= floor }).toEqual({ key, reached: true });
+    }
+  });
+
+  it('an IAM path the recorded ARN already carries moves nothing, on both sides (go-to-k/cdkd#7575)', () => {
+    for (const c of IAM_PATH_KEPT) {
+      const { guard, diff } = verdicts(c);
+      expect({ type: c.type, shape: c.shape, guard, diff }).toEqual({
+        type: c.type,
+        shape: c.shape,
+        guard: false,
+        diff: false,
+      });
     }
   });
 
