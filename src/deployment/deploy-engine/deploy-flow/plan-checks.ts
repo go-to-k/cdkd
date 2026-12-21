@@ -5,6 +5,10 @@ import {
 } from '../../secret-redaction/recorded-secrecy.js';
 import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
 import { diffLogMasker } from '../masking.js';
+import {
+  findCreateOnlyCredentialReads,
+  renderCreateOnlyCredentialReads,
+} from '../../create-only-credential-reads.js';
 import { isSingleDynamicReferenceToken } from '../../secret-redaction.js';
 import { pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
@@ -132,6 +136,22 @@ export async function refuseUnsafePlan(
       forceStatefulRecreation: engine.options.forceStatefulRecreation === true,
       targetFlag: '--replace-resource',
     });
+  }
+  // go-to-k/cdkd#8832: a resource created or updated here that reads a
+  // create-only credential its producer's record holds only masked, before
+  // any provider call (the provision would refuse it mid-deploy).
+  const credentialReads = findCreateOnlyCredentialReads({
+    changes,
+    resources: currentState.resources,
+    template: effectiveTemplate,
+  });
+  if (credentialReads.length > 0) {
+    throw markNonRetryable(
+      new CdkdError(
+        renderCreateOnlyCredentialReads(credentialReads),
+        'CREATE_ONLY_CREDENTIAL_UNAVAILABLE'
+      )
+    );
   }
   // Issue #2668: refuse a Type change into or out of
   // `AWS::CloudFormation::Stack` before anything is provisioned. Every

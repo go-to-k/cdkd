@@ -583,7 +583,7 @@ Three things to know when you read the block:
 ### Credential attributes are masked
 
 A credential that a provider records in `attributes` so that `Fn::GetAtt`
-can read it, such as an `AWS::IAM::AccessKey`'s `SecretAccessKey`, is printed
+can read it, such as a Cognito user pool client's `ClientSecret`, is printed
 as `****<last 4>` by `state show` and `state resources`, in text and in
 `--json`, together with every value it was copied to (a Secrets Manager
 secret's `SecretString`). An attribute counts as a credential as

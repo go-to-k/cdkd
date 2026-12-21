@@ -248,10 +248,13 @@ to remove one. The last step is `cdkd scrub <stack> --purge-history`.
 
 Two more kinds of value are outside the check:
 
-- **A credential AWS generates for the resource.** cdkd stores it in
-  `attributes` so that `Fn::GetAtt` can read it. Examples are the
-  `SecretAccessKey` of an `AWS::IAM::AccessKey` and the `ClientSecret` of a
-  Cognito user pool client. It is stored as AWS returned it.
+- **A credential AWS generates for the resource and can read back.** cdkd
+  stores it in `attributes` so that `Fn::GetAtt` can read it, such as the
+  `ClientSecret` of a Cognito user pool client. It is stored as AWS returned
+  it. The `SecretAccessKey` of an `AWS::IAM::AccessKey`, which AWS returns
+  only at creation, is the exception: scrub writes `***` over it and over
+  every value read from it, as a deploy does
+  ([An access key's secret](state-management-secrets.md#an-access-key-s-secret)).
 - **A `NoEcho` parameter's value.** No reference names it, so scrub does not
   search for it. Scrub writes `***` at every position that today's template
   fills from the parameter, which is what a deploy stores. The rules for each

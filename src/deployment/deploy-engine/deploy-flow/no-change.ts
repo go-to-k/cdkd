@@ -1,4 +1,5 @@
 import { retryCarriedSupersededResources } from '../superseded-retry.js';
+import { maskCreateOnlyCredentialCopies } from '../../secret-redaction/create-only-credential-copies.js';
 import { owedOldCopies, queueNestedCleanup } from '../nested-cleanup.js';
 import {
   carriedNotHeldByConsumers,
@@ -566,10 +567,13 @@ export async function deployWithoutChanges(
               // `absorbOutputsPassSecrets`.) A needle arriving between
               // the save and this call leaves the index more redacted
               // than state, never less.
-              importableOutputs({
-                ...refreshedState,
-                outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs),
-              }),
+              importableOutputs(
+                // go-to-k/cdkd#8832: no create-only credential copy, as the save.
+                maskCreateOnlyCredentialCopies(refreshedState.resources, {
+                  ...refreshedState,
+                  outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs),
+                })
+              ),
               // go-to-k/cdkd#7831: marks an export holding one of its credentials,
               // or one its outputs read from another stack (a re-export).
               refreshedState,

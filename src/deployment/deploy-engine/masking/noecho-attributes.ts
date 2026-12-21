@@ -1,4 +1,5 @@
 import { DeployEngine } from '../../deploy-engine.js';
+import { isCreateOnlyCredentialAttribute } from '../../../provisioning/create-only-credential-attributes.js';
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -332,6 +333,34 @@ export function refuseRedactedAttributeReads(
   // `NoEcho` (schema v11's `noEchoAttributeNames`), so the cause is known and
   // only its remedy applies. Still a refusal: cdkd never re-runs the producer
   // (maintainer decision on #2449).
+  // go-to-k/cdkd#8832: a credential AWS returns only at create. The plan
+  // refuses these first (`create-only-credential-reads.ts`); this is the
+  // backstop for a read the plan could not see (under `Fn::If`).
+  if (
+    reads.every(
+      (read) =>
+        read.kind === 'attribute' &&
+        read.logicalId !== undefined &&
+        read.key !== undefined &&
+        isCreateOnlyCredentialAttribute(
+          Object.hasOwn(context.resources, read.logicalId)
+            ? context.resources[read.logicalId]?.resourceType
+            : undefined,
+          read.key
+        )
+    )
+  ) {
+    throw new ProvisioningError(
+      safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
+        `AWS returns this credential only when it is created, and cdkd keeps it out of state, ` +
+        `so it cannot supply it after the deploy that created it. Create a new credential in ` +
+        `the same deploy instead: for an AWS::IAM::AccessKey, change its Serial property (for ` +
+        `example, increment it). The old key is then deleted, so everything that uses it must ` +
+        `switch to the new one.`,
+      resourceType,
+      logicalId
+    );
+  }
   if (reads.every((read) => read.kind === 'attribute' && read.declaredNoEcho === true)) {
     const producers = [
       ...new Set(reads.map((read) => read.logicalId).filter((id): id is string => !!id)),

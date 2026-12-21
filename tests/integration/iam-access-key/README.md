@@ -8,15 +8,24 @@ documented CDK pattern for CI credentials: an `iam.User`, an `iam.AccessKey`,
 and the key's `secretAccessKey` piped into a Secrets Manager secret.
 
 The interesting part is `SecretAccessKey`: IAM returns it ONLY from
-`CreateAccessKey` (no read-back API), so the provider caches it in the state
-attributes at create time and `Fn::GetAtt` resolves from that cache — and the
-provider's `update()` must omit attributes so the cached value survives.
+`CreateAccessKey` (no read-back API). cdkd treats it like a NoEcho custom
+resource response (go-to-k/cdkd#8832): readers get the real value in the deploy
+that creates the key, and state stores `***`. A reader added later is refused
+before any AWS write; the remedy is a rotation (bump `Serial`).
 
 ## Phases
 
 1. **create** — deploy user + Active key + secret; assert the key is Active on
    AWS and the secret holds a resolved 40-char secret access key (no
    unresolved intrinsic).
+   **1a** — no state object holds a key: the key records' attribute, the
+   secret's `SecretString`, the nested parameter and the exported Output are
+   `***`. **1e** — a pre-#8832 record (plaintext, planted with s3api) is
+   masked by a no-change deploy, and again by `cdkd scrub`. **1f**
+   (`CDKD_TEST_LATE_READER=true`) — a new parameter reading the existing key:
+   `cdkd diff` warns, `cdkd deploy` refuses, the parameter never exists.
+   **1g** (`CDKD_TEST_ROTATE=true`, kept from here on) — the Serial bump
+   rotates the key: the secret takes the new key, the old key is deleted.
    **1b** — the user has a console login profile whose password is a
    generated secret (go-to-k/cdkd#6755): drift is clean right after the
    deploy, drifted at `LoginProfile.PasswordResetRequired` once the flag is
@@ -24,8 +33,8 @@ provider's `update()` must omit attributes so the cached value survives.
    appears in neither state nor drift output.
 2. **update** (`CDKD_TEST_UPDATE=true`) — flip `Status` to `Inactive` (the
    only in-place-mutable property; `UserName` / `Serial` are createOnly).
-   Assert the flip landed, the physical id survived, and BOTH the Secrets
-   Manager value and the state-cached `SecretAccessKey` are unchanged. The
+   Assert the flip landed, the physical id survived, the Secrets Manager
+   value is unchanged, and state still holds only `***`. The
    same update moves the user and a group from `/` to `/cdkd-moved/` (#3723:
    `Path` is mutable in place, and cdkd used to drop it); assert IAM holds the
    new path and state records the moved principals' ARNs. It also sets the
@@ -38,8 +47,11 @@ provider's `update()` must omit attributes so the cached value survives.
    reads `true`, as CloudFormation keeps it (go-to-k/cdkd#7898). **2d** (`CDKD_TEST_PATH_ROLLBACK=true`) —
    `/cdkd-rollback/` declared beside a queue SQS refuses; the rollback puts
    both back at `/cdkd-moved/` from the restored record's observed snapshot.
-3. **destroy** — assert the user (with its key), the group, the secret, and
-   the state file are gone.
+   **2e** (`CDKD_TEST_ROTATE=3` beside the same queue) — a rotation rolled
+   back: the deploy fails, state holds no key, and a retry without the queue
+   succeeds, leaving exactly the keys state records on both users.
+3. **destroy** — assert both users (with their keys), the group, the secret,
+   and the state file are gone.
 
 ## Run
 

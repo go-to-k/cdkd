@@ -45,6 +45,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { replayFollowedAmbiguousAttempt } from './ambiguous-create.js';
+import { createOnlyCredentialAttributesOf } from '../create-only-credential-attributes.js';
 
 /**
  * The id form `CreateAccessKey` answers with: a long-term key's `AKIA` prefix
@@ -374,12 +375,14 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         physicalId: accessKeyId,
         attributes: {
           // Create-time-only: CreateAccessKey is the ONLY source of the
-          // secret. Cached here so `Fn::GetAtt [<key>, SecretAccessKey]`
-          // resolves from state, like CloudFormation.
+          // secret. It serves `Fn::GetAtt [<key>, SecretAccessKey]` in THIS
+          // deploy; the declaration below makes the record persist the mask
+          // (go-to-k/cdkd#8832), so a later reader is refused.
           SecretAccessKey: secretAccessKey,
           // Registry-schema read-only primaryIdentifier.
           Id: accessKeyId,
         },
+        noEchoAttributeNames: createOnlyCredentialAttributesOf('AWS::IAM::AccessKey'),
       };
     } catch (error) {
       // Still under the user lock: whatever appeared since `baseline` did so

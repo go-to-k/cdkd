@@ -40,6 +40,10 @@ import {
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { CcRouteUnavailableReason } from './types.js';
 import { findStatefulTemplateReplacementRefusals } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
+import {
+  findCreateOnlyCredentialReads,
+  renderCreateOnlyCredentialReads,
+} from '../../../deployment/create-only-credential-reads.js';
 
 /**
  * The reason a repaired `properties` map puts on the node's `blocking`
@@ -577,6 +581,13 @@ export async function deployRefusalWarnings(
   })) {
     reasons.push(`${STATEFUL_REFUSAL_LEAD_IN}\n${refusal}`);
   }
+  // go-to-k/cdkd#8832: the deploy refuses this plan before any AWS write.
+  const credentialReads = findCreateOnlyCredentialReads({
+    changes,
+    resources: stateResources,
+    template: options.template,
+  });
+  if (credentialReads.length > 0) reasons.push(renderCreateOnlyCredentialReads(credentialReads));
   if (options.ccRouteUnavailableReason !== undefined) {
     reasons.push(
       ...findUnroutableDropRefusals(

@@ -30,6 +30,7 @@ already hold them, use [`cdkd scrub`](cli-scrub.md). This page is part of
 | A `{{resolve:secretsmanager:...}}` or `{{resolve:ssm-secure:...}}` reference | The reference text |
 | A template parameter declared `NoEcho: true` | `***` |
 | A custom resource response declared `NoEcho` | `***` |
+| A credential AWS returns only when it is created: the `SecretAccessKey` of an `AWS::IAM::AccessKey` | `***` |
 | The `Fn::Base64` encoding of a secret reference, such as EC2 `UserData` | `***` |
 | A value an intrinsic derives from a secret reference: an `Fn::Split` piece or list, a `Fn::Join` / `Fn::Sub` over a piece | `***` |
 | A value in which two secret values overlap, so no single reference renders it | `***` |
@@ -49,8 +50,8 @@ its earlier object versions. cdkd cannot recognise every secret, and
   `cdkd drift` compares against. For a resource provisioned through Cloud
   Control it also records the reported values in `attributes`.
   [Import Existing Resources](import.md) describes this case.
-- A credential that a provider records in `attributes` so that `Fn::GetAtt`
-  can return it, such as the `SecretAccessKey` of an `AWS::IAM::AccessKey`.
+- A credential attribute AWS can still read back, such as a Cognito user pool
+  client's `ClientSecret`, and every resource property resolved from it.
   `cdkd diff`, `cdkd state show` and `cdkd state resources` mask it, but the
   record holds it in the clear.
 - A physical id that is itself a credential: an `AWS::AppSync::ApiKey`'s id
@@ -396,6 +397,28 @@ that the reader already holds the new value.
 deploy in one `cdkd deploy` run. Redeploying the producing stack alone does
 not help, because the value is masked again on its way into that stack's
 record.
+
+### An access key's secret
+
+AWS returns the `SecretAccessKey` of an `AWS::IAM::AccessKey` only when the
+key is created. cdkd treats it as a `NoEcho` response: the resource that reads
+it in the same deploy gets the real value, and the record stores `***`, as do
+the `properties` of every reader, `outputs` and the rollback journal. A record
+written by an older cdkd is masked on its next `cdkd deploy`; its earlier
+object versions still hold the value, so delete those or run
+[`cdkd scrub`](cli-scrub.md) and rotate the key.
+
+After the deploy that created the key, cdkd cannot supply the value again.
+`cdkd deploy` refuses, before any AWS write, a plan that creates or updates a
+resource reading it, and `cdkd diff` shows the same message:
+
+- a resource that starts reading the secret after the key exists;
+- a reader that is replaced, or whose other properties change.
+
+Create a new key in the same deploy instead, by changing the key's `Serial`
+property. Its readers then take the new secret, and the old key is deleted, so
+everything that uses it must switch to the new one. CloudFormation keeps the
+secret inside the service and can serve these cases; cdkd keeps no copy.
 
 ### What other commands do with the mask
 
