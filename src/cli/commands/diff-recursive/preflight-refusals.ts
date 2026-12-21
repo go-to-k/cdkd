@@ -121,18 +121,21 @@ function oneLine(text: string): string {
 
 /**
  * Every condition an `Fn::If` in `value` names that this diff could not
- * settle, mapped to the value that selects its `AWS::NoValue` branch (the
- * first such `Fn::If` decides; `false` when neither branch is one).
+ * settle, mapped to the value that selects an `AWS::NoValue` branch: the first
+ * `Fn::If` HAVING one decides (`undefined` when none does). A condition taking
+ * opposite polarities on two keys can make that assignment keep one of them;
+ * past the cap that can only block, never let a refusal through.
  */
 function unsettledFnIfConditions(
   value: unknown,
   stillUnknown: readonly string[],
-  found = new Map<string, boolean>()
-): Map<string, boolean> {
+  found = new Map<string, boolean | undefined>()
+): Map<string, boolean | undefined> {
   if (stillUnknown.length === 0 || typeof value !== 'object' || value === null) return found;
   const fnIf = Array.isArray(value) ? undefined : (value as Record<string, unknown>)['Fn::If'];
   if (Array.isArray(fnIf) && typeof fnIf[0] === 'string' && stillUnknown.includes(fnIf[0])) {
-    if (!found.has(fnIf[0])) found.set(fnIf[0], isNoValue(fnIf[1]));
+    const removing = isNoValue(fnIf[1]) ? true : isNoValue(fnIf[2]) ? false : undefined;
+    if (found.get(fnIf[0]) === undefined) found.set(fnIf[0], removing);
   }
   for (const item of Object.values(value)) unsettledFnIfConditions(item, stillUnknown, found);
   return found;
@@ -158,7 +161,7 @@ async function conditionThatMayLiftIt(
   run: CheckRun,
   resource: PropertyCheckResource,
   input: TemplatePreflightInput,
-  unsettled: ReadonlyMap<string, boolean>
+  unsettled: ReadonlyMap<string, boolean | undefined>
 ): Promise<string | undefined> {
   const names = [...unsettled.keys()];
   if (names.length === 0) return undefined;
@@ -169,7 +172,7 @@ async function conditionThatMayLiftIt(
   // still blocks and one each removal lifts still warns.
   const assignments =
     names.length > MAX_ASSIGNED_CONDITIONS
-      ? [assign(() => false), assign(() => true), assign((name) => unsettled.get(name)!)]
+      ? [assign(() => false), assign(() => true), assign((name) => unsettled.get(name) ?? false)]
       : Array.from({ length: 1 << names.length }, (_, bits) =>
           assign((_name, i) => (bits & (1 << i)) !== 0)
         );

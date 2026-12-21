@@ -343,7 +343,10 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
         A: {
           Type: 'AWS::ApiGateway::Account',
           Properties: {
-            CloudWatchRoleArn: 'arn:aws:iam::123456789012:role/r',
+            // A key choosing between two values under C2 sets no polarity for it.
+            CloudWatchRoleArn: {
+              'Fn::If': ['C2', 'arn:aws:iam::123456789012:role/a', 'arn:aws:iam::123456789012:role/b'],
+            },
             // Lowercase: no flag lifts them. Odd ones drop under true, even under false.
             ...Object.fromEntries(
               names.map((n, i) => [
@@ -361,7 +364,7 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
       stillUnknown: names,
     });
     expect(preview.blocking).toEqual([]);
-    expect(preview.warnings).toEqual([expect.stringMatching(/^Depending on condition C1, /)]);
+    expect(preview.warnings).toEqual([expect.stringMatching(/^Depending on condition C\d, /)]);
   });
 
   it('reads each type once, however many times a refusing row is re-checked', async () => {
