@@ -144,11 +144,11 @@
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
                     dlRb: the failed op is reverted (replay-failed.ts:598).
-     Revert   (replay-revert.ts:769, replay-failed.ts:790): desired = the
+     Revert   (replay-revert.ts:769, replay-failed.ts:785): desired = the
               restored record (journal previousState), previous side = the
-              failed record or the attempted bag (replay-failed.ts:716),
+              failed record or the attempted bag (replay-failed.ts:711),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:821, replay-failed.ts:813):
+              (replay-revert.ts:821, replay-failed.ts:808):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56, login-profile-restore.ts:70-77).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a

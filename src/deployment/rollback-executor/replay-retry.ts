@@ -79,13 +79,14 @@ function refuseConvergedReadOnlyRemovals(
   sent: Record<string, unknown>,
   unsettled: ReadonlySet<string> | undefined
 ): void {
-  if (!(provider instanceof CloudControlProvider) || unsettled === undefined) return;
+  if (unsettled === undefined) return;
   const rows = CC_TOP_LEVEL_REMOVALS.get(resourceType) ?? {};
   for (const name of unsettled) {
     // A null is stripped by Cloud Control, so it is sent as a removal too.
     if (declaresCcProperty(sent[name]) || Object.hasOwn(rows, name)) continue;
     const refusal = readOnlyRemovalRefusalOn(resourceType, name, previous[name], previous);
-    if (refusal === undefined) continue;
+    // The route is asked last: only a refused removal needs it.
+    if (refusal === undefined || !(provider instanceof CloudControlProvider)) continue;
     throw new Error(
       `Rollback refused for ${safe(logicalId)} (${safe(resourceType)}): AWS holds ${safe(name)}, ` +
         `which the record names unsettled and the revert removes. ${refusal.cause}. Next: ${refusal.nextStep}, ` +

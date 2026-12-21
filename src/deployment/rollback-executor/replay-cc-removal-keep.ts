@@ -749,7 +749,25 @@ export async function readOnlyProofReadback(
 export async function keepLiveCcRemovals(
   provider: ResourceProvider,
   /** `revertVia`: the revert's route; through Cloud Control, write-only removals count (#8081). */
-  op: { readonly logicalId: string; readonly resourceType: string; readonly revertVia?: string },
+  op: {
+    readonly logicalId: string;
+    readonly resourceType: string;
+    readonly revertVia?: string;
+    /**
+     * go-to-k/cdkd#8811: on the automatic rollback, the names this op's update
+     * left unsettled. Its attempted bag is dropped, so a block it ADDED is in
+     * neither bag, yet the convergence puts AWS's value back on the previous
+     * side and the revert removes it: such a name is a candidate too, judged
+     * on the read-back alone.
+     */
+    readonly unsettledNames?: ReadonlySet<string> | undefined;
+    /**
+     * The op's attempted bag, even when `removedFrom` is not it (the automatic
+     * rollback): a secret-shaped attempted value makes a kept block a secret,
+     * never read into the record.
+     */
+    readonly attemptedProperties?: Record<string, unknown> | undefined;
+  },
   physicalId: string,
   restored: ResourceState,
   options: {
@@ -762,20 +780,6 @@ export async function keepLiveCcRemovals(
     /** Receives each property copied from the readback ({@link refuseKeptPlaintextSecrets}). */
     held?: string[];
     table?: RemovalTable;
-    /**
-     * go-to-k/cdkd#8811: on the automatic rollback, the names this op's update
-     * left unsettled. Its attempted bag is dropped, so a block it ADDED is in
-     * neither bag, yet the convergence puts AWS's value back on the previous
-     * side and the revert removes it: such a name is a candidate too, judged
-     * on the read-back alone.
-     */
-    unsettledNames?: ReadonlySet<string> | undefined;
-    /**
-     * The op's attempted bag when `removedFrom` is not it (the automatic
-     * rollback): a secret-shaped attempted value still makes a kept block a
-     * secret, never read into the record.
-     */
-    attempted?: Record<string, unknown> | undefined;
   }
 ): Promise<ResourceState> {
   const baseTable = options.table ?? CC_TOP_LEVEL_REMOVALS;
@@ -837,7 +841,7 @@ export async function keepLiveCcRemovals(
   );
   const measuredRows = table.get(resourceType) ?? {};
   const unsettledAdded = viaCloudControl
-    ? [...(options.unsettledNames ?? [])].filter(
+    ? [...(op.unsettledNames ?? [])].filter(
         (property) =>
           !MERGE_SEMANTICS_KEYS.has(property) &&
           !Object.hasOwn(measuredRows, property) &&
@@ -914,7 +918,7 @@ export async function keepLiveCcRemovals(
   for (const property of Object.keys(liveProven)) {
     if (
       !secretShaped(options.removedFrom?.[property]) &&
-      !secretShaped(options.attempted?.[property]) &&
+      !secretShaped(op.attemptedProperties?.[property]) &&
       !markedSecret([restored, options.current], property)
     ) {
       continue;
@@ -931,7 +935,7 @@ export async function keepLiveCcRemovals(
     // `removedFrom` is the record, not the bag the failed update sent.
     if (
       secretShaped(live[property]) ||
-      secretShaped(options.attempted?.[property]) ||
+      secretShaped(op.attemptedProperties?.[property]) ||
       (options.mask !== undefined && maskChanges(options.mask, live[property]))
     ) {
       options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));
