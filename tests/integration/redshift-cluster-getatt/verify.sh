@@ -115,8 +115,6 @@ if aws s3 ls "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1; then
   echo "FAIL: state already exists at ${STATE_KEY} — clean up first." >&2
   exit 1
 fi
-aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
-aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
 
 echo "==> Step 1: deploy (Redshift Cluster via Cloud Control)"
 # Only HeadBucket's explicit 404 counts as absent: otherwise this run would
@@ -129,6 +127,9 @@ if [ "${HEAD_RC}" -eq 0 ] || ! grep -q '(404)' <<<"${HEAD_OUT}"; then
   echo "FAIL: log bucket ${LOG_BUCKET} exists or its absence is unconfirmed (${HEAD_OUT:-exists}) — clean up first." >&2
   exit 1
 fi
+# Stale SSM parameters only once every pre-flight check passed.
+aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
+aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
 DEPLOY_STARTED=1
 set +e
 node "${LOCAL_DIST}" deploy "${STACK}" \
