@@ -17,7 +17,7 @@ import { carriedLivePaths } from './cc-nested-create-only-patch.js';
 import {
   createOnlyEmptyMemberCause,
   declaredEmptyReadBackCause,
-  membersFixedAtCreation,
+  membersUnderCreateOnly,
   withAppendedCause,
 } from './cc-create-only-empty-member.js';
 export { declaredEmptyReadBackCause }; // go-to-k/cdkd#8062
@@ -854,7 +854,7 @@ async function retryEmptyMemberRefusal<T>(
     throw withAppendedCause(error, declaredEmptyReadBackCause(decision.declaredEmpty));
   }
   // go-to-k/cdkd#8798: under a create-only path, the re-send is a refused create-only change.
-  const fixed = await membersFixedAtCreation(args.resourceType, decision.members);
+  const fixed = await membersUnderCreateOnly(args.resourceType, decision.members);
   if (fixed.length > 0) throw withAppendedCause(error, createOnlyEmptyMemberCause(fixed));
   args.onRetry(refusals);
   // go-to-k/cdkd#8168: the same single re-send carries the declared spelling
