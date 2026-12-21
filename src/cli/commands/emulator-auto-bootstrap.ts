@@ -65,15 +65,17 @@ export async function ensureAwsEmulatorStateBucket(args: {
     report: (message: string) => logger.debug(message),
   };
   try {
+    let created = false;
     try {
       await createStateBucket(setup);
+      created = true;
     } catch (error) {
       // Two runs against one fresh emulator both see NotFound; the second
       // CreateBucket loses the race, and the bucket is there all the same.
       const code = (error as { name?: string }).name;
       if (code !== 'BucketAlreadyOwnedByYou' && code !== 'BucketAlreadyExists') throw error;
     }
-    await configureStateBucket(setup);
+    await configureStateBucket({ ...setup, created });
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     throw new CdkdError(

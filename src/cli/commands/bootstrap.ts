@@ -27,7 +27,12 @@ import {
 } from '../../assets/asset-storage.js';
 import { S3StateBackend } from '../../state/s3-state-backend.js';
 import { rebuildClientForBucketRegion } from '../../utils/bucket-region-client.js';
-import { configureStateBucket, createStateBucket } from './bootstrap-state-bucket.js';
+import {
+  applyStateBucketEncryption,
+  configureStateBucket,
+  createStateBucket,
+} from './bootstrap-state-bucket.js';
+import { resolveStateKmsKey } from './bootstrap-state-kms-key.js';
 import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
 import { reportNoEchoMacKey } from './bootstrap-noecho-mac-key.js';
 
@@ -49,6 +54,7 @@ async function bootstrapCommand(options: {
   assets: boolean;
   assetBucket?: string;
   containerRepo?: string;
+  stateKmsKey?: string;
   verbose: boolean;
 }): Promise<void> {
   const logger = getLogger();
@@ -284,22 +290,60 @@ async function bootstrapCommand(options: {
       scanBackend.destroyClient();
     }
 
+    // go-to-k/cdkd#8829: resolve --state-kms-key in the state bucket's region
+    // BEFORE any bucket write. S3 takes any string as the key and fails only at
+    // the first PutObject, so a wrong key must be refused here.
+    let stateKmsKeyArn: string | undefined;
+    if (options.stateKmsKey !== undefined) {
+      const bucketRegion = await stateBucketS3.config.region();
+      const stateKms = new KMSClient({
+        ...awsClientDefaults({ profile: options.profile }),
+        region: bucketRegion,
+        ...(options.profile && { profile: options.profile }),
+      });
+      try {
+        stateKmsKeyArn = await resolveStateKmsKey({
+          kms: stateKms,
+          key: options.stateKmsKey,
+          bucketRegion,
+        });
+      } finally {
+        stateKms.destroy();
+      }
+    }
+
     // Skip the state-bucket configuration PUTs (versioning / encryption /
     // policy) when the bucket already exists and --force was not passed.
+    // --state-kms-key is itself a request to change the encryption, so on an
+    // existing bucket it applies that one setting without --force.
     // Unlike the pre-#1002 flow this no longer returns early — the asset
     // storage step below must still run so an existing user can opt a
     // region into cdkd-assets mode by simply re-running bootstrap.
     let skipStateBucketConfig = false;
     if (bucketExists) {
       if (!options.force) {
+        if (stateKmsKeyArn !== undefined) {
+          await applyStateBucketEncryption({
+            ...stateBucketSetup,
+            region,
+            created: false,
+            kmsKeyArn: stateKmsKeyArn,
+          });
+        }
         if (!options.assets) {
+          if (stateKmsKeyArn !== undefined) {
+            logger.info('\n✓ Bootstrap completed successfully');
+            return;
+          }
           logger.warn(
             `Bucket ${bucketName} already exists. Use --force to reconfigure (this will not delete existing state)`
           );
           return;
         }
         logger.info(
-          `State bucket ${bucketName} already exists — skipping reconfiguration (use --force to reconfigure)`
+          stateKmsKeyArn !== undefined
+            ? `State bucket ${bucketName} already exists — skipping the rest of its reconfiguration (use --force to reconfigure)`
+            : `State bucket ${bucketName} already exists — skipping reconfiguration (use --force to reconfigure)`
         );
         skipStateBucketConfig = true;
       } else {
@@ -310,7 +354,12 @@ async function bootstrapCommand(options: {
     }
 
     if (!skipStateBucketConfig) {
-      await configureStateBucket({ ...stateBucketSetup, region });
+      await configureStateBucket({
+        ...stateBucketSetup,
+        region,
+        created: !bucketExists,
+        ...(stateKmsKeyArn !== undefined && { kmsKeyArn: stateKmsKeyArn }),
+      });
     }
 
     // cdkd-owned asset storage (issue #1002): asset bucket + container-asset
@@ -415,6 +464,7 @@ interface BootstrapCommandOptions {
   assets: boolean;
   assetBucket?: string;
   containerRepo?: string;
+  stateKmsKey?: string;
   destroy: boolean;
   includeStateBucket: boolean;
   yes: boolean;
@@ -460,6 +510,12 @@ export function createBootstrapCommand(): Command {
         'bootstrap marker; re-bootstrapping a region with a different name is refused'
     )
     .option(
+      '--state-kms-key <key>',
+      'Encrypt the state bucket with this KMS key (key id, key ARN, alias name or alias ARN; ' +
+        "an enabled, customer managed, symmetric key in the bucket's region). Applies to an existing bucket " +
+        'without --force. Default: the bucket keeps its current default encryption (SSE-S3 for a new bucket)'
+    )
+    .option(
       '--destroy',
       "Tear down the region's cdkd asset storage (empty + delete the asset bucket, " +
         'force-delete the container-asset ECR repo, then delete the bootstrap marker ' +
@@ -490,6 +546,13 @@ export function createBootstrapCommand(): Command {
           // Custom names only shape the CREATE side; teardown reads the
           // names from the marker, so passing them here signals a
           // misunderstanding — reject rather than silently ignore.
+          if (options.stateKmsKey !== undefined) {
+            throw new CdkdError(
+              '--state-kms-key cannot be combined with --destroy (it configures the state ' +
+                'bucket, which the teardown deletes or keeps as it is).',
+              'INVALID_OPTIONS'
+            );
+          }
           if (options.assetBucket !== undefined || options.containerRepo !== undefined) {
             throw new CdkdError(
               '--asset-bucket / --container-repo cannot be combined with --destroy. ' +
@@ -553,6 +616,13 @@ export function createBootstrapCommand(): Command {
         }
         if (options.containerRepo !== undefined) {
           validateContainerRepoName(options.containerRepo);
+        }
+        // `!== undefined`: an explicit empty value must be refused, not read as absent.
+        if (options.stateKmsKey !== undefined && options.stateKmsKey.trim() === '') {
+          throw new CdkdError(
+            '--state-kms-key needs a KMS key id, ARN or alias.',
+            'INVALID_OPTIONS'
+          );
         }
         await bootstrapCommand(options);
       })

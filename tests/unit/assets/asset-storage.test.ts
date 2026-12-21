@@ -29,6 +29,7 @@ vi.mock('@aws-sdk/client-s3', () => ({
   HeadBucketCommand: vi.fn((input) => ({ ...input, _type: 'HeadBucket' })),
   CreateBucketCommand: vi.fn((input) => ({ ...input, _type: 'CreateBucket' })),
   GetBucketLocationCommand: vi.fn((input) => ({ ...input, _type: 'GetBucketLocation' })),
+  GetBucketEncryptionCommand: vi.fn((input) => ({ ...input, _type: 'GetBucketEncryption' })),
   PutBucketEncryptionCommand: vi.fn((input) => ({ ...input, _type: 'PutBucketEncryption' })),
   PutPublicAccessBlockCommand: vi.fn((input) => ({ ...input, _type: 'PutPublicAccessBlock' })),
   PutBucketPolicyCommand: vi.fn((input) => ({ ...input, _type: 'PutBucketPolicy' })),
@@ -473,7 +474,6 @@ describe('ensureAssetStorage', () => {
     expect(s3CallTypes()).toEqual([
       'HeadBucket',
       'CreateBucket',
-      'PutBucketEncryption',
       'PutPublicAccessBlock',
       'PutBucketPolicy',
       'GetBucketLifecycleConfiguration',
@@ -481,6 +481,9 @@ describe('ensureAssetStorage', () => {
     ]);
     const createCall = mockS3Send.mock.calls[1]![0];
     expect(createCall.CreateBucketConfiguration).toBeUndefined();
+    expect(mockLoggerInfo.mock.calls.map((c) => String(c[0]))).toContain(
+      '✓ Configured asset bucket (SSE-S3 encryption, public access block, deny external access)'
+    );
     expect(ecrCallTypes()).toEqual(['DescribeRepositories', 'CreateRepository']);
     expect(mockEcrSend.mock.calls[1]![0].imageTagMutability).toBe('IMMUTABLE');
 
@@ -632,13 +635,17 @@ describe('ensureAssetStorage', () => {
     await ensureAssetStorage(options);
     expect(s3CallTypes()).toEqual([
       'HeadBucket',
-      'PutBucketEncryption',
       'PutPublicAccessBlock',
       'PutBucketPolicy',
       'GetBucketLifecycleConfiguration',
       'PutBucketLifecycleConfiguration',
     ]);
     expect(ecrCallTypes()).toEqual(['DescribeRepositories', 'PutImageTagMutability']);
+    // go-to-k/cdkd#8828: --force never writes over an existing bucket's default
+    // encryption (a KMS key the user set stays), and says so.
+    expect(mockLoggerInfo.mock.calls.map((c) => String(c[0]))).toContain(
+      '✓ Configured asset bucket (default encryption left unchanged, public access block, deny external access)'
+    );
     // Every configuration PUT is owner-pinned.
     for (const call of mockS3Send.mock.calls.slice(1)) {
       expect(call[0].ExpectedBucketOwner).toBe(ACCOUNT);
@@ -835,7 +842,6 @@ describe('cross-region asset-bucket adoption (issue #2240)', () => {
     expect(s3CallTypes()).toEqual([
       'HeadBucket',
       'CreateBucket',
-      'PutBucketEncryption',
       'PutPublicAccessBlock',
       'PutBucketPolicy',
       'GetBucketLifecycleConfiguration',
@@ -994,7 +1000,6 @@ describe('cross-region asset-bucket adoption (issue #2240)', () => {
     expect(s3CallTypes()).toEqual([
       'HeadBucket',
       'CreateBucket',
-      'PutBucketEncryption',
       'PutPublicAccessBlock',
       'PutBucketPolicy',
       'GetBucketLifecycleConfiguration',

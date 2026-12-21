@@ -1,6 +1,5 @@
 import {
   CreateBucketCommand,
-  PutBucketEncryptionCommand,
   PutBucketPolicyCommand,
   PutBucketVersioningCommand,
   type BucketLocationConstraint,
@@ -17,6 +16,13 @@ import {
 } from '../../state/state-bucket-lifecycle.js';
 import { CUSTOM_RESOURCE_RESPONSE_PREFIX } from '../../state/state-prefix.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import {
+  applyBucketDefaultEncryption,
+  describeKmsDefault,
+  readBucketKmsDefaultEncryption,
+  type KmsDefaultEncryption,
+} from '../../utils/bucket-default-encryption.js';
+import { CdkdError } from '../../utils/error-handler.js';
 
 /**
  * The state-bucket half of `cdkd bootstrap`, shared with the `--aws-emulator`
@@ -35,6 +41,14 @@ export interface StateBucketSetupArgs {
   /** The region the bucket is created in (its `LocationConstraint`). */
   region: string;
   report: (message: string) => void;
+}
+
+/** What the encryption step of {@link configureStateBucket} needs beyond the bucket. */
+export interface StateBucketEncryptionArgs {
+  /** cdkd created the bucket in this run (no default of the user's to keep). */
+  created: boolean;
+  /** `--state-kms-key`, resolved to the key ARN (go-to-k/cdkd#8829). */
+  kmsKeyArn?: string;
 }
 
 /** `CreateBucket`, with the `LocationConstraint` every region but us-east-1 needs. */
@@ -63,12 +77,80 @@ export async function createStateBucket(args: StateBucketSetupArgs): Promise<voi
 }
 
 /**
- * Versioning, AES-256 encryption, the deny-external-access policy and the
+ * The state bucket's default encryption (go-to-k/cdkd#8828, #8829): the
+ * `--state-kms-key` key when given, and otherwise nothing -- a new bucket
+ * keeps S3's SSE-S3 default and an existing bucket's default is never written
+ * over unless asked, so `--force` cannot turn a KMS default back into SSE-S3.
+ *
+ * An explicit key on an existing DSSE-KMS bucket keeps DSSE-KMS (only the key
+ * changes); the current default is read for that, and an unreadable one is
+ * refused rather than risk the downgrade.
+ */
+export async function applyStateBucketEncryption(
+  args: StateBucketSetupArgs & StateBucketEncryptionArgs
+): Promise<void> {
+  const { s3, bucketName, accountId, report, created, kmsKeyArn } = args;
+  getLogger().debug('Setting bucket encryption...');
+  let kms: KmsDefaultEncryption | undefined;
+  if (kmsKeyArn !== undefined) {
+    kms = { algorithm: 'aws:kms', keyId: kmsKeyArn };
+    // Read even a bucket this run created: in us-east-1 CreateBucket also
+    // answers 200 for one a concurrent run already set up (with DSSE-KMS, say).
+    const current = await readBucketKmsDefaultEncryption(s3, bucketName, accountId);
+    if (current.kind === 'unread') {
+      throw new CdkdError(
+        safeMsg`Could not read the default encryption of ${bucketName} (${current.reason}), ` +
+          'so --state-kms-key was not applied: without it cdkd cannot tell whether the bucket ' +
+          'uses DSSE-KMS, which the key change must keep. Grant s3:GetEncryptionConfiguration ' +
+          'on the bucket and re-run.',
+        'STATE_BUCKET_ENCRYPTION_UNREAD'
+      );
+    }
+    if (current.kind === 'kms' && current.kms.algorithm === 'aws:kms:dsse') {
+      kms = { algorithm: 'aws:kms:dsse', keyId: kmsKeyArn };
+    } else if (current.kind === 'kms' && current.kms.bucketKeyEnabled === false) {
+      // A Bucket Key changes the encryption context from the object ARN to
+      // the bucket ARN; a key policy conditioned on the former must keep it off.
+      kms = { ...kms, bucketKeyEnabled: false };
+    }
+  }
+  const outcome = await applyBucketDefaultEncryption({
+    s3,
+    bucket: bucketName,
+    expectedBucketOwner: accountId,
+    created,
+    ...(kms !== undefined && { kms }),
+  });
+  switch (outcome.kind) {
+    case 'kms-applied':
+      report(safeMsg`✓ Enabled bucket encryption (${describeKmsDefault(outcome.kms)})`);
+      break;
+    case 's3-default':
+      report('✓ Bucket encryption: SSE-S3 (the S3 default)');
+      break;
+    case 'unchanged':
+      report(
+        "✓ Left the bucket's default encryption unchanged (pass --state-kms-key to set a KMS key)"
+      );
+      break;
+  }
+}
+
+/**
+ * Versioning, default encryption, the deny-external-access policy and the
  * custom-resource response lifecycle rule.
  */
-export async function configureStateBucket(args: StateBucketSetupArgs): Promise<void> {
+export async function configureStateBucket(
+  args: StateBucketSetupArgs & StateBucketEncryptionArgs
+): Promise<void> {
   const { s3, bucketName, accountId, report } = args;
   const logger = getLogger();
+
+  // On an existing bucket (--force) the encryption step goes first, so
+  // --state-kms-key on an unreadable bucket refuses before any other change.
+  // On a bucket this run created it goes last, so a refusal there leaves the
+  // bucket versioned and account-only rather than half set up.
+  if (!args.created) await applyStateBucketEncryption(args);
 
   // Enable versioning
   logger.debug('Enabling bucket versioning...');
@@ -82,26 +164,6 @@ export async function configureStateBucket(args: StateBucketSetupArgs): Promise<
     })
   );
   report('✓ Enabled bucket versioning');
-
-  // Enable server-side encryption (AES-256)
-  logger.debug('Enabling bucket encryption...');
-  await s3.send(
-    new PutBucketEncryptionCommand({
-      Bucket: bucketName,
-      ExpectedBucketOwner: accountId,
-      ServerSideEncryptionConfiguration: {
-        Rules: [
-          {
-            ApplyServerSideEncryptionByDefault: {
-              SSEAlgorithm: 'AES256',
-            },
-            BucketKeyEnabled: true,
-          },
-        ],
-      },
-    })
-  );
-  report('✓ Enabled bucket encryption (AES-256)');
 
   // Set bucket policy to deny external access.
   //
@@ -153,4 +215,6 @@ export async function configureStateBucket(args: StateBucketSetupArgs): Promise<
       safeMsg`✓ Lifecycle rule ${CUSTOM_RESOURCE_RESPONSE_LIFECYCLE_RULE_ID} already present (left unchanged)`
     );
   }
+
+  if (args.created) await applyStateBucketEncryption(args);
 }

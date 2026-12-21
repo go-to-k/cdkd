@@ -159,6 +159,7 @@ vi.mock('@aws-sdk/client-ecr', async (importOriginal) => {
 import {
   HeadBucketCommand,
   CreateBucketCommand,
+  GetBucketEncryptionCommand,
   PutBucketVersioningCommand,
   PutBucketEncryptionCommand,
   PutBucketPolicyCommand,
@@ -168,6 +169,7 @@ import {
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { CUSTOM_RESOURCE_RESPONSE_LIFECYCLE_RULE_ID } from '../../../src/state/state-bucket-lifecycle.js';
 import { createBootstrapCommand } from '../../../src/cli/commands/bootstrap.js';
+import { KMSClient, DescribeKeyCommand } from '@aws-sdk/client-kms';
 
 const ACCOUNT = '123456789012';
 
@@ -214,7 +216,8 @@ describe('cdkd bootstrap', () => {
     const names = s3CommandNames();
     expect(names).toContain(CreateBucketCommand.name);
     expect(names).toContain(PutBucketVersioningCommand.name);
-    expect(names).toContain(PutBucketEncryptionCommand.name);
+    // S3's own SSE-S3 default covers a new bucket: no encryption write.
+    expect(names).not.toContain(PutBucketEncryptionCommand.name);
     expect(names).toContain(PutBucketPolicyCommand.name);
     // Squatting hardening (PR 1015): every state-bucket call carries the
     // caller account as ExpectedBucketOwner (CreateBucket takes no such
@@ -280,8 +283,11 @@ describe('cdkd bootstrap', () => {
 
     const names = s3CommandNames();
     expect(names).toContain(PutBucketVersioningCommand.name);
-    expect(names).toContain(PutBucketEncryptionCommand.name);
     expect(names).toContain(PutBucketPolicyCommand.name);
+    // go-to-k/cdkd#8828: an existing bucket's default encryption is neither
+    // read nor written over without --state-kms-key.
+    expect(names).not.toContain(PutBucketEncryptionCommand.name);
+    expect(names).not.toContain(GetBucketEncryptionCommand.name);
     expect(mockEnsureAssetStorage).toHaveBeenCalledWith(
       expect.objectContaining({ force: true })
     );
@@ -731,5 +737,310 @@ describe('cdkd bootstrap: the NoEcho value MAC key (go-to-k/cdkd#7270)', () => {
     expect(mockListStacks).toHaveBeenCalledTimes(1);
     const lines = loggerInfo.mock.calls.map((c) => String(c[0]));
     expect(lines.some((l) => l.includes(`schedule-key-deletion --key-id ${KEY_ARN}`))).toBe(true);
+  });
+});
+
+describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaults (go-to-k/cdkd#8828)', () => {
+  const STATE_KEY = `arn:aws:kms:us-east-1:${ACCOUNT}:key/aaaaaaaa-0000-0000-0000-000000000000`;
+
+  /** DescribeKey: the NoEcho MAC alias is absent; any other key answers `meta`. */
+  function scriptKey(meta: Record<string, unknown> | Error): void {
+    mockKmsSend.mockImplementation(async (command: DescribeKeyCommand) => {
+      if (command.input.KeyId === 'alias/cdkd-noecho-mac') {
+        throw Object.assign(new Error('x'), { name: 'NotFoundException' });
+      }
+      if (meta instanceof Error) throw meta;
+      return { KeyMetadata: meta };
+    });
+  }
+
+  const usableKey = {
+    Arn: STATE_KEY,
+    KeyManager: 'CUSTOMER',
+    KeyState: 'Enabled',
+    KeyUsage: 'ENCRYPT_DECRYPT',
+    KeySpec: 'SYMMETRIC_DEFAULT',
+  };
+
+  function encryptionPuts() {
+    return mockS3Send.mock.calls
+      .map((c) => c[0])
+      .filter((c): c is PutBucketEncryptionCommand => c instanceof PutBucketEncryptionCommand)
+      .map((c) => c.input.ServerSideEncryptionConfiguration?.Rules?.[0]);
+  }
+
+  /** S3: HeadBucket per `exists`, GetBucketEncryption answers `current`. */
+  // A new bucket answers S3's own SSE-S3 default.
+  function scriptBucket(
+    exists: boolean,
+    current: unknown = {
+      ServerSideEncryptionConfiguration: {
+        Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } }],
+      },
+    }
+  ): void {
+    mockS3Send.mockImplementation(async (command: object) => {
+      if (command instanceof HeadBucketCommand && !exists) {
+        throw Object.assign(new Error('NotFound'), { name: 'NotFound' });
+      }
+      if (command instanceof GetBucketEncryptionCommand) return current;
+      return {};
+    });
+  }
+
+  it('encrypts a new state bucket with the resolved key ARN, asking KMS in the bucket region', async () => {
+    scriptBucket(false);
+    scriptKey(usableKey);
+
+    await runBootstrap(['--region', 'us-east-1', '--state-kms-key', 'alias/state']);
+
+    const asked = mockKmsSend.mock.calls.map((c) => (c[0] as DescribeKeyCommand).input.KeyId);
+    expect(asked).toContain('alias/state');
+    expect(vi.mocked(KMSClient).mock.calls.every((c) => c[0]?.region === 'us-east-1')).toBe(true);
+    expect(encryptionPuts()).toEqual([
+      {
+        ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: STATE_KEY },
+        BucketKeyEnabled: true,
+      },
+    ]);
+    // Even a bucket this run created is read first (a concurrent creator may
+    // have set DSSE-KMS), and the read comes before the write.
+    const names = s3CommandNames();
+    expect(names.indexOf(GetBucketEncryptionCommand.name)).toBeGreaterThan(-1);
+    expect(names.indexOf(GetBucketEncryptionCommand.name)).toBeLessThan(
+      names.indexOf(PutBucketEncryptionCommand.name)
+    );
+  });
+
+  const SSE_S3 = {
+    ServerSideEncryptionConfiguration: {
+      Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' }, BucketKeyEnabled: false }],
+    },
+  };
+
+  it('sends no encryption call on a plain first bootstrap', async () => {
+    scriptBucket(false);
+    await runBootstrap(['--region', 'us-east-1']);
+    expect(s3CommandNames()).not.toContain(GetBucketEncryptionCommand.name);
+    expect(encryptionPuts()).toEqual([]);
+    const lines = loggerInfo.mock.calls.map((c) => String(c[0]));
+    expect(lines).toContain('✓ Bucket encryption: SSE-S3 (the S3 default)');
+  });
+
+  it('applies only the encryption to an existing bucket without --force', async () => {
+    scriptBucket(true, SSE_S3);
+    scriptKey(usableKey);
+
+    await runBootstrap(['--region', 'us-east-1', '--state-kms-key', STATE_KEY]);
+
+    const names = s3CommandNames();
+    expect(names).not.toContain(PutBucketVersioningCommand.name);
+    expect(names).not.toContain(PutBucketPolicyCommand.name);
+    expect(encryptionPuts()).toEqual([
+      {
+        ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: STATE_KEY },
+        BucketKeyEnabled: true,
+      },
+    ]);
+    expect(mockEnsureAssetStorage).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies it under --no-assets too, without the "use --force" warning', async () => {
+    scriptBucket(true, SSE_S3);
+    scriptKey(usableKey);
+
+    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY]);
+
+    expect(s3CommandNames()).toEqual([
+      HeadBucketCommand.name,
+      GetBucketEncryptionCommand.name,
+      PutBucketEncryptionCommand.name,
+    ]);
+    expect(loggerWarn).not.toHaveBeenCalled();
+  });
+
+  it('keeps DSSE-KMS on a DSSE bucket, changing only the key', async () => {
+    scriptBucket(true, {
+      ServerSideEncryptionConfiguration: {
+        Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms:dsse', KMSMasterKeyID: 'old' } }],
+      },
+    });
+    scriptKey(usableKey);
+
+    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY]);
+
+    expect(encryptionPuts()).toEqual([
+      { ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms:dsse', KMSMasterKeyID: STATE_KEY } },
+    ]);
+  });
+
+  it.each([
+    ['off', false, false],
+    ['absent (S3 omits it when off)', undefined, false],
+    ['on', true, true],
+  ])(
+    'keeps the Bucket Key setting of an existing SSE-KMS bucket when it is %s',
+    async (_label, current, written) => {
+      scriptBucket(true, {
+        ServerSideEncryptionConfiguration: {
+          Rules: [
+            {
+              ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: 'old' },
+              ...(current !== undefined && { BucketKeyEnabled: current }),
+            },
+          ],
+        },
+      });
+      scriptKey(usableKey);
+
+      await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY]);
+
+      expect(encryptionPuts()).toEqual([
+        {
+          ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: STATE_KEY },
+          BucketKeyEnabled: written,
+        },
+      ]);
+    }
+  );
+
+  it('reads a bucket it just created before writing the key, keeping a concurrent DSSE-KMS', async () => {
+    scriptBucket(false, {
+      ServerSideEncryptionConfiguration: {
+        Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms:dsse' } }],
+      },
+    });
+    scriptKey(usableKey);
+
+    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY]);
+
+    expect(encryptionPuts()).toEqual([
+      { ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms:dsse', KMSMasterKeyID: STATE_KEY } },
+    ]);
+  });
+
+  it('on a bucket it just created, hardens it before refusing an unreadable default', async () => {
+    mockS3Send.mockImplementation(async (command: object) => {
+      if (command instanceof HeadBucketCommand) {
+        throw Object.assign(new Error('NotFound'), { name: 'NotFound' });
+      }
+      if (command instanceof GetBucketEncryptionCommand) {
+        throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+      }
+      return {};
+    });
+    scriptKey(usableKey);
+
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY])
+    ).rejects.toThrow(/s3:GetEncryptionConfiguration/);
+    const names = s3CommandNames();
+    expect(names).toContain(PutBucketVersioningCommand.name);
+    expect(names).toContain(PutBucketPolicyCommand.name);
+    expect(names).not.toContain(PutBucketEncryptionCommand.name);
+  });
+
+  it('refuses the key on an existing bucket whose current default it cannot read', async () => {
+    mockS3Send.mockImplementation(async (command: object) => {
+      if (command instanceof GetBucketEncryptionCommand) {
+        throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+      }
+      return {};
+    });
+    scriptKey(usableKey);
+
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY])
+    ).rejects.toThrow(/AccessDenied.*s3:GetEncryptionConfiguration/s);
+    expect(encryptionPuts()).toEqual([]);
+    // Under --force too: refused before versioning or the policy are touched.
+    mockS3Send.mockClear();
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--force', '--state-kms-key', STATE_KEY])
+    ).rejects.toThrow(/s3:GetEncryptionConfiguration/);
+    expect(s3CommandNames()).toEqual([HeadBucketCommand.name, GetBucketEncryptionCommand.name]);
+  });
+
+  it('resolves the key in the state bucket\'s region when it differs from --region', async () => {
+    const rebuiltSend = vi.fn(async (command: object) =>
+      command instanceof GetBucketEncryptionCommand ? SSE_S3 : {}
+    );
+    mockRebuildClient.mockResolvedValue({
+      send: rebuiltSend,
+      destroy: vi.fn(),
+      config: { region: async () => 'us-west-2' },
+    });
+    const westKey = STATE_KEY.replace('us-east-1', 'us-west-2');
+    scriptKey({ ...usableKey, Arn: westKey });
+
+    await runBootstrap(['--region', 'ap-northeast-1', '--state-kms-key', 'alias/state']);
+
+    // The NoEcho report's client is on the bootstrap region; the state key's
+    // must be on the bucket's, or a valid key there reads as NotFound.
+    const regions = vi.mocked(KMSClient).mock.calls.map((c) => c[0]?.region);
+    expect(regions).toEqual(['ap-northeast-1', 'us-west-2']);
+    const put = rebuiltSend.mock.calls
+      .map((c) => c[0])
+      .find((c): c is PutBucketEncryptionCommand => c instanceof PutBucketEncryptionCommand);
+    expect(put?.input.ServerSideEncryptionConfiguration?.Rules?.[0]?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID).toBe(westKey);
+  });
+
+  it.each([
+    ['a key in another region', { ...usableKey, Arn: STATE_KEY.replace('us-east-1', 'us-west-2') }, /us-west-2/],
+    ['a disabled key', { ...usableKey, KeyState: 'Disabled' }, /state is Disabled/],
+    ['a key pending deletion', { ...usableKey, KeyState: 'PendingDeletion' }, /PendingDeletion/],
+    ['an asymmetric key', { ...usableKey, KeySpec: 'RSA_2048' }, /RSA_2048/],
+    ['a MAC key', { ...usableKey, KeyUsage: 'GENERATE_VERIFY_MAC', KeySpec: 'HMAC_256' }, /GENERATE_VERIFY_MAC/],
+    ['an AWS managed key', { ...usableKey, KeyManager: 'AWS' }, /AWS-managed, not customer managed/],
+    ['a missing key', Object.assign(new Error('x'), { name: 'NotFoundException' }), /was not found in us-east-1/],
+    ['a denied DescribeKey', Object.assign(new Error('x'), { name: 'AccessDeniedException' }), /kms:DescribeKey was denied/],
+  ])('refuses %s before any bucket write', async (_label, meta, message) => {
+    scriptBucket(false);
+    scriptKey(meta as Record<string, unknown> | Error);
+
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--state-kms-key', 'k'])
+    ).rejects.toThrow(message);
+
+    expect(s3CommandNames()).toEqual([HeadBucketCommand.name]);
+    expect(mockEnsureAssetStorage).not.toHaveBeenCalled();
+  });
+
+  it('refuses a key ARN of another region by name, before asking KMS', async () => {
+    scriptBucket(false);
+    scriptKey(usableKey);
+
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--state-kms-key', STATE_KEY.replace('us-east-1', 'eu-west-1')])
+    ).rejects.toThrow(/is in eu-west-1, not the state bucket's region us-east-1/);
+
+    const asked = mockKmsSend.mock.calls.map((c) => (c[0] as DescribeKeyCommand).input.KeyId);
+    expect(asked).not.toContain(STATE_KEY.replace('us-east-1', 'eu-west-1'));
+    expect(s3CommandNames()).toEqual([HeadBucketCommand.name]);
+  });
+
+  it('refuses --state-kms-key with --destroy, and an empty value, before any AWS call', async () => {
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--destroy', '--state-kms-key', STATE_KEY])
+    ).rejects.toThrow(/cannot be combined with --destroy/);
+    await expect(runBootstrap(['--region', 'us-east-1', '--state-kms-key', ''])).rejects.toThrow(
+      /needs a KMS key/
+    );
+    expect(mockS3Send).not.toHaveBeenCalled();
+    expect(mockStsSend).not.toHaveBeenCalled();
+  });
+
+  it('--force without the flag leaves an existing KMS default alone, and says so', async () => {
+    scriptBucket(true, {
+      ServerSideEncryptionConfiguration: {
+        Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: STATE_KEY } }],
+      },
+    });
+
+    await runBootstrap(['--region', 'us-east-1', '--force']);
+
+    expect(encryptionPuts()).toEqual([]);
+    const lines = loggerInfo.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes("Left the bucket's default encryption unchanged"))).toBe(true);
   });
 });

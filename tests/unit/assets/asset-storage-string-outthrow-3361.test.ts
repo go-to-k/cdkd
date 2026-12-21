@@ -63,7 +63,7 @@ beforeEach(() => {
 
 describe('AssetModeResolver auto-create failure (#3361)', () => {
   it('an unconvertible rejection still falls back to legacy mode, and warns', async () => {
-    // `PutBucketEncryption` is sent raw (no `normalizeAwsError` wrap), so its
+    // `PutPublicAccessBlock` is sent raw (no `normalizeAwsError` wrap), so its
     // rejection reaches the auto-create catch exactly as the SDK produced it.
     mockS3Send.mockImplementation((cmd: { _type: string }) => {
       if (cmd._type === 'HeadBucket') {
@@ -71,7 +71,7 @@ describe('AssetModeResolver auto-create failure (#3361)', () => {
           Object.assign(new Error('NotFound'), { name: 'NotFound', $metadata: { httpStatusCode: 404 } })
         );
       }
-      if (cmd._type === 'PutBucketEncryption') return Promise.reject(Object.create(null));
+      if (cmd._type === 'PutPublicAccessBlock') return Promise.reject(Object.create(null));
       return Promise.resolve({});
     });
     const backend = {
