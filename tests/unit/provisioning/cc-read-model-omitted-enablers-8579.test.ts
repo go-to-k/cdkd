@@ -122,7 +122,7 @@ describe('withMeasuredOmittedEnablersDeclared (go-to-k/cdkd#8579)', () => {
       send: () => Promise.resolve('ok'),
       readLiveModel: () => Promise.resolve(live),
       onRetry: () => undefined,
-      onOmittedEnablerSent: (paths) => enabled.push([...paths]),
+      onFeatureKeysSent: (ops) => enabled.push(ops.map((op) => op.path)),
       onDeclaredSpellingSent: (paths) => respelled.push([...paths]),
     });
     expect(enabled).toEqual([['/DestinationRegion', '/SnapshotCopyRetentionPeriod']]);

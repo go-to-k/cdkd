@@ -55,6 +55,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 # reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp -t rsc-deploy.XXXXXX)"
+CLUSTER_ID="cdkdredshift-getatt"
+LOG_BUCKET="cdkd-rs-getatt-logs-$(aws sts get-caller-identity --query Account --output text)-${REGION}"
 
 export AWS_RETRY_MODE=adaptive
 export AWS_MAX_ATTEMPTS=10
@@ -68,6 +70,8 @@ cleanup() {
   fi
   aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet >/dev/null 2>&1 || true
+  aws s3api delete-bucket --bucket "${LOG_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
   set -e
   exit "${rc}"
@@ -169,7 +173,68 @@ if [ "${LOGGING}" != "False" ]; then
 fi
 echo "    OK: the update enabled snapshot copy to ${COPY_REGION} (retention 2) and left logging off"
 
+# go-to-k/cdkd#8800: deploy phase $1 of the stack, failing the run on a non-zero exit.
+deploy_phase() {
+  set +e
+  CDKD_TEST_UPDATE=true CDKD_TEST_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
+  local rc=$?
+  set -e
+  if [ "${rc}" -ne 0 ]; then
+    echo "FAIL: phase $1 deploy exited ${rc}" >&2
+    grep -iE "Failed to update|UPDATE failed for" "${DEPLOY_LOG}" >&2 || true
+    tail -40 "${DEPLOY_LOG}" >&2
+    exit 1
+  fi
+}
+logging_enabled() {
+  aws redshift describe-logging-status --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
+    --query 'LoggingEnabled' --output text
+}
+
+echo "==> Step 2c (go-to-k/cdkd#8800): declare audit logging to S3"
+deploy_phase 3
+LOGGING=$(logging_enabled)
+if [ "${LOGGING}" != "True" ]; then
+  echo "FAIL: audit logging is '${LOGGING}' after declaring LoggingProperties" >&2
+  exit 1
+fi
+echo "    OK: audit logging is on"
+
+echo "==> Step 2d (go-to-k/cdkd#8800): remove LoggingProperties"
+deploy_phase 4
+LOGGING=$(logging_enabled)
+if [ "${LOGGING}" != "False" ]; then
+  echo "FAIL: audit logging is '${LOGGING}' after the template removed LoggingProperties" >&2
+  exit 1
+fi
+echo "    OK: audit logging is off"
+
+echo "==> Step 2e (LOAD-BEARING, go-to-k/cdkd#8800): a Tags-only update keeps logging off"
+# The read model still holds the bucket after the removal. Pre-fix the update
+# carried it and the handler turned logging back on; CloudFormation's request
+# omits the undeclared key and leaves logging off.
+deploy_phase 5
+TAG=$(aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
+  --query "Clusters[0].Tags[?Key=='cdkd-phase'].Value | [0]" --output text)
+if [ "${TAG}" != "5" ]; then
+  echo "FAIL: tag cdkd-phase is '${TAG}', expected 5: the Tags-only update did not apply" >&2
+  exit 1
+fi
+LOGGING=$(logging_enabled)
+if [ "${LOGGING}" != "False" ]; then
+  echo "FAIL: audit logging is '${LOGGING}' after a Tags-only update; the template declares none (go-to-k/cdkd#8800)" >&2
+  exit 1
+fi
+if ! grep -q 'remove /LoggingProperties goes out as the template has it' "${DEPLOY_LOG}"; then
+  echo "FAIL: the update did not remove the read model's kept LoggingProperties (go-to-k/cdkd#8800)" >&2
+  exit 1
+fi
+echo "    OK: the Tags-only update applied and logging stayed off"
+
 echo "==> Step 3: destroy"
+# Redshift wrote audit logs during step 2c; a non-empty bucket cannot be deleted.
+aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet
 set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose > "${DEPLOY_LOG}" 2>&1
@@ -185,6 +250,7 @@ echo "    OK: destroy exited 0"
 echo "==> Step 4: assert 0 orphans"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "SSM parameter ${ADDR_PARAM} still exists after destroy" aws ssm get-parameter --name "${ADDR_PARAM}" --region "${REGION}"
+assert_gone "log bucket ${LOG_BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${LOG_BUCKET}"
 CL_LEFT=$(aws redshift describe-clusters --region "${REGION}" \
   --query "Clusters[?DBName=='cdkddb' && contains(ClusterIdentifier, 'cdkdredshift')] | length(@)" \
   --output text)
@@ -195,5 +261,5 @@ fi
 echo "    OK: 0 orphans (state + SSM params + cluster all gone)"
 
 echo ""
-echo "==> redshift-cluster-getatt test passed: GetAtt Endpoint resolved to the real endpoint, the snapshot copy update matched CloudFormation (#8579), clean destroy 0 orphans"
+echo "==> redshift-cluster-getatt test passed: GetAtt Endpoint resolved to the real endpoint, the snapshot copy update matched CloudFormation (#8579), a Tags-only update kept removed logging off (#8800), clean destroy 0 orphans"
 trap - EXIT INT TERM

@@ -15,7 +15,7 @@ import {
 } from './cc-patch-model.js';
 import { carriedLivePaths } from './cc-nested-create-only-patch.js';
 import { withoutParentEmptyingRemovals } from './cc-emptied-parent-removals.js';
-import { withMeasuredOmittedEnablersDeclared } from './cc-read-model-omitted-enablers.js';
+import { withMeasuredFeatureKeysAsDeclared } from './cc-read-model-omitted-enablers.js';
 import { refusalText } from './cc-up-front-removal-fallback.js';
 import { keptUndeclaredLog, unnamedRefusalFallbacks } from './cc-kept-undeclared-retry.js';
 import {
@@ -427,7 +427,7 @@ export function retryDebugLogs(
   onNamedMemberRetry: (paths: readonly string[]) => void;
   onDeclaredSpellingRetry: (paths: readonly string[]) => void;
   onDeclaredSpellingSent: (paths: readonly string[]) => void;
-  onOmittedEnablerSent: (paths: readonly string[]) => void;
+  onFeatureKeysSent: (ops: readonly JsonPatchOp[]) => void;
   onUpFrontRemovalsDropped: (paths: readonly string[]) => void;
   onKeptUndeclaredRemoved: (paths: readonly string[]) => void;
 } {
@@ -456,9 +456,9 @@ export function retryDebugLogs(
       log(
         `${logicalId}: ${paths.map((p) => displayIdent(p)).join(', ')} goes out as the template has it (its value, or omitted where undeclared), not as Cloud Control's read model spells it (go-to-k/cdkd#8168)`
       ),
-    onOmittedEnablerSent: (paths) =>
+    onFeatureKeysSent: (ops) =>
       log(
-        `${logicalId}: ${paths.map((p) => displayIdent(p)).join(', ')} goes out as declared: Cloud Control's read model omits it while the feature it enables is off (go-to-k/cdkd#8579)`
+        `${logicalId}: ${ops.map((op) => `${op.op} ${displayIdent(op.path)}`).join(', ')} goes out as the template has it: Cloud Control's read model omits a declared enabler while its feature is off, or keeps an undeclared setting after it (go-to-k/cdkd#8579, #8800)`
       ),
     // go-to-k/cdkd#8168: the read model respells declared documents.
     onDeclaredSpellingRetry: (paths) =>
@@ -735,8 +735,8 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   onDeclaredSpellingRetry?: (paths: readonly string[]) => void;
   /** A measured respelled key is sent up front as declared (go-to-k/cdkd#8168). */
   onDeclaredSpellingSent?: (paths: readonly string[]) => void;
-  /** A measured enabling key the read model omits is sent as declared (go-to-k/cdkd#8579). */
-  onOmittedEnablerSent?: (paths: readonly string[]) => void;
+  /** Measured feature keys the read model misstates go out as declared (go-to-k/cdkd#8579, #8800). */
+  onFeatureKeysSent?: (ops: readonly JsonPatchOp[]) => void;
 }): Promise<T> {
   let preRead: Record<string, unknown> | undefined;
   try {
@@ -758,10 +758,9 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     args.onDeclaredSpellingSent?.(respelled.slice(args.patch.length).map((op) => op.path));
   }
   const base = templateBag
-    ? withMeasuredOmittedEnablersDeclared(args.resourceType!, respelled, args.desired, preRead)
+    ? withMeasuredFeatureKeysAsDeclared(args.resourceType!, respelled, args.desired, preRead)
     : respelled;
-  if (base !== respelled)
-    args.onOmittedEnablerSent?.(base.slice(respelled.length).map((op) => op.path));
+  if (base !== respelled) args.onFeatureKeysSent?.(base.slice(respelled.length));
   let patch = [...base];
   // Look up the schema only if a candidate exists, before the keep-back a narrower schema lifts (#8579).
   if (

@@ -16,6 +16,7 @@ and populates the flat-key `Endpoint.Address` / `Endpoint.Port` attributes.
 ## Topology
 
 A `natGateways: 0` VPC + Redshift `CfnClusterSubnetGroup` + SecurityGroup + a
+S3 bucket for audit logs + a
 single-node `ra3.large` `CfnCluster` (AWS-managed master password — no literal
 secret committed; cross-region snapshot copy declared to `us-west-2`), plus two SSM Parameters whose `Value` is `Fn::GetAtt`
 against the cluster's `Endpoint.Address` / `Endpoint.Port`.
@@ -31,7 +32,12 @@ against the cluster's `Endpoint.Address` / `Endpoint.Port`.
    cross-region snapshot copy enabled to the declared region with retention 2
    and audit logging off, as CloudFormation's update does. The create leaves the
    copy off under both engines.
-4. Destroy is clean: state + SSM params + cluster all gone, 0 orphans.
+4. **(load-bearing, go-to-k/cdkd#8800)** phase 3 declares audit logging to the
+   fixture's log bucket (`CDKD_TEST_PHASE=3`), phase 4 removes
+   `LoggingProperties`, and phase 5 changes only `Tags`: logging stays off. Cloud
+   Control's read model still names the bucket after the removal, and pre-fix the
+   Tags-only update turned logging back on; CloudFormation leaves it off.
+5. Destroy is clean: state + SSM params + log bucket + cluster all gone, 0 orphans.
    Automated snapshot copies in the destination region expire on their own.
 
 Run via `/run-integ redshift-cluster-getatt`.
