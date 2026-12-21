@@ -13,7 +13,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
-import { stripListenerRuleConditionEcho } from '../../../src/analyzer/drift-listener-rule-condition-echo.js';
+import { canonicalizeListenerRuleConditions } from '../../../src/analyzer/drift-listener-rule-condition-echo.js';
 import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
@@ -137,85 +137,110 @@ describe("a deploy's settle proof after an update (#8827)", () => {
   });
 });
 
-describe('stripListenerRuleConditionEcho', () => {
-  it('returns its input by identity when nothing applies', () => {
-    const declared = template();
-    expect(stripListenerRuleConditionEcho(declared, TYPE, declared)).toBe(declared);
-    const other = liveRead();
-    expect(stripListenerRuleConditionEcho(other, 'AWS::ElasticLoadBalancingV2::Listener', {})).toBe(
-      other
-    );
-    const notAList = { Conditions: {} };
-    expect(stripListenerRuleConditionEcho(notAList, TYPE, {})).toBe(notAList);
+const drift = (declared: Record<string, unknown>, read: Record<string, unknown>) =>
+  calculateResourceDrift(declared, read, { resourceType: TYPE, declaredProperties: declared }).map(
+    (c) => c.path
+  );
+
+describe('mixed and legacy spellings (#8827 review)', () => {
+  // The deprecated `pathPatterns` prop renders a legacy `Values` condition
+  // beside a `HostHeaderConfig` one in the same rule.
+  const mixed = {
+    Conditions: [
+      { Field: 'path-pattern', Values: ['/a*'] },
+      { Field: 'host-header', HostHeaderConfig: { Values: ['b.example.com'] } },
+    ],
+  };
+  const bothSpellings = (path: string, host: string) => ({
+    Conditions: [
+      { Field: 'path-pattern', PathPatternConfig: { Values: [path] }, Values: [path] },
+      { Field: 'host-header', HostHeaderConfig: { Values: [host] }, Values: [host] },
+    ],
   });
 
-  it('drops the legacy Values from two reads when nothing is declared', () => {
-    expect(stripListenerRuleConditionEcho(liveRead(), TYPE, undefined)).toEqual({
+  it('a list mixing the legacy and config spellings compares clean against a read of both', () => {
+    expect(drift(mixed, bothSpellings('/a*', 'b.example.com'))).toEqual([]);
+    expect(drift(mixed, bothSpellings('/z*', 'b.example.com'))).toEqual(['Conditions']);
+    expect(drift(mixed, bothSpellings('/a*', 'z.example.com'))).toEqual(['Conditions']);
+  });
+
+  it('a legacy declaration compares clean against a config read back with an empty echo', () => {
+    const legacy = { Conditions: [{ Field: 'host-header', Values: ['b.example.com'] }] };
+    const read = {
+      Conditions: [
+        { Field: 'host-header', HostHeaderConfig: { Values: ['b.example.com'] }, Values: [] },
+      ],
+    };
+    expect(drift(legacy, read)).toEqual([]);
+  });
+
+  it('two reads compare alike whichever spelling a persisted baseline kept', () => {
+    // An `--accept`ed legacy-only baseline against a later read of both
+    // spellings: no change (the unapplied-key check compares two reads).
+    const before = { Conditions: [{ Field: 'host-header', Values: ['b.example.com'] }] };
+    const one = {
+      Conditions: [
+        { Field: 'host-header', HostHeaderConfig: { Values: ['b.example.com'] }, Values: ['b.example.com'] },
+      ],
+    };
+    expect(calculateResourceDrift(before, one, { resourceType: TYPE })).toEqual([]);
+    const moved = {
+      Conditions: [
+        { Field: 'host-header', HostHeaderConfig: { Values: ['new.example.com'] }, Values: ['new.example.com'] },
+      ],
+    };
+    expect(calculateResourceDrift(before, moved, { resourceType: TYPE }).map((c) => c.path)).toEqual([
+      'Conditions',
+    ]);
+  });
+
+  it('a legacy Values on a field the API does not take it for stays as declared', () => {
+    const method = {
+      Conditions: [{ Field: 'http-request-method', Values: ['GET'] }],
+    };
+    expect(canonicalizeListenerRuleConditions(method, TYPE)).toBe(method);
+  });
+});
+
+describe('canonicalizeListenerRuleConditions', () => {
+  it('returns its input by identity when nothing applies', () => {
+    const declared = template();
+    expect(canonicalizeListenerRuleConditions(declared, TYPE)).toBe(declared);
+    const other = liveRead();
+    expect(
+      canonicalizeListenerRuleConditions(other, 'AWS::ElasticLoadBalancingV2::Listener')
+    ).toBe(other);
+    const notAList = { Conditions: {} };
+    expect(canonicalizeListenerRuleConditions(notAList, TYPE)).toBe(notAList);
+  });
+
+  it('drops the echo and keeps the config form', () => {
+    expect(canonicalizeListenerRuleConditions(liveRead(), TYPE)).toEqual({
       ...liveRead(),
       Conditions: [{ Field: 'path-pattern', PathPatternConfig: { Values: ['/a/*'] } }],
     });
   });
 
-  it('keeps a spelling one declared condition uses in every element', () => {
-    const declared = {
-      Conditions: [
-        { Field: 'path-pattern', PathPatternConfig: { Values: ['/a/*'] } },
-        { Field: 'host-header', Values: ['x.example.com'] },
-      ],
-    };
-    const read = liveRead();
-    // `Values` is declared somewhere, `PathPatternConfig` too: both stay.
-    expect(stripListenerRuleConditionEcho(read, TYPE, declared)).toBe(read);
-  });
-
-  it('drops an empty echo even where another declared condition uses the legacy Values', () => {
-    const declared = {
-      Conditions: [
-        { Field: 'path-pattern', PathPatternConfig: { Values: ['/a/*'] } },
-        { Field: 'host-header', Values: ['x.example.com'] },
-      ],
-    };
-    const read = {
-      Conditions: [
-        { Field: 'path-pattern', PathPatternConfig: { Values: ['/a/*'] }, Values: [] },
-        { Field: 'host-header', Values: ['x.example.com'] },
-      ],
-    };
-    expect(
-      calculateResourceDrift(declared, read, { resourceType: TYPE, declaredProperties: declared })
-    ).toEqual([]);
-  });
-
-  it('never drops a config holding more than the echoed member', () => {
-    const read = {
-      Conditions: [
-        {
-          Field: 'path-pattern',
-          PathPatternConfig: { Values: ['/a/*'], RegexValues: ['^/a'] },
-          Values: ['/a/*'],
-        },
-      ],
-    };
+  it('moves a legacy path or host Values into its config', () => {
     const legacy = { Conditions: [{ Field: 'path-pattern', Values: ['/a/*'] }] };
-    expect(stripListenerRuleConditionEcho(read, TYPE, legacy)).toBe(read);
+    expect(canonicalizeListenerRuleConditions(legacy, TYPE)).toEqual({
+      Conditions: [{ Field: 'path-pattern', PathPatternConfig: { Values: ['/a/*'] } }],
+    });
   });
 
-  it('keeps an empty echo when a declared condition holds an empty Values itself', () => {
-    const read = liveRead(['/a/*'], []);
-    const declared = {
-      Conditions: [{ Field: 'path-pattern', PathPatternConfig: { Values: ['/a/*'] }, Values: [] }],
-    };
-    expect(stripListenerRuleConditionEcho(read, TYPE, declared)).toBe(read);
+  it('keeps a top-level value that is no echo of the config', () => {
+    const read = liveRead(['/a/*'], ['/other']);
+    expect(canonicalizeListenerRuleConditions(read, TYPE)).toBe(read);
   });
 
-  it('does not mutate the bag it strips', () => {
+  it('does not mutate the bag it rewrites', () => {
     const read = liveRead();
     const before = JSON.stringify(read);
-    stripListenerRuleConditionEcho(read, TYPE, template());
+    canonicalizeListenerRuleConditions(read, TYPE);
     expect(JSON.stringify(read)).toBe(before);
   });
 
-  it('the comparator core strips only with a resource type', () => {
+  it('the comparator core folds only with a resource type', () => {
     expect(
       calculateResourceDrift(template(), liveRead(), {
         resourceType: TYPE,
@@ -225,5 +250,53 @@ describe('stripListenerRuleConditionEcho', () => {
     expect(calculateResourceDrift(template(), liveRead()).map((c) => c.path)).toEqual([
       'Conditions',
     ]);
+  });
+});
+
+describe("the deploy's unapplied-key check compares two reads (#8827 review)", () => {
+  it('names Conditions unapplied when AWS still holds the old host behind a legacy-only baseline', async () => {
+    const { unappliedSentKeys } = await import(
+      '../../../src/deployment/deploy-engine/observed-capture-unapplied.js'
+    );
+    const legacy = (host: string) => ({
+      ListenerArn: LISTENER,
+      Priority: 10,
+      Conditions: [{ Field: 'host-header', Values: [host] }],
+      Actions: [{ Type: 'forward', TargetGroupArn: TG }],
+    });
+    const config = (host: string) => ({
+      ...legacy(host),
+      Conditions: [{ Field: 'host-header', HostHeaderConfig: { Values: [host] } }],
+    });
+    const readBoth = (host: string) => ({
+      ...legacy(host),
+      Conditions: [{ Field: 'host-header', HostHeaderConfig: { Values: [host] }, Values: [host] }],
+    });
+    const record = (properties: Record<string, unknown>) =>
+      ({
+        resourceType: TYPE,
+        physicalId: 'rule-arn',
+        provisionedBy: 'cc-api',
+        properties,
+        // What `--accept` persisted from a legacy declaration.
+        observedProperties: legacy('b.example.com'),
+      }) as never;
+    const provider = { readCurrentState: () => Promise.resolve({}) } as never;
+    expect(
+      await unappliedSentKeys({
+        provider,
+        prior: record(legacy('b.example.com')),
+        record: record(config('new.example.com')),
+        readback: readBoth('b.example.com'),
+      })
+    ).toEqual(['Conditions']);
+    expect(
+      await unappliedSentKeys({
+        provider,
+        prior: record(legacy('b.example.com')),
+        record: record(config('new.example.com')),
+        readback: readBoth('new.example.com'),
+      })
+    ).toEqual([]);
   });
 });

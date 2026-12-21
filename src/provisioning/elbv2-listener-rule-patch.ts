@@ -44,8 +44,10 @@ export function echoedConditionConfig(condition: unknown, member = 'Values'): st
  * `Values` that differs from the config's, is returned as is.
  */
 function withoutEchoedValues(condition: unknown): unknown {
-  if (echoedConditionConfig(condition) === undefined) return condition;
-  if (!isPlainObject(condition)) return condition;
+  // The second test only narrows the type: a non-object has no echo.
+  if (echoedConditionConfig(condition) === undefined || !isPlainObject(condition)) {
+    return condition;
+  }
   const { Values: _echo, ...rest } = condition;
   return rest;
 }

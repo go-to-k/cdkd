@@ -10,7 +10,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
-import { CONDITION_ECHO_MEMBERS } from '../../../src/analyzer/drift-listener-rule-condition-echo.js';
+import {
+  CONDITION_ECHO_MEMBERS,
+  LEGACY_VALUES_CONFIG,
+} from '../../../src/analyzer/drift-listener-rule-condition-echo.js';
 
 const TYPE = 'AWS::ElasticLoadBalancingV2::ListenerRule';
 
@@ -61,9 +64,17 @@ function value(element: unknown, tag: string): unknown {
   return tag;
 }
 
-function drift(declared: Record<string, unknown>, read: Record<string, unknown>): string[] {
-  const template = { Priority: 1, Conditions: [{ Field: 'f', ...declared }] };
-  const live = { Priority: 1, Conditions: [{ Field: 'f', ...read }] };
+/** The condition `Field` whose legacy `Values` means `config`, else a field that has none. */
+const fieldOf = (config: string): string =>
+  Object.entries(LEGACY_VALUES_CONFIG).find(([, c]) => c === config)?.[0] ?? 'other';
+
+function drift(
+  field: string,
+  declared: Record<string, unknown>,
+  read: Record<string, unknown>
+): string[] {
+  const template = { Priority: 1, Conditions: [{ Field: field, ...declared }] };
+  const live = { Priority: 1, Conditions: [{ Field: field, ...read }] };
   return calculateResourceDrift(template, live, {
     resourceType: TYPE,
     declaredProperties: template,
@@ -83,6 +94,14 @@ describe('every listener-rule condition member spelled twice (#8827)', () => {
     expect(population.some((p) => !p.sameShape)).toBe(true);
   });
 
+  it('every legacy Values mapping names a config of that population', () => {
+    for (const config of Object.values(LEGACY_VALUES_CONFIG)) {
+      expect(population).toContainEqual(
+        expect.objectContaining({ config, member: 'Values', element: 's', sameShape: true })
+      );
+    }
+  });
+
   it('the module covers exactly the members of that population', () => {
     expect([...new Set(population.map((p) => p.member))].sort()).toEqual(
       [...CONDITION_ECHO_MEMBERS].sort()
@@ -91,16 +110,18 @@ describe('every listener-rule condition member spelled twice (#8827)', () => {
 
   for (const pos of population) {
     const where = `${pos.config}.${pos.member}`;
+    const field = fieldOf(pos.config);
+    const legacyMapped = pos.member === 'Values' && field !== 'other';
     const a = [value(pos.element, 'a'), value(pos.element, 'b')];
     const config = { [pos.config]: { [pos.member]: a } };
     const z = [value(pos.element, 'z')];
 
     it(`${where}: an empty echo compares clean against the declared config`, () => {
-      expect(drift(config, { ...config, [pos.member]: [] })).toEqual([]);
+      expect(drift(field, config, { ...config, [pos.member]: [] })).toEqual([]);
     });
 
     it(`${where}: a value changed in the config is drift, echoed or not`, () => {
-      expect(drift(config, { [pos.config]: { [pos.member]: z }, [pos.member]: [] })).toEqual([
+      expect(drift(field, config, { [pos.config]: { [pos.member]: z }, [pos.member]: [] })).toEqual([
         'Conditions',
       ]);
     });
@@ -108,19 +129,23 @@ describe('every listener-rule condition member spelled twice (#8827)', () => {
     if (!pos.sameShape) continue;
     const both = { [pos.config]: { [pos.member]: a }, [pos.member]: [...a].reverse() };
 
-    it(`${where}: either declared spelling compares clean against a read of both`, () => {
-      expect(drift(config, both)).toEqual([]);
-      expect(drift({ [pos.member]: a }, both)).toEqual([]);
+    it(`${where}: the config spelling (and a mapped legacy one) compares clean against a read of both`, () => {
+      expect(drift(field, config, both)).toEqual([]);
+      if (legacyMapped) {
+        expect(drift(field, { [pos.member]: a }, both)).toEqual([]);
+        expect(drift(field, { [pos.member]: a }, config)).toEqual([]);
+        expect(drift(field, { [pos.member]: a }, { ...config, [pos.member]: [] })).toEqual([]);
+      }
     });
 
     it(`${where}: a value changed in the declared spelling is drift`, () => {
       const moved = { [pos.config]: { [pos.member]: z }, [pos.member]: z };
-      expect(drift(config, moved)).toEqual(['Conditions']);
-      expect(drift({ [pos.member]: a }, moved)).toEqual(['Conditions']);
+      expect(drift(field, config, moved)).toEqual(['Conditions']);
+      if (legacyMapped) expect(drift(field, { [pos.member]: a }, moved)).toEqual(['Conditions']);
     });
 
     it(`${where}: a top-level value that is no echo of the config is drift`, () => {
-      expect(drift(config, { ...config, [pos.member]: z })).toEqual(['Conditions']);
+      expect(drift(field, config, { ...config, [pos.member]: z })).toEqual(['Conditions']);
     });
   }
 });

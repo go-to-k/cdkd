@@ -4,27 +4,27 @@
  * beside the `*Config` member (`PathPatternConfig`, `HostHeaderConfig`, ...),
  * the `Values` either empty or holding the config's `Values` in any order
  * (`echoedConditionConfig`, the predicate the Cloud Control update patch uses
- * too, #6663). The template declares one spelling. The other is not
- * configuration: it leaves the condition on both comparison sides, and the
- * declared spelling alone decides, so a condition changed out of band is still
- * drift.
+ * too, #6663). A template declares one spelling; a baseline `--accept`
+ * persisted may hold either.
  *
- * Without it, a comparison of the template against a read (a deploy's settle
- * proof after an update, `unsettledAfterUpdate`, and `cdkd drift` on an
- * unsettled key) never matched an untouched rule, so a failed rule update left
- * `Conditions` unsettled forever.
+ * Every condition on BOTH comparison sides is rewritten to one canonical
+ * spelling, the `*Config` form, decided by the condition alone, never by the
+ * template or by which side it is on:
  *
- * The same holds for every member the schema spells both ways
- * ({@link CONDITION_ECHO_MEMBERS}: `RegexValues` too).
+ * - a top-level member ({@link CONDITION_ECHO_MEMBERS}) echoing a config's
+ *   (empty, or the same values in any order) leaves the condition;
+ * - a legacy `Values` with no config beside it, on a field the ELBv2 API
+ *   accepts it for ({@link LEGACY_VALUES_CONFIG}: `host-header`,
+ *   `path-pattern`), moves into that config, which AWS treats as the same
+ *   condition.
  *
- * Decided per LIST, as `drift-zone-id-siblings.ts` decides a zone spelling
- * (#8711): the elements of a list cannot be paired before the comparator's
- * sort, so a spelling any declared condition uses stays compared in every
- * element. An empty echoed `Values` leaves unless a declared condition holds
- * an empty one itself. When nothing is declared (a comparison of two reads)
- * the top-level spelling goes. A config holding more than the echoed member
- * (a `RegexValues` beside `Values`) is never dropped. Synchronous and offline; pure, returning
- * `bag` itself when nothing changes.
+ * Anything else is left as it is, so a top-level value that differs from
+ * every config, a changed pattern, or a legacy `Values` on another field
+ * stays compared. Without the fold, a comparison of the template against a
+ * read (a deploy's settle proof, `unsettledAfterUpdate`; `cdkd drift`; the
+ * `--revert` check) never matched an untouched rule, so a failed rule update
+ * left `Conditions` unsettled forever. Synchronous and offline; pure,
+ * returning `bag` itself when nothing changes.
  */
 import { echoedConditionConfig } from '../provisioning/elbv2-listener-rule-patch.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
@@ -39,58 +39,59 @@ const LISTENER_RULE_TYPE = 'AWS::ElasticLoadBalancingV2::ListenerRule';
 export const CONDITION_ECHO_MEMBERS: readonly string[] = ['RegexValues', 'Values'];
 
 /**
- * `bag` with each listener-rule condition's undeclared spelling removed (see
- * the module header), for each of {@link CONDITION_ECHO_MEMBERS}. `declared`
- * is the template's properties; any other type returns `bag` itself.
+ * The config a legacy top-level `Values` means, per condition `Field`: the
+ * ELBv2 API accepts the legacy `Values` only for these two fields
+ * (`RuleCondition.Values`: "Specify only when Field is host-header or
+ * path-pattern").
  */
-export function stripListenerRuleConditionEcho(
+export const LEGACY_VALUES_CONFIG: Readonly<Record<string, string>> = {
+  'host-header': 'HostHeaderConfig',
+  'path-pattern': 'PathPatternConfig',
+};
+
+/**
+ * `bag` with each listener-rule condition in its canonical spelling (see the
+ * module header). Any other type returns `bag` itself.
+ */
+export function canonicalizeListenerRuleConditions(
   bag: Record<string, unknown>,
-  resourceType: string,
-  declared: unknown
+  resourceType: string
 ): Record<string, unknown> {
   if (resourceType !== LISTENER_RULE_TYPE) return bag;
   const conditions = bag['Conditions'];
   if (!Array.isArray(conditions)) return bag;
-  const declaredConditions =
-    isPlainObject(declared) && Array.isArray(declared['Conditions'])
-      ? (declared['Conditions'] as unknown[]).filter(isPlainObject)
-      : [];
-  const declares = (member: string): boolean => declaredConditions.some((c) => holds(c, member));
-  let out = conditions;
+  let changed = false;
+  const next = conditions.map((condition: unknown) => {
+    const canonical = canonicalCondition(condition);
+    if (canonical !== condition) changed = true;
+    return canonical;
+  });
+  return changed ? { ...bag, Conditions: next } : bag;
+}
+
+/** One condition in the `*Config` spelling, or itself when it has no other. */
+function canonicalCondition(condition: unknown): unknown {
+  if (!isPlainObject(condition)) return condition;
+  let out: Record<string, unknown> = condition;
   for (const member of CONDITION_ECHO_MEMBERS) {
-    const declaresEmpty = declaredConditions.some(
-      (c) => Array.isArray(c[member]) && c[member].length === 0
-    );
-    let changed = false;
-    const next = out.map((condition: unknown) => {
-      const config = echoedConditionConfig(condition, member);
-      if (config === undefined || !isPlainObject(condition)) return condition;
-      const value = condition[member];
-      const emptyEcho = Array.isArray(value) && value.length === 0;
-      let drop: string | undefined;
-      if (emptyEcho ? !declaresEmpty : !declares(member)) drop = member;
-      else if (!declares(config) && holdsOnly(condition[config], member)) drop = config;
-      if (drop === undefined) return condition;
-      changed = true;
-      const stripped = { ...condition };
-      delete stripped[drop];
-      return stripped;
-    });
-    if (changed) out = next;
+    if (echoedConditionConfig(out, member) === undefined) continue;
+    const { [member]: _echo, ...rest } = out;
+    out = rest;
   }
-  return out === conditions ? bag : { ...bag, Conditions: out };
-}
-
-/** Whether `config` holds no defined member but `member`. */
-function holdsOnly(config: unknown, member: string): boolean {
-  return (
-    isPlainObject(config) &&
-    Object.keys(config).every((k) => k === member || config[k] === undefined || config[k] === null)
-  );
-}
-
-function holds(object: Record<string, unknown>, member: string): boolean {
-  return Object.hasOwn(object, member) && object[member] !== undefined && object[member] !== null;
+  const field = out['Field'];
+  const config = typeof field === 'string' ? LEGACY_VALUES_CONFIG[field] : undefined;
+  const values = out['Values'];
+  if (
+    config !== undefined &&
+    !Object.hasOwn(out, config) &&
+    Array.isArray(values) &&
+    values.length > 0 &&
+    values.every((v) => typeof v === 'string')
+  ) {
+    const { Values: _legacy, ...rest } = out;
+    out = { ...rest, [config]: { Values: values } };
+  }
+  return out;
 }
 
 /** A plain object (a non-plain one, a `Date`, is left by identity, #3121). */

@@ -37,7 +37,7 @@ import { READ_ONLY_ELEMENT_PATHS } from '../provisioning/read-only-element-paths
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { stripZoneIdSiblings } from './drift-zone-id-siblings.js';
-import { stripListenerRuleConditionEcho } from './drift-listener-rule-condition-echo.js';
+import { canonicalizeListenerRuleConditions } from './drift-listener-rule-condition-echo.js';
 
 /** One measured filled default inside a list element. */
 interface FilledElementDefault {
@@ -156,7 +156,9 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
  * removed (see the module header). `declared` is the template's properties
  * (the record's `properties`); a read-only member any element of its list
  * declares is kept. A zone named by name and zone id keeps only the spelling
- * the template declares (`drift-zone-id-siblings.ts`, go-to-k/cdkd#8711). Pure;
+ * the template declares (`drift-zone-id-siblings.ts`, go-to-k/cdkd#8711), and a
+ * listener-rule condition takes its canonical spelling
+ * (`drift-listener-rule-condition-echo.ts`, #8827). Pure;
  * returns `bag` itself when nothing is removed.
  */
 export function stripArrayElementMembers(
@@ -165,11 +167,10 @@ export function stripArrayElementMembers(
   declared: unknown
 ): Record<string, unknown> {
   // go-to-k/cdkd#8711: a zone named twice keeps only its declared spelling;
-  // #8827: so does a listener-rule condition read back in both spellings.
-  let out = stripListenerRuleConditionEcho(
+  // #8827: a listener-rule condition takes its one canonical spelling.
+  let out = canonicalizeListenerRuleConditions(
     stripZoneIdSiblings(bag, resourceType, declared),
-    resourceType,
-    declared
+    resourceType
   );
   for (const path of READ_ONLY_ELEMENT_PATHS.get(resourceType) ?? []) {
     if (declaresPath(declared, path)) continue;
