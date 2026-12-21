@@ -206,13 +206,28 @@ describe('which Project updates reach the refusal (#8754)', () => {
     ).toBe(0);
   });
 
-  it('refuses a mutable value naming a replaced resource: its new id is sent in place', () => {
+  it('leaves a mutable value read from a replaced resource alone: the attribute may not move', () => {
     expect(
       refusedWith([
         {
           path: 'Description',
-          oldValue: 'arn:old',
-          newValue: { 'Fn::GetAtt': ['Other', 'Arn'] },
+          oldValue: 'us-east-1a',
+          newValue: { 'Fn::GetAtt': ['Subnet', 'AvailabilityZone'] },
+          requiresReplacement: false,
+          replacementPropagated: true,
+        },
+      ])
+    ).toBe(0);
+  });
+
+  it('refuses a certain change beside a propagated one', () => {
+    expect(
+      refusedWith([
+        { path: 'Description', oldValue: 'old', newValue: 'new', requiresReplacement: false },
+        {
+          path: 'ProjectCategory',
+          oldValue: 'c',
+          newValue: { 'Fn::GetAtt': ['Other', 'Label'] },
           requiresReplacement: false,
           replacementPropagated: true,
         },

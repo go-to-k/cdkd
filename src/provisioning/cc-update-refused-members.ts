@@ -430,10 +430,18 @@ export function findCcUpdateRefusedMembers(input: {
     if (propertyChanges.some((pc) => pc.requiresReplacement)) continue;
     // Only a row the deploy sends to the provider: an attribute-only UPDATE
     // (a policy toggle) calls no provider, a row whose every difference
-    // involves a dynamic reference or a mask may resolve to no change, and an
-    // in-place-propagated value may not move: the deploy and
+    // involves a dynamic reference or a mask may resolve to no change, and a
+    // propagated value (an attribute of a resource this deploy updates or
+    // replaces) may not move: the deploy and
     // `CloudControlProvider.update` skip those without an AWS call.
-    if (!propertyChanges.some((pc) => pc.inPlacePropagated !== true && !mayResolveUnchanged(pc)))
+    if (
+      !propertyChanges.some(
+        (pc) =>
+          pc.inPlacePropagated !== true &&
+          pc.replacementPropagated !== true &&
+          !mayResolveUnchanged(pc)
+      )
+    )
       continue;
     const desired = desiredBag(change, record);
     const recorded = record.properties ?? {};
