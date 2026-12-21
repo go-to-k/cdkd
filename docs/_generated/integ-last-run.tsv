@@ -88,6 +88,7 @@ cc-read-masked-members	2026-12-20T08:36:08Z	PASS	185	verify.sh	rc ok, orph clean
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-removal-read-back-groups	2026-12-19T17:44:29Z	PASS	758	verify.sh	rc ok, orph clean (#8677)
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-required-write-only-create-only	2026-12-21T02:34:32Z	PASS	131	verify.sh	rc ok, orph clean; deploy/diff/revert refused, renamed --replace-resource replaced
 cc-scheduled-action-rhp-revert	2026-11-29T10:47:07Z	PASS	277	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute	2026-12-15T16:52:45Z	PASS	171	verify.sh	rc ok, AWS pending confirmation metadata awaiting automatic expiry, us-west-2
 cc-to-sdk-reroute-cloudfront-distribution	2026-11-29T09:59:38Z	PASS	478	verify.sh	rc ok, orph clean; #7208 full sweep

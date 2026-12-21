@@ -34,11 +34,22 @@
  * every type of that shape from the registry fixtures and requires a `refused`
  * row for each, so a type a schema refresh adds fails until it is decided.
  *
+ * The same shape at the TOP level (go-to-k/cdkd#8754: a DataZone project's
+ * `DomainIdentifier`) needs no row: {@link ccUpdateRefusedRows} derives one
+ * from the committed registry snapshots for every type whose top-level
+ * `required` list holds a key that is write-only and create-only.
+ *
  * Plan-time only, as `cc-write-only-removals.ts`: a rollback replay never passes
  * the plan checks, and meets the Cloud Control refusal itself.
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { ResourceChange, ResourceState } from '../types/state.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
+import { cdkdRemedy } from '../utils/pasteable-command.js';
+import { REVERT_RECREATE_REMEDY } from './revert-no-replace.js';
+import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
+import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import {
   mentionsMask,
   valueMentionsDynamicReference,
@@ -234,6 +245,87 @@ export const CC_UPDATE_REFUSED_MEMBERS: ReadonlyMap<string, readonly CcUpdateRef
     ],
   ]);
 
+/**
+ * The keys of a type's top-level `required` list that are also write-only and
+ * create-only, from the committed registry snapshots (go-to-k/cdkd#8754), in
+ * `required` order. Cloud Control patches the read model, which never holds a
+ * write-only key, so a patch without the key fails model validation ("required
+ * key [DomainIdentifier] not found"), and a patch adding it back is a
+ * create-only change ("createOnlyProperties [/properties/DomainIdentifier]
+ * cannot be updated"), unchanged value or not. Empty for every other type.
+ */
+export function requiredWriteOnlyCreateOnlyKeys(resourceType: string): readonly string[] {
+  const required = TOP_LEVEL_REQUIRED.get(resourceType);
+  if (required === undefined || required.length === 0) return [];
+  const topLevel = (paths: ReadonlyArray<readonly string[]> | undefined): Set<string> =>
+    new Set((paths ?? []).filter((path) => path.length === 1).map((path) => path[0]!));
+  const writeOnly = topLevel(WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType));
+  const createOnly = topLevel(CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType));
+  return required.filter((key) => writeOnly.has(key) && createOnly.has(key));
+}
+
+/** The type the go-to-k/cdkd#8754 A/B measured; every other derived row cites it. */
+const TOP_LEVEL_MEASURED_TYPE = 'AWS::DataZone::Project';
+
+const derivedRows = new Map<string, readonly CcUpdateRefusedMember[]>();
+
+/**
+ * The `refused` row of a type with a required write-only create-only top-level
+ * key: every in-place Cloud Control update of it fails, whatever it changes,
+ * while CloudFormation's succeeds (it hands the handler the template model).
+ */
+function topLevelRefusedRows(resourceType: string): readonly CcUpdateRefusedMember[] {
+  const cached = derivedRows.get(resourceType);
+  if (cached !== undefined) return cached;
+  const keys = requiredWriteOnlyCreateOnlyKeys(resourceType);
+  const measured = resourceType === TOP_LEVEL_MEASURED_TYPE;
+  const rows: readonly CcUpdateRefusedMember[] =
+    keys.length === 0
+      ? []
+      : [
+          {
+            paths: keys.map((key) => [key]),
+            member: keys.join(', '),
+            kind: 'refused',
+            basis: measured ? 'measured' : 'derived',
+            measuredOn: '2026-12-20',
+            evidence: measured
+              ? 'V2 domain project, Description patch: without DomainIdentifier "required key ' +
+                '[DomainIdentifier] not found"; with it, same value, "createOnlyProperties ' +
+                '[/properties/DomainIdentifier] cannot be updated". ' +
+                "CloudFormation's Description-only stack update succeeded, same project id"
+              : `the registry schema shape of ${TOP_LEVEL_MEASURED_TYPE} DomainIdentifier, ` +
+                'measured: a top-level key that is required, write-only and create-only',
+            effect:
+              `Cloud Control refuses every in-place update of this type: ` +
+              `${keys.length === 1 ? 'the key is' : 'each is'} required, never read back, and ` +
+              `create-only, so a patch without it fails model validation and one re-sending it ` +
+              `is a create-only change`,
+            // The replacement creates the new copy first, so a name it keeps
+            // collides (measured on a DataZone project, 409 Conflict).
+            nextStep: (logicalId) =>
+              `${replaceArm(logicalId)} with a new name where the type has one, as the new copy ` +
+              `is created first (the flag names a top-level resource only), or deploy it with ` +
+              `CloudFormation`,
+            // Whatever the bags hold: the read model never has the key, and no
+            // patch may add it.
+            appliesWhen: () => true,
+          },
+        ];
+  derivedRows.set(resourceType, rows);
+  return rows;
+}
+
+/**
+ * Every row of a type: its {@link CC_UPDATE_REFUSED_MEMBERS} rows, then the
+ * row derived for a required write-only create-only top-level key (#8754).
+ */
+export function ccUpdateRefusedRows(resourceType: string): readonly CcUpdateRefusedMember[] {
+  const listed = CC_UPDATE_REFUSED_MEMBERS.get(resourceType) ?? [];
+  const derived = topLevelRefusedRows(resourceType);
+  return derived.length === 0 ? listed : [...listed, ...derived];
+}
+
 /** A value is present at `path` under `node`; `*` stands for every array element. */
 function holdsValueAt(node: unknown, path: readonly string[]): boolean {
   if (path.length === 0) return node !== undefined && node !== null;
@@ -266,6 +358,8 @@ function desiredBag(change: ResourceChange, record: ResourceState): Record<strin
  * a mask or a dynamic reference (a secret the record keeps as its reference).
  */
 function mayResolveUnchanged(pc: { oldValue?: unknown; newValue?: unknown }): boolean {
+  // Adding or removing a property is a change, whatever the value resolves to.
+  if ((pc.oldValue === undefined) !== (pc.newValue === undefined)) return false;
   // Two different reference strings, neither masked, are a change. A value
   // holding a reference inside an object stays a possible no-op: another leaf
   // may differ only as reference against resolved value.
@@ -298,8 +392,8 @@ export interface CcUpdateRefusedMemberHit {
  * read model then holds its object), or by its own `appliesWhen`. A `resent`
  * row applies only while the member's top-level key is unchanged: a changed
  * one is the update. Not judged: a resource this plan may replace (a row
- * requiring replacement, certain or not: the new resource is created, which
- * sends the member once), a `--recreate-via-*` target, a record of another
+ * requiring replacement, a propagated ceiling included: the new resource is
+ * created, which sends the member once), a `--recreate-via-*` target, a record of another
  * type, and an update `routesToCloudControl` sends to an SDK provider. The
  * predicate is asked only for a resource a row applies to.
  */
@@ -312,27 +406,48 @@ export function findCcUpdateRefusedMembers(input: {
     record: ResourceState
   ) => boolean;
   recreateTargetIds?: ReadonlySet<string> | undefined;
-  /** The rows; tests pass their own. */
+  /** The rows; tests pass their own. Default: {@link ccUpdateRefusedRows}. */
   table?: ReadonlyMap<string, readonly CcUpdateRefusedMember[]>;
 }): { refused: CcUpdateRefusedMemberHit[]; resent: CcUpdateRefusedMemberHit[] } {
-  const table = input.table ?? CC_UPDATE_REFUSED_MEMBERS;
+  const table = input.table;
+  const rowsOf = (type: string): readonly CcUpdateRefusedMember[] =>
+    table !== undefined ? (table.get(type) ?? []) : ccUpdateRefusedRows(type);
   const refused: CcUpdateRefusedMemberHit[] = [];
   const resent: CcUpdateRefusedMemberHit[] = [];
   for (const [logicalId, change] of input.changes) {
     if (change.changeType !== 'UPDATE') continue;
-    const rows = table.get(change.resourceType);
-    if (rows === undefined) continue;
+    const rows = rowsOf(change.resourceType);
+    if (rows.length === 0) continue;
     if (!Object.hasOwn(input.stateResources, logicalId)) continue;
     const record = input.stateResources[logicalId];
     if (record === undefined || record.resourceType !== change.resourceType) continue;
     if (input.recreateTargetIds?.has(logicalId) === true) continue;
     const propertyChanges = change.propertyChanges ?? [];
+    // A propagated `requiresReplacement` is a ceiling the deploy drops only
+    // when the read value did not move (go-to-k/cdkd#3662). A plan cannot tell
+    // which, and a replacement creates the new copy, so the ceiling is read as
+    // a replacement: refusing it would block a deploy CloudFormation applies,
+    // where leaving it lets AWS refuse the rarer unmoved case, as before #8754.
     if (propertyChanges.some((pc) => pc.requiresReplacement)) continue;
     // Only a row the deploy sends to the provider: an attribute-only UPDATE
-    // (a policy toggle) calls no provider, and a row whose every difference
-    // involves a dynamic reference or a mask may resolve to no change, which
-    // the deploy and `CloudControlProvider.update` skip without an AWS call.
-    if (!propertyChanges.some((pc) => !mayResolveUnchanged(pc))) continue;
+    // (a policy toggle) calls no provider, a row whose every difference
+    // involves a dynamic reference or a mask may resolve to no change, and a
+    // value read from a resource this deploy updates or replaces (propagated,
+    // or a template change known only after deploy) may resolve to the
+    // recorded one, and an unsettled key the template and record agree on is
+    // sent only if AWS differs (go-to-k/cdkd#5380): the deploy and
+    // `CloudControlProvider.update` skip those without an AWS call.
+    if (
+      !propertyChanges.some(
+        (pc) =>
+          pc.inPlacePropagated !== true &&
+          pc.replacementPropagated !== true &&
+          pc.newValueKnownAfterDeploy !== true &&
+          !(pc.unsettled === true && isDeepStrictEqual(pc.oldValue, pc.newValue)) &&
+          !mayResolveUnchanged(pc)
+      )
+    )
+      continue;
     const desired = desiredBag(change, record);
     const recorded = record.properties ?? {};
     const changedKeys = new Set(propertyChanges.map((pc) => pc.path));
@@ -390,6 +505,53 @@ export function renderCcUpdateRefusedMembers(
 /** One `cdkd diff` `blocking` line per refused update. */
 export function ccUpdateRefusedMemberBlockingReason(hit: CcUpdateRefusedMemberHit): string {
   return `${refusedRowText(hit)} cdkd deploy refuses this update before any AWS call.`;
+}
+
+/**
+ * Why `cdkd drift --revert` refuses a Cloud Control routed revert of this
+ * resource, or `undefined`. A revert is an in-place Cloud Control update whose
+ * desired bag is the record (`recorded`), sent over what AWS holds now: `live`,
+ * the drift read, plus the record's top-level write-only keys, which no read
+ * returns (go-to-k/cdkd#8754). A type whose every such
+ * update fails is refused whatever the bags hold. The remedy is not the row's
+ * `nextStep`: after a drift the template still matches the record, so a deploy
+ * (with `--replace-resource` too) changes nothing (go-to-k/cdkd#7360).
+ */
+export function ccUpdateRefusedRevertReason(
+  resourceType: string,
+  recorded: Record<string, unknown>,
+  live: Record<string, unknown>
+): string | undefined {
+  // What AWS holds: the read's value of each key, and the record's only for
+  // a key write-only at the top level, which no read returns.
+  const writeOnly = new Set(
+    (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? [])
+      .filter((path) => path.length === 1)
+      .map((path) => path[0]!)
+  );
+  const current: Record<string, unknown> = {};
+  for (const key of Object.keys(recorded)) {
+    if (Object.hasOwn(live, key)) current[key] = live[key];
+    else if (writeOnly.has(key)) current[key] = recorded[key];
+  }
+  for (const key of Object.keys(live)) if (!Object.hasOwn(current, key)) current[key] = live[key];
+  // A row's path ends at a write-only member the read never returns: AWS
+  // still holds it while it holds the object around it.
+  const held = (path: readonly string[]): boolean =>
+    path.length === 1 ? holdsValueAt(current, path) : holdsValueAt(current, path.slice(0, -1));
+  const hits = ccUpdateRefusedRows(resourceType).filter(
+    (row) =>
+      row.kind === 'refused' &&
+      (row.appliesWhen !== undefined
+        ? row.appliesWhen(recorded, current)
+        : row.paths.some((path) => holdsValueAt(recorded, path) && held(path)))
+  );
+  if (hits.length === 0) return undefined;
+  return (
+    hits.map((row) => `${displayIdent(row.member)} is declared, and ${row.effect}`).join('; ') +
+    `. A revert is such an update. Instead: record the live values with ` +
+    `${cdkdRemedy('cdkd drift', '--accept')}, or ${REVERT_RECREATE_REMEDY}`
+  );
 }
 
 /** The warning the deploy and `cdkd diff` print for a `resent` row. */

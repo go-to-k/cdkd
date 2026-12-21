@@ -1952,7 +1952,12 @@ handler uploads again) is refused at the plan and blocks `cdkd diff`; a
 harmlessly, or as CloudFormation does, carries a measured reason in
 `cc-required-write-only-member-8111.test.ts` instead, which derives the
 population from the registry fixtures and requires a `refused` row for every
-member that is also create-only.
+member that is also create-only. The same shape at the top level (a required
+key that is write-only and create-only, such as a DataZone project's
+`DomainIdentifier`, #8754) takes no row: `ccUpdateRefusedRows` derives a
+`refused` one from the committed registry snapshots. `cdkd drift --revert`
+refuses a revert that meets any `refused` row in its plan, judging the row
+with the record as desired and the drift read (else the record) as current.
 
 A reset must survive a SIBLING's removal in the same update too (#7677: SNS
 skipped the `FilterPolicyScope` reset whenever `FilterPolicy` was removed

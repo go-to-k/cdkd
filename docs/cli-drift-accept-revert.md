@@ -178,6 +178,14 @@ cdkd has no in-place update for these:
 - `AWS::ServiceDiscovery::*`
 - `AWS::ElasticLoadBalancingV2::LoadBalancer`
 
+Cloud Control cannot update a type in place when a required property is both
+write-only and create-only, such as a DataZone project's `DomainIdentifier`.
+Cloud Control never reads that property back, and it refuses to receive it
+again. On a Cloud Control route, the plan marks such a resource `NOT reverted`
+and no update is sent, and the run counts it as `update-not-supported`. Accept
+the drift with `--accept`, or re-create the resource. `cdkd deploy` refuses
+the same updates before it changes any resource.
+
 ### What `--revert` leaves alone
 
 A revert does not always make AWS identical to state. The plan lists each of

@@ -20,13 +20,13 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **data-delete-intent.ts** - CDK auto-delete tag keys. S3 empties, ECR sends `force`, ONLY with the tag, `EmptyOnDelete: true` or `DeleteContext.forceDataDelete`.
 
-- **region-check.ts** - `DeleteContext` + `assertRegionMatch()`: unset/empty -> no-op; mismatch or unresolvable client region -> non-retryable refusal.
+- **region-check.ts** - `assertRegionMatch()`: unset/empty -> no-op; mismatch or unresolvable client region -> non-retryable refusal.
 
 - **config-shape.ts** - Shape guards for CFn config blocks, else a malformed container defaults (#1471). **A TRUTHINESS gate skips a FALSY malformed container: gate on `!= null`.** `onUnusable` (warn + default) is for UPDATE-path sites ONLY, as a rollback replays `update()` with a STATE record as desired.
 
-- **attribute-map.ts** - `definedAttributes(entries)` DROPS every `undefined` / `null`, as **an attribute cdkd could not read back must be ABSENT**: a recorded `''` shadows the live-read arms. An empty string AWS reported is KEPT. LEAF (#3077).
+- **attribute-map.ts** - `definedAttributes(entries)` DROPS every `undefined` / `null`: **an attribute cdkd could not read back must be ABSENT** (a recorded `''` shadows the live-read arms); AWS's empty string is KEPT. LEAF (#3077).
 
-- **attribute-timestamp.ts** - `isoTimestampAttribute(date)`: a recorded timestamp's ISO UTC text, the `.000` `Date#toISOString` adds DROPPED (CFn shows whole-second APIs without one), `undefined` for no / invalid date. LEAF (#6242).
+- **attribute-timestamp.ts** - `isoTimestampAttribute(date)`: ISO UTC text without `toISOString`'s `.000` (CFn shows whole-second APIs so), `undefined` for no / invalid date. LEAF (#6242).
 
 - **auxiliary-failure.ts** - `markAuxiliaryFailure`: a failing AUXILIARY write in a provider's `create()` is anchored to an id no template spells, so the name-collision classifier never credits it ([name-collision-classification.md](name-collision-classification.md), #3826); `isAuxiliaryFailure` is what `withRetry` latches to carry the mark (#3972); `isAuxiliaryMarkOf(link, RETRY_AUXILIARY_OWNER)` tells its mark from a provider's (#3984). LEAF.
 
@@ -44,7 +44,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **not-gone.ts** - `markNotGone`: a delete failure not the resource's own not-found; already-deleted classifiers refuse it, retries untouched (#5228). LEAF.
 
-- **ec2-instance-state.ts** - `isSettledInstanceState`: `pending` / NO state is unsettled.
+- **ec2-instance-state.ts** - `isSettledInstanceState`: `pending` or none is unsettled.
 
 - **changed-properties-consumers.ts** - `changedProperties` readers (#5112) whose readback returns the keys read get its NoEcho readback. LEAF.
 
@@ -125,7 +125,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 - **custom-resource-payload-types.ts** - JSON types of a custom resource's `ResourceProperties` (#6309): `typedPayloadLeavesOf` reads positions an `Fn::GetAtt` served off the TEMPLATE bag, `serializeResourceProperties` stringifies every other number and boolean. Unknown positions keep the pre-#6309 rule
 - **custom-resource-secure-references.ts** - Pre-flight refusal of a SECURE dynamic reference (`secretsmanager` / `ssm-secure`) in a custom resource's properties (a SPLIT token counts by opener), unsupported by CFn (#3976). Plain `ssm` ok. Template path only.
 
-- **cc-top-level-removals{,-batch-*}.ts** - CC removal verdicts; `refuse-cfn-fails` / `refuse-cc-cannot` refused at plan (#8037), `omitRemoval` kept rows left out of the CC patch (#8169), and out of a revert's re-add (**cc-kept-removal-revert.ts**, #8765). **cc-write-only-removals.ts**: write-only keys, unless measured (#8081) or a sent alternative supersedes (`cc-write-only-alternatives.ts`, #8196); **cc-readback-omitted-removals.ts**: keys CC never reads (#8171); **cc-read-model-aliases.ts**: a deprecated key CC reads back under another key re-states that key (#8696). **cc-update-refused-members.ts**: required write-only members CC re-sends; refused/warned at plan (#8140).
+- **cc-top-level-removals{,-batch-*}.ts** - CC removal verdicts; `refuse-cfn-fails` / `refuse-cc-cannot` refused at plan (#8037), `omitRemoval` kept rows left out of the CC patch (#8169), and out of a revert's re-add (**cc-kept-removal-revert.ts**, #8765). **cc-write-only-removals.ts**: write-only keys, unless measured (#8081) or a sent alternative supersedes (`cc-write-only-alternatives.ts`, #8196); **cc-readback-omitted-removals.ts**: keys CC never reads (#8171); **cc-read-model-aliases.ts**: a deprecated key CC reads back under another key re-states that key (#8696). **cc-update-refused-members.ts**: required write-only members CC re-sends; refused/warned at plan (#8140), plus derived rows: a required write-only create-only top-level key (#8754).
 - **nested-required.ts**, **top-level-required.ts**, **(nested-)undeclared-properties(-measured).ts**, **closed-object-members.ts** + **.generated.ts** - Pre-flight refusal of a nested block lacking a `required` member (#1802), a missing top-level one (#7571), or a key (#7573) or closed-object member (#7944) schema + live `DescribeType` lack. **Schema is not proof CFn enforces**: `CFN_ENFORCED_*` = MEASURED. Every registry type is gated where a CREATE change set measured a refusal (`CFN_REFUSED_*`, #8099; `path-trie.ts` tries).
 - **property-shape.ts** + **.generated.ts** - Refusal of a list where the schema wants an object, or the reverse (#4357), only where it admits one kind (a type list, intrinsic, or legacy type w/o `handlers` passes) or a CREATE change set measured a refusal (`CFN_REFUSED_*`, #8099).
 - **schema-scalar-coerce.ts** + **property-scalar-types.generated.ts** - Scalar converted/refused as CFn does (#7896); every sent or compared bag via `deployment/scalar-coerce.ts`.
