@@ -42,6 +42,7 @@
  * Plan-time only, as `cc-write-only-removals.ts`: a rollback replay never passes
  * the plan checks, and meets the Cloud Control refusal itself.
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { ResourceChange, ResourceState } from '../types/state.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
@@ -433,7 +434,8 @@ export function findCcUpdateRefusedMembers(input: {
     // involves a dynamic reference or a mask may resolve to no change, and a
     // value read from a resource this deploy updates or replaces (propagated,
     // or a template change known only after deploy) may resolve to the
-    // recorded one: the deploy and
+    // recorded one, and an unsettled key the template and record agree on is
+    // sent only if AWS differs (go-to-k/cdkd#5380): the deploy and
     // `CloudControlProvider.update` skip those without an AWS call.
     if (
       !propertyChanges.some(
@@ -441,6 +443,7 @@ export function findCcUpdateRefusedMembers(input: {
           pc.inPlacePropagated !== true &&
           pc.replacementPropagated !== true &&
           pc.newValueKnownAfterDeploy !== true &&
+          !(pc.unsettled === true && isDeepStrictEqual(pc.oldValue, pc.newValue)) &&
           !mayResolveUnchanged(pc)
       )
     )

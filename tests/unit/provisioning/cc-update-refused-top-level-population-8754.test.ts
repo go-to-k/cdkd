@@ -235,6 +235,22 @@ describe('which Project updates reach the refusal (#8754)', () => {
     ).toBe(0);
   });
 
+  it('leaves an unsettled key the template and record agree on alone: AWS may match', () => {
+    for (const value of [undefined, 'same']) {
+      expect(
+        refusedWith([
+          {
+            path: 'Description',
+            oldValue: value,
+            newValue: value,
+            requiresReplacement: false,
+            unsettled: true,
+          },
+        ])
+      ).toBe(0);
+    }
+  });
+
   it('refuses a certain change beside a propagated one', () => {
     expect(
       refusedWith([
