@@ -15286,6 +15286,8 @@
     "AWS::NetworkManager::Device",
     "AWS::NetworkManager::GlobalNetwork",
     "AWS::NetworkManager::Site",
+    "AWS::Omics::Workflow",
+    "AWS::Omics::WorkflowVersion",
     "AWS::OpenSearchServerless::AccessPolicy",
     "AWS::OpenSearchServerless::Collection",
     "AWS::OpenSearchServerless::Index",

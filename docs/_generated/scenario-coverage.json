@@ -3117,6 +3117,11 @@
       "scenarios": []
     },
     {
+      "name": "omics-workflow-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "opaque-fresh-role",
       "annotated": false,
       "scenarios": []
@@ -5416,6 +5421,7 @@
     "noecho-named-producer",
     "noecho-parameter-masking",
     "noecho-restapi-body-mac",
+    "omics-workflow-update",
     "opaque-fresh-role",
     "opensearch-application-tags",
     "opensearch-domain-aiml",
