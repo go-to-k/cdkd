@@ -1938,7 +1938,11 @@ type's registry schema, a reviewed request-only argument
 the read model reports under another key (an AutoScalingGroup's singular
 `NotificationConfiguration`, read back in `NotificationConfigurations`): an
 update that removes or changes it also removes that key, or re-sends the
-declared one (`src/provisioning/cc-read-model-aliases.ts`, #8696). A rollback revert
+declared one (`src/provisioning/cc-read-model-aliases.ts`, #8696). Two keys the read model holds for one setting (a Storage Gateway file
+share's `EncryptionType` and the deprecated `KMSEncrypted`): an update writing
+one removes the other when the template leaves it out, and a rollback writing
+`KMSKey` back puts the setting back from the restored snapshot
+(`src/provisioning/cc-paired-spelling-writes.ts`, #8801). A rollback revert
 through Cloud Control keeps a proven one from the forward record, with that
 record's proof for the value it copies, so the next deploy is refused; it
 warns on a failed op's revert and on an unproven one, only for a key the

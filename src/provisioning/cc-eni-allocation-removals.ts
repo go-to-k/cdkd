@@ -12,6 +12,10 @@ import {
   SECONDARY_ADDRESS_KEY,
 } from './cloud-control/eni-secondary-addresses.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
+import {
+  withPairedSpellingsCleared,
+  withReplayCompanionsRestored,
+} from './cc-paired-spelling-writes.js';
 
 type Bag = Readonly<Record<string, unknown>>;
 
@@ -64,6 +68,10 @@ export async function withCcRemovalReadBackResets(
   keep?: (list: string, entries: Bag[], dropCount?: string) => void,
   attempted: Bag = {}
 ): Promise<JsonPatchOp[]> {
+  // #8801: a rollback's companions of a written key, then a written key's
+  // deprecated spelling the read model still holds.
+  patch = withReplayCompanionsRestored(resourceType, patch, desired, context);
+  patch = await withPairedSpellingsCleared(resourceType, patch, desired, readLive);
   const rows = CC_TOP_LEVEL_REMOVALS.get(resourceType);
   if (!rows) return patch;
   const eniReplay = context?.replayingState === true && resourceType === NETWORK_INTERFACE_TYPE;

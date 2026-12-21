@@ -70,9 +70,10 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8820: +1 cc-api CodeDeploy DeploymentGroup DeploymentQueue, a schema refresh added it
 // beside unmeasured siblings.
 // #8798: -2 cc-api Omics Workflow / WorkflowVersion Tags, measured to reset on removal.
-const BASELINE_PAIRS = 11493;
+// #8801: -2 cc-api Storage Gateway file share KMSKey, measured to reset with its read-back group.
+const BASELINE_PAIRS = 11491;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '59a1a4dfdf06aa05d31e7e0f8806123d4fd91bf79b025026d89eee7e68e08a89';
+const BASELINE_DIGEST = '02383c36fbbaac05ab939ee2aca9b3cae7686f21d3bc03117058556fea6f1a6e';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

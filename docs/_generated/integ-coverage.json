@@ -2242,6 +2242,7 @@
         "propagation-races-2",
         "remove-protection",
         "remove-protection-compensation",
+        "sgw-file-share-encryption-removal",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -2293,6 +2294,9 @@
         "remove-protection-compensation": [
           "l1",
           "literal"
+        ],
+        "sgw-file-share-encryption-removal": [
+          "l2"
         ],
         "wait-condition-ec2-signal": [
           "l2"
@@ -2418,6 +2422,7 @@
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
         "sg-rule-description-update",
+        "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
         "tags-propagation",
@@ -2782,6 +2787,9 @@
         "sg-rule-description-update": [
           "l2"
         ],
+        "sgw-file-share-encryption-removal": [
+          "l2"
+        ],
         "stack-copy-create-tokens": [
           "l2"
         ],
@@ -2921,6 +2929,7 @@
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
         "sg-rule-description-update",
+        "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
         "vpc-lambda",
@@ -3263,6 +3272,9 @@
         "sg-rule-description-update": [
           "l2"
         ],
+        "sgw-file-share-encryption-removal": [
+          "l2"
+        ],
         "stack-copy-create-tokens": [
           "l2"
         ],
@@ -3461,6 +3473,7 @@
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
         "sg-rule-description-update",
+        "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
         "vpc-lambda",
@@ -3812,6 +3825,9 @@
         "sg-rule-description-update": [
           "l2"
         ],
+        "sgw-file-share-encryption-removal": [
+          "l2"
+        ],
         "stack-copy-create-tokens": [
           "l2"
         ],
@@ -3951,6 +3967,7 @@
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
         "sg-rule-description-update",
+        "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
         "tags-propagation",
@@ -4305,6 +4322,9 @@
         "sg-rule-description-update": [
           "l2"
         ],
+        "sgw-file-share-encryption-removal": [
+          "l2"
+        ],
         "stack-copy-create-tokens": [
           "l2"
         ],
@@ -4405,6 +4425,7 @@
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
         "sg-rule-description-update",
+        "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
         "tags-propagation",
@@ -4651,6 +4672,9 @@
           "l2",
           "literal"
         ],
+        "sgw-file-share-encryption-removal": [
+          "l2"
+        ],
         "stack-copy-create-tokens": [
           "l2",
           "literal"
@@ -4885,6 +4909,7 @@
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
         "sg-rule-description-update",
+        "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "subnet-mappublicip-removal",
         "superseded-sg-destroy-order",
@@ -5330,6 +5355,9 @@
         "sg-rule-description-update": [
           "l2"
         ],
+        "sgw-file-share-encryption-removal": [
+          "l2"
+        ],
         "stack-copy-create-tokens": [
           "l2"
         ],
@@ -5497,6 +5525,7 @@
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
         "sg-rule-description-update",
+        "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
         "vpc-lambda",
@@ -5837,6 +5866,9 @@
         "sg-rule-description-update": [
           "l2"
         ],
+        "sgw-file-share-encryption-removal": [
+          "l2"
+        ],
         "stack-copy-create-tokens": [
           "l2"
         ],
@@ -6014,6 +6046,7 @@
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
         "sg-rule-description-update",
+        "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "subnet-mappublicip-removal",
         "superseded-sg-destroy-order",
@@ -6517,6 +6550,9 @@
           "l2",
           "literal"
         ],
+        "sgw-file-share-encryption-removal": [
+          "l2"
+        ],
         "stack-copy-create-tokens": [
           "l2",
           "literal"
@@ -6691,6 +6727,7 @@
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
         "sg-rule-description-update",
+        "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
         "vpc-lambda",
@@ -7056,6 +7093,9 @@
           "l2"
         ],
         "sg-rule-description-update": [
+          "l2"
+        ],
+        "sgw-file-share-encryption-removal": [
           "l2"
         ],
         "stack-copy-create-tokens": [
@@ -8956,6 +8996,7 @@
         "secrets-array-nested",
         "secrets-dynamic-ref",
         "serverless-api",
+        "sgw-file-share-encryption-removal",
         "sns-sqs-event",
         "ssm-generated-name-grant",
         "stepfunctions-logging",
@@ -9547,6 +9588,9 @@
         "serverless-api": [
           "l2"
         ],
+        "sgw-file-share-encryption-removal": [
+          "l2"
+        ],
         "sns-sqs-event": [
           "l2"
         ],
@@ -9793,6 +9837,7 @@
         "s3-directory-bucket",
         "s3-replication-and-filter",
         "s3-vectors",
+        "sgw-file-share-encryption-removal",
         "sqs-esm-max-concurrency",
         "stepfunctions-removal-keep",
         "verified-access-endpoint-policy"
@@ -9906,6 +9951,9 @@
           "literal"
         ],
         "s3-vectors": [
+          "l2"
+        ],
+        "sgw-file-share-encryption-removal": [
           "l2"
         ],
         "sqs-esm-max-concurrency": [
@@ -10317,6 +10365,7 @@
         "secrets-dynamic-ref",
         "secrets-rotation-schedule",
         "serverless-api",
+        "sgw-file-share-encryption-removal",
         "sns-event-source",
         "sns-sqs-event",
         "sqs-esm-max-concurrency",
@@ -10857,6 +10906,9 @@
           "literal"
         ],
         "serverless-api": [
+          "l2"
+        ],
+        "sgw-file-share-encryption-removal": [
           "l2"
         ],
         "sns-event-source": [
@@ -12091,6 +12143,7 @@
         "s3-subconfig-removal",
         "s3-tables",
         "s3-vectors",
+        "sgw-file-share-encryption-removal",
         "state-destroy",
         "stream-delete-redeploy",
         "synthetics-canary",
@@ -12402,6 +12455,9 @@
           "l2"
         ],
         "s3-vectors": [
+          "l2"
+        ],
+        "sgw-file-share-encryption-removal": [
           "l2"
         ],
         "state-destroy": [
@@ -15359,6 +15415,8 @@
     "AWS::ServiceCatalog::ResourceUpdateConstraint",
     "AWS::Signer::SigningProfile",
     "AWS::StepFunctions::Activity",
+    "AWS::StorageGateway::NFSFileShare",
+    "AWS::StorageGateway::SMBFileShare",
     "AWS::VerifiedPermissions::PolicyStore",
     "AWS::VpcLattice::Listener",
     "AWS::VpcLattice::Rule",
