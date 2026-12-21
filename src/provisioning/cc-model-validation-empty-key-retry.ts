@@ -15,7 +15,10 @@ import {
 } from './cc-patch-model.js';
 import { carriedLivePaths } from './cc-nested-create-only-patch.js';
 import { withoutParentEmptyingRemovals } from './cc-emptied-parent-removals.js';
-import { withMeasuredFeatureKeysAsDeclared } from './cc-read-model-omitted-enablers.js';
+import {
+  withMeasuredFeatureKeysAsDeclared,
+  withOffFeatureSettingsGuard,
+} from './cc-read-model-omitted-enablers.js';
 import { refusalText } from './cc-up-front-removal-fallback.js';
 import { keptUndeclaredLog, unnamedRefusalFallbacks } from './cc-kept-undeclared-retry.js';
 import {
@@ -738,6 +741,11 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   /** Measured feature keys the read model misstates go out as declared (go-to-k/cdkd#8579, #8800). */
   onFeatureKeysSent?: (ops: readonly JsonPatchOp[]) => void;
 }): Promise<T> {
+  const templateBag =
+    args.retryNamedUndeclaredMembers === true &&
+    args.desiredIsReadBack !== true &&
+    args.resourceType !== undefined;
+  args = withOffFeatureSettingsGuard(args, templateBag); // #8800: every send, fail closed
   let preRead: Record<string, unknown> | undefined;
   try {
     preRead = await args.readLiveModel();
@@ -747,10 +755,6 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   // go-to-k/cdkd#8168: a measured key the read model respells goes out as the
   // template declares it, up front (a template bag only). It is part of the
   // base request: the #8145 loop below never drops it.
-  const templateBag =
-    args.retryNamedUndeclaredMembers === true &&
-    args.desiredIsReadBack !== true &&
-    args.resourceType !== undefined;
   const respelled = templateBag
     ? withMeasuredRespelledKeysDeclared(args.resourceType!, args.patch, args.desired, preRead)
     : args.patch;

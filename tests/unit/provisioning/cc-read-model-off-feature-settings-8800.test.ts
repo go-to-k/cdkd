@@ -152,6 +152,76 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
     expect(send).toHaveBeenLastCalledWith([add]);
   });
 
+  it('fails closed when no read model could be read, sending nothing (#8800 review)', async () => {
+    for (const read of [
+      () => Promise.reject(new Error('throttled')),
+      () => Promise.resolve(undefined),
+    ]) {
+      const send = vi.fn().mockResolvedValue('ok');
+      await expect(
+        sendWithEmptyKeyRetry({
+          patch: [TAGS],
+          desired,
+          resourceType: RS,
+          removable: () => Promise.resolve(() => false),
+          retryNamedUndeclaredMembers: true,
+          send,
+          readLiveModel: read,
+          onRetry: () => undefined,
+        })
+      ).rejects.toThrow(/could not read the Cloud Control model .*LoggingProperties.*#8800/);
+      expect(send).not.toHaveBeenCalled();
+    }
+    // A declared key needs no read; nor does another type or a read-back bag.
+    for (const over of [
+      { desired: { ...desired, LoggingProperties: LOGGED } },
+      { resourceType: 'AWS::S3::Bucket' },
+      { desiredIsReadBack: true, retryNamedUndeclaredMembers: false },
+    ]) {
+      const send = vi.fn().mockResolvedValue('ok');
+      await sendWithEmptyKeyRetry({
+        patch: [TAGS],
+        desired,
+        resourceType: RS,
+        removable: () => Promise.resolve(() => false),
+        retryNamedUndeclaredMembers: true,
+        send,
+        readLiveModel: () => Promise.resolve(undefined),
+        onRetry: () => undefined,
+        ...over,
+      });
+      expect(send).toHaveBeenCalledWith([TAGS]);
+    }
+  });
+
+  it('recomputes the removal from the latest read on every re-send', async () => {
+    // The pre-send read holds no setting; the retry's fresh read does, and the re-send removes it.
+    const before = { ClusterIdentifier: 'c', Tags: [] };
+    const live = { ClusterIdentifier: 'c', LoggingProperties: LOGGED, Tags: [] };
+    let reads = 0;
+    const sends: (readonly JsonPatchOp[])[] = [];
+    const window: JsonPatchOp = { op: 'replace', path: '/PreferredMaintenanceWindow', value: 'w' };
+    await sendWithEmptyKeyRetry({
+      patch: [window],
+      desired: { ClusterIdentifier: 'c', PreferredMaintenanceWindow: 'w' },
+      resourceType: RS,
+      removable: () => Promise.resolve(() => false),
+      retryNamedUndeclaredMembers: true,
+      send: (patch) => {
+        sends.push(patch);
+        if (sends.length === 1) {
+          const refusal = 'Model validation failed (#/Tags: expected minimum item count: 1, found: 0)';
+          return Promise.reject(Object.assign(new Error(refusal), { name: 'ValidationException' }));
+        }
+        return Promise.resolve('ok');
+      },
+      readLiveModel: () => Promise.resolve(reads++ === 0 ? before : live),
+      onRetry: () => undefined,
+    });
+    expect(sends[0]).not.toContainEqual({ op: 'remove', path: '/LoggingProperties' });
+    expect(sends.at(-1)).toContainEqual({ op: 'remove', path: '/LoggingProperties' });
+  });
+
   it('decides every row from declared / held / written, over every read-back shape, exhaustively', () => {
     const declaredShapes: [string, unknown][] = [
       ['absent', undefined],

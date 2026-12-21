@@ -52,7 +52,8 @@ export class RedshiftClusterStack extends cdk.Stack {
     // Audit-log destination (go-to-k/cdkd#8800), present from the create so the
     // logging phases change only the cluster. verify.sh empties it before destroy.
     const logBucket = new s3.Bucket(this, 'LogBucket', {
-      bucketName: `cdkd-rs-getatt-logs-${cdk.Aws.ACCOUNT_ID}-${cdk.Aws.REGION}`,
+      // verify.sh names it once per run (go-to-k/cdkd#8800); a bare synth gets a generated name.
+      bucketName: process.env.CDKD_TEST_LOG_BUCKET,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     logBucket.addToResourcePolicy(

@@ -57,7 +57,10 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp -t rsc-deploy.XXXXXX)"
 CLUSTER_ID="cdkdredshift-getatt"
 DEPLOY_STARTED=0
-LOG_BUCKET="cdkd-rs-getatt-logs-$(aws sts get-caller-identity --query Account --output text)-${REGION}"
+# One bucket name per run, shared by every phase's synth: a concurrent run
+# never empties or deletes this one (go-to-k/cdkd#8800).
+LOG_BUCKET="cdkd-rs-getatt-logs-$(date +%s)-$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n')"
+export CDKD_TEST_LOG_BUCKET="${LOG_BUCKET}"
 
 export AWS_RETRY_MODE=adaptive
 export AWS_MAX_ATTEMPTS=10
@@ -252,12 +255,18 @@ fi
 echo "    OK: the Tags-only update applied and logging stayed off"
 
 echo "==> Step 3: destroy"
-# Redshift wrote audit logs during step 2c; a non-empty bucket cannot be deleted.
-aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet
+# Redshift wrote audit logs during step 2c; a non-empty bucket cannot be
+# deleted. A log object delivered late can refill it, so empty and destroy
+# once more after a pause when the first destroy fails.
 set +e
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose > "${DEPLOY_LOG}" 2>&1
-DESTROY_RC=$?
+for attempt in 1 2; do
+  aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet
+  CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose > "${DEPLOY_LOG}" 2>&1
+  DESTROY_RC=$?
+  [ "${DESTROY_RC}" -eq 0 ] && break
+  [ "${attempt}" -eq 1 ] && { echo "    destroy exited ${DESTROY_RC}; emptying the log bucket again and retrying once"; sleep 60; }
+done
 set -e
 if [ "${DESTROY_RC}" -ne 0 ]; then
   echo "FAIL: destroy exited ${DESTROY_RC}" >&2
@@ -269,6 +278,7 @@ echo "    OK: destroy exited 0"
 echo "==> Step 4: assert 0 orphans"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "SSM parameter ${ADDR_PARAM} still exists after destroy" aws ssm get-parameter --name "${ADDR_PARAM}" --region "${REGION}"
+assert_gone "SSM parameter ${PORT_PARAM} still exists after destroy" aws ssm get-parameter --name "${PORT_PARAM}" --region "${REGION}"
 assert_gone "log bucket ${LOG_BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${LOG_BUCKET}"
 CL_LEFT=$(aws redshift describe-clusters --region "${REGION}" \
   --query "Clusters[?DBName=='cdkddb' && contains(ClusterIdentifier, 'cdkdredshift')] | length(@)" \

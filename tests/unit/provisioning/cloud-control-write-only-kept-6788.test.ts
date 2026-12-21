@@ -67,6 +67,10 @@ function wireUpdateSuccess(): void {
     if (name === 'GetResourceRequestStatusCommand') {
       return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'id-1' } });
     }
+    // A readable model: a Redshift update fails closed without one (go-to-k/cdkd#8800).
+    if (name === 'GetResourceCommand') {
+      return Promise.resolve({ ResourceDescription: { Identifier: 'id-1', Properties: '{}' } });
+    }
     return Promise.resolve({});
   });
 }

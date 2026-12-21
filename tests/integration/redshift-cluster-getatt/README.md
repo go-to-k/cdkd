@@ -10,7 +10,7 @@ instead of the real `*.redshift.amazonaws.com` endpoint — so a JDBC/ODBC
 connection string built from it pointed at garbage.
 
 The fix adds an `AWS::Redshift::Cluster` case to `enrichResourceAttributes`
-(in `src/provisioning/cloud-control-provider.ts`) that calls `DescribeClusters`
+(in `src/provisioning/cloud-control/enrich.ts`) that calls `DescribeClusters`
 and populates the flat-key `Endpoint.Address` / `Endpoint.Port` attributes.
 
 ## Topology
@@ -33,7 +33,7 @@ against the cluster's `Endpoint.Address` / `Endpoint.Port`.
    and audit logging off, as CloudFormation's update does. The create leaves the
    copy off under both engines.
 4. **(load-bearing, go-to-k/cdkd#8800)** phase 3 declares audit logging to the
-   fixture's log bucket (`CDKD_TEST_PHASE=3`), phase 4 removes
+   fixture's log bucket, named once per run (`CDKD_TEST_PHASE=3`), phase 4 removes
    `LoggingProperties`, and phase 5 changes only `Tags`: logging stays off. Cloud
    Control's read model still names the bucket after the removal, and pre-fix the
    Tags-only update turned logging back on; CloudFormation leaves it off.

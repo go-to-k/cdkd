@@ -180,3 +180,61 @@ export function withMeasuredFeatureKeysAsDeclared(
     liveModel
   );
 }
+
+/** The measured off-feature keys of `resourceType` that `desired` leaves undeclared and no op of `patch` writes. */
+function undeclaredOffFeatureKeys(
+  resourceType: string,
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>
+): readonly string[] {
+  if (!Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, resourceType) || patch.length === 0)
+    return [];
+  return CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType]!.filter(
+    (k) => !declared(desired, k) && !written(patch, k)
+  );
+}
+
+/**
+ * go-to-k/cdkd#8800 review: `args` with every send of a template bag passed
+ * through {@link withMeasuredOffFeatureSettingsRemoved} against the LATEST
+ * read model any of its reads returned, so a re-send recomputes the removal.
+ * Without a read model the update cannot know whether the read model would
+ * carry the key back, so a send that could need the removal fails closed:
+ * nothing is sent. Every other type, or a non-template bag, gets `args` back.
+ */
+export function withOffFeatureSettingsGuard<
+  A extends {
+    resourceType?: string | undefined;
+    desired: Record<string, unknown>;
+    send: (patch: readonly JsonPatchOp[]) => Promise<T>;
+    readLiveModel: () => Promise<Record<string, unknown> | undefined>;
+  },
+  T,
+>(args: A, templateBag: boolean): A {
+  const type = args.resourceType;
+  if (!templateBag || type === undefined) return args;
+  if (!Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, type)) return args;
+  let latest: Record<string, unknown> | undefined;
+  return {
+    ...args,
+    readLiveModel: async () => {
+      const model = await args.readLiveModel();
+      if (model !== undefined) latest = model;
+      return model;
+    },
+    send: (patch: readonly JsonPatchOp[]) => {
+      const keys = undeclaredOffFeatureKeys(type, patch, args.desired);
+      if (keys.length > 0 && latest === undefined) {
+        return Promise.reject(
+          new Error(
+            `${type}: cdkd could not read the Cloud Control model it needs to leave ${keys.join(', ')} out of this update, so nothing was sent. ` +
+              `Cloud Control applies the update on top of that model, which keeps the setting after its feature is turned off, and the handler would turn the feature back on (go-to-k/cdkd#8800). Re-run the deploy.`
+          )
+        );
+      }
+      return args.send([
+        ...withMeasuredOffFeatureSettingsRemoved(type, patch, args.desired, latest),
+      ]);
+    },
+  };
+}
