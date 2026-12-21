@@ -221,11 +221,16 @@ assert_composite_id_plan() {
   assert_plan_identifier "${log}" 'AWS::ApiGatewayV2::Stage' \
     '\(AWS::ApiGatewayV2::Stage\) ← ApiId=[a-z0-9]+, StageName="\$default"'
   # Issues #3414 / #8816: the API by the recorded `Arn` (its physical id is the
-  # bare apiId), the key by its composite `[ApiId, ApiKeyId]`.
+  # bare apiId), the key by its composite `[ApiId, ApiKeyId]`. The key id IS the
+  # credential, so the plan prints it masked to its last four characters.
   assert_plan_identifier "${log}" 'AWS::AppSync::GraphQLApi' \
     '\(AWS::AppSync::GraphQLApi\).*Arn=arn:aws:appsync:[a-z0-9-]+:[0-9]+:apis/[a-z0-9]+'
   assert_plan_identifier "${log}" 'AWS::AppSync::ApiKey' \
-    '\(AWS::AppSync::ApiKey\).*ApiId=[a-z0-9]+, ApiKeyId=da2-[a-z0-9]+'
+    '\(AWS::AppSync::ApiKey\).*ApiId=[a-z0-9]+, ApiKeyId="\*\*\*\*[a-z0-9]{4}"'
+  if grep -qE 'da2-[a-z0-9]{8,}' "${log}"; then
+    echo "[verify] FAIL: the export log carries an unmasked AppSync API key"
+    exit 1
+  fi
   # The pre-delete listing's row shape is `<id> (<Type>) — physicalId: <id>`.
   # Sentinel: the fixture's IAM::Policy IS such a row, so a reworded row
   # cannot turn the absence check below into a silent pass.
@@ -400,9 +405,8 @@ cleanup() {
     sweep_site_handler_logs >/dev/null || true
   fi
   # The state bucket is versioned, so every `state.json` write leaves a
-  # readable prior version behind (no secret-bearing resource is in the
-  # fixture today; the sweep is kept for the class — see the note at the
-  # helper's `source`). Purge the NONCURRENT versions from every exit path —
+  # readable prior version behind, and the AppSync API key's record holds the
+  # key (see the note at the helper's `source`). Purge the NONCURRENT versions from every exit path —
   # AFTER the failure-arm
   # destroy above, whose state deletion is what makes the last `state.json`
   # noncurrent (a purge placed before it would leave exactly that version).

@@ -29,7 +29,8 @@ import {
   type CfnUploadS3ClientOpts,
 } from '../../upload-cfn-template.js';
 import { stringifyCfnTemplate, type TemplateFormat } from '../../yaml-cfn.js';
-import { quotedOrNotShown, rowIdent, safeDetail } from './render.js';
+import { quotedOrNotShown, rowIdent, safeDetail, secretImportIdentifierValues } from './render.js';
+import { maskSecretSegmentsDeep } from '../../../provisioning/secret-physical-id.js';
 import { type ImportPlanEntry } from './plan-types.js';
 
 export interface ChangeSetUploadOpts {
@@ -294,6 +295,14 @@ export async function submitImportChangeSet(
   const logger = getLogger();
   const changeSetName = `cdkd-migrate-${Date.now()}`;
   const templateBody = stringifyCfnTemplate(template, templateFormat);
+  // CloudFormation's failure text can quote a submitted identifier back, and
+  // one may be a credential (an AppSync API key id): mask it in every reason.
+  const secrets = secretImportIdentifierValues(
+    resourcesToImport.map((r) => ({
+      resourceType: r.ResourceType,
+      resourceIdentifier: r.ResourceIdentifier,
+    }))
+  );
 
   logger.info(
     `Creating IMPORT changeset '${changeSetName}' for stack ${quotedOrNotShown(stackName)} ` +
@@ -335,7 +344,9 @@ export async function submitImportChangeSet(
       );
     } catch (err) {
       const msg = describeAwsFailure(err).detail;
-      throw new Error(`Failed to create IMPORT changeset: ${displayAwsMessage(msg)}`);
+      throw new Error(
+        `Failed to create IMPORT changeset: ${displayAwsMessage(maskSecretSegmentsDeep(msg, secrets))}`
+      );
     }
 
     try {
@@ -359,12 +370,14 @@ export async function submitImportChangeSet(
         await retireImportChangeSet(cfnClient, stackName, changeSetName);
         // CloudFormation's reason can QUOTE the submitted ResourceIdentifier,
         // i.e. a state record's physical id, back verbatim.
-        throw new Error(`IMPORT changeset FAILED: ${displayAwsMessage(reason)}`);
+        throw new Error(
+          `IMPORT changeset FAILED: ${displayAwsMessage(maskSecretSegmentsDeep(reason, secrets))}`
+        );
       } catch (innerErr) {
         if (innerErr instanceof Error && innerErr.message.startsWith('IMPORT changeset FAILED')) {
           throw innerErr;
         }
-        throw err;
+        throw withSecretsMasked(err, secrets);
       }
     }
 
@@ -398,16 +411,18 @@ export async function submitImportChangeSet(
       // On IMPORT failure, fetch the per-resource failure reasons from
       // CFn stack events so the user can see WHICH resource failed and
       // WHY. The waiter only reports the high-level rollback state.
-      const failureSummary = await collectImportFailureSummary(cfnClient, stackName).catch(
+      const failureSummary = await collectImportFailureSummary(cfnClient, stackName, secrets).catch(
         () => ''
       );
       await cfnClient
         .send(new DeleteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName }))
         .catch(() => {});
       if (failureSummary) {
-        throw new Error(`IMPORT changeset failed:\n${failureSummary}`, { cause: err });
+        throw new Error(`IMPORT changeset failed:\n${failureSummary}`, {
+          cause: withSecretsMasked(err, secrets),
+        });
       }
-      throw err;
+      throw withSecretsMasked(err, secrets);
     }
   } finally {
     // Best-effort delete of the transient template upload, if any. CFn has
@@ -418,6 +433,18 @@ export async function submitImportChangeSet(
     // always cheap to invoke.
     await runTemplateUploadCleanup(source.cleanup, uploadOpts?.stateBucket ?? '');
   }
+}
+
+/**
+ * `err` with every `secrets` value masked in its `message` and `stack`, in
+ * place. An SDK waiter's error carries the last response it polled, whose
+ * reason can quote a submitted import identifier (#8816).
+ */
+function withSecretsMasked(err: unknown, secrets: readonly string[]): unknown {
+  if (secrets.length === 0 || !(err instanceof Error)) return err;
+  err.message = maskSecretSegmentsDeep(err.message, secrets);
+  if (typeof err.stack === 'string') err.stack = maskSecretSegmentsDeep(err.stack, secrets);
+  return err;
 }
 
 /**
@@ -433,7 +460,8 @@ export async function submitImportChangeSet(
  */
 async function collectImportFailureSummary(
   cfnClient: AwsClients['cloudFormation'],
-  stackName: string
+  stackName: string,
+  secrets: readonly string[]
 ): Promise<string> {
   const resp = await cfnClient.send(new DescribeStackEventsCommand({ StackName: stackName }));
   const events = resp.StackEvents ?? [];
@@ -458,7 +486,8 @@ async function collectImportFailureSummary(
   // state record's physical id back verbatim.
   return failures
     .map(
-      (f) => `  - ${rowIdent(f.logicalId)} (${rowIdent(f.type)}): ${displayAwsMessage(f.reason)}`
+      (f) =>
+        `  - ${rowIdent(f.logicalId)} (${rowIdent(f.type)}): ${displayAwsMessage(maskSecretSegmentsDeep(f.reason, secrets))}`
     )
     .join('\n');
 }

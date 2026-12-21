@@ -1,0 +1,209 @@
+/**
+ * An `AWS::AppSync::ApiKey`'s `ApiKeyId` IS the `x-api-key` credential
+ * (go-to-k/cdkd#5868). `cdkd export` sends it to CloudFormation as an import
+ * identifier, and since a stack holding a GraphQL API and its key exports end
+ * to end (go-to-k/cdkd#8816) it reaches every channel that renders one: the
+ * import plan printed above the confirmation, and CloudFormation failure text
+ * that quotes a submitted identifier back. Each channel masks it to its last
+ * four characters; the API's public `ApiId` and every other identifier render
+ * unchanged. CloudFormation itself still receives the real value.
+ */
+import { afterEach, describe, it, expect, vi } from 'vite-plus/test';
+
+import { submitImportChangeSet } from '../../../src/cli/commands/export.js';
+import { printPlan } from '../../../src/cli/commands/export/template-overlay.js';
+import type { ImportPlanEntry } from '../../../src/cli/commands/export/plan-types.js';
+import type { AwsClients } from '../../../src/utils/aws-clients.js';
+import { getLogger } from '../../../src/utils/logger.js';
+
+const API_ID = 'abcdefghijklmnopqrstuvwxyz';
+const KEY = 'da2-0123456789abcdefghijklmn';
+const MASKED = '****klmn';
+
+const KEY_IMPORT = {
+  ResourceType: 'AWS::AppSync::ApiKey',
+  LogicalResourceId: 'Key',
+  ResourceIdentifier: { ApiId: API_ID, ApiKeyId: KEY },
+};
+
+function cfn(
+  answers: Record<string, (input: Record<string, unknown>) => unknown>,
+  sent: Record<string, unknown>[] = []
+): AwsClients['cloudFormation'] {
+  return {
+    async send(cmd: { constructor: { name: string }; input: Record<string, unknown> }) {
+      sent.push(cmd.input);
+      const answer = answers[cmd.constructor.name];
+      if (!answer) throw new Error(`unexpected ${cmd.constructor.name}`);
+      return answer(cmd.input);
+    },
+  } as unknown as AwsClients['cloudFormation'];
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('printPlan masks a credential identifier (go-to-k/cdkd#8816)', () => {
+  function printed(plan: ImportPlanEntry[]): string {
+    const lines: string[] = [];
+    vi.spyOn(getLogger(), 'info').mockImplementation((msg: unknown) => {
+      lines.push(String(msg));
+    });
+    printPlan(plan, 'MyStack');
+    return lines.join('\n');
+  }
+
+  it('shows the ApiKey row with the key masked and the ApiId plain', () => {
+    const out = printed([
+      {
+        logicalId: 'Key',
+        resourceType: 'AWS::AppSync::ApiKey',
+        physicalId: `${API_ID}|${KEY}`,
+        resourceIdentifier: { ApiId: API_ID, ApiKeyId: KEY },
+        propertiesOverlay: { ApiId: API_ID },
+      } as ImportPlanEntry,
+    ]);
+    expect(out).not.toContain(KEY);
+    expect(out).toContain(`Key (AWS::AppSync::ApiKey) ← ApiId=${API_ID}, ApiKeyId="${MASKED}"`);
+  });
+
+  it('leaves every other identifier unchanged, the GraphQL API ARN included', () => {
+    const arn = `arn:aws:appsync:us-east-1:111111111111:apis/${API_ID}`;
+    const out = printed([
+      {
+        logicalId: 'Api',
+        resourceType: 'AWS::AppSync::GraphQLApi',
+        physicalId: API_ID,
+        resourceIdentifier: { Arn: arn },
+        propertiesOverlay: {},
+      } as ImportPlanEntry,
+      {
+        logicalId: 'Bucket',
+        resourceType: 'AWS::S3::Bucket',
+        physicalId: 'my-bucket',
+        resourceIdentifier: { BucketName: 'my-bucket' },
+        propertiesOverlay: {},
+      } as ImportPlanEntry,
+    ]);
+    expect(out).toContain(`Api (AWS::AppSync::GraphQLApi) ← Arn=${arn}`);
+    expect(out).toContain('Bucket (AWS::S3::Bucket) ← BucketName=my-bucket');
+  });
+});
+
+describe('IMPORT failure text masks a credential identifier CloudFormation quotes back (go-to-k/cdkd#8816)', () => {
+  const QUOTING = `Resource with identifier ${KEY} could not be found`;
+
+  it('sends the real key to CloudFormation', async () => {
+    const sent: Record<string, unknown>[] = [];
+    const client = cfn(
+      {
+        CreateChangeSetCommand: () => ({}),
+        DescribeChangeSetCommand: () => ({ Status: 'FAILED', StatusReason: QUOTING }),
+        DeleteChangeSetCommand: () => ({}),
+        DescribeStacksCommand: () => ({ Stacks: [] }),
+      },
+      sent
+    );
+    await submitImportChangeSet(client, 'S', { Resources: {} }, [KEY_IMPORT], []).catch(() => {});
+    expect(sent[0]?.['ResourcesToImport']).toEqual([KEY_IMPORT]);
+  });
+
+  it('the changeset-creation StatusReason', async () => {
+    const client = cfn({
+      CreateChangeSetCommand: () => ({}),
+      DescribeChangeSetCommand: () => ({ Status: 'FAILED', StatusReason: QUOTING }),
+      DeleteChangeSetCommand: () => ({}),
+      DescribeStacksCommand: () => ({ Stacks: [] }),
+    });
+    const error = await submitImportChangeSet(
+      client,
+      'S',
+      { Resources: {} },
+      [KEY_IMPORT],
+      []
+    ).catch((e: unknown) => e as Error);
+    expect(error?.message).toBe(
+      `IMPORT changeset FAILED: Resource with identifier ${MASKED} could not be found`
+    );
+  });
+
+  it('the CreateChangeSet rejection', async () => {
+    const client = cfn({
+      CreateChangeSetCommand: () => {
+        throw new Error(QUOTING);
+      },
+    });
+    const error = await submitImportChangeSet(
+      client,
+      'S',
+      { Resources: {} },
+      [KEY_IMPORT],
+      []
+    ).catch((e: unknown) => e as Error);
+    expect(error?.message).toContain(MASKED);
+    expect(error?.message).not.toContain(KEY);
+  });
+
+  it("the waiter's own error, when the reason cannot be fetched", async () => {
+    let describes = 0;
+    const client = cfn({
+      CreateChangeSetCommand: () => ({}),
+      DescribeChangeSetCommand: () => {
+        describes += 1;
+        // The waiter's poll sees the quoting reason; the follow-up read fails.
+        if (describes === 1) return { Status: 'FAILED', StatusReason: QUOTING };
+        throw new Error('throttled');
+      },
+    });
+    const error = await submitImportChangeSet(
+      client,
+      'S',
+      { Resources: {} },
+      [KEY_IMPORT],
+      []
+    ).catch((e: unknown) => e as Error);
+    expect(error).toBeInstanceOf(Error);
+    expect(error?.message).not.toContain(KEY);
+    expect(error?.stack ?? '').not.toContain(KEY);
+  });
+
+  it('each per-resource ResourceStatusReason in the execute-failure summary', async () => {
+    const client = cfn({
+      CreateChangeSetCommand: () => ({}),
+      DescribeChangeSetCommand: () => ({ Status: 'CREATE_COMPLETE', ExecutionStatus: 'AVAILABLE' }),
+      ExecuteChangeSetCommand: () => ({}),
+      DescribeStacksCommand: () => ({
+        // The waiter's error carries this response, so its reason reaches `cause`.
+        Stacks: [
+          { StackName: 'S', StackStatus: 'IMPORT_ROLLBACK_COMPLETE', StackStatusReason: QUOTING },
+        ],
+      }),
+      DescribeStackEventsCommand: () => ({
+        StackEvents: [
+          {
+            LogicalResourceId: 'Key',
+            ResourceType: 'AWS::AppSync::ApiKey',
+            ResourceStatus: 'IMPORT_FAILED',
+            ResourceStatusReason: QUOTING,
+          },
+        ],
+      }),
+      DeleteChangeSetCommand: () => ({}),
+    });
+    const error = await submitImportChangeSet(
+      client,
+      'S',
+      { Resources: {} },
+      [KEY_IMPORT],
+      []
+    ).catch((e: unknown) => e as Error);
+    expect(error?.message).toBe(
+      `IMPORT changeset failed:\n  - Key (AWS::AppSync::ApiKey): Resource with identifier ${MASKED} could not be found`
+    );
+    const cause = (error as Error & { cause?: unknown }).cause as Error | undefined;
+    expect(cause).toBeInstanceOf(Error);
+    expect(cause?.message).toContain(MASKED);
+    expect(cause?.message).not.toContain(KEY);
+  });
+});

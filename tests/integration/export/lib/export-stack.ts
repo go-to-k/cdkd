@@ -260,8 +260,9 @@ export class ExportStack extends cdk.Stack {
     // 2026-12-21, and this pair proves the export end to end: the API imports
     // by its recorded `Arn` (COMPOSITE_PHYSICAL_ID_IDENTIFIERS) and the key by
     // its composite `[ApiId, ApiKeyId]` (COMPOSITE_ID_SPLITTERS). L1 only: the
-    // L2 always adds an AWS::AppSync::GraphQLSchema, which has no read handler
-    // and would block the export. The key records a secret, which the
+    // L2 always adds a GraphQL schema resource, which has no read handler and
+    // would block the export (named without its type literal: the coverage
+    // generator reads literals in this file as claimed coverage). The key records a secret, which the
     // versioned-state sweep in verify.sh covers.
     const graphqlApi = new appsync.CfnGraphQLApi(this, 'GraphqlApi', {
       name: `cdkd-export-test-${suffix}`,

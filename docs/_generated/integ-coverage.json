@@ -1055,7 +1055,6 @@
         "appsync-schema-update-drift",
         "cc-read-back-resends",
         "drift-revert-readback-placeholders",
-        "export",
         "import-migrate-appsync"
       ],
       "signals": {
@@ -1070,9 +1069,6 @@
         ],
         "drift-revert-readback-placeholders": [
           "l1"
-        ],
-        "export": [
-          "literal"
         ],
         "import-migrate-appsync": [
           "l1"

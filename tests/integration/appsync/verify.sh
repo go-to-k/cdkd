@@ -796,7 +796,7 @@ assert_eq "retained versioned DS versioned" "True" \
 # CloudFormation accepted the type for IMPORT (#8816). The key's composite
 # `[ApiId, ApiKeyId]` resolution is what would have thrown before #3414.
 # `block migration` is the sentinel that proves the parse is live; if it ever
-# stops appearing (AWS makes both importable), the command exits 0 and the
+# stops appearing (AWS makes the schema importable), the command exits 0 and the
 # plan lines are asserted directly instead.
 echo "==> Phase 3b: cdkd export --dry-run resolves every AppSync identifier"
 set +e
@@ -821,7 +821,7 @@ if [ "${EXPORT_RC}" -eq 0 ]; then
   fi
   grep -qE '\(AWS::AppSync::GraphQLApi\).*Arn=arn:aws:appsync:' <<<"${EXPORT_OUT}" \
     || { echo "FAIL: export plan did not resolve the GraphQLApi identifier from the recorded Arn" >&2; exit 1; }
-  grep -qE "\(AWS::AppSync::ApiKey\).*ApiId=${API_ID}, ApiKeyId=da2-" <<<"${EXPORT_OUT}" \
+  grep -qE "\(AWS::AppSync::ApiKey\).*ApiId=${API_ID}, ApiKeyId=\"\\*\\*\\*\\*[a-z0-9]{4}\"" <<<"${EXPORT_OUT}" \
     || { echo "FAIL: export plan did not resolve the ApiKey composite identifier" >&2; exit 1; }
 else
   if ! grep -q 'block migration' <<<"${EXPORT_OUT}"; then
@@ -840,7 +840,7 @@ else
   # thrown message carries the number of blocked resources, so pin it at one
   # — a second blocker with any wording the loop below does not know (a masked
   # id, a row missing from state) would otherwise pass silently.
-  if ! grep -q '1 resource(s) block migration' <<<"${EXPORT_OUT}"; then
+  if ! grep -qE '(^|[^0-9])1 resource\(s\) block migration' <<<"${EXPORT_OUT}"; then
     echo "FAIL: unexpected blocker count (expected exactly GraphQLSchema):" >&2
     printf '%s\n' "${EXPORT_OUT}" | grep -E 'block migration|^\s+- ' | sed 's/^/  /' >&2
     exit 1

@@ -100,9 +100,6 @@ const NOT_A_ROW: Readonly<Record<string, { readonly tokens: number; readonly rea
     tokens: 1,
     reason: 'Checks the held-key-creates.ts guards; a takeover guard, not a handler verdict.',
   },
-
-
-
   'src/cli/commands/import/deployed-properties.ts': {
     tokens: 3,
     reason: '`cfnFailureText` renders a CloudFormation stack\'s own failure events; not a verdict.',
@@ -201,6 +198,8 @@ describe('cfn-verdict population: refusals named in code (#8241)', () => {
         }
       });
     }
+    // A floor at today's count (10 since #8816 removed one), so a scan that
+    // silently matched nothing fails while a new refusal needs no edit here.
     expect(declarations).toBeGreaterThanOrEqual(10);
     expect(
       unmarked,
