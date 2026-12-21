@@ -56,7 +56,13 @@ export function stripNullValues(obj: unknown): unknown {
     for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
       const stripped = stripNullValues(value);
       if (stripped !== undefined) {
-        result[key] = stripped;
+        // An own data property, so a `__proto__` key (an Omics tag key) survives.
+        Object.defineProperty(result, key, {
+          value: stripped,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
       }
     }
     return result;

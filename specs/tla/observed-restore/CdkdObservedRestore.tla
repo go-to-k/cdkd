@@ -118,9 +118,9 @@
           (update-in-place.ts:857-914) and kicks off a capture
           (update-in-place.ts:955) that only the success path drains.  P stays
           unsettled only when it was, the template declares it and AWS does
-          not show it yet (update-in-place.ts:689, unsettled-convergence.ts:457;
+          not show it yet (update-in-place.ts:689, unsettled-convergence.ts:472;
           an undeclared name is proven unless the provider's removal verdict
-          sees the read still holding it, unsettled-convergence.ts:556; a
+          sees the read still holding it, unsettled-convergence.ts:571; a
           keep-on-removal property sends nothing and has none).
           (A Cloud Control update also marks a name its read-back showed
           unapplied, update-in-place.ts:702; no provider here routes through
@@ -304,7 +304,7 @@
    FIXED IN ITS PR (#8765; RX.cfg holds, RX-prefix.cfg is the witness with
    SkipUnsentReadd = FALSE): a Cloud Control keep-on-removal property (an
    `omitRemoval` row of cc-top-level-removals.ts, which the forward update
-   leaves out of its patch: cloud-control/update.ts:199) whose handler
+   leaves out of its patch: cloud-control/update.ts:200) whose handler
    refuses ANY re-send of P once created (ImmutableReadd: an RDS instance's
    restore input DBClusterSnapshotIdentifier, "Resource is immutable").  A
    template can then only keep or remove P (a changed P is a replacement,
@@ -312,7 +312,7 @@
    resource fails: the revert's desired side declares P, the failed side
    omits it, so the revert re-sent `add /P`; the handler refused it and the
    rollback failed -- RevertCompletes.  The fix (cc-kept-removal-revert.ts,
-   called at cloud-control/update.ts:228) leaves P out of the revert when
+   called at cloud-control/update.ts:229) leaves P out of the revert when
    the failed side omits it and left it settled: its deploy sent nothing,
    AWS holds the pre-deploy value, the record is restored only.  It is the
    Kinesis skip (LiveReadOnAbsent) on the Cloud Control route.
@@ -344,7 +344,7 @@
          (cluster-rollback-restore.ts:63) is a snapshot holding Default.
      A6  A readback always reports P and AWS is never mid-change at the next
          deploy: the code also keeps a name unsettled when it is moving or the
-         read fails (unsettled-convergence.ts:531-533, :541-542), and refuses the update
+         read fails (unsettled-convergence.ts:546-548, :556-557), and refuses the update
          while it moves (unsettled-convergence.ts:129); neither writes P. *)
 EXTENDS Naturals
 

@@ -358,6 +358,9 @@ importers:
       '@aws-sdk/client-network-firewall':
         specifier: ^3.1189.0
         version: 3.1189.0
+      '@aws-sdk/client-omics':
+        specifier: ^3.1189.0
+        version: 3.1189.0
       '@aws-sdk/client-opensearch':
         specifier: ^3.1189.0
         version: 3.1189.0
@@ -875,6 +878,10 @@ packages:
 
   '@aws-sdk/client-network-firewall@3.1189.0':
     resolution: {integrity: sha512-bZH4DYnO8YPvgslk2kcY0sj2bAygccK2fLyvSDyB2/pufvJASTYbyoRqhd32Dg+EudGd962JIyhDjlgMrt7OUg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-omics@3.1189.0':
+    resolution: {integrity: sha512-dY5u8it9I4xhvpWwGv5o6ZOHHmKvpND6GvY/TnBhYqj7JJJIQR24nxka37sfakSMPYTXs9KShjjTUS6XuuRtAA==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-opensearch@3.1189.0':
@@ -5615,6 +5622,17 @@ snapshots:
       tslib: 2.8.1
 
   '@aws-sdk/client-network-firewall@3.1189.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.4
+      '@aws-sdk/credential-provider-node': 3.972.102
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.42.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-omics@3.1189.0':
     dependencies:
       '@aws-sdk/core': 3.981.4
       '@aws-sdk/credential-provider-node': 3.972.102

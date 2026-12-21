@@ -23,9 +23,9 @@
  * only the recorded tags the template dropped and leaves every other tag on
  * the resource, so the record's tags stay the previous side and the key is
  * re-sent (upserting the template's tags) because it is still in
- * `changedProperties`. A tag the failed update added that neither the record
- * nor the template holds cannot be named (the attempted bag is not persisted)
- * and is left in place, which the caller warns about.
+ * `changedProperties`. A tag the failed update recorded adding (#5498, list or
+ * map) that neither the record nor the template holds goes on the previous side
+ * to be removed; an unrecorded one, or any on a failed read, stays (warned).
  */
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
@@ -208,14 +208,29 @@ export async function settleUnsettledPrevious(
  * update was accepted for adding (exact key, not redacted) that neither the
  * record nor the template declares — so the provider's own diff (previous vs
  * desired) removes exactly those and nothing else. List shape (`[{Key,
- * Value}]`) only; any other shape is left as recorded (`undefined`).
+ * Value}]`), or a `{key: value}` map (#8798, Omics) when all three are maps;
+ * any other shape is left as recorded (`undefined`).
  */
 function withAttemptedTags(
   recorded: unknown,
   live: unknown,
   desired: unknown,
   attempted: readonly string[]
-): unknown[] | undefined {
+): unknown | undefined {
+  const isMap = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v);
+  const absent = (v: unknown): boolean => v === undefined || v === null;
+  if (isMap(live) && (absent(recorded) || isMap(recorded)) && (absent(desired) || isMap(desired))) {
+    const held = (v: unknown, k: string) => isMap(v) && Object.hasOwn(v, k);
+    const keys = Object.keys(live).filter(
+      (k) => attempted.includes(k) && !held(recorded, k) && !held(desired, k)
+    );
+    if (keys.length === 0) return undefined;
+    return {
+      ...(isMap(recorded) ? recorded : {}),
+      ...Object.fromEntries(keys.map((k) => [k, live[k]])),
+    };
+  }
   const keysOf = (value: unknown): Set<string> | undefined => {
     if (value === undefined || value === null) return new Set();
     if (!Array.isArray(value)) return undefined;

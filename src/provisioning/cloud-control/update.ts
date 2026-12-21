@@ -82,6 +82,7 @@ import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './elb-classic-policy-detach.js';
 import { applySegmentTags, SEGMENT_TYPE } from './segment-tags.js';
+import { applyOmicsWorkflowUpdate, OMICS_WORKFLOW_FIELDS, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { confirmNatClear } from './nat-clear.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
@@ -257,7 +258,7 @@ export async function applyUpdateInIdLogScope(
       }
     }
     // go-to-k/cdkd#8098: every patch sends an unsettled name again; see the helper.
-    const gen = resender(this.patchGenerator, cleanProperties, context);
+    const gen = resender(this.patchGenerator, cleanProperties, context, whole(resourceType));
 
     // go-to-k/cdkd#6437: under `--update-policy`, an alias's `FunctionVersion`
     // change goes through CodeDeploy first; the patch then leaves it alone
@@ -335,7 +336,7 @@ export async function applyUpdateInIdLogScope(
         const desired = { ...cleanProperties };
         const paths = getSettledWriteOnlyPropertyPaths(resourceType).map((path) => path.join('.'));
         if (dropDeclaredReadOnlyPaths([previous, desired], paths)) {
-          changesBeforeReplay = resender(this.patchGenerator, desired, context)(previous);
+          changesBeforeReplay = resender(this.patchGenerator, desired, context, whole(resourceType))(previous); // prettier-ignore
         }
       }
       const keptWhileUnchanged = new Set([
@@ -685,7 +686,7 @@ export async function applyUpdateInIdLogScope(
     let preSendLive: Record<string, unknown> | undefined; // #8175: a completed pre-send read
     let preSendTaken = false;
     let updateSent = false; // #8175: this update's own UpdateResource ran
-    let segment: Awaited<ReturnType<typeof applySegmentTags>>;
+    let segment: Awaited<ReturnType<typeof applyOmicsWorkflowUpdate>>; // #8242, #8798: a service step
     const progressEvent = await runUpdateSteps(
       this,
       {
@@ -702,22 +703,18 @@ export async function applyUpdateInIdLogScope(
       },
       async () => {
         if (reimported && patch.length === 0) return undefined;
-        if (resourceType === SEGMENT_TYPE) {
-          segment = await applySegmentTags({
-            logicalId,
-            physicalId,
-            live,
-            previous: cleanPreviousProperties,
-            desired: cleanProperties,
-            context,
-            patch,
-            unapplied: stepUnapplied,
+        if (resourceType === SEGMENT_TYPE || OMICS_WORKFLOW_FIELDS.has(resourceType)) {
+          const step = resourceType === SEGMENT_TYPE ? applySegmentTags : applyOmicsWorkflowUpdate.bind(null, resourceType); // prettier-ignore
+          // prettier-ignore
+          segment = await step({
+            logicalId, physicalId, live, context, patch, unapplied: stepUnapplied,
+            previous: cleanPreviousProperties, desired: cleanProperties,
             region: () => this.cloudControlClient.config.region(),
             warn: (message) => idLog.warn(message),
           });
           if (segment) {
             if (segment.sent)
-              sent.push(...patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')));
+              sent.push(...(segment.written ?? patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')))); // prettier-ignore
             return undefined;
           }
         }
@@ -774,6 +771,7 @@ export async function applyUpdateInIdLogScope(
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 
     if (segment) {
+      if (!segment.model) return { ...result, sentNothing: true }; // #8798: kept-only, no read
       result.attributes = segment.model;
       if (!segment.sent) result.sentNothing = true;
       if (segment.unsettled) result.leftUnsettled = ['Tags'];

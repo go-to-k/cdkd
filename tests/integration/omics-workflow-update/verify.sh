@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # go-to-k/cdkd#8798: an Omics workflow and workflow version whose WDL input has
-# no description, on the Cloud Control route: every Cloud Control patch is
-# refused over the read model's empty ParameterTemplate.s.Description, which sits
-# under the create-only ParameterTemplate. The empty-member retry must not re-send
-# without it (that re-send was NotUpdatable and printed false replacement
-# advice): phase 2's deploy fails once, with the cause, and AWS is unchanged.
+# no description update in place (Description, Tags, a kept Description removal)
+# on the Cloud Control route, where every Cloud Control patch is refused over the
+# read model's ParameterTemplate. Before the fix, phase 2's deploy failed.
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -81,7 +79,7 @@ LOG="$(mktemp)"
 deploy() { # $1 = phase
   export CDKD_TEST_PHASE="$1"
   if ! node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${LOG}" 2>&1; then
-    tail -40 "${LOG}" >&2
+    tail -40 "${LOG}" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2
     echo "FAIL: phase $1 deploy failed" >&2
     exit 1
   fi
@@ -115,27 +113,25 @@ for read in wf wfv; do
   expect "phase 1 ${read} tags" "$(${read} | tags_of)" '{"gone":"x","k":"v"}'
 done
 
-echo "==> Phase 2: a Description and Tags change is refused once, with the cause"
-export CDKD_TEST_PHASE=2
-if node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${LOG}" 2>&1; then
-  echo "FAIL: phase 2 deploy succeeded; Cloud Control was expected to refuse it" >&2
-  exit 1
-fi
-grep -q 'ParameterTemplate/s/Description' "${LOG}" ||
-  { tail -40 "${LOG}" >&2; echo "FAIL: premise gone: the refusal no longer names ParameterTemplate/s/Description" >&2; exit 1; }
-grep -q 'which is at or under a create-only property' "${LOG}" ||
-  { tail -40 "${LOG}" >&2; echo "FAIL: phase 2 output lacks the create-only cause (#8798)" >&2; exit 1; }
-# No re-send: its NotUpdatable answer, and the false replacement advice, never appear.
-if grep -qE 'NotUpdatable|CloudFormation replaces|--replace-resource|re-sending it with those members removed' "${LOG}"; then
-  tail -40 "${LOG}" >&2
-  echo "FAIL: phase 2 re-sent the update or printed replacement advice" >&2
-  exit 1
-fi
+echo "==> Phase 2: change Description and Tags in place"
+deploy 2
+grep -q 'UPDATE failed\|NotUpdatable' "${LOG}" && { echo "FAIL: phase 2 log names a Cloud Control refusal" >&2; exit 1; }
 for read in wf wfv; do
-  expect "phase 2 ${read} description (unchanged)" "$(${read} | jq -r .description)" d1
-  expect "phase 2 ${read} tags (unchanged)" "$(${read} | tags_of)" '{"gone":"x","k":"v"}'
+  expect "phase 2 ${read} description" "$(${read} | jq -r .description)" d2
+  expect "phase 2 ${read} tags" "$(${read} | tags_of)" '{"k":"v2"}'
 done
 expect "phase 2 workflow id (not replaced)" "$(state | jq -er '.outputs.WorkflowId')" "${WF}"
+
+echo "==> Phase 3: remove Description; CloudFormation keeps it, so AWS still holds d2"
+deploy 3
+for read in wf wfv; do
+  expect "phase 3 ${read} description" "$(${read} | jq -r .description)" d2
+done
+# The record follows the template: Description is gone from both, though AWS keeps it.
+for id in Wf WfV; do
+  expect "phase 3 ${id} recorded Description" "$(state | jq -r --arg l "${id}" '.resources[$l].properties | if type != "object" then "no properties" elif has("Description") then "present" else "absent" end')" absent
+done
+expect "phase 3 workflow id (not replaced)" "$(state | jq -er '.outputs.WorkflowId')" "${WF}"
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -144,4 +140,4 @@ assert_gone "state remains" aws s3api head-object --bucket "$STATE_BUCKET" --key
 assert_gone "lock remains" aws s3api head-object --bucket "$STATE_BUCKET" --key "cdkd/$STACK/$REGION/lock.json"
 rm -f "${LOG}"
 trap - EXIT INT TERM
-echo "[verify] PASS — Omics workflow and version update refused once with the create-only cause, unchanged, and destroyed"
+echo "[verify] PASS — Omics workflow and version updated in place (Description, Tags, kept removal) and destroyed"
