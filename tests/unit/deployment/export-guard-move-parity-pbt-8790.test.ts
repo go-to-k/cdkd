@@ -309,7 +309,15 @@ describe('export-change guard vs diff: one in-place move rule (go-to-k/cdkd#8790
           seen.movedByProperty++;
           if (!diff) seen.movedByPropertyKept++;
           const pathRow = rows.find((r) => r.path === 'Path');
-          if (!diff && pathRow !== undefined && pathRow.oldValue == null) seen.keptByRecordedArn++;
+          if (
+            !diff &&
+            c.recordedPath !== undefined &&
+            pathRow !== undefined &&
+            pathRow.oldValue == null &&
+            pathRow.newValue != null
+          ) {
+            seen.keptByRecordedArn++;
+          }
         }
         if (mover !== undefined && diff) seen.siblingMoved++;
 
