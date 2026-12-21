@@ -5,6 +5,7 @@ import { parsePointer } from '../cc-patch-model.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
+import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
 type Model = Record<string, unknown>;
@@ -91,10 +92,10 @@ export function planOmicsWorkflowUpdate(
     if (!Object.hasOwn(desired, key)) return undefined; // an op the template does not back
     update[fields[key]!] = desired[key];
   }
-  // Omics may need the capacity beside a STATIC storage type: send the declared one with it.
-  if (update['storageType'] === 'STATIC' && Object.hasOwn(fields, 'StorageCapacity')) {
-    if (Object.hasOwn(desired, 'StorageCapacity'))
-      update['storageCapacity'] ??= desired['StorageCapacity'];
+  // Omics may need the capacity beside a STATIC storage type: send the declared one with it
+  // (UpdateWorkflow takes it too, though a workflow's capacity change is a replacement).
+  if (update['storageType'] === 'STATIC' && Object.hasOwn(desired, 'StorageCapacity')) {
+    update['storageCapacity'] ??= desired['StorageCapacity'];
   }
   const tagSet: Record<string, string> = {};
   const untag: string[] = [];
@@ -103,7 +104,8 @@ export function planOmicsWorkflowUpdate(
     const after = tagMap(desired['Tags']);
     if (before === undefined || after === undefined) return undefined;
     for (const [key, value] of Object.entries(after)) {
-      if (tagsUnsettled || before[key] !== value) tagSet[key] = value;
+      if (tagsUnsettled || !Object.hasOwn(before, key) || before[key] !== value)
+        tagSet[key] = value;
     }
     for (const key of Object.keys(before)) if (!Object.hasOwn(after, key)) untag.push(key);
   }
@@ -186,8 +188,13 @@ export async function applyOmicsWorkflowUpdate(
   const written = [...fieldKeys, ...(tagging ? ['Tags'] : [])];
   // Keys AWS gains from this call (neither recorded nor held), for a failed update's record (#5498).
   const recorded = tagMap(input.previous['Tags']) ?? {};
-  const held = tagMap(before['Tags']) ?? {};
-  const added = Object.keys(plan.tagSet).filter((k) => !(k in recorded) && !(k in held));
+  const held = tagMap(before['Tags']);
+  if (tagging && held === undefined) {
+    return fail(`Cannot read the tags of ${logicalId} before tagging it. Retry the deploy.`);
+  }
+  const added = Object.keys(plan.tagSet).filter(
+    (k) => !Object.hasOwn(recorded, k) && !Object.hasOwn(held ?? {}, k)
+  );
   try {
     // Each key is marked just before the call that writes it: a refused call leaves later keys settled.
     if (fieldNames.length > 0) {
@@ -200,12 +207,13 @@ export async function applyOmicsWorkflowUpdate(
       }
     }
     if (tagging) context?.markUnsettled?.('Tags');
+    // Untag first: a key swap at Omics' tag limit fits only after the removal.
+    if (plan.untag.length > 0) {
+      await client.send(new UntagResourceCommand({ resourceArn: arn, tagKeys: plan.untag }));
+    }
     if (Object.keys(plan.tagSet).length > 0) {
       await client.send(new TagResourceCommand({ resourceArn: arn, tags: plan.tagSet }));
       if (added.length > 0) context?.markAttempted?.('Tags', added);
-    }
-    if (plan.untag.length > 0) {
-      await client.send(new UntagResourceCommand({ resourceArn: arn, tagKeys: plan.untag }));
     }
   } finally {
     live.invalidate();
@@ -232,7 +240,53 @@ export async function applyOmicsWorkflowUpdate(
   return { model: after, sent: true, written };
 }
 
-function keyOf(resourceType: string, field: string): string {
-  const fields = OMICS_WORKFLOW_FIELDS.get(resourceType) ?? {};
-  return Object.keys(fields).find((key) => fields[key] === field) ?? field;
+/** The template key an Omics request field writes (any workflow type). */
+function keyOf(_resourceType: string, field: string): string {
+  return field === 'readmeMarkdown' ? field : field.charAt(0).toUpperCase() + field.slice(1);
 }
+
+/**
+ * The confirmation's previous Tags (#5498, as `segmentTagBaseline`): the recorded map plus each
+ * live key a failed update recorded adding that neither the record nor the template holds, so
+ * the re-send removes it even when it shows up after the convergence read.
+ */
+export function omicsTagBaseline(
+  previous: Model,
+  live: Model,
+  desired: Model,
+  context?: UpdateContext
+): Model {
+  const attempted = context?.unsettledItems?.get('Tags');
+  const recorded = tagMap(previous['Tags']);
+  const held = tagMap(live['Tags']);
+  const wanted = tagMap(desired['Tags']);
+  if (!attempted?.size || !recorded || !held || !wanted) return previous;
+  const extra = Object.keys(held).filter(
+    (k) =>
+      attempted.has(k) &&
+      isUsableAttemptedName(k) &&
+      !Object.hasOwn(recorded, k) &&
+      !Object.hasOwn(wanted, k)
+  );
+  if (extra.length === 0) return previous;
+  return {
+    ...previous,
+    Tags: { ...recorded, ...Object.fromEntries(extra.map((k) => [k, held[k]])) },
+  };
+}
+
+/** AWS holds every desired tag and none the previous side has that the template dropped. */
+export function omicsTagsHeld(previous: unknown, desired: unknown, live: unknown): boolean {
+  const [before, wanted, held] = [tagMap(previous), tagMap(desired), tagMap(live)];
+  if (!before || !wanted || !held) return false;
+  return (
+    Object.entries(wanted).every(([k, v]) => Object.hasOwn(held, k) && held[k] === v) &&
+    Object.keys(before).every((k) => Object.hasOwn(wanted, k) || !Object.hasOwn(held, k))
+  );
+}
+
+/** go-to-k/cdkd#8798: the keys whose unsettled re-send goes whole, never as leaves. */
+export function serviceStepWholeKeys(resourceType: string): ReadonlySet<string> | undefined {
+  return OMICS_WORKFLOW_FIELDS.has(resourceType) ? WHOLE_TAGS : undefined;
+}
+const WHOLE_TAGS: ReadonlySet<string> = new Set(['Tags']);

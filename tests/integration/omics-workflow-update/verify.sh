@@ -79,7 +79,7 @@ LOG="$(mktemp)"
 deploy() { # $1 = phase
   export CDKD_TEST_PHASE="$1"
   if ! node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${LOG}" 2>&1; then
-    tail -40 "${LOG}" >&2
+    tail -40 "${LOG}" | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g' >&2
     echo "FAIL: phase $1 deploy failed" >&2
     exit 1
   fi
@@ -126,6 +126,10 @@ echo "==> Phase 3: remove Description; CloudFormation keeps it, so AWS still hol
 deploy 3
 for read in wf wfv; do
   expect "phase 3 ${read} description" "$(${read} | jq -r .description)" d2
+done
+# The record follows the template: Description is gone from both, though AWS keeps it.
+for id in Wf WfV; do
+  expect "phase 3 ${id} recorded Description" "$(state | jq -r --arg l "${id}" '.resources[$l].properties | if has("Description") then "present" else "absent" end')" absent
 done
 expect "phase 3 workflow id (not replaced)" "$(state | jq -er '.outputs.WorkflowId')" "${WF}"
 

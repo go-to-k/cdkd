@@ -82,7 +82,7 @@ import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './elb-classic-policy-detach.js';
 import { applySegmentTags, SEGMENT_TYPE } from './segment-tags.js';
-import { applyOmicsWorkflowUpdate, OMICS_WORKFLOW_FIELDS } from './omics-workflow-update.js';
+import { applyOmicsWorkflowUpdate, OMICS_WORKFLOW_FIELDS, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { confirmNatClear } from './nat-clear.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
@@ -258,7 +258,7 @@ export async function applyUpdateInIdLogScope(
       }
     }
     // go-to-k/cdkd#8098: every patch sends an unsettled name again; see the helper.
-    const gen = resender(this.patchGenerator, cleanProperties, context);
+    const gen = resender(this.patchGenerator, cleanProperties, context, whole(resourceType));
 
     // go-to-k/cdkd#6437: under `--update-policy`, an alias's `FunctionVersion`
     // change goes through CodeDeploy first; the patch then leaves it alone
@@ -336,7 +336,7 @@ export async function applyUpdateInIdLogScope(
         const desired = { ...cleanProperties };
         const paths = getSettledWriteOnlyPropertyPaths(resourceType).map((path) => path.join('.'));
         if (dropDeclaredReadOnlyPaths([previous, desired], paths)) {
-          changesBeforeReplay = resender(this.patchGenerator, desired, context)(previous);
+          changesBeforeReplay = resender(this.patchGenerator, desired, context, whole(resourceType))(previous); // prettier-ignore
         }
       }
       const keptWhileUnchanged = new Set([
@@ -776,7 +776,8 @@ export async function applyUpdateInIdLogScope(
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 
     if (segment) {
-      if (segment.model) result.attributes = segment.model;
+      if (!segment.model) return { ...result, sentNothing: true }; // #8798: kept-only, no read
+      result.attributes = segment.model;
       if (!segment.sent) result.sentNothing = true;
       if (segment.unsettled) result.leftUnsettled = ['Tags'];
     } else if (progressEvent?.ResourceModel) {

@@ -47,6 +47,7 @@ import { waitUnlessInterrupted } from './handler-settle.js';
 import { isRefusedBeforeSend } from './update-live-read.js';
 import { sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
+import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
@@ -257,7 +258,10 @@ export async function confirmLateApplyRevert(
   const { desired, context } = input;
   // Customer Profiles merges individual tag keys. A removal of the last
   // managed key must also settle, even if somebody else's tags remain.
-  const segmentTags = (name: string) => name === 'Tags' && input.resourceType === SEGMENT_TYPE;
+  // #8798: Omics tags settle by key too, against the baseline a failed update's additions extend.
+  const omics = OMICS_WORKFLOW_FIELDS.has(input.resourceType);
+  const segmentTags = (name: string) =>
+    name === 'Tags' && (input.resourceType === SEGMENT_TYPE || omics);
   const removals = new Set(
     confirmableRemovals(input.resourceType, desired, context?.unsettledProperties)
   );
@@ -286,14 +290,20 @@ export async function confirmLateApplyRevert(
     const previous =
       live && input.resourceType === SEGMENT_TYPE
         ? segmentTagBaseline(input.previous ?? {}, live, context)
-        : undefined;
+        : live && omics
+          ? omicsTagBaseline(input.previous ?? {}, live, desired, context)
+          : undefined;
     // A failed read is never evidence that AWS holds the value.
     off =
       live === undefined
         ? names
         : names.filter((name) =>
             segmentTags(name)
-              ? !segmentTagsHeld(previous?.[name], desired[name], live[name])
+              ? !(omics ? omicsTagsHeld : segmentTagsHeld)(
+                  previous?.[name],
+                  desired[name],
+                  live[name]
+                )
               : removals.has(name)
                 ? !showsRemoved(input.resourceType, name, live[name], context)
                 : !showsSent(input.resourceType, name, desired[name], live, context)

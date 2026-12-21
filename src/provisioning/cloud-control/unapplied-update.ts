@@ -253,7 +253,9 @@ export function resender(
         UpdateContext,
         'unsettledProperties' | 'unsettledRecordedValues' | 'unsettledForwardValues'
       >
-    | undefined
+    | undefined,
+  /** Keys a service step re-sends whole (#8798: Omics tags, an empty map included). */
+  whole?: ReadonlySet<string>
 ): (previous: Record<string, unknown>) => JsonPatchOp[] {
   const names = unsettled?.unsettledProperties;
   const recorded = unsettled?.unsettledRecordedValues;
@@ -273,6 +275,7 @@ export function resender(
         own.length === 1 &&
         own[0]!.op === 'add' &&
         own[0]!.path === path &&
+        !whole?.has(name) &&
         isObject(value) &&
         isObject(previous[name]) &&
         !holdsStandIn(value) &&
