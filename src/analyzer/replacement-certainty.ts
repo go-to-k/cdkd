@@ -32,3 +32,21 @@ export function hasReplacementCeiling(change: ResourceChange): boolean {
     (pc) => pc.requiresReplacement && pc.noEchoPromoted !== true && !isCertainReplacement(pc)
   );
 }
+
+/**
+ * Whether the deploy replaces this row for certain before it resolves any
+ * value: an `UPDATE` with a certain replacing row ({@link isCertainReplacement}),
+ * or whose recorded type differs from the template's (issue #3036). The ONE
+ * test behind the deploy's live label (`deploy-engine/provision.ts`) and
+ * `cdkd diff`'s routing annotation (`diff-recursive/routes.ts`), which must
+ * agree (go-to-k/cdkd#8790). A `--recreate-via-*` target is the label's own
+ * half: `cdkd diff` takes no such flag.
+ */
+export function updateReplacesForCertain(
+  change: Pick<ResourceChange, 'changeType' | 'resourceType' | 'propertyChanges'> | undefined,
+  recordedType: string | undefined
+): boolean {
+  if (change?.changeType !== 'UPDATE') return false;
+  if (recordedType !== undefined && recordedType !== change.resourceType) return true;
+  return (change.propertyChanges ?? []).some(isCertainReplacement);
+}
