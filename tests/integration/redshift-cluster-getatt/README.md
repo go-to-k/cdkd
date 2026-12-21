@@ -41,7 +41,9 @@ against the cluster's `Endpoint.Address` / `Endpoint.Port`.
    an out-of-band change to it is undone by `cdkd drift --revert --yes`. The
    window must be restored and logging must stay off: the revert's read-back bag
    used to carry the read model's kept `LoggingProperties`, and the handler
-   turned logging back on (`src/cli/commands/drift/revert-apply.ts`).
+   turned logging back on. The revert now asks `DescribeLoggingStatus` and,
+   with logging off, sends the key removed
+   (`src/cli/commands/drift/revert-off-feature-settings.ts`).
 6. Destroy is clean: state + SSM params + log bucket + cluster all gone, 0 orphans.
    Automated snapshot copies in the destination region expire on their own.
 

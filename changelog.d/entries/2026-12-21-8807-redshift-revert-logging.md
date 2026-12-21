@@ -1,1 +1,11 @@
-- **`cdkd drift --revert` no longer turns removed audit logging back on for a Cloud Control-routed Redshift cluster** (#8807). Removing `LoggingProperties` from the template left the logging bucket in Cloud Control's read model. Reverting any other drift, such as a maintenance window changed outside cdkd, then sent the read-back bag with that bucket in it, and the handler turned logging back on. The revert now drops an undeclared `LoggingProperties` that holds a setting, so the update removes it the way a deploy has since #8800. A cluster that never logged, and a declared key, are left alone. The change is in `src/cli/commands/drift/revert-apply.ts` and `src/provisioning/cc-read-model-omitted-enablers.ts` (`withoutUndeclaredOffFeatureSettings`).
+- **`cdkd drift --revert` no longer turns removed audit logging back on for a Cloud Control-routed Redshift cluster** (#8807). The old behavior:
+  - Removing `LoggingProperties` from the template left the logging bucket in Cloud Control's read model.
+  - Reverting any other drift, such as a maintenance window changed outside cdkd, then sent the read-back bag with that bucket in it.
+  - The handler turned logging back on.
+
+  The read model looks the same whether logging is on or off. When the template sets no logging, the revert now asks Redshift `DescribeLoggingStatus`:
+  - Logging off: the revert sends `LoggingProperties` removed, as a deploy has since #8800.
+  - Logging on (turned on outside cdkd, or accepted): the revert leaves it on.
+  - Status unreadable: the revert of that cluster fails and sends nothing.
+
+  The change is in `src/cli/commands/drift/revert-off-feature-settings.ts` and `src/cli/commands/drift/revert-apply.ts`.

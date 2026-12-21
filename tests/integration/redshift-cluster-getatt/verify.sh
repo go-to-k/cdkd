@@ -259,9 +259,19 @@ echo "==> Step 2f (LOAD-BEARING, go-to-k/cdkd#8807): drift --revert of a window 
 # reverted. The revert's bag comes from the read model, which still holds the
 # bucket: pre-fix the revert carried it and the handler turned logging back on.
 deploy_phase 6
+if [ "$(logging_enabled)" != "False" ]; then
+  echo "FAIL: audit logging is on after the phase 6 deploy, before the revert (go-to-k/cdkd#8800)" >&2
+  exit 1
+fi
 aws redshift modify-cluster --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
   --preferred-maintenance-window 'tue:06:00-tue:06:30' >/dev/null
 aws redshift wait cluster-available --cluster-identifier "${CLUSTER_ID}" --region "${REGION}"
+WINDOW=$(aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
+  --query 'Clusters[0].PreferredMaintenanceWindow' --output text)
+if [ "${WINDOW}" != "tue:06:00-tue:06:30" ]; then
+  echo "FAIL: the out-of-band window change did not apply ('${WINDOW}'); nothing to revert" >&2
+  exit 1
+fi
 set +e
 CDKD_TEST_UPDATE=true CDKD_TEST_PHASE=6 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose > "${DEPLOY_LOG}" 2>&1
@@ -281,6 +291,10 @@ fi
 LOGGING=$(logging_enabled)
 if [ "${LOGGING}" != "False" ]; then
   echo "FAIL: audit logging is '${LOGGING}' after drift --revert; the template declares none (go-to-k/cdkd#8807)" >&2
+  exit 1
+fi
+if ! grep -q 'LoggingProperties goes out removed' "${DEPLOY_LOG}"; then
+  echo "FAIL: the revert did not send the read model's kept LoggingProperties removed (go-to-k/cdkd#8807)" >&2
   exit 1
 fi
 echo "    OK: drift --revert restored the window and logging stayed off"

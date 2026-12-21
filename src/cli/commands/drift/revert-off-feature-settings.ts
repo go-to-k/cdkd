@@ -1,0 +1,90 @@
+/**
+ * go-to-k/cdkd#8807: a `drift --revert` of a Cloud Control-routed resource
+ * sends the read-back bag, so its properties that did not drift go out with
+ * the values AWS has. For a measured key of {@link CC_READ_MODEL_OFF_FEATURE_SETTINGS}
+ * the read model is no witness of that value: it keeps the setting after the
+ * feature is turned off, and sending it turns the feature back on (measured:
+ * reverting a Redshift cluster's maintenance window re-enabled its audit
+ * logging, us-east-1). The read model looks the same whether the feature is on
+ * or off, so the feature's own API decides: off, the key goes out removed, as
+ * a deploy's does (#8800); on, it goes out as read, which keeps it on.
+ *
+ * Only a key the template does not set (absent, null, or holding nothing) is
+ * asked about; a template value that holds a setting is the revert's to keep.
+ * One read of the feature's API per such resource, only on this path.
+ */
+import { DescribeLoggingStatusCommand, RedshiftClient } from '@aws-sdk/client-redshift';
+import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import {
+  CC_READ_MODEL_OFF_FEATURE_SETTINGS,
+  undeclaredOffFeatureSettingKeys,
+} from '../../../provisioning/cc-read-model-omitted-enablers.js';
+
+/** Whether the feature a key configures is on, read from the feature's own API. */
+export type OffFeatureLiveState = (physicalId: string, region: string) => Promise<boolean>;
+
+/** One reader per key of {@link CC_READ_MODEL_OFF_FEATURE_SETTINGS}; a test holds the two in step. */
+export const OFF_FEATURE_LIVE_STATE: Readonly<
+  Record<string, Readonly<Record<string, OffFeatureLiveState>>>
+> = {
+  'AWS::Redshift::Cluster': {
+    LoggingProperties: async (physicalId, region) => {
+      const client = new RedshiftClient({ ...ambientClientDefaults(), region });
+      try {
+        const out = await client.send(
+          new DescribeLoggingStatusCommand({ ClusterIdentifier: physicalId })
+        );
+        return out.LoggingEnabled === true;
+      } finally {
+        client.destroy();
+      }
+    },
+  },
+};
+
+/**
+ * `desired` without each measured key the template does not set whose feature
+ * is OFF, and the keys dropped. Throws, naming the key and the cause, when the
+ * feature's state cannot be read: sending the key could turn the feature on,
+ * and dropping it could turn it off, so nothing is sent.
+ */
+export async function revertBagWithoutOffFeatureSettings(args: {
+  readonly resourceType: string;
+  readonly physicalId: string;
+  readonly region: string;
+  readonly desired: Record<string, unknown>;
+  readonly template: Record<string, unknown>;
+  readonly liveState?: typeof OFF_FEATURE_LIVE_STATE;
+}): Promise<{ desired: Record<string, unknown>; dropped: readonly string[] }> {
+  const keys = undeclaredOffFeatureSettingKeys(args.resourceType, args.desired, args.template);
+  if (keys.length === 0) return { desired: args.desired, dropped: [] };
+  const readers = (args.liveState ?? OFF_FEATURE_LIVE_STATE)[args.resourceType] ?? {};
+  const dropped: string[] = [];
+  for (const key of keys) {
+    const reader = readers[key];
+    let on: boolean;
+    try {
+      if (reader === undefined) throw new Error('no reader is registered for it');
+      on = await reader(args.physicalId, args.region);
+    } catch (error) {
+      throw new Error(
+        `${args.resourceType}: cdkd could not read whether the feature ${key} configures is on ` +
+          `(${describeAwsFailure(error).detail}), so nothing was sent. Cloud Control's read model keeps ` +
+          `${key} after the feature is turned off, and sending it would turn the feature back on (go-to-k/cdkd#8807). Re-run the revert.`
+      );
+    }
+    if (!on) dropped.push(key);
+  }
+  if (dropped.length === 0) return { desired: args.desired, dropped };
+  const out = { ...args.desired };
+  for (const key of dropped) delete out[key];
+  return { desired: out, dropped };
+}
+
+/** Every table type has a reader for every key (the test's ratchet reads this). */
+export function offFeatureKeysWithoutReader(): string[] {
+  return Object.entries(CC_READ_MODEL_OFF_FEATURE_SETTINGS).flatMap(([type, keys]) =>
+    keys.filter((k) => OFF_FEATURE_LIVE_STATE[type]?.[k] === undefined).map((k) => `${type}.${k}`)
+  );
+}

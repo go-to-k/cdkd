@@ -88,6 +88,8 @@ export interface ApplyRevertUpdateArgs {
   secrets: RecordedSecretValues;
   revertBaseline: Record<string, unknown>;
   newProperties: Record<string, unknown>;
+  /** The route the registry resolved for this revert (go-to-k/cdkd#8807), not the recorded one. */
+  routedThroughCloudControl?: boolean;
   /**
    * go-to-k/cdkd#8533: the drifted keys the provider's `canonicalizeDriftPair`
    * rewrote in the sent bag ({@link pairRewrittenKeys}), recorded into the
@@ -885,6 +887,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       secrets,
       revertBaseline,
       newProperties,
+      routedThroughCloudControl: provisionedBy === 'cc-api',
       pairRewritten,
       ...(provisionedBy !== 'cc-api' &&
         args.writeOnlyResend.length > 0 && {

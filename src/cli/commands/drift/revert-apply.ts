@@ -59,7 +59,7 @@ import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { sentDiffPaths } from './revert-verify.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { withWriteOnlyGapsFilled, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
-import { withoutUndeclaredOffFeatureSettings } from '../../../provisioning/cc-read-model-omitted-enablers.js';
+import { revertBagWithoutOffFeatureSettings } from './revert-off-feature-settings.js';
 import { unappliedMarkKeys, withUnappliedMarksKept } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
@@ -201,13 +201,22 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // go-to-k/cdkd#8807: the read-back bag carries a measured setting the Cloud
     // Control read model keeps after its feature is off (a Redshift cluster's
     // LoggingProperties), and the update would turn the feature back on. Where
-    // the template does not declare it, the revert sends it removed.
-    if (stateResource.provisionedBy === 'cc-api') {
-      sentProperties = withoutUndeclaredOffFeatureSettings(
-        outcome.resourceType,
-        sentProperties,
-        stateResource.properties ?? {}
-      );
+    // the template sets none and the feature's own API says it is off, the
+    // revert sends it removed; on, it goes as read.
+    if (args.routedThroughCloudControl === true) {
+      const off = await revertBagWithoutOffFeatureSettings({
+        resourceType: outcome.resourceType,
+        physicalId: stateResource.physicalId,
+        region: report.region,
+        desired: sentProperties,
+        template: stateResource.properties ?? {},
+      });
+      sentProperties = off.desired;
+      if (off.dropped.length > 0) {
+        logger.debug(
+          safeMsg`  ${report.stackName}/${outcome.logicalId}: ${off.dropped.join(', ')} goes out removed: its feature is off and Cloud Control's read model keeps the setting (go-to-k/cdkd#8807)`
+        );
+      }
     }
     const updateResult = await withRetry(
       () =>

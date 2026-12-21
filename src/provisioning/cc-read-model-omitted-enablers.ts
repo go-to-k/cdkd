@@ -245,27 +245,20 @@ export function offFeatureRemovalsFor(
 }
 
 /**
- * go-to-k/cdkd#8807: `desired` (a `drift --revert` read-back bag) without each
- * measured key of `resourceType` ({@link CC_READ_MODEL_OFF_FEATURE_SETTINGS})
- * that `template` (the recorded template properties) does not declare and the
- * bag holds a setting under (a never-logged cluster's `{LogExports: []}` stays). The
- * bag's key comes from the read model, which keeps it after the feature is
- * off; sent, the update turned the feature back on (measured: a reverted
- * maintenance window re-enabled a Redshift cluster's removed audit logging).
- * Dropped, the update's patch removes it, as a deploy's does (#8800).
- * Returns `desired` itself when nothing is dropped.
+ * go-to-k/cdkd#8807: the measured keys of `resourceType`
+ * ({@link CC_READ_MODEL_OFF_FEATURE_SETTINGS}) that `desired` (a
+ * `drift --revert` read-back bag) holds a setting under and `template` (the
+ * recorded template properties) does not: absent, null, or holding nothing
+ * (`{LogExports: []}`). The revert asks the feature's API about each
+ * (`cli/commands/drift/revert-off-feature-settings.ts`).
  */
-export function withoutUndeclaredOffFeatureSettings(
+export function undeclaredOffFeatureSettingKeys(
   resourceType: string,
   desired: Record<string, unknown>,
   template: Record<string, unknown>
-): Record<string, unknown> {
-  const keys = Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, resourceType)
-    ? CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType]!
-    : [];
-  const drop = keys.filter((k) => holdsSetting(desired[k]) && !declared(template, k));
-  if (drop.length === 0) return desired;
-  const out = { ...desired };
-  for (const k of drop) delete out[k];
-  return out;
+): readonly string[] {
+  if (!Object.hasOwn(CC_READ_MODEL_OFF_FEATURE_SETTINGS, resourceType)) return [];
+  return CC_READ_MODEL_OFF_FEATURE_SETTINGS[resourceType]!.filter(
+    (k) => holdsSetting(desired[k]) && !holdsSetting(template[k])
+  );
 }
