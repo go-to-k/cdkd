@@ -47,6 +47,7 @@ import { maskedMemberRevertRefusal, revertWriteOnlyResendNames } from './revert-
 import { sdkRevertFillPaths, sdkRevertWriteOnlyNames } from './write-only-gaps.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
+import { ccUpdateRefusedRevertReason } from '../../../provisioning/cc-update-refused-members.js';
 import {
   blockedOutcomes,
   noteUnappliedRefusal,
@@ -159,6 +160,7 @@ export async function runRevert(
   const writeOnlyUnknown = new Set<DriftedOutcome>();
   const siblingRefusals = new Map<DriftedOutcome, string>();
   // go-to-k/cdkd#8506: a masked member with no value to send; refused in the plan and the run.
+  // Also an update Cloud Control refuses whatever the patch (#8754).
   const maskedRefusals = new Map<DriftedOutcome, string>();
   const typesByReport = new Map(reports.map((report) => [report, stackResourceTypes(report)]));
   const writeOnlyLookups = new Map<string, Map<string, Promise<ReadonlySet<string> | undefined>>>();
@@ -215,6 +217,18 @@ export async function runRevert(
             writeOnlyResend.set(o, names);
             writeOnlyFilled.add(o);
           }
+          return [];
+        }
+        // go-to-k/cdkd#8754: an update Cloud Control refuses whatever the
+        // patch (a required write-only create-only key); refused in the plan
+        // and the run, as `maskedRefusals` are. No AWS call.
+        const ccRefused = ccUpdateRefusedRevertReason(
+          o.logicalId,
+          o.resourceType,
+          record.properties ?? {}
+        );
+        if (ccRefused !== undefined) {
+          maskedRefusals.set(o, ccRefused);
           return [];
         }
         let byType = writeOnlyLookups.get(report.region);

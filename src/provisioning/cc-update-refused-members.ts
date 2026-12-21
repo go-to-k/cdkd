@@ -34,11 +34,19 @@
  * every type of that shape from the registry fixtures and requires a `refused`
  * row for each, so a type a schema refresh adds fails until it is decided.
  *
+ * The same shape at the TOP level (go-to-k/cdkd#8754: a DataZone project's
+ * `DomainIdentifier`) needs no row: {@link ccUpdateRefusedRows} derives one
+ * from the committed registry snapshots for every type whose top-level
+ * `required` list holds a key that is write-only and create-only.
+ *
  * Plan-time only, as `cc-write-only-removals.ts`: a rollback replay never passes
  * the plan checks, and meets the Cloud Control refusal itself.
  */
 import type { ResourceChange, ResourceState } from '../types/state.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
+import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
+import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import {
   mentionsMask,
   valueMentionsDynamicReference,
@@ -234,6 +242,82 @@ export const CC_UPDATE_REFUSED_MEMBERS: ReadonlyMap<string, readonly CcUpdateRef
     ],
   ]);
 
+/**
+ * The keys of a type's top-level `required` list that are also write-only and
+ * create-only, from the committed registry snapshots (go-to-k/cdkd#8754), in
+ * `required` order. Cloud Control patches the read model, which never holds a
+ * write-only key, so a patch without the key fails model validation ("required
+ * key [DomainIdentifier] not found"), and a patch adding it back is a
+ * create-only change ("createOnlyProperties [/properties/DomainIdentifier]
+ * cannot be updated"), unchanged value or not. Empty for every other type.
+ */
+export function requiredWriteOnlyCreateOnlyKeys(resourceType: string): readonly string[] {
+  const required = TOP_LEVEL_REQUIRED.get(resourceType);
+  if (required === undefined || required.length === 0) return [];
+  const topLevel = (paths: ReadonlyArray<readonly string[]> | undefined): Set<string> =>
+    new Set((paths ?? []).filter((path) => path.length === 1).map((path) => path[0]!));
+  const writeOnly = topLevel(WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType));
+  const createOnly = topLevel(CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType));
+  return required.filter((key) => writeOnly.has(key) && createOnly.has(key));
+}
+
+/** The type the go-to-k/cdkd#8754 A/B measured; every other derived row cites it. */
+const TOP_LEVEL_MEASURED_TYPE = 'AWS::DataZone::Project';
+
+const derivedRows = new Map<string, readonly CcUpdateRefusedMember[]>();
+
+/**
+ * The `refused` row of a type with a required write-only create-only top-level
+ * key: every in-place Cloud Control update of it fails, whatever it changes,
+ * while CloudFormation's succeeds (it hands the handler the template model).
+ */
+function topLevelRefusedRows(resourceType: string): readonly CcUpdateRefusedMember[] {
+  const cached = derivedRows.get(resourceType);
+  if (cached !== undefined) return cached;
+  const keys = requiredWriteOnlyCreateOnlyKeys(resourceType);
+  const measured = resourceType === TOP_LEVEL_MEASURED_TYPE;
+  const rows: readonly CcUpdateRefusedMember[] =
+    keys.length === 0
+      ? []
+      : [
+          {
+            paths: keys.map((key) => [key]),
+            member: keys.join(', '),
+            kind: 'refused',
+            basis: measured ? 'measured' : 'derived',
+            measuredOn: '2026-12-20',
+            evidence: measured
+              ? 'V2 domain project, Description patch: without DomainIdentifier "required key ' +
+                '[DomainIdentifier] not found"; with it, same value, "createOnlyProperties ' +
+                '[/properties/DomainIdentifier] cannot be updated". ' +
+                "CloudFormation's Description-only stack update succeeded, same project id"
+              : `the registry schema shape of ${TOP_LEVEL_MEASURED_TYPE} DomainIdentifier, ` +
+                'measured: a top-level key that is required, write-only and create-only',
+            effect:
+              `Cloud Control refuses every in-place update of this type: ` +
+              `${keys.length === 1 ? 'the key is' : 'each is'} required, never read back, and ` +
+              `create-only, so a patch without it fails model validation and one re-sending it ` +
+              `is a create-only change`,
+            nextStep: (logicalId) => `${replaceArm(logicalId)}, or deploy it with CloudFormation`,
+            // Whatever the bags hold: the read model never has the key, and no
+            // patch may add it.
+            appliesWhen: () => true,
+          },
+        ];
+  derivedRows.set(resourceType, rows);
+  return rows;
+}
+
+/**
+ * Every row of a type: its {@link CC_UPDATE_REFUSED_MEMBERS} rows, then the
+ * row derived for a required write-only create-only top-level key (#8754).
+ */
+export function ccUpdateRefusedRows(resourceType: string): readonly CcUpdateRefusedMember[] {
+  const listed = CC_UPDATE_REFUSED_MEMBERS.get(resourceType) ?? [];
+  const derived = topLevelRefusedRows(resourceType);
+  return derived.length === 0 ? listed : [...listed, ...derived];
+}
+
 /** A value is present at `path` under `node`; `*` stands for every array element. */
 function holdsValueAt(node: unknown, path: readonly string[]): boolean {
   if (path.length === 0) return node !== undefined && node !== null;
@@ -312,16 +396,18 @@ export function findCcUpdateRefusedMembers(input: {
     record: ResourceState
   ) => boolean;
   recreateTargetIds?: ReadonlySet<string> | undefined;
-  /** The rows; tests pass their own. */
+  /** The rows; tests pass their own. Default: {@link ccUpdateRefusedRows}. */
   table?: ReadonlyMap<string, readonly CcUpdateRefusedMember[]>;
 }): { refused: CcUpdateRefusedMemberHit[]; resent: CcUpdateRefusedMemberHit[] } {
-  const table = input.table ?? CC_UPDATE_REFUSED_MEMBERS;
+  const table = input.table;
+  const rowsOf = (type: string): readonly CcUpdateRefusedMember[] =>
+    table !== undefined ? (table.get(type) ?? []) : ccUpdateRefusedRows(type);
   const refused: CcUpdateRefusedMemberHit[] = [];
   const resent: CcUpdateRefusedMemberHit[] = [];
   for (const [logicalId, change] of input.changes) {
     if (change.changeType !== 'UPDATE') continue;
-    const rows = table.get(change.resourceType);
-    if (rows === undefined) continue;
+    const rows = rowsOf(change.resourceType);
+    if (rows.length === 0) continue;
     if (!Object.hasOwn(input.stateResources, logicalId)) continue;
     const record = input.stateResources[logicalId];
     if (record === undefined || record.resourceType !== change.resourceType) continue;
@@ -390,6 +476,33 @@ export function renderCcUpdateRefusedMembers(
 /** One `cdkd diff` `blocking` line per refused update. */
 export function ccUpdateRefusedMemberBlockingReason(hit: CcUpdateRefusedMemberHit): string {
   return `${refusedRowText(hit)} cdkd deploy refuses this update before any AWS call.`;
+}
+
+/**
+ * Why `cdkd drift --revert` refuses a Cloud Control routed revert of this
+ * resource, or `undefined`. A revert is an in-place Cloud Control update whose
+ * desired bag is the record, so a `refused` row applying to the record refuses
+ * it as it refuses the deploy's update (go-to-k/cdkd#8754). `resent` rows warn
+ * on a deploy only and are not judged here.
+ */
+export function ccUpdateRefusedRevertReason(
+  logicalId: string,
+  resourceType: string,
+  recorded: Record<string, unknown>
+): string | undefined {
+  const hits = ccUpdateRefusedRows(resourceType).filter(
+    (row) =>
+      row.kind === 'refused' &&
+      (row.appliesWhen !== undefined
+        ? row.appliesWhen(recorded, recorded)
+        : row.paths.some((path) => holdsValueAt(recorded, path)))
+  );
+  if (hits.length === 0) return undefined;
+  return (
+    hits.map((row) => `${displayIdent(row.member)} is declared, and ${row.effect}`).join('; ') +
+    `. A revert is such an update. Instead: accept the drift (cdkd drift --accept), or ` +
+    `${replaceArm(logicalId)} with cdkd deploy`
+  );
 }
 
 /** The warning the deploy and `cdkd diff` print for a `resent` row. */
