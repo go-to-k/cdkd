@@ -1,3 +1,4 @@
+import { getAttRefsForPromotion } from './in-place-promotion.js';
 import { holdsMaskLeaf } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { markUpdatePolicyReplacements } from './update-policy-replacement.js';
@@ -103,7 +104,7 @@ export async function calculateDiff(
     if (desiredResource.Type === 'AWS::CDK::Metadata') continue;
     const perProp = new Map<string, Map<string, Set<string>>>();
     for (const [propKey, propValue] of Object.entries(desiredResource.Properties ?? {})) {
-      const refs = DiffCalculator.extractGetAttRefs(propValue);
+      const refs = getAttRefsForPromotion(propValue);
       if (refs.size > 0) perProp.set(propKey, refs);
     }
     if (perProp.size > 0) rawGetAttRefs.set(logicalId, perProp);

@@ -142,6 +142,18 @@ export function promoteInPlaceAttributeDependents(
   return added;
 }
 
+/** Stands for a `Fn::GetAtt` whose attribute name only the deploy knows (a NoEcho parameter). */
+const COMPUTED_READ = '<computed attribute name>';
+
+/** `extractGetAttRefs` plus the owners of computed reads, which may read any attribute. */
+export function getAttRefsForPromotion(value: unknown): Map<string, Set<string>> {
+  const refs = extractGetAttRefs(value);
+  for (const owner of computedGetAttOwners(value)) {
+    refs.set(owner, new Set([...(refs.get(owner) ?? []), COMPUTED_READ]));
+  }
+  return refs;
+}
+
 function readsMovingAttribute(
   upstreamType: string | undefined,
   attrs: ReadonlySet<string>,
@@ -149,6 +161,9 @@ function readsMovingAttribute(
   valuesOf: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
   attributesOf?: () => Readonly<Record<string, unknown>> | undefined
 ): boolean {
+  if (attrs.has(COMPUTED_READ) && (upstreamType !== undefined || changedProps !== undefined)) {
+    return true;
+  }
   if (upstreamType === undefined) {
     return changedProps !== undefined && [...attrs].some((attr) => changedProps.has(attr));
   }

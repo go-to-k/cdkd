@@ -1,3 +1,4 @@
+import { bindGetAttAttributeNames } from '../../../analyzer/getatt-attribute-names.js';
 import { subTarget } from '../../../utils/sub-target.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -97,6 +98,7 @@ export async function resolveImportedProperties(
       );
     }
   }
+  template = bindGetAttAttributeNames(template, parameters, parentFed?.secret);
   // Errors here are unmasked because nothing is recorded yet; if a call starts taking
   // recordedSecretValues, mask its error.
   try {
