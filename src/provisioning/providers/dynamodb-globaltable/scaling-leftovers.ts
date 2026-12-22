@@ -8,7 +8,7 @@ import {
   collectAutoScalingTargets,
   type DynamoDBScalableDimension,
 } from './capacity.js';
-import { leaveUnsettled } from './projection.js';
+import { leaveUnsettled, settleItems } from './projection.js';
 
 export interface RegionalTarget {
   region: string;
@@ -26,6 +26,40 @@ export function scalingPropertyKey(target: Omit<RegionalTarget, 'region'>): stri
   return target.indexName === undefined
     ? 'WriteProvisionedThroughputSettings'
     : 'GlobalSecondaryIndexes';
+}
+
+/** Where a switch to on demand could not list the targets, and the reads they started at. */
+const UNLISTED_SWITCH = /^BillingMode\.ScalableTargets\.([a-z0-9-]+)\.Start$/;
+
+export function leaveUnlistedSwitch(
+  region: string,
+  starts: ReadonlyArray<{ indexName?: string | undefined; units: readonly number[] }>,
+  maskSecrets: SecretMasker
+): void {
+  leaveUnsettled(
+    'BillingMode',
+    `BillingMode.ScalableTargets.${region}.Start`,
+    starts.flatMap(({ indexName, units }) =>
+      units.map((n) => `${indexName === undefined ? TABLE : maskSecrets(indexName)}:${String(n)}`)
+    )
+  );
+}
+
+/** The starting reads {@link leaveUnlistedSwitch} kept: the new properties no longer say them. */
+export function recordedStarts(
+  items: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+  region: string,
+  indexName: string | undefined
+): number[] {
+  for (const [path, names] of items ?? []) {
+    if (UNLISTED_SWITCH.exec(path)?.[1] !== region) continue;
+    settleItems(path);
+    const prefix = `${indexName ?? TABLE}:`;
+    return [...names]
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => Number(name.slice(prefix.length)));
+  }
+  return [];
 }
 
 export function leaveRemovedReplicaTargets(region: string): void {
@@ -55,13 +89,15 @@ export async function applyRegionalTarget(
     maskSecrets
   );
   const key = scalingPropertyKey(target);
-  if (outcome === 'refused' && settings === undefined) {
+  const policyRefused = typeof outcome === 'object' && outcome.policyRefused === true;
+  // A target without its policy reads as unscaled, so a later template could forget it.
+  if (policyRefused || (outcome === 'refused' && settings === undefined)) {
     const side = target.dimension.includes('Write') ? 'Write' : 'Read';
     leaveUnsettled(key, `${key}.ScalableTargets.${target.region}.${side}`, [
       // A masked name cannot be retried, and must not reach the record in the clear.
       target.indexName === undefined ? TABLE : maskSecrets(target.indexName),
     ]);
-  } else if (outcome === 'refused' || outcome?.policyRefused) {
+  } else if (outcome === 'refused') {
     leaveUnsettled(key);
   }
   return typeof outcome === 'object' ? outcome : undefined;
@@ -89,6 +125,7 @@ export async function retryLeftTargets(
   for (const [path, names] of args.items ?? []) {
     const [, region, side] = LEFT_TARGETS.exec(path) ?? [];
     if (region === undefined) continue;
+    settleItems(path);
     const live = region === currentRegion || liveRegions.has(region);
     if (side === 'All') {
       if (!live) {

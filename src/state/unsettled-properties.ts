@@ -135,6 +135,29 @@ export function withLeftUnsettled(
   return [...new Set([...names, ...left])].sort();
 }
 
+/** What only the provider's next `update()` can finish: no read of the resource shows it. */
+const OWED_PATH = /^\w+\.ScalableTargets\./;
+
+export function owedItemsOf(record: unknown): ReadonlyMap<string, ReadonlySet<string>> {
+  return new Map([...unsettledItemsOf(record)].filter(([path]) => OWED_PATH.test(path)));
+}
+
+/** `record` without the paths `result` reports: an update that tried a path says what is left. */
+export function withoutReportedItems<R extends object>(
+  record: R,
+  result: Parameters<typeof leftUnsettledItemsOf>[0]
+): R {
+  const reported = leftUnsettledItemsOf(result);
+  const items = (record as { unsettledItems?: Record<string, string[]> }).unsettledItems;
+  if (reported.size === 0 || items === undefined) return record;
+  return {
+    ...record,
+    unsettledItems: Object.fromEntries(
+      Object.entries(items).filter(([path]) => !reported.has(path))
+    ),
+  };
+}
+
 /** The items of {@link withLeftUnsettled}'s names; every writer records both. */
 export function leftUnsettledItemsOf(
   result:

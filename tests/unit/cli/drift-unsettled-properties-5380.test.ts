@@ -443,6 +443,35 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     expect(logLines.join('\n')).not.toContain('properties are settled');
   });
 
+  const OWED = { [`${ENC}.ScalableTargets.us-west-2.Write`]: ['gone-index'] };
+  it.each([
+    ['--accept', ['--accept', '--yes']],
+    ['--revert', ['--revert', '--yes']],
+  ])('%s keeps what only the next update can finish', async (_l, flags) => {
+    const { saved } = await runDrift(
+      stateWith({ drifted: { unsettledProperties: [ENC, 'Tags'], unsettledItems: OWED } }),
+      flags,
+      undefined,
+      async () => new Set()
+    );
+    expect(saved?.resources['Drifted']?.unsettledProperties).toEqual([ENC]);
+    expect(saved?.resources['Drifted']?.unsettledItems).toEqual(OWED);
+  });
+
+  it('--revert saves a new item under a name that was unsettled already', async () => {
+    const { saved } = await runDrift(
+      stateWith({ drifted: { unsettledProperties: [ENC], unsettledItems: OWED } }),
+      ['--revert', '--yes'],
+      async () => ({
+        physicalId: 'drifted',
+        attributes: {},
+        leftUnsettled: [ENC],
+        leftUnsettledItems: { [`${ENC}.ScalableTargets.us-east-1.Write`]: ['gone-index'] },
+      })
+    );
+    expect(Object.keys(saved?.resources['Drifted']?.unsettledItems ?? {})).toHaveLength(2);
+  });
+
   it('--revert keeps what the next update needs to finish such a name', async () => {
     const path = `${ENC}.Targets.us-west-2`;
     const { saved } = await runDrift(stateWith({}), ['--revert', '--yes'], async () => ({

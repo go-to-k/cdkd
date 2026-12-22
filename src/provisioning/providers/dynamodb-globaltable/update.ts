@@ -76,6 +76,7 @@ import { applyRegionalTarget, retryLeftTargets } from './scaling-leftovers.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { DEFAULT_BILLING_MODE } from './billing-removal.js';
 import {
+  changedUnlistedRegion,
   deployRegionWrites,
   settleRegionalTargets,
   unlistedReplicaRegions,
@@ -483,6 +484,29 @@ export async function updateInScope(
       log,
       effectiveProperties,
     });
+    const listed = new Set((p0.describeResp.Table?.Replicas ?? []).map((r) => r.RegionName));
+    const unlisted = unlistedReplicaRegions(previousProperties, currentRegion, listed);
+    const recreateReplica = (region: string): string =>
+      pasteableAwsCommand(
+        maskSecrets
+      )`aws dynamodb update-table --region ${currentRegion} --table-name ${physicalId} --replica-updates 'Create={RegionName=${region}}'`.render();
+    const missing = changedUnlistedRegion(
+      unlisted,
+      properties,
+      previousProperties,
+      p0.newBilling === 'PAY_PER_REQUEST'
+    );
+    // A table of this name there is another one, so refuse before any call reaches it.
+    if (missing !== undefined) {
+      throw new ProvisioningError(
+        `AWS lists no replica of ${maskSecrets(physicalId)} in ${missing}, so its changed ` +
+          `settings cannot be applied. Nothing was applied to the table; remove ${missing} from ` +
+          `Replicas, or make the replica again and deploy: ${recreateReplica(missing)}`,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
     const p1 = await updatePhaseTable.call(this, {
       desiredGsiUnusable: p0.desiredGsiUnusable,
       previousProperties,
@@ -550,21 +574,16 @@ export async function updateInScope(
         );
       }
     }
-    const listed = new Set((p0.describeResp.Table?.Replicas ?? []).map((r) => r.RegionName));
-    const unlisted = unlistedReplicaRegions(previousProperties, currentRegion, listed);
-    if (p0.newBilling === 'PROVISIONED' || p0.oldBilling === 'PROVISIONED') {
-      for (const region of unlisted) {
-        warn(
-          `AWS lists no replica of ${physicalId} in ${region}, so this update leaves the ` +
-            `auto-scaling targets there alone` +
-            (declaredCrossRegions(properties, currentRegion).includes(region)
-              ? `. To make the replica again, run: ` +
-                pasteableAwsCommand(
-                  maskSecrets
-                )`aws dynamodb update-table --region ${currentRegion} --table-name ${physicalId} --replica-updates 'Create={RegionName=${region}}'`.render()
-              : ` and has no replica to delete.`)
-        );
-      }
+    for (const region of unlisted) {
+      const declared = declaredCrossRegions(properties, currentRegion).includes(region);
+      if (declared && p0.newBilling !== 'PROVISIONED' && p0.oldBilling !== 'PROVISIONED') continue;
+      warn(
+        `AWS lists no replica of ${physicalId} in ${region}, so this update leaves the ` +
+          `auto-scaling targets there alone` +
+          (declared
+            ? `. To make the replica again, run: ${recreateReplica(region)}`
+            : ` and has no replica to delete.`)
+      );
     }
     for (const side of [previousProperties, properties]) {
       for (const target of collectAutoScalingTargets(side, currentRegion)) {
@@ -666,6 +685,7 @@ export async function updateInScope(
             everReplicated: replicated || declaredCrossRegions(recorded, currentRegion).length > 0,
             currentRegion,
             liveRegions,
+            items: context?.unsettledItems,
             maskSecrets,
           })
         : [];

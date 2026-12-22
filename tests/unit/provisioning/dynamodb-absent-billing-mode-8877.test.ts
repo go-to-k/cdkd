@@ -1279,7 +1279,7 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       const marked: string[] = [];
       await expect(
         update(desired, westScaled('PROVISIONED'), { markUnsettled: (name) => marked.push(name) })
-      ).rejects.toThrow(/lists no replica of .* in us-west-2.*Remove us-west-2 from Replicas, or make/);
+      ).rejects.toThrow(/lists no replica of .* in us-west-2.*remove us-west-2 from Replicas, or make/);
       expect(mockAutoScalingSend.mock.calls.filter(([, region]) => region === 'us-west-2')).toEqual([]);
       expect(inputs(UpdateTableCommand).filter((i) => i['ReplicaUpdates'] !== undefined)).toEqual([]);
       // An unsettled `Replicas` would make the rollback create the replica again.

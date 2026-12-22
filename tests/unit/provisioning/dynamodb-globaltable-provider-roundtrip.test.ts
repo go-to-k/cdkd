@@ -1403,7 +1403,7 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
 
     it('propagates Tags to cross-region replica via regional UntagResource + TagResource (Issue #389)', async () => {
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN, BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable for local tag diff
+      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN, Replicas: [{ RegionName: 'eu-west-1' }], BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable for local tag diff
       mockSend.mockResolvedValueOnce({}); // Untag (regional)
       mockSend.mockResolvedValueOnce({}); // Tag (regional)
       mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // final describe
@@ -1521,7 +1521,7 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
 
     it('skips cross-region Tag propagation gracefully when local DescribeTable returns no TableArn', async () => {
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable returns no ARN
+      mockSend.mockResolvedValueOnce({ Table: { Replicas: [{ RegionName: 'eu-west-1' }], BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable returns no ARN
       mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // final describe
 
       await provider.update(
@@ -1558,7 +1558,7 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
       // continues. The deploy must not abort and downstream replicas
       // must still process.
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN, BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable for local tag diff
+      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN, Replicas: [{ RegionName: 'eu-west-1' }], BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable for local tag diff
       mockSend.mockRejectedValueOnce(new Error('AccessDenied: TagResource (eu-west-1)')); // regional Tag/Untag throws
       mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // final describe
 

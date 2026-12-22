@@ -216,6 +216,12 @@ export function leaveUnsettled(key: string, path?: string, items: readonly strin
   left.items.set(path, new Set([...(left.items.get(path) ?? []), ...items]));
 }
 
+/** This update tries `path` itself, so only what it leaves there stays recorded. */
+export function settleItems(path: string): void {
+  const items = unsettledScope.getStore()?.left?.items;
+  if (items !== undefined && !items.has(path)) items.set(path, new Set());
+}
+
 export function isUnsettled(key: string): boolean {
   return unsettledScope.getStore()?.unsettled.has(key) === true;
 }

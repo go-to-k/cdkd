@@ -22,7 +22,12 @@ import {
   type AutoScalingTargetSpec,
 } from './capacity.js';
 import { deepEqual } from './gsi-diff.js';
-import { applyRegionalTarget, scalingPropertyKey } from './scaling-leftovers.js';
+import {
+  applyRegionalTarget,
+  leaveUnlistedSwitch,
+  recordedStarts,
+  scalingPropertyKey,
+} from './scaling-leftovers.js';
 
 const READ = 'ReadProvisionedThroughputSettings';
 const WRITE_DIMENSION = 'WriteCapacityUnits';
@@ -91,6 +96,26 @@ export function unlistedReplicaRegions(
   return [...new Set(regionsOf(previousProperties))].filter(
     (region) => region !== currentRegion && !liveRegions.has(region)
   );
+}
+
+/**
+ * The first of `unlisted` whose declared settings change. On demand takes no provisioned read, so
+ * a changed one there is nothing to apply.
+ */
+export function changedUnlistedRegion(
+  unlisted: readonly string[],
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  onDemand: boolean
+): string | undefined {
+  const entryIn = (side: Record<string, unknown>, region: string): unknown =>
+    records((onDemand ? withoutReplicaReads(side, new Set([region])) : side)['Replicas']).find(
+      (replica) => replica['Region'] === region
+    );
+  return unlisted.find((region) => {
+    const entry = entryIn(properties, region);
+    return entry !== undefined && !deepEqual(entry, entryIn(previousProperties, region));
+  });
 }
 
 /** The read capacity a block starts at, which is also what a replica update sends for it. */
@@ -238,6 +263,8 @@ export async function settleRegionalTargets(
     currentRegion: string;
     /** Where AWS says a replica is: elsewhere the name may be an unrelated table's. */
     liveRegions: ReadonlySet<unknown>;
+    /** What an earlier update left, as `UpdateContext.unsettledItems` holds it. */
+    items?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
     maskSecrets: SecretMasker;
   }
 ): Promise<string[]> {
@@ -306,7 +333,7 @@ export async function settleRegionalTargets(
           entry.ScalableDimension === target.dimension &&
           entry.ResourceId === autoScalingResourceId(physicalId, target.indexName)
       );
-      const startsAt = sourceReads(sent, currentRegion, target.indexName);
+      const startsAt = startsOf(region, target.indexName);
       if (
         !undeclared.includes(target) ||
         (live !== undefined && registeredByDynamoDB(live, startsAt))
@@ -320,6 +347,12 @@ export async function settleRegionalTargets(
     mode === 'on-demand'
       ? [properties, previousProperties, args.recorded]
       : [properties, ...(args.retry ? [previousProperties] : [])];
+  const startsOf = (region: string, indexName: string | undefined): number[] => [
+    ...new Set([
+      ...sourceReads(sent, currentRegion, indexName),
+      ...recordedStarts(args.items, region, indexName),
+    ]),
+  ];
   const registeredTargets = async (region: string): Promise<ScalableTarget[]> => {
     try {
       const client = await provider.autoScalingClientForRegion(region, currentRegion);
@@ -364,7 +397,14 @@ export async function settleRegionalTargets(
         )
       );
       // The next deploy must look again, and only a retried switch looks.
-      left.add('BillingMode');
+      leaveUnlistedSwitch(
+        region,
+        [undefined, ...kept].map((indexName) => ({
+          indexName,
+          units: startsOf(region, indexName),
+        })),
+        maskSecrets
+      );
       return [];
     }
   };

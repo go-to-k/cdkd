@@ -56,7 +56,8 @@ interface ResourceUpdateResultBase
   leftUnsettled?: readonly string[];
   /**
    * What the next update needs to finish a `leftUnsettled` key once the record no longer declares
-   * it: names per path, as `UpdateContext.markAttempted` takes them.
+   * it: names per path, as `UpdateContext.markAttempted` takes them. A path given here replaces the
+   * recorded one, so an empty list says that nothing is left of it.
    */
   leftUnsettledItems?: Readonly<Record<string, readonly string[]>>;
   /** Never include a value. */

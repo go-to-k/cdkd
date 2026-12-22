@@ -217,6 +217,26 @@ describe('a removal AWS refused, which the update only warned about (go-to-k/cdk
   });
 });
 
+describe('a retry that finished part of a path (go-to-k/cdkd#8894)', () => {
+  it('replaces the recorded names with what it reports', async () => {
+    const path = 'Gone.ScalableTargets.us-west-2.Write';
+    const record = {
+      physicalId: 'w',
+      resourceType: TYPE,
+      properties: FAILED,
+      attributes: {},
+      dependencies: [],
+      unsettledProperties: ['Gone'],
+      unsettledItems: { [path]: ['a', 'b'] },
+    } as unknown as ResourceState;
+    const run = await deploy(
+      {},
+      { record, result: { leftUnsettled: ['Gone'], leftUnsettledItems: { [path]: ['b'] } } }
+    );
+    expect(run.saved?.resources['Mw']?.unsettledItems).toEqual({ [path]: ['b'] });
+  });
+});
+
 describe('`cdkd rollback` over the persisted record (go-to-k/cdkd#8098)', () => {
   const recordOf = (extra: Partial<ResourceState> = {}): ResourceState =>
     ({

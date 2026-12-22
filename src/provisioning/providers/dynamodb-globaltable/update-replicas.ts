@@ -19,8 +19,6 @@ import {
   diffReplicas,
   deepEqual,
 } from './gsi-diff.js';
-import { ProvisioningError } from '../../../utils/error-handler.js';
-import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
@@ -210,7 +208,7 @@ export async function updatePhaseReplicas(
   for (const replica of replicaDiff.modified) {
     throwIfDeadlineExpired();
     const region = replica['Region'] as string | undefined;
-    if (!region || region === currentRegion) continue;
+    if (!region || region === currentRegion || unlistedRegions.includes(region)) continue;
 
     // Look up the matching previous replica entry so we can diff
     // Tags independently of the non-Tags fields (UpdateReplica's
@@ -282,10 +280,7 @@ export async function updatePhaseReplicas(
     const updateAction: UpdateReplicationGroupMemberAction = { RegionName: region };
     // Same CFn -> SDK per-replica GSI throughput translation as the
     // create-side `addReplica` (Issue #1387).
-    const unlisted = unlistedRegions.includes(region);
-    const existing = unlisted
-      ? replica
-      : withIndexesIn(replica, (name) => liveIndexNames.has(name));
+    const existing = withIndexesIn(replica, (name) => liveIndexNames.has(name));
     const replicaIndexes = toSdkReplicaGlobalSecondaryIndexes(
       existing['GlobalSecondaryIndexes'],
       newBilling,
@@ -377,20 +372,6 @@ export async function updatePhaseReplicas(
           `Update actions). Tags propagation handled above via per-region client.`
       );
       continue;
-    }
-    // Sent, this is a bare ValidationException, and its rollback makes the replica again.
-    if (unlisted) {
-      throw new ProvisioningError(
-        `AWS lists no replica of ${maskSecrets(physicalId)} in ${region}, so its changed ` +
-          `settings cannot be applied. Remove ${region} from Replicas, or make the replica ` +
-          `again and deploy: ` +
-          pasteableAwsCommand(
-            maskSecrets
-          )`aws dynamodb update-table --region ${currentRegion} --table-name ${physicalId} --replica-updates 'Create={RegionName=${region}}'`.render(),
-        resourceType,
-        logicalId,
-        physicalId
-      );
     }
     markUnsettled('Replicas');
     throwIfDeadlineExpired();
@@ -534,7 +515,8 @@ function withIndexesIn(
   };
 }
 
-/** The reads `updatePhaseReplicas` held back, once the indexes this update created exist. */
+/** The reads `updatePhaseReplicas` held back, once the indexes this update created
+ * exist. Returns whether it waited for the indexes. */
 export async function sendNewIndexReads(
   this: DynamoDBGlobalTableProvider,
   scope: Pick<
@@ -542,7 +524,7 @@ export async function sendNewIndexReads(
     'properties' | 'physicalId' | 'logicalId' | 'maskSecrets' | 'currentRegion'
   > &
     Pick<UpdatePhasePlanResult, 'newBilling' | 'liveIndexNames'>
-): Promise<void> {
+): Promise<boolean> {
   const { properties, physicalId, logicalId, maskSecrets, currentRegion, newBilling } = scope;
   let indexesReady = false;
   for (const entry of (properties['Replicas'] ?? []) as Array<Record<string, unknown>>) {
@@ -573,6 +555,7 @@ export async function sendNewIndexReads(
       fixed ? { replicaUpdate: fixed } : { region }
     );
   }
+  return indexesReady;
 }
 
 /**

@@ -618,8 +618,9 @@ export async function updatePhaseIndexes(
         `the live indexes' scalable targets. Existing targets are left untouched.`
     );
   }
-  if (!desiredGsiUnusable) {
-    await sendNewIndexReads.call(this, {
+  const indexesReady =
+    !desiredGsiUnusable &&
+    (await sendNewIndexReads.call(this, {
       properties,
       physicalId,
       logicalId,
@@ -627,15 +628,14 @@ export async function updatePhaseIndexes(
       currentRegion,
       newBilling,
       liveIndexNames,
-    });
-  }
+    }));
   if (autoScalingMeaningfulForIndexes) {
     // A GSI created by step 6 above leaves the TABLE ACTIVE while the
     // index itself is still `CREATING`, and application-autoscaling
     // rejects a target whose resource is not ready. Best-effort wait so
     // the index gets its policy on the deploy that adds it rather than
     // on the next one.
-    if (gsiDiff.added.length > 0) {
+    if (gsiDiff.added.length > 0 && !indexesReady) {
       await this.waitForIndexesActive(physicalId, logicalId, { maskSecrets });
     }
     await this.reconcileAutoScalingTargets(

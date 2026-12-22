@@ -368,6 +368,29 @@ describe('a replica deleted by hand (#8889)', () => {
     expect(sent).toEqual([]);
   });
 
+  it.each<[string, Rec]>([
+    ['a changed tag alone', { ...fixed(9), Tags: [{ Key: 'k', Value: 'v' }] }],
+    ['a tag beside a changed read', { ...fixed(8), Tags: [{ Key: 'k', Value: 'v' }] }],
+  ])('%s never reaches a table of the same name there', async (_l, west) => {
+    await expect(update(template(west), template(fixed(9)))).rejects.toThrow(
+      /lists no replica .*Nothing was applied to the table; remove us-west-2 from Replicas/
+    );
+    expect(sent).toEqual([]);
+    expect(mockSend.mock.calls.filter(([, region]) => region === WEST)).toEqual([]);
+  });
+
+  it('on demand, taking it out says so too', async () => {
+    aws.mode = 'PAY_PER_REQUEST';
+    const onDemand = (regions: string[]): Rec => ({
+      ...template(),
+      BillingMode: 'PAY_PER_REQUEST',
+      [WRITE]: undefined,
+      Replicas: regions.map((Region) => ({ Region })),
+    });
+    await update(onDemand([EAST]), onDemand([EAST, WEST]));
+    expect(warned(/lists no replica of .* in us-west-2.*has no replica to delete/)).toBe(1);
+  });
+
   it('a listed one is still deleted', async () => {
     twoRegions();
     await update(template(), template(fixed(9)));
@@ -547,12 +570,60 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     expect(second.leftUnsettled).toBeUndefined();
   });
 
+  it('that switch still knows the starting read when the template drops it', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Read`, '7-40000');
+    refuse = (call) => (call === `DescribeScalableTargets ${WEST}` ? denied() : undefined);
+    const onDemand = {
+      ...template(),
+      BillingMode: 'PAY_PER_REQUEST',
+      [WRITE]: undefined,
+      Replicas: [EAST, WEST].map((Region) => ({ Region })),
+    };
+    const first = await update(onDemand, template(fixed(9)));
+    aws.mode = 'PAY_PER_REQUEST';
+    const again = await update(onDemand, onDemand, nextContext(onDemand, first));
+    expect(again.leftUnsettled).toEqual(['BillingMode']);
+    refuse = () => undefined;
+    const last = await update(onDemand, onDemand, nextContext(onDemand, again));
+    expect(aws.targets.has(`${WEST} table Read`)).toBe(false);
+    expect(last.leftUnsettled).toBeUndefined();
+  });
+
+  it('a target without its policy is removed when the template then drops the scaling', async () => {
+    twoRegions();
+    refuse = (call) => (call === `PutScalingPolicy ${WEST} table Read` ? denied() : undefined);
+    const first = await update(template(scaled(5, 10)), template(fixed(9)));
+    expect(aws.targets.get(`${WEST} table Read`)).toBe('5-10');
+    refuse = () => undefined;
+    // The live read shows a target without its policy as a fixed read.
+    await update(template(fixed(9)), template(fixed(9)), nextContext(template(scaled(5, 10)), first));
+    expect(aws.targets.has(`${WEST} table Read`)).toBe(false);
+  });
+
+  it('a retry reports only what is still left of a path', async () => {
+    twoRegions();
+    const path = 'GlobalSecondaryIndexes.ScalableTargets.us-west-2.Write';
+    aws.targets.set(`${WEST} one Write`, '3-6').set(`${WEST} two Write`, '3-6');
+    refuse = (call) => (call === `DeregisterScalableTarget ${WEST} two Write` ? denied() : undefined);
+    const desired = template(fixed(9));
+    const result = await update(desired, desired, {
+      unsettledProperties: new Set(['GlobalSecondaryIndexes']),
+      unsettledItems: new Map([[path, new Set(['one', 'two'])]]),
+    });
+    expect(result.leftUnsettledItems).toEqual({ [path]: ['two'] });
+  });
+
   it('a refused policy of a declared target is tried again too', async () => {
     twoRegions();
     refuse = (call) => (call === `PutScalingPolicy ${WEST} table Read` ? denied() : undefined);
     const first = await update(template(scaled(5, 10)), template(fixed(9)));
     expect(first.leftUnsettled).toEqual(['Replicas']);
-    expect(first.leftUnsettledItems).toBeUndefined();
+    refuse = () => undefined;
+    const desired = template(scaled(5, 10));
+    await update(desired, template(fixed(9)), nextContext(desired, first));
+    expect(aws.targets.get(`${WEST} table Read`)).toBe('5-10');
+    expect(sent.filter((call) => call.startsWith('Deregister'))).toEqual([]);
   });
 });
 

@@ -34,6 +34,8 @@ import {
   unsettledPropertiesOf,
   unsettledItemsOf,
   leftUnsettledItemsOf,
+  owedItemsOf,
+  unsettledItemsTopKey,
   withLeftUnsettled,
   withUnsettledItems,
   withUnsettledProperties,
@@ -288,8 +290,15 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         },
         (message) => logger.warn(maskSecretsInText(message, secrets))
       );
-      const settled = withUnappliedMarksKept(converged, keptMarks);
-      if (unsettledPropertiesOf(converged).size < unsettledNames.size) {
+      // The revert was not told these, and its read cannot show them.
+      const owed = owedItemsOf(stateResource);
+      const owedNames = [...owed.keys()].map(unsettledItemsTopKey);
+      const settled = withUnsettledItems(
+        withUnsettledProperties(withUnappliedMarksKept(converged, keptMarks), owedNames),
+        owed
+      );
+      const unproven = new Set([...unsettledPropertiesOf(converged), ...owedNames]);
+      if (unproven.size < unsettledNames.size) {
         settledByRevert.set(outcome.logicalId, settled);
       }
     }
