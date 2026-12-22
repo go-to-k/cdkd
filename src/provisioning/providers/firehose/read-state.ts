@@ -21,6 +21,7 @@ import {
   mapIcebergDescriptionToCfn,
   mapHttpEndpointDescriptionToCfn,
 } from './describe-to-cfn.js';
+import { underDeclaredKeys } from '../../readback-key-aliases.js';
 import { SNOWFLAKE_KEY, mapSnowflakeDescriptionToCfn } from './snowflake.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
@@ -49,7 +50,7 @@ export async function readCurrentState(
   this: FirehoseProvider,
   physicalId: string,
   _logicalId: string,
-  _resourceType: string,
+  resourceType: string,
   properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let desc;
@@ -158,7 +159,7 @@ export async function readCurrentState(
     throw err;
   }
 
-  return result;
+  return underDeclaredKeys(resourceType, properties, result);
 }
 
 export function getDriftUnknownPaths(this: FirehoseProvider): string[] {

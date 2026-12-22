@@ -12,19 +12,6 @@ import { failedRollbackTail } from '../../../src/cli/commands/rollback/render.js
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
-/**
- * go-to-k/cdkd#8832: the rollback of a failed access key rotation. The deploy
- * created a new key and updated its readers with the new secret, then another
- * resource failed. A reader's previous value (the old key's secret) is in
- * state only as `***`, and a readable reader's readback returns the NEW
- * secret, so the revert could only "restore" the new secret while the
- * key's reversal deleted the new key: readers left on a deleted key, the run
- * reporting success. Every in-place revert path (the automatic rollback,
- * `cdkd rollback` after `--no-rollback`, a nested child's revert) now refuses
- * that reader's revert, keeps the new key recorded for it, and names the way
- * forward.
- */
-
 const logs = vi.hoisted(() => ({ lines: [] as string[] }));
 vi.mock('../../../src/utils/logger.js', () => {
   const rec = (...a: unknown[]): void => {
@@ -139,7 +126,8 @@ describe('rollback of a failed access key rotation (#8832)', () => {
         ),
       delete: vi.fn().mockResolvedValue(undefined),
       getAttribute: vi.fn(),
-      // SSM returns the parameter's value; Secrets Manager's SecretString is write-only.
+      // As in AWS: SSM returns the parameter's value, while Secrets Manager's SecretString is
+      // write-only.
       readCurrentState: vi
         .fn()
         .mockImplementation((physicalId: string) =>
@@ -279,14 +267,12 @@ describe('rollback of a failed access key rotation (#8832)', () => {
     );
   }
 
-  /** The update calls a rollback made for `id`, after the forward deploy's one. */
   const rollbackUpdatesOf = (id: string): unknown[][] =>
     provider.update.mock.calls.filter((c) => c[0] === id).slice(1);
   const deletedNewKey = (): boolean =>
     provider.delete.mock.calls.some((c) => c[0] === 'Key' && c[1] === 'AKIANEWEXAMPLE');
 
   function expectKeptForReaders(final: StackState, readers: readonly string[]): void {
-    // The new key stays recorded; the old one is left for the next deploy to delete.
     expect(final.resources['Key']!.physicalId).toBe('AKIANEWEXAMPLE');
     const superseded = (final as { supersededResources?: Array<{ state: ResourceState }> })
       .supersededResources;
@@ -304,8 +290,6 @@ describe('rollback of a failed access key rotation (#8832)', () => {
   it('automatic rollback: a readable reader is not re-sent the new secret and the new key is kept', async () => {
     const err = await deploy(['Param']);
     expect(err).toBeDefined();
-    // Before the fix: the revert read the NEW secret back from SSM, re-sent it,
-    // reported success, and the key's reversal deleted the new key.
     expect(rollbackUpdatesOf('Param')).toEqual([]);
     expect(deletedNewKey()).toBe(false);
     expectKeptForReaders(saves.at(-1)!, ['Param']);
@@ -348,12 +332,6 @@ describe('rollback of a failed access key rotation (#8832)', () => {
     };
   }
 
-  /**
-   * `cdkd rollback` after `--no-rollback`, and a nested child's revert, which
-   * replays the child's journal through the same `replayRollback`: the
-   * reader's record and its journaled baseline both hold `***`, which the
-   * classifier read as already reverted.
-   */
   async function replayFromJournal(
     ctxExtra: Partial<RollbackExecutorContext>
   ): Promise<{ failures: number }> {
@@ -380,8 +358,6 @@ describe('rollback of a failed access key rotation (#8832)', () => {
     const refusal = logs.lines.find((l) => l.includes('Cannot roll Param back'))!;
     expect(refusal).toContain('--orphan');
     expect(logs.lines.some((l) => l.includes('Not re-adopting the surviving old Key'))).toBe(true);
-    // Both failures are permanent: the command's closing line names the deploy
-    // forward, never a re-run that would refuse the same way.
     const tail = failedRollbackTail(STACK, 'us-east-1', [], failures);
     expect(tail).not.toContain('re-run the rollback');
     expect(tail).toContain('cdkd deploy');
@@ -398,8 +374,6 @@ describe('rollback of a failed access key rotation (#8832)', () => {
     expect(refusal).not.toContain('--orphan');
   });
   it('--revert-failed: a failed reader update AWS rejected is re-sent what AWS holds, and the rotation reverses', async () => {
-    // The reader's update failed, so AWS still holds the old key's secret: the
-    // readback restores it, and the new key may go.
     const OLD = 'previousSecretValueEXAMPLEonlyForTests002';
     provider.update.mockImplementation((logicalId: string, physicalId: string) =>
       logicalId === 'Param' && provider.update.mock.calls.length === 1

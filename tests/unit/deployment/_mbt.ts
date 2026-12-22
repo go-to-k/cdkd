@@ -92,8 +92,8 @@ export const VOCABULARY: Record<'journal' | 'segments' | 'traits' | 'dag', Recor
     Skip: 'abstract: a node whose dependency failed is never started',
     CallOK: 'effect: the scheduled point of the create call returning its id',
     Complete:
-      'S10: abstract (with no post-create await, the node completes in the turn its call returned); S10w: the scheduled point of the post-create window (create.ts:347) ending',
-    Record: 'abstract: the create is recorded in newResources in the turn its call returned (create.ts:276-321)',
+      'S10: abstract (with no post-create await, the node completes in the turn its call returned); S10w: the scheduled point of the post-create window (create.ts#provisionCreate) ending',
+    Record: 'abstract: the create is recorded in newResources in the turn its call returned (create.ts#provisionCreate)',
     'Fail:called':
       'S10: abstract (the create call already returned with failWithId: it threw then); S10w after its record: the window rejects',
     'Fail:made': 'effect: the create call returning, failing with the id it made (failWithId)',

@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import type { Construct } from 'constructs';
 
@@ -12,10 +13,11 @@ export class GcCustomAssetNamesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    new lambda.Function(this, 'Handler', {
+    const journalMode = process.env['CDKD_TEST_UPDATE'] === 'journal';
+    const fn = new lambda.Function(this, 'Handler', {
       runtime: lambda.Runtime.PYTHON_3_13,
       handler: 'index.handler',
-      code: lambda.Code.fromAsset('lambda'),
+      code: lambda.Code.fromAsset(journalMode ? 'lambda-v2' : 'lambda'),
       environment: {
         GC_INTEG_UPPER_DIGEST_REF: process.env['GC_INTEG_UPPER_DIGEST_REF'] ?? 'unset',
         GC_INTEG_DUALSTACK_FIPS_TAG_REF:
@@ -35,5 +37,20 @@ export class GcCustomAssetNamesStack extends cdk.Stack {
           process.env['GC_INTEG_S3_URI_BUCKETCASE_REF'] ?? 'unset',
       },
     });
+
+    if (journalMode) {
+      // Fails after the function's code update, so the v1 asset is named only by the rollback journal.
+      const failing = new iam.Role(this, 'FailingRole', {
+        assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+        managedPolicies: [
+          iam.ManagedPolicy.fromManagedPolicyArn(
+            this,
+            'MissingPolicy',
+            'arn:aws:iam::aws:policy/CdkdGcIntegPolicyThatDoesNotExist'
+          ),
+        ],
+      });
+      failing.node.addDependency(fn);
+    }
   }
 }

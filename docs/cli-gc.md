@@ -55,9 +55,11 @@ the job of `cdk gc`, which in turn cannot reach cdkd-owned storage.
 | [Abandoned custom-resource response placeholders](#custom-resource-response-placeholders) | The state bucket | The whole account |
 | [Orphaned wait condition signal objects](#wait-condition-signal-objects) | The state bucket | The whole account |
 
-An asset is unreferenced when no state file in the state bucket mentions it.
-gc reads every state file, so it sees the stacks deployed under any
-`--state-prefix`, and nested stacks as well.
+An asset is unreferenced when no state file and no pending rollback journal
+in the state bucket mentions it. gc reads every one, so it sees the stacks
+deployed under any `--state-prefix`, and nested stacks as well. The journal
+holds what a [`cdkd rollback`](cli-rollback.md) would restore, so an asset a
+failed deploy replaced stays protected until the rollback runs.
 [What counts as a reference](#what-counts-as-a-reference) lists the forms it
 recognizes.
 
@@ -91,8 +93,23 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
 - **A stack is locked.** Any stack lock in the state bucket aborts the run,
   and gc lists the locked stacks. A deploy in progress may have published
   assets that its state does not record yet.
-- **A state file cannot be read.** A state file that is not valid JSON aborts
-  the run, because gc cannot know what that file references.
+- **A deploy or rollback ran during the scan.** gc lists the state bucket
+  before and after reading it. A lock seen in either listing, or a state file or
+  rollback journal that appeared, disappeared or was rewritten in between,
+  aborts the run (`GC_LOCKED` for a lock alone, else `GC_STATE_CHANGED`): such a
+  run can move an asset between a
+  stack's state and its journal while gc reads them. Run gc again.
+- **Another gc or a deploy ran during the prompt.** After the confirmation and
+  before deleting, gc marks the region's deletion window `running` in the state
+  bucket (see [Deploys that use the storage](#deploys-that-use-the-storage)). A
+  second gc or [`cdkd bootstrap --destroy`](cli-bootstrap-teardown.md) whose
+  marker was renewed recently refuses the run (`GC_CONCURRENT_RUN`). gc then lists the
+  state bucket again and compares it with the scan's listing, so a deploy that
+  started or finished while the prompt waited aborts the run, as above. Last,
+  gc lists its candidates again and keeps any one uploaded again since the plan.
+- **A state file cannot be read.** A state file or rollback journal that is
+  not valid JSON aborts the run, because gc cannot know what that file
+  references.
 - **An item is recent.** gc keeps an object or image newer than
   `--older-than`, even when it is unreferenced. This protects publishes in
   progress and the assets a recent rollback may need.
@@ -114,6 +131,45 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
   the cutoff is kept.
 - **A region with no asset storage.** The lock check runs before gc reads the
   region's bootstrap marker, so it applies in such a region too.
+
+### Deploys that use the storage
+
+A deploy uploads its assets, or finds them already in the storage, and takes
+its stack lock only after publishing every asset. gc can scan in between, see
+an asset as unreferenced and delete it, even one the deploy just uploaded when
+`--older-than` is short. The deletion window closes that gap:
+
+| Step | gc | The deploy |
+| --- | --- | --- |
+| Before deleting | Writes `_cdkd-gc/<region>.json` in the state bucket as `running`, refusing a second live run. | — |
+| While deleting | Renews the marker between delete batches, and stops deleting before the marker could look abandoned. | Waits while the marker is `running` and was renewed recently. |
+| After deleting | Writes the marker `done`, also when the run fails, and removes its earlier versions. When a call timed out, S3 may still complete it, so the marker stays `running` and ends after 5 minutes instead. | Checks again that each asset it uses still exists. |
+
+Every deploy that uses the region's cdkd asset storage reads the marker with
+one request beside its state read. A deploy with no asset there makes no
+extra call. The deploy compares the marker's times with S3's own clock, read
+from the response's `Date` header, so a skewed local clock cannot shorten the
+wait. Where a response carries no `Date` header, the local clock is used.
+
+gc and `bootstrap --destroy` abort any one S3 or ECR call that takes over 30
+seconds, and stop deleting once their last renewal is too old for a call to
+finish before the marker could look abandoned.
+
+- **An asset is gone.** The deploy refuses before it provisions anything
+  (`ASSET_DELETED_BY_GC`). Running the deploy again uploads the asset.
+- **The marker cannot be read.** The deploy keeps waiting while a run it saw
+  is still deleting. Otherwise it reads the marker again a few times, then
+  refuses (`ASSET_STORAGE_GC_MARKER_UNREADABLE`).
+- **Reading the marker is denied.** The deploy warns once per region and
+  continues without the wait or the check, so it has no protection against a
+  concurrent gc there. Grant `s3:GetObject` on
+  [`_cdkd-gc/*`](state-management-backup-and-security.md#a-policy-scoped-to-one-state-prefix),
+  and `s3:ListBucket` on the bucket (without it a missing marker reads as denied
+  too), to turn the check on. The warning appears once per run.
+- **A run died.** A marker left `running` and not renewed for 5 minutes
+  counts as ended, and the deploy checks its assets.
+- **Ctrl-C while waiting.** The deploy stops within a second, a marker read
+  in flight included, and releases its stack lock.
 
 ## Which region is collected
 
@@ -143,8 +199,9 @@ names. Custom names therefore work.
 
 gc looks for references in each resource's recorded properties and
 attributes, and in the stack's outputs. In the state file those are the
-`properties`, `observedProperties`, `attributes` and `outputs` fields. An
-asset is protected when it appears there in any of these forms:
+`properties`, `observedProperties`, `attributes` and `outputs` fields. A
+pending rollback journal is read whole. An asset is protected when it appears
+there in any of these forms:
 
 | Form | Example |
 | --- | --- |
@@ -287,8 +344,10 @@ checks the locks again after reading the state files.
 
 | Refusal | When |
 | --- | --- |
-| `GC_LOCKED` | A stack in the state bucket holds an active lock. Wait for it, or clear a stale one with [`cdkd force-unlock`](cli-force-unlock.md). |
-| `GC_STATE_UNREADABLE` | A state file is not valid JSON, or a wait condition sweep cannot walk it, so its references cannot be read. Repair or remove it, then run again. |
+| `GC_LOCKED` | A stack in the state bucket holds an active lock, before or right after gc's scan, or after the prompt. Wait for it, or clear a stale one with [`cdkd force-unlock`](cli-force-unlock.md). |
+| `GC_STATE_CHANGED` | A deploy or rollback ran while gc scanned the state bucket or waited at the prompt. Nothing was deleted; run gc again. |
+| `GC_CONCURRENT_RUN` | Another `cdkd gc` or `cdkd bootstrap --destroy` is deleting from this region's asset storage. Run gc again once it finished. |
+| `GC_STATE_UNREADABLE` | A state file or rollback journal is not valid JSON, or a wait condition sweep cannot walk it, so its references cannot be read. Repair or remove it, then run again. |
 | `ASSET_STORAGE_FOREIGN_BUCKET` | The asset bucket exists but is not owned by this account, or access is denied. Nothing is touched. |
 | `GC_DELETE_FAILED` | One or more objects or images could not be deleted. |
 | `NON_INTERACTIVE_CONFIRM` | The confirmation prompt was reached without a terminal. Pass `-y` / `--yes`, or `--dry-run` to report only. |
@@ -299,6 +358,6 @@ checks the locks again after reading the state files.
 ## Related
 
 - [`cdkd bootstrap`](cli-bootstrap.md): creates the storage this command collects
-- [`cdkd rollback`](cli-rollback.md): the replay whose asset references the age guard protects
+- [`cdkd rollback`](cli-rollback.md): the replay whose pending journal gc reads for asset references
 - [State Store](state-management.md): the state bucket, its layout and the least-privilege policy
 - [CLI Reference](cli-reference.md): every command and the shared options

@@ -28,6 +28,8 @@
      src/deployment/rollback-executor/credential-hold.ts
      src/deployment/deploy-engine/credential-held-superseded.ts
      src/deployment/deploy-engine/credential-sends.ts
+     src/deployment/credential-whole-writes.ts
+     src/provisioning/sent-whole-values.ts
      src/deployment/rollback-executor/readopt-keep.ts
 
    Code map:

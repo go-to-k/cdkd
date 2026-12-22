@@ -14,7 +14,8 @@ command's own page.
 
 References are collected from each resource's `properties`,
 `observedProperties` and `attributes`, and from the stack `outputs`, of every
-state file in the bucket.
+state file in the bucket, and from the whole body of every pending
+`rollback-journal.json`.
 
 - `{S3Bucket, S3Key}` / `{Bucket, Key}` pairs (Lambda `Code` and similar), and
   any other object shape carrying the asset bucket name as a value. Every

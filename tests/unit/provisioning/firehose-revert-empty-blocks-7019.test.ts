@@ -57,7 +57,6 @@ const PROCESSING = {
   ],
 };
 
-// The template a CDK L2 `S3Bucket` destination synthesizes, as recorded.
 const TEMPLATE = {
   BucketARN: BUCKET,
   RoleARN: ROLE,
@@ -65,10 +64,7 @@ const TEMPLATE = {
   BufferingHints: { IntervalInSeconds: 300, SizeInMBs: 5 },
 };
 
-// What `readCurrentState` emits for that stream after an out-of-band
-// BufferingHints change, with the baseline's value overlaid: the shape
-// `drift --revert` hands to `update()`. The four `{}` blocks are the
-// readback's placeholders for blocks AWS reports none of.
+// The `{}` blocks are the readback's placeholders for blocks AWS reports none of.
 const REVERT_DESIRED = {
   BucketARN: BUCKET,
   RoleARN: ROLE,
@@ -131,14 +127,12 @@ async function revert(desired: Record<string, unknown>): Promise<Record<string, 
 describe('FirehoseProvider.update — the readback placeholders a drift revert sends back (#7019)', () => {
   it('sends nothing for an empty block the live stream has none of', async () => {
     const sent = await revert(REVERT_DESIRED);
-    // Measured: AWS refuses `S3BackupUpdate: {}` ("Bucket ARN is required"),
-    // reads `DataFormatConversionConfiguration: {}` as enabled, and writes
-    // explicit disabled defaults for the other two.
+    // AWS refuses `S3BackupUpdate: {}` and reads `DataFormatConversionConfiguration: {}` as
+    // enabled.
     expect(sent).not.toHaveProperty('S3BackupUpdate');
     expect(sent).not.toHaveProperty('DataFormatConversionConfiguration');
     expect(sent).not.toHaveProperty('ProcessingConfiguration');
     expect(sent).not.toHaveProperty('DynamicPartitioningConfiguration');
-    // The drifted member still reaches AWS.
     expect(sent['BufferingHints']).toEqual({ SizeInMBs: 5, IntervalInSeconds: 300 });
     expect(sent['BucketARN']).toBe(BUCKET);
   });
@@ -150,7 +144,7 @@ describe('FirehoseProvider.update — the readback placeholders a drift revert s
     const sent = await revert(REVERT_DESIRED);
     expect(sent['ProcessingConfiguration']).toEqual({ Enabled: false });
     expect(sent['DataFormatConversionConfiguration']).toEqual({ Enabled: false });
-    // Dynamic partitioning cannot be switched on a live stream either way.
+    // Dynamic partitioning cannot be switched on a live stream.
     expect(sent).not.toHaveProperty('DynamicPartitioningConfiguration');
   });
 
@@ -195,7 +189,6 @@ describe('FirehoseProvider.spellUnsetAsBaseline — a disabled ExtendedS3 block 
   };
 
   it('reads a block holding Enabled: false and only AWS fills as {}', () => {
-    // Measured read-back after `UpdateDestination` disabled each block.
     expect(
       spelled(PLACEHOLDERS, {
         BucketARN: BUCKET,

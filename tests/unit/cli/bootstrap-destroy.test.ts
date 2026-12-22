@@ -37,6 +37,12 @@ const {
   };
 });
 
+vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/state/gc-marker.js')>()),
+  readGcMarker: vi.fn(async () => null),
+  writeGcMarker: vi.fn(async () => ({ etag: '"gc-marker"' })),
+}));
+
 vi.mock('../../../src/utils/bucket-region-client.js', () => ({
   rebuildClientForBucketRegion: mockRebuildClient,
 }));
@@ -107,6 +113,12 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
       const keys = (await stateBackendMocks.listRawKeys(prefix)) as string[];
       return keys.filter((k) => !deletedKeys.has(k));
     },
+    listRawObjects: async (prefix: string) => {
+      const keys = ((await stateBackendMocks.listRawKeys(prefix)) ?? []) as string[];
+      return keys
+        .filter((k) => !deletedKeys.has(k))
+        .map((key) => ({ key, lastModified: new Date(0), size: 1, etag: '"e"' }));
+    },
     deleteRawObjects: async (keys: string[]): Promise<void> => {
       for (const k of keys) deletedKeys.add(k);
       await stateBackendMocks.deleteRawObjects(keys);
@@ -116,6 +128,8 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
       keys: string[],
       options?: Record<string, unknown>
     ): Promise<void> => {
+      // The gc marker's own purge (go-to-k/cdkd#8870) is not the bootstrap marker's.
+      if (keys.every((k) => k.startsWith('_cdkd-gc/'))) return;
       callLog.push('state:purgeNoncurrentVersions');
       await stateBackendMocks.purgeNoncurrentVersions(keys, options);
     },

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vite-plus/test';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript-v6';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SPECS = join(repoRoot, 'specs', 'tla');
@@ -29,8 +30,40 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${body}$`);
 }
 
-const LISTED = /(?<![\w./-])((?:src|docs|tests)\/[\w./-]+\.(?:ts|md))/g;
-const SHORT = /(?<![\w./-])([\w./-]+\.ts):\d/g;
+const LISTED = /(?<![\w./-])((?:src|docs|tests)\/[\w./-]+\.(?:ts(?![\w#])|md(?!\w)))/g;
+const CITATION = /(?<![\w./#-])([\w./-]+\.ts)?#([A-Za-z_$][\w$]*)/g;
+const MALFORMED_CITATION = /\.ts#(?![A-Za-z_$])|(?<![\w])#[A-Za-z_$][\w$]*\.+\w+|\.ts#[\w$]+\.+\w+/g;
+const LINE_CITATION = /\.(?:ts|md):\d|#\w+:\d|(?<=[\s(]):\d+|, (?!20\d\d-\d\d\b)\d{2,}-\d{2,}(?!\d| s\b)/g;
+
+const identifiers = new Map<string, Set<string>>();
+function identifiersOf(path: string): Set<string> {
+  let found = identifiers.get(path);
+  if (!found) {
+    const names = (found = new Set<string>());
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node)) names.add(node.text);
+      ts.forEachChild(node, visit);
+    };
+    const text = readFileSync(join(repoRoot, path), 'utf8');
+    visit(ts.createSourceFile(path, text, ts.ScriptTarget.Latest));
+    identifiers.set(path, found);
+  }
+  return found;
+}
+
+const matches = (path: string, cited: string): boolean =>
+  path === cited || path.endsWith(`/${cited}`);
+
+function badCitations(text: string, listed: readonly string[]): string[] {
+  const unresolved = [...text.matchAll(CITATION)]
+    .filter(([, file, symbol]) => {
+      const files = listed.filter((p) => p.endsWith('.ts') && (!file || matches(p, file)));
+      if (file && files.length !== 1) return true;
+      return !files.some((p) => identifiersOf(p).has(symbol!));
+    })
+    .map((m) => m[0]);
+  return [...(text.match(LINE_CITATION) ?? []), ...(text.match(MALFORMED_CITATION) ?? []), ...unresolved];
+}
 
 describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
   const models = tlaFiles(SPECS).filter((p) => !p.endsWith('Trace.tla') && !p.endsWith('MC.tla'));
@@ -54,11 +87,13 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'esm-residue/CdkdEsmResidue.tla',
       'failed-create-recovery/CdkdFailedCreateRecovery.tla',
       'failed-update-revert/CdkdFailedUpdateRevert.tla',
+      'gc-scan/CdkdGcScan.tla',
       'global-table-capacity/CdkdGlobalTableCapacity.tla',
       'journal/CdkdJournal.tla',
       'kms-pending-deletion/CdkdKmsPendingDeletion.tla',
       'late-apply/CdkdLateApply.tla',
       'lock/CdkdLock.tla',
+      'lost-child-readers/CdkdLostChildReaders.tla',
       'managed-stack-settle/CdkdManagedStackSettle.tla',
       'nat-clear/CdkdNatClear.tla',
       'observed-restore/CdkdObservedRestore.tla',
@@ -95,15 +130,48 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       expect(outside, 'listed files no tla-sync.include glob matches').toEqual([]);
     });
 
-    it(`${name}: every short citation resolves to a listed file`, () => {
-      const unresolved = [...new Set([...text.matchAll(SHORT)].map((m) => m[1]!))].filter(
-        (cite) => !listed.some((p) => p === cite || p.endsWith(`/${cite}`))
-      );
-      expect(unresolved, 'add the full path to the model header\'s "Cited files" block').toEqual(
-        []
-      );
+    it(`${name}: every citation names a symbol of a listed file, never a line`, () => {
+      expect(
+        badCitations(text, listed),
+        'cite `file.ts#symbol`: an identifier in the code of the one listed file it matches'
+      ).toEqual([]);
     });
   }
+
+  it('sees both citation forms', () => {
+    const all = tlaFiles(SPECS).flatMap((p) => [...readFileSync(p, 'utf8').matchAll(CITATION)]);
+    expect(all.filter((m) => m[1]).length).toBeGreaterThan(400);
+    expect(all.filter((m) => !m[1]).length).toBeGreaterThan(20);
+  });
+
+  it.each([
+    'dag-executor.ts:194',
+    'dag-executor.ts#dispatch, 209-213',
+    'dag-executor.ts#dispatch:209',
+    'dag-executor.ts#dispatch and :7',
+    'docs/provider-rules.md:412',
+    'dag-executor.ts# dispatch',
+    'dag-executor.ts#noSuchName',
+    'dag-executor.ts#dispatch.push',
+    'dag-executor.ts#dispatch..missing',
+    '#dispatch.push',
+    'executor.ts#dispatch',
+    'dag-executor.ts#failed',
+    '#noSuchName',
+  ])('refuses %s', (cite) => {
+    expect(badCitations(`(${cite})`, ['src/deployment/dag-executor.ts'])).not.toEqual([]);
+  });
+
+  it('refuses a file name two listed files share', () => {
+    const files = ['kinesis', 'stepfunctions'].map((d) => `src/provisioning/providers/${d}/update.ts`);
+    expect(badCitations('update.ts#update', files)).toEqual(['update.ts#update']);
+    expect(badCitations('kinesis/update.ts#update', files)).toEqual([]);
+  });
+
+  it('accepts a symbol, a repeated file, a date, a version and a duration', () => {
+    const text = '(dag-executor.ts#dispatch, #halted, 2026-12-18, #8750, `:2`, 13-43 s)';
+    expect(badCitations(text, ['src/deployment/dag-executor.ts'])).toEqual([]);
+  });
 
   it('every include glob matches at least one file (no stale entry)', () => {
     const stale = globs

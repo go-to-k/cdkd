@@ -16,75 +16,41 @@ import { containsCreateOnlyCredential } from './secret-redaction/create-only-cre
 import type { RedactedAttributeRead } from './intrinsic-resolver/context/refusals.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 
-/**
- * A read of a create-only credential (`create-only-credential-attributes.ts`)
- * by a resource this deploy creates or updates (go-to-k/cdkd#8832). In
- * {@link CreateOnlyCredentialFindings.unavailable}, its producer's record holds
- * only the mask and this deploy does not create the credential again: the
- * provision would read the mask and refuse, after earlier resources were
- * written. In {@link CreateOnlyCredentialFindings.identity}, the read feeds a
- * create-only property of its consumer (whatever the producer's state).
- */
 export interface CreateOnlyCredentialRead {
   consumer: string;
   producer: string;
   producerType: string;
   attribute: string;
-  /** The consumer's top-level property the read sits in. */
   property: string;
 }
 
-/** What {@link findCreateOnlyCredentialReads} found in one plan. */
 export interface CreateOnlyCredentialFindings {
-  /** Reads that need a value no one holds: refused. */
   unavailable: CreateOnlyCredentialRead[];
-  /** Reads feeding a create-only property of the consumer: refused. */
   identity: CreateOnlyCredentialRead[];
   /**
-   * Reader UPDATEs allowed with the credential unread: consumer -> the
-   * top-level properties holding the read, each proven unchanged and never
-   * sent by the route (today only an `AWS::SecretsManager::Secret`'s
-   * `SecretString` on the SDK provider, which skips an unchanged value).
+   * Reader UPDATEs allowed without the credential: the property is proven unchanged and the route
+   * never sends it.
    */
   unsentUpdates: Map<string, ReadonlySet<string>>;
 }
 
-/** The one consumer type and property whose unchanged value a route never re-sends. */
 const UNSENT_WHEN_UNCHANGED: Readonly<Record<string, string>> = {
-  // `changedSecretValue` (providers/secretsmanager-secret/secret-value.ts)
-  // omits `SecretString` equal to the previous value; `UpdateSecret` merges.
+  // `changedSecretValue` omits an unchanged `SecretString`, and `UpdateSecret` merges.
   'AWS::SecretsManager::Secret': 'SecretString',
 };
 
 /**
- * Every create-only credential read of the plan, from state and the template
- * only. A reference under an `Fn::If` follows the branch its evaluated
- * condition selects (both branches when the condition is not known). A
- * producer the plan creates or certainly replaces (its new credential is in
- * hand) is no unavailable read, nor is a record still holding the plaintext
- * (written before go-to-k/cdkd#8832; this deploy's save masks it). A producer
- * replacement the plan only MAY make (a ceiling) is not counted as made.
- *
- * A reader CREATE or replacement needs the value; so does an UPDATE, unless
- * the read is the WHOLE value of the one property its route leaves unsent
- * when unchanged (`UNSENT_WHEN_UNCHANGED`), that property is unchanged (no diff
- * row, and the record holds it masked with both its text and input
- * fingerprints, go-to-k/cdkd#4451/#4543, so `***` == `***` is not the proof),
- * the record is on the SDK route, and `routesToSdk` says the update is too.
+ * A ceiling ("may") replacement doesn't count as recreating the producer; `***` == `***` is not
+ * proof that a property is unchanged.
  */
 export async function findCreateOnlyCredentialReads(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   resources: Readonly<Record<string, ResourceState>>;
   template: CloudFormationTemplate;
-  /** `--recreate-via-*` targets: re-created, so each is a replacement. */
   recreateTargets?: ReadonlySet<string> | undefined;
-  /** The evaluated conditions; a name absent here is not known. */
   conditions?: Readonly<Record<string, boolean>> | undefined;
-  /** Bound parameter values, for an attribute name spelled as a `Ref`. */
   parameters?: Readonly<Record<string, unknown>> | undefined;
-  /** Whether the consumer's update goes to its SDK provider; absent: not proven. */
   routesToSdk?: ((consumer: string) => boolean) | undefined;
-  /** Create-only paths of a type (default: cache or committed snapshot, else a lookup). */
   createOnlyPaths?: (resourceType: string) => Promise<ReadonlyArray<readonly string[]>>;
 }): Promise<CreateOnlyCredentialFindings> {
   const findings: CreateOnlyCredentialFindings = {
@@ -101,7 +67,6 @@ export async function findCreateOnlyCredentialReads(input: {
         : undefined);
     return createOnlyCredentialAttributesOf(type);
   };
-  // Performance: no credential producer anywhere, nothing to walk.
   if (
     !Object.keys(definitions).some((id) => credentialsOf(id).length > 0) &&
     !Object.keys(input.resources).some((id) => credentialsOf(id).length > 0)
@@ -134,8 +99,6 @@ export async function findCreateOnlyCredentialReads(input: {
       property: site.path[0] ?? '',
     });
 
-    // Item 9: a create-only property names the resource; built from the
-    // secret, it puts the secret into the physical id / ARN.
     const createOnly = await pathsOf(change.resourceType);
     for (const site of sites) {
       if (createOnly.some((path) => pathsOverlap(path, site.path))) {
@@ -176,9 +139,6 @@ export async function findCreateOnlyCredentialReads(input: {
 async function defaultCreateOnlyPaths(
   resourceType: string
 ): Promise<ReadonlyArray<readonly string[]>> {
-  // The diff's own lookup settled the cache for every changed type, and the
-  // committed snapshot covers every registry type: a live lookup happens
-  // only for a type newer than both, and only for a credential reader.
   return (
     (await cachedCreateOnlyPropertyPaths(resourceType)) ?? getCreateOnlyPropertyPaths(resourceType)
   );
@@ -211,12 +171,6 @@ function pushOnce(list: CreateOnlyCredentialRead[], read: CreateOnlyCredentialRe
   list.push(read);
 }
 
-/**
- * Whether the producer's record holds the credential only masked and the plan
- * does not create it again. A CEILING replacement is not a replacement here
- * (go-to-k/cdkd#8832 review): only {@link updateReplacesForCertain}, the
- * verdict the engine's label and `cdkd diff` share, is.
- */
 function producerHoldsOnlyMask(
   site: CredentialReadSite,
   input: {
@@ -238,18 +192,11 @@ function producerHoldsOnlyMask(
   return recorded === undefined || holdsMaskLeaf(recorded);
 }
 
-/**
- * The allowed reader UPDATE (maintainer decision on go-to-k/cdkd#8832): every
- * masked read sits in `unsentKey`, nothing else in it reads a credential the
- * plan supplies afresh, the property is unchanged by proof rather than by an
- * equal mask, the update replaces nothing, and it goes to the SDK provider.
- */
 function readerUpdateLeavesUnsent(args: {
   consumer: string;
   change: ResourceChange;
   record: ResourceState;
   unsentKey: string;
-  /** The template's value of `unsentKey`. */
   templateValue: unknown;
   sites: readonly CredentialReadSite[];
   masked: readonly CredentialReadSite[];
@@ -261,16 +208,11 @@ function readerUpdateLeavesUnsent(args: {
   if (args.routesToSdk?.(args.consumer) !== true) return false;
   if (change.providerReplacement !== undefined) return false;
   const rows = change.propertyChanges ?? [];
-  // Any replacement row, a ceiling included: a replacement re-sends the bag.
   if (rows.some((pc) => pc.requiresReplacement)) return false;
   if (args.masked.some((site) => site.path[0] !== unsentKey)) return false;
-  // Only the WHOLE value read from the key: the provision compares the value
-  // it resolves (the mask) with the record's (the mask) and leaves it unsent.
-  // A value built around the read (an `Fn::Join` JSON) resolves to a string
-  // embedding the mask, which the record holds masked whole, so the provision
-  // would see it moved and refuse mid-deploy: refused here instead.
+  // Only the WHOLE value may be left unsent: a value built around the mask compares as changed and
+  // is refused mid-deploy.
   if (!isWholeCredentialRead(args.templateValue, args.masked)) return false;
-  // A credential supplied afresh in the same property changes its value.
   if (args.sites.some((site) => site.path[0] === unsentKey && !args.masked.includes(site))) {
     return false;
   }
@@ -283,7 +225,6 @@ function readerUpdateLeavesUnsent(args: {
   );
 }
 
-/** Whether `value` is exactly one `Fn::GetAtt` of a masked credential read. */
 function isWholeCredentialRead(value: unknown, masked: readonly CredentialReadSite[]): boolean {
   if (!isPlainRecord(value) || Object.keys(value).length !== 1) return false;
   const read = getAttOperand(value['Fn::GetAtt'], undefined);
@@ -303,11 +244,6 @@ function topLevelKeyOf(path: string): string {
   return cut < 0 ? path : path.slice(0, cut);
 }
 
-/**
- * Whether a schema create-only path and a read's property path meet: one is a
- * prefix of the other (a read inside the create-only property, or a value
- * built around it). `*` and array indexes match any segment.
- */
 function pathsOverlap(createOnly: readonly string[], read: readonly string[]): boolean {
   const n = Math.min(createOnly.length, read.length);
   if (n === 0) return false;
@@ -320,7 +256,6 @@ function pathsOverlap(createOnly: readonly string[], read: readonly string[]): b
   return true;
 }
 
-/** The refusal text for {@link CreateOnlyCredentialFindings.unavailable}. */
 export function renderCreateOnlyCredentialReads(
   reads: readonly CreateOnlyCredentialRead[]
 ): string {
@@ -341,7 +276,6 @@ export function renderCreateOnlyCredentialReads(
   );
 }
 
-/** The refusal text for {@link CreateOnlyCredentialFindings.identity}. */
 export function renderCredentialIdentityReads(reads: readonly CreateOnlyCredentialRead[]): string {
   const lines = reads.map(
     (read) =>
@@ -357,18 +291,12 @@ export function renderCredentialIdentityReads(reads: readonly CreateOnlyCredenti
   );
 }
 
-/**
- * The reader UPDATEs a plan allowed without the credential
- * ({@link CreateOnlyCredentialFindings.unsentUpdates}), per engine and stack,
- * for the provision's backstop (`refuseRedactedAttributeReads`). Weakly keyed
- * by the engine, so a run holds nothing after it.
- */
+/** Weakly keyed by engine so a run holds nothing afterwards. */
 const unsentApprovals = new WeakMap<
   object,
   Map<string, ReadonlyMap<string, ReadonlySet<string>>>
 >();
 
-/** Records the plan's allowed reader UPDATEs, replacing the stack's previous ones. */
 export function recordUnsentCredentialUpdates(
   engine: object,
   stackName: string,
@@ -382,7 +310,6 @@ export function recordUnsentCredentialUpdates(
   byStack.set(stackName, approvals);
 }
 
-/** The properties the plan allowed `logicalId`'s update to leave unsent, if any. */
 export function unsentCredentialKeysOf(
   engine: object,
   stackName: string,
@@ -395,21 +322,13 @@ export function unsentCredentialKeysOf(
 export interface CredentialReadSite {
   producer: string;
   attribute: string;
-  /**
-   * The property path down to the first intrinsic (`*` for an array index);
-   * `path[0]` is the top-level property.
-   */
+  /** `*` stands for an array index; `path[0]` is the top-level property. */
   path: string[];
   /** The value at `path` is exactly the credential: a `Fn::GetAtt` under plain objects only. */
   bare: boolean;
 }
 
-/**
- * Every create-only credential read in `properties`: `Fn::GetAtt` in either
- * spelling, an `Fn::Sub` placeholder the variable map does not shadow, and an
- * attribute name given by a `Ref` to a bound parameter. An attribute name the
- * plan cannot resolve counts as a read of every credential of the producer.
- */
+/** An unresolvable attribute name counts as reading every credential of the producer. */
 export function credentialReadSites(
   properties: unknown,
   ctx: {
@@ -483,10 +402,6 @@ export function credentialReadSites(
   return out;
 }
 
-/**
- * The branches of `Fn::If [cond, a, b]` the plan takes: the one an evaluated
- * condition selects, else both.
- */
 function walkIf(
   operand: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined,
@@ -509,11 +424,6 @@ function walkIf(
   visit(whenFalse);
 }
 
-/**
- * The `[producer, attribute]` of an `Fn::GetAtt` operand; `attribute`
- * undefined when it is an intrinsic the plan cannot bind (every credential of
- * the producer is then assumed read).
- */
 function getAttOperand(
   operand: unknown,
   parameters: Readonly<Record<string, unknown>> | undefined
@@ -541,11 +451,6 @@ function getAttOperand(
   return { producer: operand[0], attribute: undefined };
 }
 
-/**
- * The dotted `${A.B}` placeholders of an `Fn::Sub` that read an attribute: a
- * name the variable map defines is that variable (CloudFormation's
- * precedence), and `${!...}` is a literal.
- */
 function subPlaceholderReads(operand: unknown): Array<[string, string]> {
   const text = Array.isArray(operand) ? operand[0] : operand;
   if (typeof text !== 'string') return [];
@@ -572,35 +477,19 @@ function dottedRead(text: string): [string, string] | undefined {
   return [text.slice(0, dot), text.slice(dot + 1)];
 }
 
-/** A cross-stack read this plan would serve only the mask (go-to-k/cdkd#8832). */
 export interface MaskedCrossStackRead {
   consumer: string;
-  /** The read's masked description, as the provision's refusal renders it. */
   display: string;
-  /** The nested stack row whose `Outputs.<Key>` it reads, for that read. */
   nestedRow?: string;
-  /** A credential this run serves feeding a create-only property (`display` is its path). */
   identity?: true;
 }
 
-/**
- * Every `Fn::ImportValue` / `Fn::GetStackOutput` of a resource this plan
- * creates or updates that would resolve to the mask: the producing stack
- * recorded only `***` (an access key's secret, a `NoEcho` value) and this
- * process did not produce the value again. Resolved through the deploy's own
- * resolver, so a value a producer deployed earlier in this run recovers as it
- * does at provision. A read under `Fn::If` follows the evaluated branch (both
- * when the condition is not known). A `--recreate-via-*` target the diff
- * calls NO_CHANGE is checked too: it is re-created.
- */
 export async function findMaskedCrossStackReads(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   template: CloudFormationTemplate;
-  /** Resolves `node` with `reads` as the context's redacted-read bag. */
   resolve: (node: unknown, reads: RedactedAttributeRead[]) => Promise<unknown>;
   conditions?: Readonly<Record<string, boolean>> | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
-  /** Create-only paths of a type (default: cache or committed snapshot, else a lookup). */
   createOnlyPaths?: (resourceType: string) => Promise<ReadonlyArray<readonly string[]>>;
 }): Promise<MaskedCrossStackRead[]> {
   const found: MaskedCrossStackRead[] = [];
@@ -622,16 +511,13 @@ export async function findMaskedCrossStackReads(input: {
       try {
         value = await input.resolve(node, reads);
       } catch {
-        // Any other failure is the provision's to report.
         continue;
       }
       for (const read of reads) {
         if (read.kind === 'cross-stack') found.push({ consumer, display: read.display });
       }
-      // The run that creates the key serves the value (recovered in memory):
-      // feeding a create-only property it would name the resource from the
-      // secret, as a same-stack read is refused for (`identity`). Known by
-      // this process's needles, which the producer's save just noted.
+      // A credential served by this run must not feed a create-only property: the secret would end
+      // up in the physical id/ARN.
       if (
         reads.length === 0 &&
         containsCreateOnlyCredential(JSON.stringify(value) ?? '') &&
@@ -640,12 +526,8 @@ export async function findMaskedCrossStackReads(input: {
         found.push({ consumer, display: path.join('.'), identity: true });
       }
     }
-    // A nested stack's `Outputs.<Key>` its row records only as `***`, read by
-    // a resource this plan creates while the row itself is left alone: the
-    // child does not run, so nothing produces the value again. Only a CREATE
-    // (or a re-created target): an UPDATE of such a reader may be a
-    // speculative promotion its provision skips unchanged (#3631), so the
-    // provision's refusal stays its judge.
+    // Only CREATE or recreate: an UPDATE may be a speculative promotion that the provision skips
+    // unchanged.
     if (change.changeType !== 'CREATE' && !(input.recreateTargets?.has(consumer) === true)) {
       continue;
     }
@@ -679,7 +561,6 @@ function isUntouchedNestedRow(
   return change === undefined || change.changeType === 'NO_CHANGE';
 }
 
-/** Every `Fn::GetAtt` of a nested row's `Outputs.<Key>` (`isRow`), on the evaluated `Fn::If` branch. */
 function nestedOutputReadNodes(
   node: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined,
@@ -700,7 +581,6 @@ function nestedOutputReadNodes(
         return;
       }
       if (name === 'Fn::Sub') {
-        // `${Row.Outputs.Key}` placeholders the variable map does not shadow.
         const [text, variables] =
           typeof operand === 'string'
             ? [operand, {}]
@@ -743,7 +623,6 @@ function nestedOutputReadNodes(
   return out;
 }
 
-/** The refusal text for {@link findMaskedCrossStackReads}'s findings. */
 export function renderMaskedCrossStackReads(reads: readonly MaskedCrossStackRead[]): string {
   const nested = reads.filter((read) => read.nestedRow !== undefined);
   const identity = reads.filter((read) => read.identity === true);
@@ -793,16 +672,11 @@ function renderCrossStackReads(reads: readonly MaskedCrossStackRead[]): string {
   );
 }
 
-/**
- * Every `Fn::ImportValue` / `Fn::GetStackOutput` node the plan resolves: under
- * an `Fn::If`, the evaluated branch (both when the condition is not known).
- */
 function crossStackReadNodes(
   node: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined
 ): Array<{ node: unknown; path: string[] }> {
   const out: Array<{ node: unknown; path: string[] }> = [];
-  // `frozen`: inside an intrinsic, whose operands are not property paths.
   const walk = (value: unknown, path: string[], frozen = false): void => {
     if (Array.isArray(value)) {
       value.forEach((item, index) => walk(item, frozen ? path : [...path, String(index)], frozen));
@@ -821,7 +695,6 @@ function crossStackReadNodes(
         return;
       }
       if (name.startsWith('Fn::')) {
-        // Inside an intrinsic the property path stays the leaf's.
         walk(operand, path, true);
         return;
       }

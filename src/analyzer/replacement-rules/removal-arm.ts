@@ -19,6 +19,8 @@ export interface RemovalReplacement {
    * non-empty list.
    */
   readonly onlyWhenSet?: true | string;
+  /** Replace only while the desired template leaves this sibling unset. */
+  readonly onlyWhileUndeclared?: string;
 }
 
 export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplacement> = new Map<
@@ -65,20 +67,73 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation replaces the group (fails the update on a named one: "a custom-named resource requires replacing"); a change is in place',
     },
   ],
+  ...(['AWS::OpenSearchService::Domain', 'AWS::Elasticsearch::Domain'] as const).flatMap((type) =>
+    (
+      [
+        ['NodeToNodeEncryptionOptions', 'Enabled', 'node-to-node encryption off'],
+        ['EncryptionAtRestOptions', 'Enabled', 'encryption at rest off'],
+        ['VPCOptions', 'SubnetIds', 'a public endpoint'],
+      ] as const
+    ).map(([prop, member, result]): [string, RemovalReplacement] => [
+      [type, prop].join('#'),
+      {
+        refs: type === 'AWS::Elasticsearch::Domain' ? [8875] : [8709],
+        onlyWhenSet: member,
+        measured: `CloudFormation replaced the domain (new domain with ${result}, old one deleted).`,
+      },
+    ])
+  ),
+  // UpdatePolicy EnableVersionUpgrade keeps a version change in place (version-upgrade-policy.ts).
+  [
+    'AWS::Elasticsearch::Domain#ElasticsearchVersion',
+    {
+      refs: [8875],
+      measured:
+        'CloudFormation sent CreateElasticsearchDomain for a new domain without a version; the create failed because the default version lacks node-to-node encryption',
+    },
+  ],
+  [
+    'AWS::Route53Resolver::ResolverRule#DomainName',
+    {
+      refs: [8875],
+      measured:
+        'CloudFormation sent CreateResolverRule for a new rule without a domain name; Route 53 Resolver refused it for a FORWARD rule',
+    },
+  ],
+  [
+    'AWS::SageMaker::Domain#VpcId',
+    {
+      refs: [8875],
+      measured:
+        'CloudFormation failed on creating a new domain ("VpcId is required ... for Domain creation"); Cloud Control refused the in-place removal',
+    },
+  ],
+  // CloudFormation fails the removal while the required endpoint identifier stays the same.
+  // cfn-verdict: rds-cluster-endpoint-member-removal (dated in scripts/cfn-verdicts.ts, #8006)
+  // One member list replacing the other stays in place: RDS asks only for either list.
   ...(
     [
-      ['NodeToNodeEncryptionOptions', 'Enabled', 'node-to-node encryption off'],
-      ['EncryptionAtRestOptions', 'Enabled', 'encryption at rest off'],
-      ['VPCOptions', 'SubnetIds', 'a public endpoint'],
+      ['StaticMembers', 'ExcludedMembers'],
+      ['ExcludedMembers', 'StaticMembers'],
     ] as const
-  ).map(([prop, member, result]): [string, RemovalReplacement] => [
-    ['AWS::OpenSearchService::Domain', prop].join('#'),
+  ).map(([prop, sibling]): [string, RemovalReplacement] => [
+    ['AWS::RDS::DBClusterEndpoint', prop].join('#'),
     {
-      refs: [8709],
-      onlyWhenSet: member,
-      measured: `CloudFormation replaced the domain (new domain with ${result}, old one deleted).`,
+      refs: [8875],
+      onlyWhenSet: true,
+      onlyWhileUndeclared: sibling,
+      measured:
+        'CloudFormation planned a replacement and refused it ("a custom-named resource requires replacing"); Cloud Control refused the in-place removal',
     },
   ]),
+  [
+    'AWS::Wisdom::KnowledgeBase#VectorIngestionConfiguration',
+    {
+      refs: [8875],
+      measured:
+        'CloudFormation failed on creating a second knowledge base ("Name is already in use"); Cloud Control refused the in-place removal',
+    },
+  ],
   [
     'AWS::RDS::DBCluster#AvailabilityZones',
     {
@@ -216,16 +271,31 @@ export function isRemoval(oldValue: unknown, newValue: unknown): boolean {
 export function removalMeasuredToReplace(
   resourceType: string,
   path: readonly string[],
-  oldValue?: unknown
+  oldValue?: unknown,
+  desiredProperties?: Readonly<Record<string, unknown>>
 ): boolean {
   const row = MEASURED_REMOVAL_REPLACEMENTS.get([resourceType, path.join('.')].join('#'));
   if (row === undefined) return false;
   if (row.onlyWhenEnabled && coerceCfnBoolean(oldValue) !== true) return false;
+  if (
+    row.onlyWhileUndeclared !== undefined &&
+    isDeclaredList(desiredProperties?.[row.onlyWhileUndeclared])
+  ) {
+    return false;
+  }
   if (row.onlyWhenSet === undefined) return true;
   if (row.onlyWhenSet === true) return isSet(oldValue);
-  const block = oldValue;
-  if (block === null || typeof block !== 'object' || Array.isArray(block)) return false;
-  return isSet((block as Record<string, unknown>)[row.onlyWhenSet]);
+  return isSet(memberOf(oldValue, row.onlyWhenSet));
+}
+
+function memberOf(block: unknown, member: string): unknown {
+  if (block === null || typeof block !== 'object' || Array.isArray(block)) return undefined;
+  return (block as Record<string, unknown>)[member];
+}
+
+/** An unresolved intrinsic counts as declared: the change then stays in place. */
+function isDeclaredList(value: unknown): boolean {
+  return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null;
 }
 
 function isSet(value: unknown): boolean {
@@ -253,7 +323,8 @@ export function createOnlyPathsChangeReplaces(
   topLevelKey: string,
   oldValue: unknown,
   newValue: unknown,
-  equal: Equal
+  equal: Equal,
+  desiredProperties?: Readonly<Record<string, unknown>>
 ): boolean {
   return paths.some(
     (path) =>
@@ -262,7 +333,7 @@ export function createOnlyPathsChangeReplaces(
       !(
         isSpecPath(resourceType, path) &&
         removedAt(path, oldValue, newValue) &&
-        !removalMeasuredToReplace(resourceType, path, oldValue)
+        !removalMeasuredToReplace(resourceType, path, oldValue, desiredProperties)
       )
   );
 }
@@ -272,9 +343,12 @@ export function handVerdictReplacesOnRemoval(
   paths: ReadonlyArray<readonly string[]>,
   topLevelKey: string,
   oldValue: unknown,
-  equal: Equal
+  equal: Equal,
+  desiredProperties?: Readonly<Record<string, unknown>>
 ): boolean {
-  if (removalMeasuredToReplace(resourceType, [topLevelKey], oldValue)) return true;
+  if (removalMeasuredToReplace(resourceType, [topLevelKey], oldValue, desiredProperties)) {
+    return true;
+  }
   const schemaPaths = paths.filter((path) => !isSpecPath(resourceType, path));
   return createOnlyChangeRequiresReplacement(schemaPaths, topLevelKey, oldValue, undefined, equal);
 }

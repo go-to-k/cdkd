@@ -111,6 +111,15 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
   'AWS::DataSync::LocationAzureBlob': {
     LocationUri: staysUsable('the location keeps its ARN; the old path stays on the storage'),
   },
+  'AWS::RolesAnywhere::CRL': {
+    AliasArn: takenAway('a new AliasName releases the old alias; its ARN names nothing'),
+  },
+  'AWS::RolesAnywhere::Profile': {
+    AliasArn: takenAway('a new AliasName releases the old alias; its ARN names nothing'),
+  },
+  'AWS::RolesAnywhere::TrustAnchor': {
+    AliasArn: takenAway('a new AliasName releases the old alias; its ARN names nothing'),
+  },
   'AWS::Deadline::Monitor': {
     Url: takenAway(
       'UpdateMonitor moves the monitor to the new subdomain; the old URL stops serving it'

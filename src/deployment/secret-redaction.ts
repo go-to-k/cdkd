@@ -191,6 +191,7 @@ export {
   withOffTemplateEchoesMasked,
   maskOffTemplateEchoes,
   observedMaskedLeavesOf,
+  leavesInOrderOf,
   withoutObservedMaskedLeaves,
   type OffTemplateEchoRecord,
   type OffTemplateEchoInput,

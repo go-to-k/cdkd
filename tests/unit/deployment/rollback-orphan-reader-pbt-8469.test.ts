@@ -1,17 +1,3 @@
-/**
- * Property twin of `specs/tla/orphan-reader` (`NoReaderOnDeletedCopy`,
- * `NoReaderOnDeletedKeepable`, `NoNeedlessKeep`, go-to-k/cdkd#8469): a completed-op replay removes a copy
- * the failed deploy made (a created resource, a renamed replacement's new
- * copy, a re-adopt's new copy) that up to three readers were moved onto.
- * Each reader is reverted, fails its revert, or is named with `--orphan`;
- * or (go-to-k/cdkd#8832, `RefuseUnrestorable`) holds a secret the copy
- * minted, recorded only as `***`, which no revert can take back; or
- * (go-to-k/cdkd#8841, `MacCheck`) its FORWARD update failed, landed or not,
- * and the copy's step MACs its live value (`unreadable`: kept fail-closed).
- * Whatever the mix, the copy is deleted exactly when no reader is left on
- * it: never under a reader `--orphan` left in place or one whose revert
- * failed, and never kept when every reader moved off.
- */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import {
@@ -106,8 +92,8 @@ async function scenario(target: Target, readers: readonly Reader[]) {
         } as CompletedOperation),
   ];
   const state: Record<string, ResourceState> = { Target: rec(NEW, ROLE, { AssumeRolePolicyDocument: DOC }) };
-  // #8832: the copy is a create-only credential producer (an access key)
-  // whose secret a credential reader holds; only that type counts.
+  // Only a create-only credential producer (an access key) counts, so the copy must take that
+  // type.
   if (readers.some((r) => r.fate === 'credential')) {
     state['Target'] = {
       ...state['Target']!,
@@ -115,7 +101,7 @@ async function scenario(target: Target, readers: readonly Reader[]) {
       noEchoAttributeNames: ['SecretAccessKey'],
     } as ResourceState;
   }
-  // #8841: a rotation (the copy is an access key's new copy) whose MAC the deploy took.
+  // A rotation (the copy is an access key's new copy) whose MAC the deploy took.
   if (readers.some((r) => FORWARD_FAILED.has(r.fate))) {
     const key = ops[0]!;
     key.resourceType = ACCESS_KEY;
@@ -128,7 +114,6 @@ async function scenario(target: Target, readers: readonly Reader[]) {
     );
     await settleRotatedCredentialMacs([key]);
   }
-  // `keepable = FALSE`: a NoEcho mask no superseded record can hold.
   if (target === 'unrecordable') state['Target'] = { ...state['Target']!, noEchoLeaves: [['Secret']] } as ResourceState;
   readers.forEach((r, i) => {
     const arn = `arn:aws:iam::111122223333:policy/R${i}`;
@@ -192,8 +177,6 @@ async function run(target: Target, readers: readonly Reader[]) {
       }
       return { physicalId, wasReplaced: false };
     }),
-    // #8832: AWS answers a credential reader with the value the copy minted,
-    // which a revert would re-send as if it were the old one.
     readCurrentState: vi.fn(async (physicalId: string) => {
       const fate = readers[Number(physicalId.slice(physicalId.lastIndexOf('R') + 1))]?.fate;
       if (fate === 'fwd-unreadable') throw new Error('AccessDenied');
@@ -203,8 +186,7 @@ async function run(target: Target, readers: readonly Reader[]) {
       return { PolicyDocument: DOC, Roles: [NEW], Description: NEW_SECRET };
     }),
     delete: vi.fn(async (logicalId: string, physicalId: string) => {
-      // A failing reader that is a CREATE is not reverted but deleted:
-      // its delete fails, so it stays.
+      // A failing CREATE reader is deleted, not reverted, so its delete must fail for it to stay.
       if (failing.has(logicalId)) {
         throw new ProvisioningError(`Failed to delete ${logicalId}`, MANAGED, logicalId, physicalId);
       }
@@ -251,8 +233,8 @@ const caseArb = fc
     target: fc.constantFrom<Target>('created', 'reversal', 'readopt', 'unrecordable', 'delete-first'),
     readers: fc.array(readerArb, { minLength: 1, maxLength: 3 }),
   })
-  // A CREATE reads what the same deploy made; a replacement's new copy is
-  // read by updated resources (the shape a deploy produces).
+  // Only shapes a deploy produces: a CREATE reads same-deploy creations; a replacement's new copy
+  // is read by updates.
   .map(({ target, readers }) =>
     target === 'created'
       ? {
@@ -268,7 +250,7 @@ const caseArb = fc
           readers: readers.map((r) => ({
             kind: 'update' as const,
             // An unkeepable copy under a FAILED reader is outside the model's
-            // NoReaderOnDeletedCopy (NoReaderOnDeletedKeepable covers keepable ones).
+            // NoReaderOnDeletedCopy, so it is not generated.
             fate:
               (target === 'unrecordable' || target === 'delete-first') &&
               (r.fate === 'fails' || r.fate === 'credential')
@@ -295,7 +277,6 @@ describe('orphan-reader twin (#8469): the copy goes exactly when no reader is le
       }),
       { seed: SEED, numRuns: NUM_RUNS }
     );
-    // Both sides of the property were drawn.
     expect(held).toBeGreaterThan(0);
     expect(freed).toBeGreaterThan(0);
     // Every forward-failed reader shape reached a rotation.

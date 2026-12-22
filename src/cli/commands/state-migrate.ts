@@ -58,44 +58,21 @@ interface MigrateOptions {
 type Logger = ReturnType<typeof getLogger>;
 
 /**
- * Move state from the legacy region-suffixed default bucket
- * (`cdkd-state-{accountId}-{region}`) to the new region-free default
- * (`cdkd-state-{accountId}`).
- *
- * Per-region: callers point at one legacy bucket via `--region`. Multi-region
- * users invoke the command once per region, each time copying into the same
- * destination bucket — when the destination already exists, subsequent runs
- * just copy more objects in.
- *
- * Failure model:
- * - Refuses to start if any `**\/lock.json` exists in the source bucket
- *   (an in-flight `cdkd deploy` / `destroy` would race with the copy).
- * - On copy failure, the destination bucket is kept as-is (re-running resumes
- *   from where it left off — `CopyObject` is idempotent for object keys).
- * - Source bucket is only deleted with `--remove-legacy` AND only after a
- *   post-copy object-count verification passes.
+ * Refuses while any lock.json exists; a failed copy keeps the destination; source is deleted only
+ * with `--remove-legacy` after a count check.
  */
 async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
   const logger = getLogger();
   if (options.verbose) logger.setLevel('debug');
 
-  // Resolve --role-arn / CDKD_ROLE_ARN before any AWS call.
-  // Issue #2065 - fold `--region` ONCE, at the boundary, so no raw spelling
-  // reaches an SDK client, an ARN segment or a state key. Rationale (and why
-  // this is per-command rather than per-consumer) in `src/cli/region-options.ts`.
+  // Fold `--region` once here so no raw spelling reaches an SDK client, ARN or state key.
   foldRegionOption(options);
   await applyRoleArnIfSet({ roleArn: options.roleArn, region: options.region });
 
-  // go-to-k/cdkd#2100: the profile's region when none is named, not a
-  // `us-east-1` literal. The legacy SOURCE name is built from it, with the old
-  // default's name as a second candidate below.
   const effectiveRegion = await resolveEffectiveRegion(options);
   exportInferredRegionForSdk(effectiveRegion);
   const region = effectiveRegion.region;
 
-  // SDK clients constructed from the user's profile/region. The bucket-region
-  // S3 clients below are constructed independently to pin to each bucket's
-  // actual region (legacy and destination may differ).
   const awsClients = new AwsClients({
     region,
     ...(options.profile && { profile: options.profile }),
@@ -111,8 +88,6 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
 
     const newBucket = options.newBucket ?? getDefaultStateBucketName(accountId);
 
-    // Probe source existence with a region-agnostic client. 301/403 both mean
-    // "exists somewhere" — we resolve the actual region next.
     const probeRegion = 'us-east-1';
     const probe = new S3Client({
       ...ambientClientDefaults(),
@@ -126,19 +101,13 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
       legacyBucket = options.legacyBucket ?? getLegacyStateBucketName(accountId, region);
       const sourceProbe = await probeBucket(probe, legacyBucket);
       sourceExists = sourceProbe !== 'missing';
-      // A bare run whose region came from the profile: the legacy bucket a
-      // user created under the old us-east-1 default is the one to migrate
-      // when the profile region's own legacy name does not exist, or exists
-      // while the old default's holds state — the same choice
-      // `resolveStateBucketWithDefault` makes, so this migrates the bucket
-      // every other bare command reads.
+      // Must pick the same legacy bucket as `resolveStateBucketWithDefault`, or other commands
+      // read a different one.
       const fallbackRegion = legacyStateBucketFallbackRegion(effectiveRegion);
       if (options.legacyBucket === undefined && fallbackRegion !== undefined) {
         const fallbackBucket = getLegacyStateBucketName(accountId, fallbackRegion);
         const fallbackProbe =
           fallbackBucket === newBucket ? 'missing' : await probeBucket(probe, fallbackBucket);
-        // `resolveStateBucketWithDefault`'s tie-break, clause for clause: a
-        // cleanly answering profile-region bucket is kept over a 403 one.
         if (
           fallbackProbe !== 'missing' &&
           (!sourceExists ||
@@ -191,20 +160,8 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
         logger.info('Source bucket is empty — no objects to copy.');
       }
 
-      // Issue #2538: the dry-run bail comes BEFORE the prompt, not after.
-      // Asking a user to confirm a copy that will never run is backwards, and
-      // `confirmOrRefuse` throws NON_INTERACTIVE_CONFIRM on a non-TTY — which
-      // made `--dry-run` alone exit 1 in CI, the one place a preview is most
-      // useful. Everything the preview reports (both bucket names, the source
-      // bucket's real region, the object count) has already been printed by
-      // this point, so returning here loses nothing. Matches
-      // `state refresh-observed`, whose prompt is likewise skipped under
-      // `--dry-run`.
+      // The dry-run bail must precede the prompt: `confirmOrRefuse` throws on non-TTY.
       if (options.dryRun) {
-        // `--remove-legacy` is named NOWHERE above — the only place it
-        // surfaced was the prompt string this bail now precedes, so without
-        // this line the preview of the single destructive flag would say
-        // nothing about it.
         if (options.removeLegacy) {
           logger.info(
             `--remove-legacy: '${legacyBucket}' would then be emptied ` +
@@ -239,7 +196,6 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
       try {
         let copied = 0;
         for (const obj of sourceObjects) {
-          // go-to-k/cdkd#3313: the copy SOURCE and DEST are both this key.
           const objKey = decodeListingKey(obj.Key);
           if (!objKey) continue;
           await newS3.send(
@@ -248,10 +204,9 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
               Key: objKey,
               ...(await expectedOwnerParam(newS3)),
               ExpectedSourceBucketOwner: accountId,
-              // CopySource needs encoding for slashes inside the key path.
               CopySource: encodeURIComponent(`${legacyBucket}/${objKey}`),
-              // Pinned on every copy, so a destination default changed after
-              // the check cannot downgrade them (go-to-k/cdkd#8828).
+              // Set encryption on every copy so a destination default changed after the check
+              // cannot downgrade it.
               ...copyEncryption,
             })
           );
@@ -260,9 +215,7 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
         }
         logger.info(`✓ Copied ${copied} object(s) to ${newBucket}`);
 
-        // Sanity: destination must contain at least the source count. Strict
-        // equality would fail when the destination already had objects from a
-        // previous partial migration (we treat extra objects as fine).
+        // Not strict equality: the destination may hold objects from an earlier partial run.
         const destObjects = await listAllObjects(newS3, newBucket);
         if (destObjects.length < sourceObjects.length) {
           throw new Error(
@@ -305,7 +258,6 @@ async function bucketExists(s3: S3Client, bucketName: string): Promise<boolean> 
   return (await probeBucket(s3, bucketName)) !== 'missing';
 }
 
-/** {@link bucketExists}, keeping a 403 apart from a clean answer. */
 async function probeBucket(
   s3: S3Client,
   bucketName: string
@@ -322,7 +274,6 @@ async function probeBucket(
     if (err.name === 'NotFound' || err.name === 'NoSuchBucket' || status === 404) {
       return 'missing';
     }
-    // 301 (cross-region) and 403 (no permission to head) both prove existence.
     if (status === 301) return 'ok';
     if (status === 403) return 'access-denied';
     throw error;
@@ -330,18 +281,15 @@ async function probeBucket(
 }
 
 /**
- * Whether a legacy bucket holds any object at all. An error answers
- * `true`, like `config-loader.ts`'s twin: the caller then keeps the bucket the
- * old default read, which is the pre-#2100 answer.
+ * An error answers `true`, so the caller keeps the bucket the old default read; must match
+ * `config-loader.ts`.
  */
 async function bucketHasState(s3: S3Client, bucket: string): Promise<boolean> {
   try {
     const resp = await s3.send(
       new ListObjectsV2Command({
-        // go-to-k/cdkd#3313: asked on every listing; no key is read here.
         EncodingType: LISTING_ENCODING_TYPE,
-        // Any object, not only `cdkd/`: a legacy bucket is cdkd's alone, and
-        // its records may sit under a custom `--state-prefix`.
+        // Any object, not only `cdkd/`: records may sit under a custom `--state-prefix`.
         Bucket: bucket,
         MaxKeys: 1,
         ...(await expectedOwnerParam(s3)),
@@ -359,7 +307,6 @@ async function listAllObjects(s3: S3Client, bucket: string): Promise<_Object[]> 
   do {
     const resp = await s3.send(
       new ListObjectsV2Command({
-        // go-to-k/cdkd#3313: a CR in a key becomes an LF without this.
         EncodingType: LISTING_ENCODING_TYPE,
         Bucket: bucket,
         ...(await expectedOwnerParam(s3)),
@@ -378,7 +325,6 @@ type CopyEncryption = {
   BucketKeyEnabled?: boolean;
 };
 
-/** The CopyObject members that write `kms` into each copy. */
 function copyEncryptionFor(kms: KmsDefaultEncryption): CopyEncryption {
   return {
     ServerSideEncryption: kms.algorithm,
@@ -387,25 +333,21 @@ function copyEncryptionFor(kms: KmsDefaultEncryption): CopyEncryption {
   };
 }
 
-/** A key id, key ARN or alias ARN reduced to its last segment, for comparison. */
 function keyIdTail(keyId: string | undefined): string | undefined {
   return keyId?.slice(keyId.lastIndexOf('/') + 1);
 }
 
 /**
- * The AWS managed `aws/s3` key: no key id, or its alias spelled out. The key's
- * own id or ARN is not recognised without kms:DescribeKey (accepted residual).
+ * AWS managed `aws/s3` is detected by missing key id or alias only; its key id/ARN is not
+ * recognised (needs kms:DescribeKey).
  */
 function isAwsManagedS3Key(kms: KmsDefaultEncryption): boolean {
   return kms.keyId === undefined || /(^|:)alias\/aws\/s3$/.test(kms.keyId);
 }
 
 /**
- * Why an existing destination would protect the copied state less than the
- * KMS-encrypted source does (go-to-k/cdkd#8828), or `undefined` when it does
- * not. A different customer managed key is the operator's choice; the AWS
- * managed `aws/s3` key in place of a customer one admits every reader of the
- * bucket, and SSE-KMS in place of DSSE-KMS drops the second layer.
+ * A different customer key is fine; `aws/s3` replacing one, or SSE-KMS replacing DSSE-KMS, is
+ * weaker.
  */
 function weakerDestinationEncryption(
   source: KmsDefaultEncryption,
@@ -422,15 +364,10 @@ function weakerDestinationEncryption(
   return undefined;
 }
 
-/**
- * Refuse to migrate while any stack has an active lock — `**\/lock.json` is the
- * exclusive-lock marker `LockManager` writes during deploy/destroy. Migrating
- * mid-flight would race the in-progress write.
- */
 async function assertNoActiveLocks(s3: S3Client, bucket: string): Promise<void> {
   const all = await listAllObjects(s3, bucket);
   const locks = all
-    .map((o) => decodeListingKey(o.Key)) // go-to-k/cdkd#3313
+    .map((o) => decodeListingKey(o.Key))
     .filter((k): k is string => typeof k === 'string' && k.endsWith('/lock.json'));
   if (locks.length > 0) {
     const sample = locks.slice(0, 3).join(', ');
@@ -447,13 +384,10 @@ async function ensureDestinationBucket(
   region: string,
   accountId: string,
   logger: Logger,
-  /** The legacy bucket, whose KMS default encryption a new bucket inherits (go-to-k/cdkd#8828). */
   source: { s3: S3Client; bucket: string }
 ): Promise<{ s3: S3Client; copyEncryption: CopyEncryption }> {
-  // go-to-k/cdkd#8828: the copy inherits the DESTINATION's default encryption,
-  // so state the source kept under a KMS key must not land in an SSE-S3
-  // bucket. Read the source first and refuse, before anything is created or
-  // copied, when that cannot be established.
+  // Read the source encryption first and refuse if unknown: KMS-protected state must not land in
+  // an SSE-S3 bucket.
   const sourceEncryption = await readBucketKmsDefaultEncryption(
     source.s3,
     source.bucket,
@@ -468,7 +402,6 @@ async function ensureDestinationBucket(
     );
   }
 
-  // Probe: if the destination already exists, reuse it (idempotent re-run).
   const probe = new S3Client({ ...ambientClientDefaults(), ...s3ClientDefaults(), region });
   let exists: boolean;
   try {
@@ -507,7 +440,7 @@ async function ensureDestinationBucket(
             safeMsg`existing destination ${bucketName} ` +
             weaker +
             ", so nothing was copied. Set the destination's default encryption to a KMS key " +
-            "(bootstrap's --state-kms-key option with a customer managed key and --state-bucket naming " +
+            "(bootstrap's --state-kms-key-id option with a customer managed key and --state-bucket naming " +
             'that bucket, or the S3 default-encryption setting for the AWS managed aws/s3 key) and re-run.',
           'STATE_MIGRATE_ENCRYPTION'
         );
@@ -531,7 +464,6 @@ async function ensureDestinationBucket(
     };
   }
 
-  // Create the destination in the same region as the source for parity.
   logger.info(`Creating destination bucket ${bucketName} in ${region}...`);
   const s3 = new S3Client({ ...ambientClientDefaults(), ...s3ClientDefaults(), region });
 
@@ -539,7 +471,7 @@ async function ensureDestinationBucket(
     Bucket: string;
     CreateBucketConfiguration?: { LocationConstraint: BucketLocationConstraint };
   } = { Bucket: bucketName };
-  // S3 quirk: us-east-1 is implicit; passing LocationConstraint=us-east-1 fails.
+  // us-east-1 rejects an explicit LocationConstraint.
   if (region !== 'us-east-1') {
     createParams.CreateBucketConfiguration = {
       LocationConstraint: region as BucketLocationConstraint,
@@ -548,7 +480,6 @@ async function ensureDestinationBucket(
   await s3.send(new CreateBucketCommand(createParams));
   logger.info(`✓ Created destination bucket: ${bucketName}`);
 
-  // Apply the same hardening defaults as `cdkd bootstrap`.
   await s3.send(
     new PutBucketVersioningCommand({
       Bucket: bucketName,
@@ -560,24 +491,16 @@ async function ensureDestinationBucket(
     new PutBucketPolicyCommand({
       Bucket: bucketName,
       ...(await expectedOwnerParam(s3)),
-      // Derived from the client that creates the bucket, matching the rule the
-      // other two call sites follow (issue #1794 review). Here the two are the
-      // same value by construction — `s3` is `new S3Client({ region })` and
-      // this arm runs only after the `CreateBucket` above — but reading it off
-      // the client keeps ONE rule for where a bucket's partition comes from,
-      // rather than a per-site judgement about whether the local `region`
-      // variable happens to be authoritative.
       Policy: JSON.stringify(
         buildDenyExternalAccessPolicy(bucketName, accountId, await s3.config.region())
       ),
     })
   );
-  // The encryption step comes after the versioning and the policy, so a
-  // refusal leaves a hardened, empty bucket that a re-run reuses.
+  // Encrypt after versioning and policy, so a refusal leaves a hardened empty bucket a re-run can
+  // reuse.
   const destinationOwner = (await expectedOwnerParam(s3)).ExpectedBucketOwner;
-  // In us-east-1 CreateBucket also answers 200 for a bucket the account
-  // already owns, so a concurrent creator may have set a default already:
-  // read it before writing the source's, and never write over a KMS one.
+  // us-east-1 CreateBucket returns 200 for an owned bucket: read its default first and never
+  // overwrite a KMS one.
   let copyKms: KmsDefaultEncryption | undefined;
   if (sourceEncryption.kind === 'kms') {
     const current = await readBucketKmsDefaultEncryption(s3, bucketName, destinationOwner);
@@ -621,18 +544,12 @@ async function ensureDestinationBucket(
   };
 }
 
-/**
- * Empty a versioned bucket — every prior version and delete-marker — so that
- * `DeleteBucket` succeeds. Required because the state buckets bootstrap with
- * versioning enabled.
- */
 async function emptyBucketAllVersions(s3: S3Client, bucket: string): Promise<void> {
   let keyMarker: string | undefined;
   let versionIdMarker: string | undefined;
   do {
     const resp = await s3.send(
       new ListObjectVersionsCommand({
-        // go-to-k/cdkd#3313: a CR in a key becomes an LF without this.
         EncodingType: LISTING_ENCODING_TYPE,
         Bucket: bucket,
         ...(await expectedOwnerParam(s3)),
@@ -643,16 +560,15 @@ async function emptyBucketAllVersions(s3: S3Client, bucket: string): Promise<voi
 
     const ids: { Key: string; VersionId: string }[] = [];
     for (const v of resp.Versions ?? []) {
-      const vKey = decodeListingKey(v.Key); // go-to-k/cdkd#3313
+      const vKey = decodeListingKey(v.Key);
       if (vKey && v.VersionId) ids.push({ Key: vKey, VersionId: v.VersionId });
     }
     for (const dm of resp.DeleteMarkers ?? []) {
-      // Decoded like its `Versions` sibling above (go-to-k/cdkd#3313).
       const dmKey = decodeListingKey(dm.Key);
       if (dmKey && dm.VersionId) ids.push({ Key: dmKey, VersionId: dm.VersionId });
     }
 
-    // DeleteObjects is capped at 1000 entries per call.
+    // DeleteObjects takes at most 1000 entries.
     for (let i = 0; i < ids.length; i += 1000) {
       const batch = ids.slice(i, i + 1000);
       await s3.send(
@@ -667,25 +583,12 @@ async function emptyBucketAllVersions(s3: S3Client, bucket: string): Promise<voi
       );
     }
 
-    // `NextKeyMarker` is ENCODED and the next request sends the RAW value, so it
-    // is decoded; `NextVersionIdMarker` is not encoded and goes back verbatim
-    // (go-to-k/cdkd#3313).
+    // `NextKeyMarker` is URL-encoded and must be decoded; `NextVersionIdMarker` is not.
     keyMarker = decodeListingKey(resp.NextKeyMarker);
     versionIdMarker = resp.NextVersionIdMarker;
   } while (keyMarker || versionIdMarker);
 }
 
-/**
- * `cdkd state migrate`'s confirmation prompt. Its only call site is inside the
- * `if (!options.yes)` block above, which is what keeps `confirmOrRefuse`'s
- * non-interactive refusal (issue #2275) from firing on a `--yes` run — and it
- * sits BELOW the `--dry-run` bail (issue #2538), so a preview never reaches it
- * either. Together those are the two ways not to be asked, matching
- * `state refresh-observed`, whose prompt condition spells both:
- * `!options.yes && !options.dryRun`.
- *
- * Exported for unit testing — internal to the command flow otherwise.
- */
 export async function confirmPrompt(prompt: string): Promise<boolean> {
   return confirmOrRefuse(prompt, {
     refusal:
@@ -695,15 +598,6 @@ export async function confirmPrompt(prompt: string): Promise<boolean> {
   });
 }
 
-/**
- * Create the `cdkd state migrate` subcommand.
- *
- * Migrates from the legacy region-suffixed default bucket
- * (`cdkd-state-{accountId}-{region}`) to the region-free default
- * (`cdkd-state-{accountId}`). Per-region: each invocation handles one source
- * region. The destination bucket is created on the first run and reused on
- * subsequent runs.
- */
 export function createStateMigrateCommand(): Command {
   const cmd = new Command('migrate')
     .description(

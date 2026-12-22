@@ -136,6 +136,9 @@ const OWNER_ACCOUNT = /^((Owner|Owning)(AccountId|Account)|AwsAccountId|Resource
  * each takes a hand verdict.
  */
 export const NOT_UPDATE_MARKERS: ReadonlySet<string> = new Set([
+  'AWS::BackupExternal::Appliance.SoftwareVersion',
+  'AWS::BackupExternal::ResourceProvider.AgentVersionCurrent',
+  'AWS::BackupExternal::ResourceProvider.AgentVersionLatest',
   'AWS::ControlTower::LandingZone.LatestAvailableVersion',
   'AWS::ODB::CloudExadataInfrastructure.DbServerVersion',
   'AWS::ODB::CloudExadataInfrastructure.StorageServerVersion',

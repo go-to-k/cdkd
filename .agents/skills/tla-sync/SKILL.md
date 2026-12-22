@@ -26,8 +26,8 @@ against the code paths their harnesses drive; this review covers the rest.
      ordering, an await between writes, a retry, a give-up) appear in
      the model's actions? If the model is now wrong, update it, re-run its
      configs, `BUG_CONFIGS` witnesses included (CI skips them), by
-     `specs/tla/run.sh one <model>/<config>`, never `ci` / `bugs`, and fix
-     each citation line the diff moved.
+     `specs/tla/run.sh one <model>/<config>`, never `ci` / `bugs`, and re-point
+     each `file.ts#symbol` citation the diff renamed or moved, never to a line.
    - **Unexercised path?** Does the change add a path the trace harnesses
      (`tests/unit/state/lock-trace.test.ts`, `journal-trace.test.ts`) never
      drive? Either extend the harness or name the path in the verdict. A new
