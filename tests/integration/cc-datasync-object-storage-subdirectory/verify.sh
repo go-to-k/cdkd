@@ -251,7 +251,7 @@ if ! grep -qF 'so it is stored under the AWS managed key' "${WORK}/fail-custom.l
   exit 1
 fi
 aws kms enable-key --region "${REGION}" --key-id "${KEY_ID}"
-sleep 30
+sleep 60 # KMS key states propagate; nothing re-sends the next move
 move_to cmk "phase 3d"
 assert_key "phase 3d"
 
