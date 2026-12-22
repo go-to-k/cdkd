@@ -1059,10 +1059,25 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       expect(written()).toEqual([PROOF]);
     });
 
-    it('is written for a stack without reads whose nested stack may have them', async () => {
+    it.each([
+      ['is written', 'holds nothing', [], true],
+      // `cdkd rollback` of the proof would drop the parent's record, the only one with the import.
+      ['is not written', 'kept an orphan', [{ logicalId: 'Q' }], false],
+    ])('%s when a nested stack without a failed operation left %s', async (_is, _left, orphans, proven) => {
       const engine = failing({ refusedAlone: true, reads: false, nested: true });
+      const backend = (engine as unknown as { stateBackend: { getState: ReturnType<typeof vi.fn> } })
+        .stateBackend;
+      Object.assign(backend, {
+        listStacks: vi.fn().mockResolvedValue([{ stackName: `${stackName}~B`, region: 'us-east-1' }]),
+        loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
+      });
+      backend.getState.mockImplementation(async (name: string) =>
+        name === `${stackName}~B`
+          ? { state: { resources: {}, outputs: {}, orphans }, etag: 'n' }
+          : null
+      );
       await expect(engine.deploy(stackName, template)).rejects.toThrow();
-      expect(written()).toEqual([PROOF]);
+      expect(written()).toEqual(proven ? [PROOF] : []);
     });
 
     it.each([

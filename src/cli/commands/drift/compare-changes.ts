@@ -31,6 +31,7 @@ import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { isCapturedEmpty, unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
+import { withoutClearedNestedMembers } from './revert-nested-unset.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
 import { separateEgressComparedKeys } from '../../../provisioning/sg-egress-holders.js';
@@ -175,7 +176,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         resource.properties ?? {}
       )
     : canonicalized;
-  const pairCanonicalized = provider.spellUnsetAsBaseline
+  const spelled = provider.spellUnsetAsBaseline
     ? {
         baseline: pairCompleted.baseline,
         aws: provider.spellUnsetAsBaseline(
@@ -185,6 +186,17 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         ),
       }
     : pairCompleted;
+  const pairCanonicalized = useObserved
+    ? {
+        baseline: spelled.baseline,
+        aws: withoutClearedNestedMembers(
+          readOnlyPathsLookup !== undefined ? 'cc-api' : 'sdk',
+          resource.resourceType,
+          spelled.baseline,
+          spelled.aws
+        ),
+      }
+    : spelled;
   const pairRewritten = pairRewrittenBaselineKeys(
     canonicalized.baseline,
     pairCanonicalized.baseline,

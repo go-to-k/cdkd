@@ -77,7 +77,7 @@ async function neverDeployed(
  * A nested stack is handed the imported value, and only the parent's record names the import. One
  * whose record was never saved is named by its parent's journal only.
  */
-async function nestedStacksHoldNothing(
+export async function nestedStacksHoldNothing(
   backend: EmptyConsumerReader,
   stackName: string,
   region: string,

@@ -38,6 +38,7 @@ const CFN_EXPOSES: Readonly<Record<string, readonly [string, boolean]>> = {
   'AWS::RDS::DBInstance': ['DbiResourceId', true],
   'AWS::RDS::DBCluster': ['DBClusterResourceId', true],
   'AWS::DynamoDB::Table': ['TableId', false],
+  'AWS::DynamoDB::GlobalTable': ['TableId', true],
   'AWS::IAM::User': ['UserId', false],
   'AWS::IAM::Group': ['GroupId', false],
   'AWS::IAM::InstanceProfile': ['InstanceProfileId', false],

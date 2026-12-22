@@ -50,6 +50,7 @@ import { settleOwnPendingCreates } from '../rollback/own-pending-creates.js';
 import type { DeployRun } from './run.js';
 import { movedOutputs } from '../../rollback-executor/revision-readers.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import { nestedStacksHoldNothing } from '../../../state/empty-consumer-record.js';
 import { forgetRevertRefusals } from '../../rollback-executor/invalid-refusals.js';
 import {
   retryStateSaveOverOwnWrite,
@@ -100,16 +101,25 @@ export async function rollbackFailedDeploy(
   /** A clean rollback that left no failed operation also left no journal. */
   const keepFirstDeployProof = async (): Promise<void> => {
     // A nested stack records its reads itself, and takes its proof from here.
+    const nested = [...run.changes.values()]
+      .filter((c) => c.resourceType === 'AWS::CloudFormation::Stack')
+      .map((c) => `${stackName}~${c.logicalId}`);
     const reads =
-      engine.recordedImports.length + engine.recordedOutputReads.length > 0 ||
-      [...run.changes.values()].some((c) => c.resourceType === 'AWS::CloudFormation::Stack');
+      engine.recordedImports.length + engine.recordedOutputReads.length + nested.length > 0;
     if (!initialDeploy || engine.options.noRollback || !reads) return;
     const nothingSent = completedOperations.length + failedOperations.length === 0;
     // With an operation left, a missing journal means its write failed: never claim it settled.
     if (!nothingSent && !(autoRollbackClean && rollbackRemainingFailedOps.length === 0)) return;
     try {
-      const left = await engine.stateBackend.loadRollbackJournal(stackName, engine.stackRegion);
-      if (left === null) await proveRolledBackFirstDeploy(engine.rollbackDeps(), stackName);
+      const backend = engine.stateBackend;
+      const left = await backend.loadRollbackJournal(stackName, engine.stackRegion);
+      if (left !== null) return;
+      // `cdkd rollback` of a proof-only journal deletes this record, the only one with the import.
+      if (
+        nested.length === 0 ||
+        (await nestedStacksHoldNothing(backend, stackName, engine.stackRegion, nested))
+      )
+        await proveRolledBackFirstDeploy(engine.rollbackDeps(), stackName);
     } catch (journalError) {
       engine.logger.debug(
         safeMsg`Could not record the rolled-back first deploy: ${describeAwsFailure(journalError).summary}`
