@@ -103,7 +103,7 @@ export async function deployCommand(
   }
 
   validateResourceTimeouts(options);
-  setResolvedResourceTimeouts(options.resourceTimeout);
+  setResolvedResourceTimeouts(options.resourceTimeout, options.resourceWarnAfter);
 
   // Must precede applyRoleArnIfSet, which calls STS: flag conflicts are rejected before any AWS
   // call.

@@ -13,9 +13,17 @@ import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withPasteableAwsProfile } from '../../utils/pasteable-aws-profile.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { getTopLevelDeployAttributeNames } from '../read-only-properties.js';
-import { isInterruptedWaitError } from '../interrupt-watch.js';
-import { innerWaitCapMs } from '../slow-cc-operation-timeouts.js';
-import { enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline.js';
+import {
+  type InterruptWatch,
+  isInterruptedWaitError,
+  startInterruptWatch,
+} from '../interrupt-watch.js';
+import { ccPollCapMs } from '../slow-cc-operation-timeouts.js';
+import { raiseTimeoutHint, resolvedResourceWarnAfterMs } from '../resource-timeout-registry.js';
+import {
+  enclosingDeadlineRemainingMs,
+  formatWarnElapsed,
+} from '../../deployment/resource-deadline.js';
 import type { CreateContext, ResourceCreateResult } from '../../types/resource.js';
 import {
   CloudControlOperationFailedError,
@@ -27,7 +35,7 @@ import { describePollFailure, isTransientPollFailure } from './poll-failure.js';
 import { maskCallerIdentity, handlerAuthFailureHint } from './caller-identity.js';
 import { failureCodeWithoutMessage } from '../../utils/aws-failure-text.js';
 import { confirmManagedStackAfterCreate } from './managed-stack-settle.js';
-import { regionOrUndefined } from './handler-settle.js';
+import { regionOrUndefined, sleepUnlessInterrupted } from './handler-settle.js';
 
 /** Poll plus one capped sleep: headroom before the per-resource deadline. */
 const CREATE_DEADLINE_HEADROOM_MS = 30_000;
@@ -38,6 +46,31 @@ function createDeadlineHeadroomMs(operation: 'CREATE' | 'UPDATE' | 'DELETE'): nu
   const remaining = enclosingDeadlineRemainingMs();
   if (!Number.isFinite(remaining)) return undefined;
   return Math.min(CREATE_DEADLINE_HEADROOM_MS, Math.floor(remaining / 4));
+}
+
+const STILL_WAITING_INTERVAL_MS = 10 * 60_000;
+
+/** One line per interval, and none before the deadline's own warning (5 min by default). */
+function stillWaitingNotice(
+  startTime: number,
+  logicalId: string,
+  operation: 'CREATE' | 'UPDATE' | 'DELETE',
+  resourceType: string,
+  limitMs: number
+): () => string | undefined {
+  const warnAfterMs = resolvedResourceWarnAfterMs(resourceType) ?? 0;
+  let nextMs = STILL_WAITING_INTERVAL_MS;
+  while (nextMs <= warnAfterMs) nextMs += STILL_WAITING_INTERVAL_MS;
+  return () => {
+    const elapsedMs = Date.now() - startTime;
+    if (elapsedMs < nextMs) return undefined;
+    while (nextMs <= elapsedMs) nextMs += STILL_WAITING_INTERVAL_MS;
+    return (
+      safeMsg`Still waiting for the ${operation} of ${logicalId} (${resourceType}) after ` +
+      `${formatWarnElapsed(elapsedMs)}; cdkd stops waiting at ${formatWarnElapsed(limitMs)}` +
+      raiseTimeoutHint(displaySafe(resourceType))
+    );
+  };
 }
 
 export async function waitForOperation(
@@ -51,7 +84,9 @@ export async function waitForOperation(
    * Enable only when the caller journals the token on abandonment; otherwise ending early makes it
    * re-send the create.
    */
-  abandonBeforeDeadline = false
+  abandonBeforeDeadline = false,
+  /** Set only where a journal already holds the token, so ending the poll loses nothing. */
+  watch?: InterruptWatch
 ): Promise<ProgressEvent> {
   const startTime = Date.now();
   let attempts = 0;
@@ -62,16 +97,29 @@ export async function waitForOperation(
   let transientOutageStartedAt: number | undefined;
   let lastTransientError: unknown;
 
-  const maxWaitMs = innerWaitCapMs(resourceType, operation, this.MAX_WAIT_TIME_MS);
+  const maxWaitMs = ccPollCapMs(resourceType, operation, this.MAX_WAIT_TIME_MS);
   const deadlineHeadroomMs = abandonBeforeDeadline
     ? createDeadlineHeadroomMs(operation)
     : undefined;
-  const pause = (ms: number): Promise<void> =>
-    this.sleep(
+  const stillWaiting = stillWaitingNotice(
+    startTime,
+    logicalId,
+    operation,
+    resourceType,
+    Math.min(maxWaitMs, enclosingDeadlineRemainingMs() - (deadlineHeadroomMs ?? 0))
+  );
+  const pause = async (ms: number): Promise<void> => {
+    if (watch !== undefined) {
+      const sleep = (slice: number): Promise<void> => this.sleep(slice);
+      if (!(await sleepUnlessInterrupted(sleep, ms, watch))) throw watch.onInterrupted();
+      return;
+    }
+    await this.sleep(
       deadlineHeadroomMs === undefined
         ? ms
         : Math.max(0, Math.min(ms, enclosingDeadlineRemainingMs() - deadlineHeadroomMs))
     );
+  };
 
   while (Date.now() - startTime < maxWaitMs) {
     if (
@@ -91,6 +139,8 @@ export async function waitForOperation(
       );
     }
     attempts++;
+    const notice = stillWaiting();
+    if (notice !== undefined) this.logger.info(notice);
 
     let statusResponse: GetResourceRequestStatusCommandOutput;
     try {
@@ -234,7 +284,7 @@ export async function waitForOperation(
     operation,
     resourceType,
     lastSeenIdentifier,
-    `${operation} timeout for ${logicalId} after ${maxWaitMs / 1000}s`,
+    `${operation} timeout for ${logicalId} after ${maxWaitMs / 1000}s${raiseTimeoutHint(displaySafe(resourceType))}`,
     lastTransientError
   );
 }
@@ -315,6 +365,22 @@ export async function resumeAbandonedRequest(
   logicalId: string,
   resourceType: string
 ): Promise<AbandonedRequestOutcome> {
+  const watch = startInterruptWatch(`The check of the Cloud Control CREATE of ${logicalId}`);
+  try {
+    if (watch.isInterrupted()) throw watch.onInterrupted();
+    return await readAbandonedRequest.call(this, requestToken, logicalId, resourceType, watch);
+  } finally {
+    watch.dispose();
+  }
+}
+
+async function readAbandonedRequest(
+  this: CloudControlProvider,
+  requestToken: string,
+  logicalId: string,
+  resourceType: string,
+  watch: InterruptWatch
+): Promise<AbandonedRequestOutcome> {
   let first: GetResourceRequestStatusCommandOutput;
   try {
     first = await this.cloudControlClient.send(
@@ -339,7 +405,15 @@ export async function resumeAbandonedRequest(
   const ended = ['SUCCESS', 'FAILED', 'CANCEL_COMPLETE'];
   if (event !== undefined && !ended.includes(String(event.OperationStatus))) {
     try {
-      event = await this.waitForOperation(requestToken, logicalId, 'CREATE', resourceType);
+      event = await this.waitForOperation(
+        requestToken,
+        logicalId,
+        'CREATE',
+        resourceType,
+        undefined,
+        false,
+        watch
+      );
     } catch (error) {
       if (error instanceof CloudControlOperationFailedError) {
         return failedOutcome(error.ccErrorCode, error.physicalId);

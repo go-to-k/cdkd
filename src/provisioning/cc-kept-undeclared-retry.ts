@@ -3,6 +3,11 @@ import { displayIdent } from '../utils/display-safe.js';
 import { isContentRefusalCode, plainKeptRemoval as eligible } from './cc-named-member-retry.js';
 import { isPlainObject, isPrefix, parsePointer } from './cc-patch-model.js';
 import { refusalText, sendWithoutUpFrontRemovals } from './cc-up-front-removal-fallback.js';
+import { firstRefusalBehind } from './cloud-control/read-model-reconcile.js';
+import {
+  sendWithoutUndeclaredSubtrees,
+  type UndeclaredSubtreeHooks,
+} from './cc-undeclared-subtree-retry.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
   declaresCcProperty,
@@ -57,7 +62,7 @@ export function isKeptUndeclaredRetryFailure(thrown: unknown): boolean {
   return typeof thrown === 'object' && thrown !== null && keptRetryFailures.has(thrown);
 }
 
-export interface KeptUndeclaredHooks {
+export interface KeptUndeclaredHooks extends UndeclaredSubtreeHooks {
   onKeptUndeclaredRemoved?: (paths: readonly string[]) => void;
 }
 
@@ -122,6 +127,10 @@ export function keptUndeclaredLog(
       warn(
         `${logicalId}: the update was refused without naming a member; re-sending it once without ${paths.map((p) => displayIdent(p)).join(', ')}, which the template does not declare and whose removal AWS is measured to ignore, as CloudFormation's template-only request omits them (go-to-k/cdkd#8729)`
       ),
+    onUndeclaredSubtreesRemoved: (paths) =>
+      warn(
+        `${logicalId}: the update was refused, and AWS holds ${paths.map((p) => displayIdent(p)).join(', ')}, which the template does not declare (AWS filled them in, or they were set outside cdkd); re-sending it once without them, as CloudFormation's template-only request omits them (go-to-k/cdkd#8873)`
+      ),
   };
 }
 
@@ -135,7 +144,7 @@ export function unnamedRefusalFallbacks<T>(
     onUpFrontRemovalsDropped?: (paths: readonly string[]) => void;
   }
 ): (thrown: unknown) => Promise<T> {
-  return (thrown) =>
+  const earlier = (thrown: unknown): Promise<T> =>
     sendWithoutKeptUndeclared(thrown, error, emptyMemberRefusal, patch, args).catch(
       (e: unknown) => {
         const keptFailed = isKeptUndeclaredRetryFailure(e);
@@ -160,4 +169,22 @@ export function unnamedRefusalFallbacks<T>(
         });
       }
     );
+  return (thrown) =>
+    earlier(thrown)
+      .catch((last: unknown) => {
+        if (thrown !== error || emptyMemberRefusal) throw last;
+        return sendWithoutUndeclaredSubtrees(error, last, patch, args);
+      })
+      .catch((last: unknown) => {
+        const first = firstRefusalBehind(last);
+        if (first === undefined || (last as Error).message.includes(first)) throw last;
+        try {
+          (last as Error).message +=
+            `\ncdkd: this was a corrected re-send (go-to-k/cdkd#8873); before it, the update was ` +
+            `refused: ${first}`;
+        } catch {
+          // A frozen error: propagate it as AWS sent it.
+        }
+        throw last;
+      });
 }

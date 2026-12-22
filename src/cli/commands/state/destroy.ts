@@ -123,7 +123,7 @@ async function stateDestroyCommand(
 
   // Mutates `options.resourceWarnAfter` when auto-lowering it.
   validateResourceTimeouts(options);
-  setResolvedResourceTimeouts(options.resourceTimeout);
+  setResolvedResourceTimeouts(options.resourceTimeout, options.resourceWarnAfter);
 
   if (stackArgs.length === 0) {
     throw new Error(

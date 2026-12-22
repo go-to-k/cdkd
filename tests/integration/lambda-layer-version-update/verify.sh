@@ -42,7 +42,10 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 REF_TMP="$(mktemp -d)"
 
+# `cleanup prerun` only clears leftovers; from the EXIT trap a failed REF_BUCKET
+# teardown turns a passing run into a failure.
 cleanup() {
+  local rc=$? ref_failed=0
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -x "${LOCAL_DIST}" ]; then
@@ -58,14 +61,30 @@ cleanup() {
         --region "${REGION}" >/dev/null 2>&1 || true
     done
   done
-  if aws s3api head-bucket --bucket "${REF_BUCKET}" >/dev/null 2>&1; then
+  # Only a clear not-found skips the teardown; an undecidable probe attempts it and is re-checked below.
+  if ! ( gone_probe aws s3api head-bucket --bucket "${REF_BUCKET}" ); then
     aws s3api list-object-versions --bucket "${REF_BUCKET}" --output json \
       --query '{Objects: [Versions, DeleteMarkers][][].{Key: Key, VersionId: VersionId}, Quiet: `true`}' \
       > "${REF_TMP}/delete.json" 2>/dev/null
     if [ "$(jq '.Objects | length' "${REF_TMP}/delete.json" 2>/dev/null)" != "0" ]; then
-      aws s3api delete-objects --bucket "${REF_BUCKET}" --delete "file://${REF_TMP}/delete.json" >/dev/null 2>&1
+      if ! REF_DEL_OUT="$(aws s3api delete-objects --bucket "${REF_BUCKET}" --output json \
+        --delete "file://${REF_TMP}/delete.json" 2>&1)"; then
+        echo "WARN: delete-objects failed on ${REF_BUCKET}: ${REF_DEL_OUT}" >&2
+        ref_failed=1
+      else
+        case "${REF_DEL_OUT}" in
+          *'"Errors"'*)
+            echo "WARN: delete-objects reported per-object errors on ${REF_BUCKET}: ${REF_DEL_OUT}" >&2
+            ref_failed=1
+            ;;
+        esac
+      fi
     fi
-    aws s3api delete-bucket --bucket "${REF_BUCKET}" --region "${REGION}" >/dev/null 2>&1
+    if ! aws s3api delete-bucket --bucket "${REF_BUCKET}" --region "${REGION}" >/dev/null; then
+      echo "WARN: could not delete ${REF_BUCKET}" >&2
+      ref_failed=1
+    fi
+    ( gone_probe aws s3api head-bucket --bucket "${REF_BUCKET}" ) || ref_failed=1
   fi
   rm -rf "${REF_TMP}"
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -73,6 +92,10 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
   set -eu
+  if [ "${1:-}" != "prerun" ] && [ "${rc}" -eq 0 ] && [ "${ref_failed}" -eq 1 ]; then
+    echo "FAIL: ${REF_BUCKET} teardown failed" >&2
+    exit 1
+  fi
 }
 
 trap cleanup EXIT
@@ -100,7 +123,7 @@ if [ ! -d node_modules ]; then
 fi
 
 echo "==> Pre-run cleanup"
-cleanup
+cleanup prerun
 mkdir -p "${REF_TMP}"
 
 fn_layer_arn() {
@@ -374,4 +397,6 @@ echo "    issue #5300 functions and REFERENCE layer deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
+trap - EXIT INT TERM
+cleanup
 echo "[verify] PASS — Lambda LayerVersion content change auto-replaces (no --replace) and re-points the consuming function; REFERENCE storage mode reaches AWS on layer and function create and on UpdateFunctionCode (issue #5300); a reordered layer list reads as drift (issue #6761); a drift revert of the layer permission (no update handler) is counted update-not-supported (issue #7357); all phases passed"

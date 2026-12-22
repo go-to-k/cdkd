@@ -2285,6 +2285,7 @@
         "cc-protection-flip-eks",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
         "cc-to-sdk-reroute-ecs-service",
@@ -2444,6 +2445,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -2807,6 +2811,7 @@
         "cc-protection-flip-eks",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -2963,6 +2968,9 @@
           "literal"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -3355,6 +3363,7 @@
         "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -3507,6 +3516,9 @@
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -3855,6 +3867,7 @@
         "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
@@ -4009,6 +4022,9 @@
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
@@ -4359,6 +4375,7 @@
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
@@ -4464,6 +4481,9 @@
         ],
         "cc-rds-omissions": [
           "l1"
+        ],
+        "cc-slow-create-default-timeout": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -4790,6 +4810,7 @@
         "cc-rds-omissions",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-4",
         "cc-to-sdk-reroute-ecs-service",
@@ -4985,6 +5006,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -5436,6 +5460,7 @@
         "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -5585,6 +5610,9 @@
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -5930,6 +5958,7 @@
         "cc-rds-omissions",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -6140,6 +6169,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
@@ -6656,6 +6688,7 @@
         "cc-protection-flip-eks",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -6814,6 +6847,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -8850,6 +8886,7 @@
         "apigw-stage-props",
         "appsync",
         "asg-update-policy",
+        "asset-bucket-kms",
         "batch",
         "batch-jobdefinition-ref",
         "bedrock-agentcore",
@@ -9056,6 +9093,10 @@
         ],
         "asg-update-policy": [
           "l1"
+        ],
+        "asset-bucket-kms": [
+          "l2",
+          "literal"
         ],
         "batch": [
           "l2"
@@ -10220,6 +10261,7 @@
         "appsync",
         "asset-auto-create",
         "asset-bootstrap",
+        "asset-bucket-kms",
         "asset-migration",
         "bench-cdk-sample",
         "bootstrap-free-region",
@@ -10411,6 +10453,10 @@
         ],
         "asset-bootstrap": [
           "l2"
+        ],
+        "asset-bucket-kms": [
+          "l2",
+          "literal"
         ],
         "asset-migration": [
           "l2"
@@ -11267,6 +11313,8 @@
         "cache-streaming",
         "cc-kept-removal-omission",
         "cc-protection-flip",
+        "cc-read-back-resends",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
         "cloudtrail-trail",
@@ -11349,6 +11397,12 @@
         "cc-protection-flip": [
           "l1",
           "literal"
+        ],
+        "cc-read-back-resends": [
+          "literal"
+        ],
+        "cc-slow-create-default-timeout": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types-12": [
           "l2"
@@ -15156,6 +15210,10 @@
     "AWS::Athena::WorkGroup",
     "AWS::AutoScaling::LifecycleHook",
     "AWS::AutoScaling::ScalingPolicy",
+    "AWS::B2BI::Capability",
+    "AWS::B2BI::Partnership",
+    "AWS::B2BI::Profile",
+    "AWS::B2BI::Transformer",
     "AWS::Backup::BackupPlan",
     "AWS::Backup::BackupSelection",
     "AWS::Backup::BackupVault",
@@ -15280,6 +15338,8 @@
     "AWS::ImageBuilder::InfrastructureConfiguration",
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
+    "AWS::IoTTwinMaker::ComponentType",
+    "AWS::IoTTwinMaker::Workspace",
     "AWS::KMS::ReplicaKey",
     "AWS::KinesisVideo::SignalingChannel",
     "AWS::KinesisVideo::Stream",
@@ -15298,7 +15358,9 @@
     "AWS::Logs::MetricFilter",
     "AWS::Logs::ResourcePolicy",
     "AWS::Logs::SubscriptionFilter",
+    "AWS::MSK::Cluster",
     "AWS::MSK::ClusterPolicy",
+    "AWS::MSK::Configuration",
     "AWS::MSK::ServerlessCluster",
     "AWS::MediaLive::CloudWatchAlarmTemplate",
     "AWS::MediaLive::CloudWatchAlarmTemplateGroup",
@@ -15338,6 +15400,7 @@
     "AWS::S3::AccessPoint",
     "AWS::S3::StorageLens",
     "AWS::S3Vectors::Index",
+    "AWS::SCN::Instance",
     "AWS::SES::ConfigurationSet",
     "AWS::SES::EmailIdentity",
     "AWS::SMSVOICE::OptOutList",
@@ -15356,6 +15419,8 @@
     "AWS::SecretsManager::ResourcePolicy",
     "AWS::SecretsManager::RotationSchedule",
     "AWS::SecretsManager::SecretTargetAttachment",
+    "AWS::SecurityAgent::AgentSpace",
+    "AWS::SecurityAgent::TargetDomain",
     "AWS::Serverless::Function",
     "AWS::ServiceCatalog::CloudFormationProduct",
     "AWS::ServiceCatalog::CloudFormationProvisionedProduct",

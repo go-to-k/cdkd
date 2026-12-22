@@ -1,5 +1,6 @@
 import { CloudControlOperationFailedError } from './shared.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
+import { ccPollCapMs } from '../slow-cc-operation-timeouts.js';
 import { startInterruptWatch, type InterruptWatch } from '../interrupt-watch.js';
 
 /**
@@ -78,7 +79,10 @@ export function takeUnsettledDeleteResend(
   const key = `${resourceType}\0${physicalId}\0${region}`;
   const now = Date.now();
   let budget = unsettledBudgets.get(key);
-  if (budget === undefined || now - budget.last >= 2 * UNSETTLED_DELETE_WINDOW_MS) {
+  // A re-sent delete may itself poll for the whole cap before it fails again.
+  const staleMs =
+    UNSETTLED_DELETE_WINDOW_MS + ccPollCapMs(resourceType, 'DELETE', UNSETTLED_DELETE_WINDOW_MS);
+  if (budget === undefined || now - budget.last >= staleMs) {
     budget = { resends: 0, since: now, last: now };
     unsettledBudgets.set(key, budget);
   }

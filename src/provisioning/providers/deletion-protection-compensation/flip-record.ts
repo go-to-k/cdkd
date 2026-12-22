@@ -6,6 +6,8 @@ import {
   isRetryableDeleteFailure,
   retryClassificationText,
 } from '../../../deployment/retryable-errors.js';
+import { longestExplicitResourceTimeoutMs } from '../../resource-timeout-registry.js';
+import { LONGEST_DEFAULT_DEADLINE_MS } from '../../slow-cc-operation-timeouts.js';
 import { injectiveKey } from '../../../state/record-keys.js';
 
 export interface ProtectionFlipRecord {
@@ -30,9 +32,10 @@ export class ProtectionFlipRegistry {
 
   acquire(
     key: string,
-    reuseWithinMs: number,
+    windowMs: number,
     clock: () => number = monotonicNowMs
   ): ProtectionFlipRecord {
+    const reuseWithinMs = Math.max(windowMs, longestExplicitResourceTimeoutMs());
     const existing = this.records.get(key);
     if (existing) {
       if (existing.idle.elapsedMs() <= reuseWithinMs) {
@@ -74,8 +77,11 @@ export function protectionFlipKey(
   return injectiveKey(resourceType, region ?? '', physicalId);
 }
 
-/** Matches the 30-minute default per-resource deadline. */
-export const PROTECTION_FLIP_REUSE_WINDOW_MS = 30 * 60_000;
+/**
+ * The idle clock starts when an attempt does, so the window must outlast the longest attempt: an
+ * expired record forgets that cdkd turned the guard off, and nothing turns it back on.
+ */
+export const PROTECTION_FLIP_REUSE_WINDOW_MS = LONGEST_DEFAULT_DEADLINE_MS;
 
 const finalDeleteAttempt = new AsyncLocalStorage<boolean | (() => boolean)>();
 
