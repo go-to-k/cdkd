@@ -119,8 +119,6 @@ export class IamAccessKeyStack extends cdk.Stack {
       ...(process.env.CDKD_TEST_SECRET_DESCRIPTION === 'true' && {
         description: 'cdkd-8832 description-only update',
       }),
-      // Over Secrets Manager's 2048-character limit: UpdateSecret is rejected.
-      ...(process.env.CDKD_TEST_SECRET_REJECTED === 'true' && { description: 'x'.repeat(2049) }),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     (secret.node.defaultChild as cdk.CfnResource).overrideLogicalId('CiSecret');

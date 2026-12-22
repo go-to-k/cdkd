@@ -318,14 +318,11 @@ export function unsentCredentialKeysOf(
   return unsentApprovals.get(engine)?.get(stackName)?.get(logicalId);
 }
 
-/** One credential read in a resource's properties. */
-export interface CredentialReadSite {
+interface CredentialReadSite {
   producer: string;
   attribute: string;
   /** `*` stands for an array index; `path[0]` is the top-level property. */
   path: string[];
-  /** The value at `path` is exactly the credential: a `Fn::GetAtt` under plain objects only. */
-  bare: boolean;
 }
 
 /** An unresolvable attribute name counts as reading every credential of the producer. */
@@ -338,12 +335,7 @@ export function credentialReadSites(
   }
 ): CredentialReadSite[] {
   const out: CredentialReadSite[] = [];
-  const add = (
-    producer: string,
-    attribute: string | undefined,
-    path: string[],
-    bare = false
-  ): void => {
+  const add = (producer: string, attribute: string | undefined, path: string[]): void => {
     const credentials = ctx.credentialsOf(producer);
     if (credentials.length === 0) return;
     for (const name of attribute === undefined ? credentials : [attribute]) {
@@ -359,7 +351,7 @@ export function credentialReadSites(
       ) {
         continue;
       }
-      out.push({ producer, attribute: name, path, bare: bare && !path.includes('*') });
+      out.push({ producer, attribute: name, path });
     }
   };
   const walk = (value: unknown, path: string[], plain: boolean): void => {
@@ -377,7 +369,7 @@ export function credentialReadSites(
       }
       if (name === 'Fn::GetAtt') {
         const read = getAttOperand(operand, ctx.parameters);
-        if (read !== undefined) add(read.producer, read.attribute, path, plain);
+        if (read !== undefined) add(read.producer, read.attribute, path);
         return;
       }
       if (name === 'Fn::Sub') {

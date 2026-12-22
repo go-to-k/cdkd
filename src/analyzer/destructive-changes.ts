@@ -133,9 +133,12 @@ function oldCopiesOf(state: OldCopiesState): SupersededResourceRecord[] {
   const rows = state?.supersededResources;
   if (rows === undefined) return [];
   const resources = state?.resources ?? {};
+  // A rotated key kept for its readers is never deleted by a deploy, only dropped once IAM lost it.
   return supersededResourcesOf({ supersededResources: rows }).filter(
     (entry) =>
-      !IGNORED_RESOURCE_TYPES.has(entry.state.resourceType) && !isSupersededHeld(entry, resources)
+      !IGNORED_RESOURCE_TYPES.has(entry.state.resourceType) &&
+      !isSupersededHeld(entry, resources) &&
+      entry.heldForCredentialReaders === undefined
   );
 }
 

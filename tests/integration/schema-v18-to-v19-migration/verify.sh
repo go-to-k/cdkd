@@ -6,7 +6,7 @@
 #   0  install the released binary (reads up to 18).
 #   1  deploy under the released binary: version 16.
 #   2  the local binary reads the released record without writing it.
-#   3  local rotation whose secret and function updates land, then fail on their
+#   3  local rotation whose secret and function updates start, then fail on their
 #      tags: the rollback keeps the new key held for both; state is 19, both keys
 #      live, no plaintext in state.
 #   4  the released binary refuses the v19 record without a write.
@@ -16,6 +16,9 @@
 #      the held key is deleted with that IAM command (its id from state), and the
 #      next deploy finds it gone and drops the record; the state drops below 19.
 #      Then rotating again (the secret reading the key) succeeds.
+#   6b a rotation onto a second user created in the same failed deploy keeps the
+#      key and that user; the key deleted in IAM, the next deploy drops the record
+#      and deletes the user.
 #   7  hold a key again, then cdkd destroy deletes everything, held key included.
 
 set -euo pipefail
@@ -53,12 +56,13 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 # Per run: the teardown deletes this user's keys, so it must never name another run's user.
 USER_NAME="cdkd-schema-v18-v19-$(date +%s)-$$"
+USER2_NAME="${USER_NAME}-2"
 export CDKD_TEST_USER_NAME="${USER_NAME}"
-HOLD_LINE="whose failed update already holds its new credential in AWS"
-KEPT_LINE="was kept: Fn, Secret may still read its secret."
+HOLD_LINE="whose operation in the failed deploy may have read its new credential"
+KEPT_LINE="is kept: Fn, Secret may still read its secret."
 REMEDY_SENTINEL="IAM allows two access keys per user"
-GONE_LINE="The replaced copy of Key is gone from AWS"
-GONE_SENTINEL="cdkd no longer tracks it"
+GONE_LINE="The kept copy of Key is gone from IAM"
+GONE_SENTINEL="cdkd dropped its record"
 
 RELEASED_CDKD_PACKAGE="@cdkd/cli"
 RELEASED_CDKD_VERSION="0.384.23"
@@ -122,19 +126,21 @@ cleanup() {
     node "${LOCAL_DIST}" destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   fi
-  case "${USER_NAME}" in
-    cdkd-schema-v18-v19-[0-9]*-[0-9]*)
-      # The user is this run's own (a per-run name), so every key on it is one this run created.
-      for kid in $(aws iam list-access-keys --user-name "${USER_NAME}" \
-        --query 'AccessKeyMetadata[].AccessKeyId' --output text 2>/dev/null); do
-        aws iam delete-access-key --user-name "${USER_NAME}" --access-key-id "${kid}" >/dev/null 2>&1
-      done
-      aws iam delete-user --user-name "${USER_NAME}" >/dev/null 2>&1
-      ;;
-    *)
-      echo "WARN: teardown sweep refused -- USER_NAME='${USER_NAME}' is outside this fixture's scope" >&2
-      ;;
-  esac
+  for u in "${USER_NAME}" "${USER2_NAME}"; do
+    case "${u}" in
+      cdkd-schema-v18-v19-[0-9]*-[0-9]*)
+        # The user is this run's own (a per-run name), so every key on it is one this run created.
+        for kid in $(aws iam list-access-keys --user-name "${u}" \
+          --query 'AccessKeyMetadata[].AccessKeyId' --output text 2>/dev/null); do
+          aws iam delete-access-key --user-name "${u}" --access-key-id "${kid}" >/dev/null 2>&1
+        done
+        aws iam delete-user --user-name "${u}" >/dev/null 2>&1
+        ;;
+      *)
+        echo "WARN: teardown sweep refused -- user '${u}' is outside this fixture's scope" >&2
+        ;;
+    esac
+  done
   case "${FN_NAME}" in
     cdkd-schema-v18-v19-[0-9]*-[0-9]*-fn)
       aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1
@@ -298,9 +304,9 @@ assert_line() { # <label> <line> <sentinel>
   pass "$1: output says '$2'"
 }
 
-user_keys() { # the user's access key ids, sorted, strict
+user_keys() { # [user] the user's access key ids, sorted, strict
   local out
-  out="$(aws iam list-access-keys --user-name "${USER_NAME}" \
+  out="$(aws iam list-access-keys --user-name "${1:-${USER_NAME}}" \
     --query 'AccessKeyMetadata[].AccessKeyId' --output text)" || return 1
   printf '%s\n' ${out} | sort | tr '\n' ' ' | sed 's/ $//'
 }
@@ -334,7 +340,7 @@ assert_state_keyless() { # <label>: neither the secret's current value nor the o
 }
 
 deploy_env() { # reset every fixture toggle, then apply the arguments
-  unset CDKD_TEST_SERIAL CDKD_TEST_TAG_REJECTED CDKD_TEST_SECRET_PLAIN
+  unset CDKD_TEST_SERIAL CDKD_TEST_TAG_REJECTED CDKD_TEST_SECRET_PLAIN CDKD_TEST_USER2
   local kv
   for kv in "$@"; do export "${kv?}"; done
 }
@@ -379,24 +385,20 @@ run_cdkd_json "local state show (v16)" "${LOCAL_DIST}" state show "${STACK}" \
 assert_eq "local state show (v16): the record is version 16" "$(jq -r '.state.version' "${JSON_OUT}")" "16"
 assert_eq "local reads (v16): state.json VersionId is unchanged" "$(state_version_id)" "${VID_RELEASED}"
 
-echo "==> Phase 3: a rotation whose reader updates land, then fail: the new key is held"
+echo "==> Phase 3: a rotation whose reader updates start, then fail: the new key is held"
 deploy_env CDKD_TEST_SERIAL=2 CDKD_TEST_TAG_REJECTED=true
 run_cdkd fail "local rotation (tag rejected)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-assert_line "local rotation (tag rejected)" "${HOLD_LINE}" "still uses it"
+assert_line "local rotation (tag rejected)" "${HOLD_LINE}" "still use it"
 fetch_state "local rotation (tag rejected)"
 assert_version "local rotation (tag rejected)" "19"
 assert_eq "local rotation: state re-adopted the old key" "$(state_field '.resources.Key.physicalId')" "${KEY_1}"
 KEY_2="$(state_field '[.supersededResources[]? | select(.logicalId == "Key")][0].state.physicalId // ""')"
 [ -n "${KEY_2}" ] && [ "${KEY_2}" != "${KEY_1}" ] || fail "local rotation: no new key is recorded superseded"
 pass "local rotation: the new key is recorded superseded"
-assert_eq "local rotation: the held entry names the function's variable and the secret's SecretString" \
-  "$(state_field '[.supersededResources[] | select(.logicalId == "Key") | .heldForCredentialReaders.holders[] | "\(.logicalId):\(.path | join("."))"] | sort | join(",")')" \
-  "Fn:Environment.Variables.K,Secret:SecretString"
-state_field '[.supersededResources[] | select(.logicalId == "Key") | .heldForCredentialReaders.macs.SecretAccessKey][0]' |
-  grep -qE '^kms-hmac-sha256:arn:aws:kms:[^:]+:[0-9]{12}:key/[0-9a-f-]+:[A-Za-z0-9+/]+=*$' ||
-  fail "local rotation: the held entry's MAC is not a KMS keyed MAC (value withheld)"
-pass "local rotation: the held entry carries a KMS keyed MAC"
+assert_eq "local rotation: the held entry names the function and the secret" \
+  "$(state_field '[.supersededResources[] | select(.logicalId == "Key") | .heldForCredentialReaders.holders[] | .logicalId] | sort | join(",")')" \
+  "Fn,Secret"
 assert_eq "local rotation: both keys are live" "$(user_keys)" "$(printf '%s\n' "${KEY_1}" "${KEY_2}" | sort | tr '\n' ' ' | sed 's/ $//')"
 assert_state_keyless "local rotation"
 VID_V19="$(state_version_id)"
@@ -460,6 +462,35 @@ assert_eq "local rotation after the remedy: only the new key is live" "$(user_ke
 assert_eq "local rotation after the remedy: nothing is held" "$(held_count)" "0"
 assert_state_keyless "local rotation after the remedy"
 
+echo "==> Phase 6b: a rotation onto a user the failed deploy created keeps the key and the user"
+deploy_env CDKD_TEST_SERIAL=4 CDKD_TEST_USER2=true CDKD_TEST_TAG_REJECTED=true
+run_cdkd fail "local rotation onto a new user (tag rejected)" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+fetch_state "local rotation onto a new user"
+assert_eq "local rotation onto a new user: one held entry" "$(held_count)" "1"
+assert_eq "local rotation onto a new user: the held entry names the user it keeps" \
+  "$(state_field '[.supersededResources[] | select(.heldForCredentialReaders != null) | .heldForCredentialReaders.user.logicalId][0] // ""')" "User2"
+assert_eq "local rotation onto a new user: the user stays in state" \
+  "$(state_field '.resources.User2.physicalId // ""')" "${USER2_NAME}"
+KEY_U2="$(user_keys "${USER2_NAME}")" || fail "could not list ${USER2_NAME}'s keys"
+[ -n "${KEY_U2}" ] && [ "${KEY_U2}" = "$(state_field '[.supersededResources[] | select(.heldForCredentialReaders != null) | .state.physicalId][0] // ""')" ] ||
+  fail "local rotation onto a new user: the new user does not hold exactly the kept key"
+pass "local rotation onto a new user: the new user holds exactly the kept key"
+assert_eq "local rotation onto a new user: the old user keeps its key" "$(user_keys)" "${KEY_4}"
+aws iam delete-access-key --user-name "${USER2_NAME}" --access-key-id "${KEY_U2}"
+pass "the kept key on the new user is deleted in IAM"
+deploy_env CDKD_TEST_SERIAL=4
+run_cdkd ok "local deploy (kept key on the new user deleted)" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_line "local deploy (kept key on the new user deleted)" "${GONE_LINE}" "${GONE_SENTINEL}"
+fetch_state "local deploy (kept key on the new user deleted)"
+assert_eq "local deploy (kept key on the new user deleted): no held entry is left" "$(held_count)" "0"
+assert_eq "local deploy (kept key on the new user deleted): the user left state" \
+  "$(state_field '.resources.User2.physicalId // ""')" ""
+assert_gone "user ${USER2_NAME} still exists after its kept key was deleted" \
+  aws iam get-user --user-name "${USER2_NAME}"
+pass "the new user is deleted once its kept key is gone"
+
 echo "==> Phase 7: hold a key again, then cdkd destroy deletes everything"
 deploy_env CDKD_TEST_SERIAL=3 CDKD_TEST_TAG_REJECTED=true
 run_cdkd fail "local rotation again (tag rejected)" "${LOCAL_DIST}" deploy "${STACK}" \
@@ -504,7 +535,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
 # Exact count maintained by hand: update it when adding or removing an assertion.
-EXPECTED_ASSERTIONS=52
+EXPECTED_ASSERTIONS=63
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2
@@ -512,5 +543,5 @@ if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
 fi
 
 echo ""
-echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret and function updates landed keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key and names the IAM delete, moving the readers off releases nothing, deleting the key in IAM (the named remedy) lets the next deploy drop it below 19, rotating again then succeeds, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
+echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret and function updates started keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key and names the IAM delete, moving the readers off releases nothing, deleting the key in IAM (the named remedy) lets the next deploy drop it below 19, rotating again then succeeds, a key kept on a user the failed deploy created keeps that user until the key is gone, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
 echo "[verify] PASS -- schema-v18-to-v19-migration"

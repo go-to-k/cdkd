@@ -55,42 +55,38 @@ export interface NewCopyReaders {
   readonly settled: readonly string[];
   readonly settledLost?: readonly string[] | undefined;
   readonly settledOrphaned?: readonly string[] | undefined;
-  /** Failed readers whose live value is the new copy's credential. */
-  readonly settledLanded?: readonly string[] | undefined;
-  /** Failed readers that may hold the new copy's credential: nothing ruled it out. */
-  readonly settledUnconfirmed?: readonly string[] | undefined;
+  /** Readers whose op started after a rotated credential's new copy existed: it is never deleted. */
+  readonly settledStarted?: readonly string[] | undefined;
+  /** Kept rotated keys owned by this IAM user: deleting it deletes them. */
+  readonly settledHeldKeys?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
-  /** What a kept credential copy's entry must carry; `extra` is read only for such a copy. */
-  readonly credentialHold?:
-    | ((extra?: () => readonly string[]) => HeldCredentialReaders | undefined)
-    | undefined;
-  /** Completed ops not yet reverted whose records still name the copy, read lazily. */
-  readonly unreverted?: (() => readonly string[]) | undefined;
+  /** What a kept credential copy's entry must carry. */
+  readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
 }
 
 export function settledReadersWhy(readers: NewCopyReaders): string {
   const lost = new Set(readers.settledLost ?? []);
   const orphaned = new Set(readers.settledOrphaned ?? []);
-  const landed = new Set(readers.settledLanded ?? []);
-  const unconfirmed = new Set(readers.settledUnconfirmed ?? []);
+  const started = new Set(readers.settledStarted ?? []);
+  const heldKeys = new Set(readers.settledHeldKeys ?? []);
   const kinds = new Set(
     readers.settled.map((id) =>
       orphaned.has(id)
         ? 'orphaned'
-        : unconfirmed.has(id)
-          ? 'unconfirmed'
-          : landed.has(id)
-            ? 'landed'
+        : heldKeys.has(id)
+          ? 'held'
+          : started.has(id)
+            ? 'started'
             : lost.has(id)
               ? 'lost'
               : 'later'
     )
   );
-  if (kinds.size === 1 && kinds.has('landed')) {
-    return 'whose failed update already holds its new credential in AWS';
+  if (kinds.size === 1 && kinds.has('started')) {
+    return 'whose operation in the failed deploy may have read its new credential';
   }
-  if (kinds.size === 1 && kinds.has('unconfirmed')) {
-    return 'whose failed update may already hold its new credential in AWS (cdkd could not rule it out)';
+  if (kinds.size === 1 && kinds.has('held')) {
+    return 'a rotated access key cdkd keeps for its readers';
   }
   if (kinds.size === 1 && kinds.has('lost')) {
     return 'whose previous configuration names a copy lost before this deploy';
@@ -100,8 +96,8 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   }
   return [
     ...(kinds.has('orphaned') ? ['left in place by --orphan'] : []),
-    ...(kinds.has('landed') ? ['holding its new credential after a failed update'] : []),
-    ...(kinds.has('unconfirmed') ? ['maybe holding its new credential after a failed update'] : []),
+    ...(kinds.has('started') ? ['maybe holding its new credential from the failed deploy'] : []),
+    ...(kinds.has('held') ? ['a kept rotated access key'] : []),
     ...(kinds.has('later') ? ["left as a later attempt's"] : []),
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
   ].join(' or ');
@@ -113,8 +109,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
  */
 export interface ReplayDeferral {
   defer(
-    /** `finalReaders`: who is still on the copy after every revert; held if the delete fails. */
-    finish: (finalReaders?: () => HeldCredentialReaders | undefined) => Promise<void>,
+    finish: () => Promise<void>,
     keep?: (reason: string, held?: HeldCredentialReaders) => Promise<void>
   ): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
@@ -175,8 +170,8 @@ export function refuseRemovingOrphanReadersCopy(
   const holders = [
     ...new Set([
       ...(readers?.settledOrphaned ?? []),
-      ...(readers?.settledLanded ?? []),
-      ...(readers?.settledUnconfirmed ?? []),
+      ...(readers?.settledStarted ?? []),
+      ...(readers?.settledHeldKeys ?? []),
     ]),
   ].sort();
   if (readers === undefined || holders.length === 0) return;

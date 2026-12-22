@@ -950,7 +950,6 @@
         "getstackoutput-crossregion",
         "globaltable-fix-forward-orphan",
         "held-key-rename",
-        "iam-access-key",
         "iam-profile-policy-fix-forward-orphan",
         "iam-role-fix-forward-orphan",
         "iam-user-group-fix-forward-orphan",

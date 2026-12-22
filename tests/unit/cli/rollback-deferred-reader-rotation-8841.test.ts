@@ -1,6 +1,6 @@
 /**
  * go-to-k/cdkd#8841: a deferred failed reader of a rotated credential that `cdkd rollback` handled
- * stays journaled while the rotation's step remains, which reads it to decide the hold.
+ * stays journaled while the rotation's step remains, which reads it to keep the new copy.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type {
@@ -36,7 +36,7 @@ const reader = (id: string, producer: string): FailedOperation =>
     resourceType: 'AWS::SSM::Parameter',
     physicalId: `/app/${id}`,
     attemptedProperties: { Value: '***' },
-    credentialReads: [{ producer, attribute: 'SecretAccessKey', path: ['Value'] }],
+    credentialReads: [{ producer, attribute: 'SecretAccessKey' }],
   }) as FailedOperation;
 
 describe('a deferred reader of a rotated credential (#8841)', () => {

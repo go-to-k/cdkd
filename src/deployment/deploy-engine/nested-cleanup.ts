@@ -39,6 +39,7 @@ import { carryReadOutputs } from './state-persist.js';
 import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
 import type { QueuedRemovalMode, RemovalCleanup } from './execute/cleanup-removals.js';
 import { withPendingChildDeletesSettled } from '../../provisioning/providers/nested-stack/shared.js';
+import { heldKeyUserNames } from './credential-held-superseded.js';
 
 export async function runCleanupPhase(
   engine: DeployEngine,
@@ -62,13 +63,17 @@ export async function runCleanupPhase(
     removals?: CleanupRemovals & { held: Map<string, string> };
   }
 ): Promise<void> {
+  // A rotated key IAM reported gone is dropped unsent: it holds nothing any more.
+  const dropped = new Set<SupersededResourceRecord>();
   const sendable =
     carried.length === 0
       ? []
-      : await carriedNotHeldByConsumers(engine, stackName, carried, resources, host);
+      : await carriedNotHeldByConsumers(engine, stackName, carried, resources, host, dropped);
+  const keptRows = carried.filter((entry) => !sendable.includes(entry) && !dropped.has(entry));
   if (removals !== undefined && sendable.length < carried.length) {
-    holdRemovalsOfKeptRows(keptRowsOf(carried, sendable), removals);
+    holdRemovalsOfKeptRows(keptRows, removals);
   }
+  keepUsersOfHeldKeys(engine, keptRows);
   const retryCarried =
     sendable.length === 0
       ? undefined
@@ -104,22 +109,6 @@ function recordDependencies(entry: SupersededResourceRecord): string[] {
   return Array.isArray(deps) ? deps.filter((dep): dep is string => typeof dep === 'string') : [];
 }
 
-const rowKey = (entry: SupersededResourceRecord): string =>
-  JSON.stringify([entry.logicalId, entry.state.resourceType, entry.state.physicalId]);
-
-/**
- * The carried rows the cleanup keeps. A row released from its credential hold comes back as a new
- * object, so rows compare by resource, not reference.
- * @internal exported for tests
- */
-export function keptRowsOf(
-  carried: readonly SupersededResourceRecord[],
-  sendable: readonly SupersededResourceRecord[]
-): SupersededResourceRecord[] {
-  const sent = new Set(sendable.map(rowKey));
-  return carried.filter((entry) => !sent.has(rowKey(entry)));
-}
-
 /**
  * go-to-k/cdkd#7204: holds each removed resource a kept carried row uses, to
  * that row: its record's `dependencies` naming the removal, or, for a record
@@ -153,7 +142,36 @@ export function holdRemovalsOfKeptRows(
       if (namesVpcTarget(vpcNames, removal.logicalId, removal)) uses.push(removal.logicalId);
       if (namesRetainedTarget(retained, removal)) uses.push(removal.logicalId);
     }
+    // Deleting an IAM user deletes every access key it owns.
+    for (const userName of heldKeyUserNames([row])) {
+      for (const removal of removals.removals) {
+        if (removal.resourceType === 'AWS::IAM::User' && removal.physicalId === userName) {
+          uses.push(removal.logicalId);
+        }
+      }
+    }
     for (const dep of uses) if (!removals.held.has(dep)) removals.held.set(dep, row.logicalId);
+  }
+}
+
+/**
+ * Keeps this deploy's replaced old copy of an IAM user owning a kept rotated key: its superseded
+ * entry stays for a later deploy, which deletes it only once the key is gone.
+ */
+function keepUsersOfHeldKeys(
+  engine: DeployEngine,
+  keptRows: readonly SupersededResourceRecord[]
+): void {
+  const deferred = engine.replacementRun.deferredReplacedDeletes;
+  const owners = heldKeyUserNames(keptRows);
+  if (deferred === undefined || owners.size === 0) return;
+  for (const [logicalId, entry] of deferred) {
+    if (entry.resourceType !== 'AWS::IAM::User' || !owners.has(entry.physicalId)) continue;
+    if (!engine.replacementRun.supersededEntries.has(logicalId)) continue;
+    deferred.delete(logicalId);
+    engine.logger.warn(
+      safeMsg`  ⚠ The old ${logicalId} (IAM user ${entry.physicalId}) was not deleted: it owns an access key cdkd keeps for its readers. A later deploy deletes it once that key is gone.`
+    );
   }
 }
 
@@ -471,21 +489,6 @@ function sameRecord(
 
 export const PERSIST_DROPPED_ATTEMPTS = 4;
 
-/** The saved row's hold after this cleanup: narrowed by its gone holders, dropped once all are. */
-function narrowedHold(
-  saved: SupersededResourceRecord['heldForCredentialReaders'],
-  cleaned: SupersededResourceRecord
-): SupersededResourceRecord['heldForCredentialReaders'] {
-  if (saved === undefined || !Array.isArray(saved.holders)) return saved;
-  const left = cleaned.heldForCredentialReaders;
-  if (left === undefined) return undefined;
-  if (!Array.isArray(left.holders) || left.holders.length >= saved.holders.length) return saved;
-  const key = (holder: unknown): string => JSON.stringify(holder);
-  const savedKeys = new Set(saved.holders.map(key));
-  if (!left.holders.every((holder) => savedKeys.has(key(holder)))) return saved;
-  return { ...saved, holders: left.holders };
-}
-
 async function persistDropped(
   engine: DeployEngine,
   stackName: string,
@@ -511,23 +514,16 @@ async function persistDropped(
           .map((row) => {
             if (!isSupersededResourceRecord(row)) return row;
             const replacement = replaced.find((entry) => sameSuperseded(row, entry));
-            if (replacement === undefined) return row;
-            let next = row;
             if (
-              replacement.finalSnapshotIdentifier === undefined &&
-              row.finalSnapshotIdentifier !== undefined
+              replacement === undefined ||
+              replacement.finalSnapshotIdentifier !== undefined ||
+              row.finalSnapshotIdentifier === undefined
             ) {
-              const { finalSnapshotIdentifier: _taken, ...rest } = next;
-              next = rest;
+              return row;
             }
-            const narrowed = narrowedHold(row.heldForCredentialReaders, replacement);
-            if (narrowed !== row.heldForCredentialReaders) {
-              const { heldForCredentialReaders: _was, ...rest } = next;
-              next =
-                narrowed === undefined ? rest : { ...rest, heldForCredentialReaders: narrowed };
-            }
-            if (next !== row) changed = true;
-            return next;
+            changed = true;
+            const { finalSnapshotIdentifier: _taken, ...rest } = row;
+            return rest;
           });
     const leaving = removed.filter(({ logicalId, record }) =>
       sameRecord(current.state.resources, logicalId, record)

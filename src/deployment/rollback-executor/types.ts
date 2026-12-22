@@ -8,7 +8,6 @@ import type {
   SupersededResourceRecord,
 } from '../../types/state.js';
 import type { CredentialRead } from '../credential-reads.js';
-import type { CredentialMacBinding } from '../rotated-credential-macs.js';
 import type { Logger } from '../../types/config.js';
 import type { SurvivorIdentityRead } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
@@ -58,16 +57,13 @@ export interface CompletedOperation {
   oldDeletedBeforeCreate?: boolean | undefined;
   nameGeneration?: number | undefined;
   /**
-   * On a replacement of a type with a create-only credential: attribute ->
-   * KMS keyed MAC of the NEW copy's credential (`rotated-credential-macs.ts`),
-   * never the value. ADDITIVE, no `journalVersion` bump.
+   * On a replacement of a type with a create-only credential: later ops journal which rotated
+   * producers they read. ADDITIVE, no `journalVersion` bump: absent is an older journal.
    */
-  newCredentialMacs?: Record<string, string> | undefined;
-  /** The stack and region `newCredentialMacs` was bound to. */
-  newCredentialMacBinding?: CredentialMacBinding | undefined;
+  credentialReadersJournaled?: true | undefined;
   /** This stack's Outputs that read the new copy's credential (a parent stack may hold it). */
   newCredentialOutputReads?: string[] | undefined;
-  /** Where its template reads a credential this deploy rotated, positions only. ADDITIVE. */
+  /** The credentials this deploy rotated that its template reads; absent for none. ADDITIVE. */
   credentialReads?: CredentialRead[] | undefined;
 }
 
@@ -115,16 +111,10 @@ export interface FailedOperation {
   attemptedProperties?: Record<string, unknown> | undefined;
   updatePolicy?: Record<string, unknown> | undefined;
   /**
-   * On an UPDATE: where its template properties read another resource's
-   * create-only credential (`credential-reads.ts`), positions only. ADDITIVE,
+   * The create-only credentials of other resources its template reads (`[]` for none). ADDITIVE,
    * no `journalVersion` bump: absent (an older binary's journal) is unknown.
    */
   credentialReads?: CredentialRead[] | undefined;
-  /**
-   * On an UPDATE: its write may still apply after the failure (a call the deadline abandoned, a
-   * force quit mid-write, or keys still moving). ADDITIVE: absent is settled.
-   */
-  updateMayStillApply?: true | undefined;
 }
 
 export interface RollbackExecutorContext {

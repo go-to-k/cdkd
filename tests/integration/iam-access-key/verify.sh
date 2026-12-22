@@ -241,7 +241,7 @@ run_guarded() { # usage: run_guarded <label> <command...>; output printed only o
 
 NO_MODES=(env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_PATH_ROLLBACK -u CDKD_TEST_ROTATE
   -u CDKD_TEST_LATE_READER -u CDKD_TEST_SECRET_SUFFIX -u CDKD_TEST_CONSUMER_SUFFIX
-  -u CDKD_TEST_SECRET_DESCRIPTION -u CDKD_TEST_SECRET_JSON -u CDKD_TEST_SECRET_REJECTED)
+  -u CDKD_TEST_SECRET_DESCRIPTION -u CDKD_TEST_SECRET_JSON)
 
 assert_join_masked() { # usage: assert_join_masked <prefix|whole> <label>
   grep -qF 'Resolved Fn::Join' "${CMD_SHOWN}" ||
@@ -943,73 +943,6 @@ grep -qE '^[A-Za-z0-9/+=]{40}$' <<<"${SECRET_2E}" ||
   { echo "FAIL: Phase 2e: the secret is not a 40-char key after the retry (length: ${#SECRET_2E})" >&2; exit 1; }
 unset SECRET_2E
 echo "    OK: the retry succeeded; each user holds exactly the key its state records, state holds no plaintext"
-
-echo "==> Phase 2f: rotate (CDKD_TEST_ROTATE=4) with the secret's update rejected; the rollback reverses the key"
-KEY_ID_2F_BEFORE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""') || exit 1
-[ -n "${KEY_ID_2F_BEFORE}" ] || { echo "FAIL: Phase 2f premise: state records no CiKey" >&2; exit 1; }
-VERSION_2F_BEFORE=$(secret_current_version) || exit 1
-[ -n "${VERSION_2F_BEFORE}" ] || { echo "FAIL: Phase 2f premise: the secret has no AWSCURRENT version" >&2; exit 1; }
-DEPLOY_2F_RC=0
-"${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ROTATE=4 CDKD_TEST_SECRET_REJECTED=true \
-  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback \
-  >"${CMD_OUT}" 2>&1 || DEPLOY_2F_RC=$?
-print_if_keyless "Phase 2f deploy" "${CMD_OUT}"
-[ "${DEPLOY_2F_RC}" -ne 0 ] ||
-  { echo "FAIL: Phase 2f: the deploy with a 2049-character secret Description succeeded" >&2; exit 1; }
-grep -iE "CiSecret.*(fail|error)|(fail|error).*CiSecret" "${CMD_SHOWN}" >/dev/null ||
-  { echo "FAIL: Phase 2f: no failure line names CiSecret" >&2; exit 1; }
-# The rollback runs in a fresh process: only the persisted journal can carry the MAC.
-assert_journal_keyless "Phase 2f (the rollback journal, before the rollback)"
-# The journal recorded the rotated key's MAC: some version carries one, in
-# the KMS keyed MAC format and nothing else. Only its shape is checked.
-mac_versions_2f=0
-while IFS= read -r id; do
-  [ -n "${id}" ] || continue
-  (umask 077 && aws s3api get-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" \
-    --version-id "${id}" "${NEEDLE_DIR}/journal-2f.json" >/dev/null) ||
-    { echo "FAIL: Phase 2f: could not read version ${id} of the rollback journal" >&2; exit 1; }
-  # Only this phase's segment: CiKey rotated off the key before it, CiSecret's failed op reading it.
-  macs=$(jq -r --arg before "${KEY_ID_2F_BEFORE}" '[(.segments? // [.])[]?
-    | select(any(.failedOperations[]?; .logicalId == "CiSecret" and any(.credentialReads[]?; .producer == "CiKey")))
-    | .operations[]? | select(.logicalId == "CiKey" and .previousState?.physicalId? == $before)
-    | .newCredentialMacs?.SecretAccessKey? // empty] | .[]' \
-    "${NEEDLE_DIR}/journal-2f.json") || { rm -f "${NEEDLE_DIR}/journal-2f.json"; exit 1; }
-  rm -f "${NEEDLE_DIR}/journal-2f.json"
-  [ -n "${macs}" ] || continue
-  while IFS= read -r mac || [ -n "${mac}" ]; do
-    grep -qE '^kms-hmac-sha256:arn:aws:kms:[^:]+:[0-9]{12}:key/[0-9a-f-]+:[A-Za-z0-9+/]+=*$' <<<"${mac}" ||
-      { echo "FAIL: Phase 2f: the journal's CiKey newCredentialMacs entry is not a KMS keyed MAC (value withheld)" >&2; exit 1; }
-  done <<<"${macs}"
-  mac_versions_2f=$((mac_versions_2f + 1))
-done < <(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${JOURNAL_KEY}" --output json |
-  jq -r --arg k "${JOURNAL_KEY}" '.Versions[]? | select(.Key == $k) | .VersionId')
-[ "${mac_versions_2f}" -gt 0 ] ||
-  { echo "FAIL: Phase 2f: no rollback journal version records the rotated key's newCredentialMacs" >&2; exit 1; }
-"${NO_MODES[@]}" node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
-  >"${CMD_OUT}" 2>&1 || ROLLBACK_2F_RC=$?
-print_if_keyless "Phase 2f rollback" "${CMD_OUT}"
-# A non-zero exit is allowed: the rejected secret's failed update stays for --revert-failed.
-echo "    Phase 2f rollback exit code: ${ROLLBACK_2F_RC:-0}"
-# The compare ran and proved a difference: its own line names both ids.
-grep -F "Rollback: CiSecret does not hold the new credential of CiKey (checked against its keyed MAC)" "${CMD_SHOWN}" >/dev/null ||
-  { echo "FAIL: Phase 2f: no line shows the rollback compared CiSecret against CiKey's MAC" >&2; exit 1; }
-# Neither keep reason may print: "already holds" is a false MAC match, "may
-# already hold" a read that failed (the GetSecretValue arm did not run).
-if grep -F "already hold" "${CMD_SHOWN}" >/dev/null; then
-  echo "FAIL: Phase 2f: the rollback kept the new key for the rejected secret (expected an unequal MAC)" >&2
-  exit 1
-fi
-KEY_ID_2F=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""') || exit 1
-[ "${KEY_ID_2F}" = "${KEY_ID_2F_BEFORE}" ] ||
-  { echo "FAIL: Phase 2f: state records CiKey as '${KEY_ID_2F}' after the rollback, expected '${KEY_ID_2F_BEFORE}'" >&2; exit 1; }
-keys_match_state "${USER_NAME}" "${STATE_KEY}" CiKey ||
-  { echo "FAIL: Phase 2f: could not read ${USER_NAME}'s keys or the parent state" >&2; exit 1; }
-NOW_2F=$(secret_current_version) || exit 1
-[ "${NOW_2F}" = "${VERSION_2F_BEFORE}" ] ||
-  { echo "FAIL: Phase 2f: the secret's AWSCURRENT version moved (${VERSION_2F_BEFORE} -> ${NOW_2F:-none}) though its update was rejected" >&2; exit 1; }
-assert_state_keyless "Phase 2f (after the rollback)" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
-assert_journal_keyless "Phase 2f (the rollback journal, after the rollback)" none-ok
-echo "    OK: the journal held the MAC and no key; a fresh rollback MACed the rejected secret unequal and reversed the rotation"
 
 echo "==> Phase 2b: destroy refuses a group an out-of-stack user is in (issue #6750)"
 aws iam create-user --user-name "${OOB_USER}" >/dev/null

@@ -1,4 +1,4 @@
-import { keepRemedy, recordKeep, refuseOverCredentialReaders } from './readopt-keep.js';
+import { keepRemedy, recordKeep } from './readopt-keep.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -200,14 +200,6 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       holders,
       op.logicalId
     );
-    refuseOverCredentialReaders({
-      readers,
-      holders,
-      oldKind,
-      logicalId: op.logicalId,
-      current,
-      mask,
-    });
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +

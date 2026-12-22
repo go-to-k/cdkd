@@ -1,0 +1,73 @@
+/** Whether AWS reports a kept copy gone: two NotFound reads of its recorded route. */
+import { withGuardReadRetry } from './guard-read-retry.js';
+import { RESOURCE_NOT_FOUND } from '../types/resource/read-state.js';
+import type { ProviderRegistry } from '../provisioning/provider-registry.js';
+
+const READ_TIMEOUT_MS = 30_000;
+let rereadDelayMs = 2_000;
+
+/** Test hook: the wait before the second read that confirms a NotFound. */
+export function setGoneRereadDelayMs(ms: number): void {
+  rereadDelayMs = ms;
+}
+
+async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const done = new AbortController();
+  try {
+    return await Promise.race([
+      work(done.signal),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('read timed out')), READ_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    done.abort();
+  }
+}
+
+/**
+ * Whether AWS reports the resource gone on two reads of its recorded route: `false` for any doubt
+ * (no route, no reader, an error, a timeout).
+ */
+export async function resourceGone(
+  resource: {
+    logicalId: string;
+    resourceType: string;
+    physicalId: string;
+    provisionedBy?: 'sdk' | 'cc-api' | undefined;
+    properties?: Record<string, unknown> | undefined;
+  },
+  scope: { providerRegistry: ProviderRegistry }
+): Promise<boolean> {
+  // Another route's reader can answer NotFound for an id it does not own.
+  if (resource.provisionedBy !== 'sdk' && resource.provisionedBy !== 'cc-api') return false;
+  try {
+    const { provider } = scope.providerRegistry.getProviderFor({
+      resourceType: resource.resourceType,
+      provisionedBy: resource.provisionedBy,
+    });
+    const readCurrentState = provider.readCurrentState?.bind(provider);
+    if (readCurrentState === undefined) return false;
+    const read = (): Promise<unknown> =>
+      withTimeout((signal) =>
+        withGuardReadRetry(
+          () =>
+            readCurrentState(
+              resource.physicalId,
+              resource.logicalId,
+              resource.resourceType,
+              resource.properties ?? {}
+            ),
+          resource.logicalId,
+          { signal, silent: true }
+        )
+      );
+    if ((await read()) !== RESOURCE_NOT_FOUND) return false;
+    await new Promise((resolve) => setTimeout(resolve, rereadDelayMs));
+    return (await read()) === RESOURCE_NOT_FOUND;
+  } catch {
+    return false;
+  }
+}

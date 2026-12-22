@@ -250,10 +250,6 @@ async function performRollbackBody(
         replayRollback(completedOperations, stateResources, stackName, ctx, {
           inlinePolicyWriters,
           failedOperations,
-          failedUpdateUnsettled: (id) =>
-            unsettledRevert !== undefined &&
-            (unsettledRevert.stillRunning(id) !== undefined ||
-              unsettledRevert.runMarks(id).names.size > 0),
           // Only the user's Ctrl-C: the engine's other interrupt flag is held by the failure that
           // started this rollback.
           isInterrupted: () => deps.userInterrupted(),

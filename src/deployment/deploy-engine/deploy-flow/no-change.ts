@@ -205,7 +205,7 @@ export async function deployWithoutChanges(
           ),
           currentState.resources
         );
-    // The held-credential check may drop or narrow a row without a delete.
+    // The held-credential check may drop a row without a delete.
     const rowsAfter = supersededResourcesOf(currentState);
     const supersededChanged =
       retriedChanged ||

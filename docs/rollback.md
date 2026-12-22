@@ -150,39 +150,36 @@ things are outside its reach:
   and the resources reading it as the deploy left them. A re-run refuses the same
   way: finish the rotation with `cdkd deploy`, which then deletes the old
   copy, or leave the resource as it is with `--orphan`.
-  A reader whose own update failed may still hold the new secret: AWS can
-  apply an update and then report it failed, for example after a timeout. So
-  when the deploy creates the new copy and a template resource or Output reads
-  its secret, cdkd records a KMS keyed MAC of the secret in the rollback
-  journal, never the secret itself. The rollback reads each failed reader's
-  live value and compares its MAC. Only two values are read back verbatim and
-  compared: a Secrets Manager secret's `SecretString` (read with
-  `secretsmanager:GetSecretValue`) and an SSM `String` parameter's `Value`.
-  A difference must show on two reads. If the MACs are equal, or cdkd cannot
-  tell (any other property, the value is read inside a longer string or a
-  list, the reader's update may still be running, it cannot be read, or KMS
-  fails), it keeps the new copy. A nested stack's revert also keeps it when an
-  Output reads the secret, since the parent's reader is outside the child's
-  rollback.
-  A kept copy stays in state with the readers that may hold it, never their
-  values. cdkd deletes it only once AWS reports every such reader gone (two
-  reads, by the route cdkd recorded for it; a reader you remove from the
-  template counts from the deploy after the one that deleted it). A reader
-  that changes to read another value does not count: cdkd cannot tell that
-  the old key is no longer in use. If AWS reports the kept key itself gone,
-  the next deploy drops it from state without a delete. Until then, every
-  `cdkd deploy` of the stack warns, naming the stack, the kept key's logical
-  id and access key ID, and each reader. To retire the key:
+  The rollback never deletes the new copy of a rotated access key once any
+  resource or Output reading its secret started an operation in the failed
+  deploy: completed, failed or interrupted, whatever its revert does. AWS can
+  apply an update and then report it failed, for example after a timeout, and
+  no read can prove a reader does not hold the secret. The deploy journals
+  which resources read the key (never a value), and a journal with no such
+  record, from an older cdkd, counts every resource whose record names the key.
+  The rollback also keeps an IAM user the failed deploy created or replaced
+  that owns the kept key, since deleting the user deletes its keys.
 
-  1. Point each named reader at the current key, or remove it.
+  A kept key stays in state with the names of the readers that may hold it.
+  cdkd never deletes it: a reader moved off it or deleted does not release it,
+  because cdkd cannot see a copy of the secret made elsewhere. Every
+  `cdkd deploy` of the stack warns, from state and before anything else runs,
+  naming the stack, the kept key's logical id and access key ID, and each
+  reader. To retire the key:
+
+  1. Change each named reader so it no longer reads the kept key, or remove it.
   2. Delete the kept key:
      `aws iam delete-access-key --user-name <user> --access-key-id <id>`
      (the warning prints the command with both values filled in).
-  3. Run `cdkd deploy`. It finds the key gone and drops the record.
+  3. Run `cdkd deploy`. It finds the key gone in IAM (two reads) and drops the
+     record, sending no delete, then deletes the IAM user it kept for the key
+     unless the template still declares it.
+  4. Rotate the key again only then: IAM allows two access keys per user, so a
+     rotation fails while the kept key exists.
 
-  Rotate the key again only after that. IAM allows two access keys per user,
-  so a rotation fails while the kept key exists. A copy of the secret made
-  outside cdkd is not tracked. `cdkd destroy` deletes the kept key with the
+  The kept key is not listed by `cdkd diff` as a pending delete, and a deploy
+  that keeps nothing makes no extra AWS call. `cdkd destroy` deletes the kept
+  key with the stack, as CloudFormation deletes every resource of a deleted
   stack. A stack holding such a key writes state schema version 19, which an
   older cdkd refuses (`Upgrade cdkd`) until the key is gone.
 

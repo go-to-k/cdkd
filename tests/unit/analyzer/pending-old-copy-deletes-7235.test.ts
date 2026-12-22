@@ -64,6 +64,20 @@ describe('pendingOldCopyDeletes', () => {
     ).toEqual([{ ...OLD_COPY, constructPath: 'S/Proj/Resource' }]);
   });
 
+  it('leaves out a rotated key kept for its readers, which no deploy deletes (#8841)', () => {
+    expect(
+      pendingOldCopyDeletes('S', {
+        resources: { Key: record('AKIANEWEXAMPLE', 'AWS::IAM::AccessKey') },
+        supersededResources: [
+          {
+            ...entry('Key', record('AKIAHELDEXAMPLE', 'AWS::IAM::AccessKey')),
+            heldForCredentialReaders: { holders: [{ logicalId: 'Param' }] },
+          },
+        ],
+      })
+    ).toEqual([]);
+  });
+
   it('leaves out an old copy a record holds again, which the deploy drops without deleting', () => {
     expect(
       pendingOldCopyDeletes('S', {

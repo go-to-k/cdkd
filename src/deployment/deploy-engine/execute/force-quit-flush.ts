@@ -65,13 +65,10 @@ export function inFlightOperationsAsFailed(
         provisionedBy: previousState?.provisionedBy,
         ...(previousState && { previousState, physicalId: previousState.physicalId }),
         ...(attemptedProperties !== undefined && { attemptedProperties }),
-        ...(change.changeType === 'UPDATE' &&
-          attemptedProperties !== undefined &&
-          credentialReadsField(run.template, logicalId, {
-            conditions: run.conditions,
-            parameters: run.parameterValues,
-          })),
-        ...(change.changeType === 'UPDATE' && { updateMayStillApply: true as const }),
+        ...credentialReadsField(run.template, logicalId, change.changeType, {
+          conditions: run.conditions,
+          parameters: run.parameterValues,
+        }),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
             oldDeletedBeforeCreate: true,

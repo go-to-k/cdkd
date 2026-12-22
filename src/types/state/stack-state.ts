@@ -154,27 +154,18 @@ export interface StackOrphanRecord {
   state: ResourceState;
 }
 
-/** Only the copy's KMS keyed MAC and where each holder reads it: never a value or a hash. */
+/** Who may still hold a kept rotated key's secret: names only, never a value or a hash. */
 export interface HeldCredentialReaders {
-  /** attribute -> `kms-hmac-sha256:<keyArn>:<base64>` */
-  macs: Record<string, string>;
-  /** The stack, region and producer logical id at the MAC (kept across a rename). */
-  binding?: { stackName: string; region: string; logicalId: string };
+  /** Informational: the readers whose operation started in the failed deploy. */
   holders: HeldCredentialHolder[];
+  /** The IAM user a rollback kept because it owns this key: deleted only once the key is gone. */
+  user?: { logicalId: string; userName: string };
 }
 
 export interface HeldCredentialHolder {
   logicalId: string;
   resourceType?: string;
   physicalId?: string;
-  provisionedBy?: 'sdk' | 'cc-api';
-  attribute: string;
-  /** The leaf holding exactly the credential; absent when composed, in a list, or unknown. */
-  path?: string[];
-  /** The top-level properties that may hold it; absent when unknown. */
-  properties?: string[];
-  /** Its failed update may still land the credential after the rollback. */
-  mayStillApply?: true;
 }
 
 export interface SupersededResourceRecord {
@@ -198,8 +189,8 @@ export interface SupersededResourceRecord {
   heldForConsumers?: true;
 
   /**
-   * v19+: a rotated credential copy a failed reader may hold. Deleted only once AWS reports every
-   * holder gone; an older binary ignoring it would delete the copy under them.
+   * v19+: a rotated access key a reader of the failed deploy may hold. Never deleted by cdkd but
+   * by `cdkd destroy`; dropped once IAM reports the key gone. An older binary would delete it.
    */
   heldForCredentialReaders?: HeldCredentialReaders;
 

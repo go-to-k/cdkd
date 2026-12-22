@@ -57,9 +57,7 @@ import {
   credentialReadsField,
   credentialReadsOf,
   outputsReadingCredentialOf,
-  templateReadsCredentialOf,
 } from '../../credential-reads.js';
-import { startRotatedCredentialMacs } from '../../rotated-credential-macs.js';
 
 export async function provisionCreateUpdateNode(
   run: DeployRun,
@@ -271,13 +269,10 @@ export async function provisionCreateUpdateNode(
       ...(!refused && {
         attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
       }),
-      ...(change.changeType === 'UPDATE' &&
-        !refused &&
-        credentialReadsField(template, logicalId, { conditions, parameters: parameterValues })),
-      ...(change.changeType === 'UPDATE' &&
-        (engine.inFlightBodies.has(logicalId) || engine.unsettledMarks.has(logicalId)) && {
-          updateMayStillApply: true as const,
-        }),
+      ...credentialReadsField(template, logicalId, change.changeType as 'CREATE' | 'UPDATE', {
+        conditions,
+        parameters: parameterValues,
+      }),
       ...(change.changeType === 'CREATE' &&
         nameTakenCreateFields({
           error: provisionError,
@@ -442,26 +437,19 @@ export async function provisionCreateUpdateNode(
       }),
   };
   completedOperations.push(completedOp);
-  // Only a rotation some reader of this template reads: its rollback may need to tell whether a
-  // failed reader already holds the new credential.
+  // A rotation's rollback keeps the new copy when any later op of a reader started.
   const evaluation = { conditions, parameters: parameterValues };
   if (
     change.changeType === 'UPDATE' &&
     previousState !== undefined &&
     completedOp.physicalId !== previousState.physicalId &&
-    createOnlyCredentialAttributesOf(change.resourceType).length > 0 &&
-    templateReadsCredentialOf(template, logicalId, evaluation)
+    createOnlyCredentialAttributesOf(change.resourceType).length > 0
   ) {
+    completedOp.credentialReadersJournaled = true;
     const outputReads = outputsReadingCredentialOf(template, logicalId, evaluation);
     if (outputReads.length > 0) completedOp.newCredentialOutputReads = outputReads;
-    startRotatedCredentialMacs(completedOp, newResources[logicalId], {
-      stackName,
-      region: engine.stackRegion,
-      logger: engine.logger,
-    });
     engine.replacementRun.rotatedCredentialProducers.add(logicalId);
   }
-  // A reader completed after a rotation it reads holds the new copy even once its record moves on.
   const rotated = engine.replacementRun.rotatedCredentialProducers;
   if (rotated.size > 0 && !rotated.has(logicalId)) {
     const reads = credentialReadsOf(template, logicalId, evaluation)?.filter((read) =>
@@ -581,6 +569,7 @@ function pendingReplacementOpFor(
       extractTemplateAttributes(template, logicalId).deletionPolicy
     ),
     ...(nameGeneration !== undefined && { nameGeneration }),
+    ...credentialReadsField(template, logicalId, 'CREATE'),
     ...(!refused && {
       attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
     }),

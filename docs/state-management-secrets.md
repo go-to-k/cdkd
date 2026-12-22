@@ -189,12 +189,7 @@ put has recorded its MAC, and its other inputs, such as a Lambda function's
 ARN, resolve to what they were at that put; one reading an input cdkd cannot
 resolve and hash keeps the warning.
 
-A stack with no `NoEcho` parameter makes no KMS call for this comparison
-(a deploy that rotates an access key whose secret a resource reads takes one
-`GenerateMac` call for it, and its rollback one per failed reader, two when the
-first differs:
-[What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
-A stack that has one
+A stack with no `NoEcho` parameter makes no KMS call. A stack that has one
 makes one `GenerateMac` call per `NoEcho` parameter per deploy, run in
 parallel, and only when a resource that reads one is created or updated. A
 missing key, a missing permission, a KMS throttle or an AWS Emulator target
@@ -443,9 +438,7 @@ value only when both stacks deploy in one run (`cdkd deploy --all`).
 
 If a deploy that rotates the key fails, the rollback cannot give a reader the
 old secret back. It keeps the new key and its readers as they are, and says so;
-deploy again to finish the rotation. A reader whose own update failed may
-still hold the new secret; how the rollback tells is in
-[What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back).
+deploy again to finish the rotation.
 
 CloudFormation keeps the secret inside the service and can serve these cases;
 cdkd keeps no copy. See

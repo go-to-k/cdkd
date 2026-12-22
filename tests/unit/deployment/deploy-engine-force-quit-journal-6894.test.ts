@@ -626,7 +626,7 @@ describe('inFlightOperationsAsFailed', () => {
     expect(deleted).not.toHaveProperty('attemptedProperties');
   });
 
-  it('an in-flight UPDATE journals where it reads a create-only credential (go-to-k/cdkd#8841)', () => {
+  it('an in-flight UPDATE journals which create-only credentials it reads (go-to-k/cdkd#8841)', () => {
     const executor = new DagExecutor<ResourceChange>();
     executor.add({ id: 'Reader', dependencies: new Set(), state: 'running', data: change('Reader', 'UPDATE') });
     executor.add({ id: 'Other', dependencies: new Set(), state: 'running', data: change('Other', 'UPDATE') });
@@ -656,11 +656,7 @@ describe('inFlightOperationsAsFailed', () => {
       [executor]
     );
     const byId = Object.fromEntries(ops.map((op) => [op.logicalId, op.credentialReads]));
-    expect(byId['Reader']).toEqual([
-      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'], property: 'Value' },
-    ]);
+    expect(byId['Reader']).toEqual([{ producer: 'Key', attribute: 'SecretAccessKey' }]);
     expect(byId['Other']).toEqual([]);
-    // A write in flight at the force quit may still apply after it.
-    expect(ops.every((op) => op.updateMayStillApply === true)).toBe(true);
   });
 });

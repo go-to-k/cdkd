@@ -258,26 +258,17 @@ export async function finishReverseReplacement(
       finalSnapshotIdentifier: supersededFinalSnapshot,
     }),
   };
-  // The first save's holders are provisional: the final keep replaces them with the readers
-  // still on the copy once their reverts ran.
-  let finalHold: HeldCredentialReaders | undefined;
-  const holdFor = (held: HeldCredentialReaders | undefined, final = false): void => {
-    if (final) {
-      finalHold = held === undefined ? finalHold : mergeHolds(finalHold, held);
-      if (finalHold === undefined) delete superseded.heldForCredentialReaders;
-      else superseded.heldForCredentialReaders = finalHold;
-    } else if (held !== undefined) {
-      superseded.heldForCredentialReaders = mergeHolds(superseded.heldForCredentialReaders, held);
-    }
-  };
+  // On the entry from its first save: a force quit before the deferred keep must still hold it.
+  const readersNow = deletesNew ? s.readersOnNewCopy?.(true) : undefined;
+  const firstHold = readersNow?.credentialHold?.();
+  if (firstHold !== undefined) superseded.heldForCredentialReaders = firstHold;
+  // A rotated key a reader may hold, or a user owning a kept key: never deleted here.
+  const mustKeep =
+    (readersNow?.settledStarted?.length ?? 0) + (readersNow?.settledHeldKeys?.length ?? 0) > 0;
   const hooks = deferral ?? s.movedIdCleanups;
   const canKeep =
     deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
   const recordSuperseded = canKeep && verifiable;
-  // On the entry from its first save, with every reader whose revert has not run yet: a force
-  // quit before the deferred keep must still hold them.
-  const firstReaders = s.readersOnNewCopy?.(true);
-  holdFor(firstReaders?.credentialHold?.(firstReaders.unreverted));
   if (recordSuperseded) hooks?.onSuperseded?.(superseded);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);
@@ -418,20 +409,16 @@ export async function finishReverseReplacement(
   const keptRemedyPlain = recordSuperseded
     ? supersededKeptRemedy('not-sent')
     : UNVERIFIED_COPY_REMEDY;
-  const keep = async (
-    reason: string,
-    held?: HeldCredentialReaders,
-    final = false
-  ): Promise<void> => {
-    const before = superseded.heldForCredentialReaders;
-    holdFor(held, final);
-    // A changed hold is persisted before anything else runs.
-    if (superseded.heldForCredentialReaders !== before && recordSuperseded) {
-      await afterOp?.(op.logicalId);
+  let entryRecorded = recordSuperseded;
+  const keep = async (reason: string, held?: HeldCredentialReaders): Promise<void> => {
+    if (held !== undefined) {
+      superseded.heldForCredentialReaders = mergeHolds(superseded.heldForCredentialReaders, held);
+      // A changed hold is persisted before anything else runs.
+      if (recordSuperseded) await afterOp?.(op.logicalId);
     }
     const keptRemedy =
-      verifiable && superseded.heldForCredentialReaders !== undefined
-        ? heldCopyRemedy(current)
+      entryRecorded && superseded.heldForCredentialReaders !== undefined
+        ? heldCopyRemedy(current, superseded.heldForCredentialReaders)
         : keptRemedyPlain;
     logger.warn(
       mask(
@@ -467,7 +454,7 @@ export async function finishReverseReplacement(
         `are reverted`
     );
     deferral.defer(
-      async (finalReaders) => {
+      async () => {
         let gone = false;
         try {
           const holder = supersededHolderOf(superseded, stateResources);
@@ -513,18 +500,10 @@ export async function finishReverseReplacement(
             error: maskedRollbackEventError(finishError, mask),
           });
         }
-        // The copy stays: hold it only for the readers still on it once every revert ran.
-        if (!gone && finalReaders !== undefined) {
-          const before = superseded.heldForCredentialReaders;
-          holdFor(finalReaders(), true);
-          if (superseded.heldForCredentialReaders !== before && recordSuperseded) {
-            await afterOp?.(op.logicalId);
-          }
-        }
         // A failed delete keeps the superseded entry so the next deploy retries it.
         if (gone) await settle();
       },
-      canKeep ? keep : undefined
+      canKeep || mustKeep ? keep : undefined
     );
     return;
   }
@@ -533,16 +512,16 @@ export async function finishReverseReplacement(
   const holders = [
     ...new Set([
       ...(leftInUse?.settledOrphaned ?? []),
-      ...(leftInUse?.settledLanded ?? []),
-      ...(leftInUse?.settledUnconfirmed ?? []),
+      ...(leftInUse?.settledStarted ?? []),
+      ...(leftInUse?.settledHeldKeys ?? []),
     ]),
   ].sort();
-  if (
-    leftInUse?.recordSuperseded !== undefined &&
-    holders.length > 0 &&
-    canRecordSuperseded(current, {})
-  ) {
-    if (verifiable) leftInUse.recordSuperseded(superseded);
+  const recordable = leftInUse?.recordSuperseded !== undefined && canRecordSuperseded(current, {});
+  if (leftInUse !== undefined && holders.length > 0 && (recordable || mustKeep)) {
+    if (recordable && verifiable) {
+      leftInUse.recordSuperseded!(superseded);
+      entryRecorded = true;
+    }
     // Save before anything else runs, so a kill leaves it recorded.
     await afterOp?.(op.logicalId);
     await keep(

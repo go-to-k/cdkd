@@ -240,10 +240,7 @@ A replacement creates the new resource first and deletes the old one after the
 deploy succeeds. When that deploy fails first (under `--no-rollback`), or the
 delete fails, cdkd keeps the old resource in state, and the next deploy deletes
 it, even when nothing else changed. The diff names each such resource on this
-line. A copy kept because a reader may hold its rotated access key's secret is
-listed too, though the deploy deletes it only once each reader is proven off it
-([What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
-It counts for `--fail` and for `--fail-on=destructive`
+line. It counts for `--fail` and for `--fail-on=destructive`
 (`will be destroyed`), and `cdkd deploy --require-approval=destructive` or
 `any-change` asks before deleting it. A resource the stack holds again (a
 rollback took it back) is dropped from state without a delete, so it is not

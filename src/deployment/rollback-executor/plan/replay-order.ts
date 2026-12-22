@@ -7,7 +7,6 @@ import { nearestMemberDependencies } from '../../deploy-engine/dependencies.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { shownLogicalId } from '../messages.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
-import { journaledCredentialReads } from '../../credential-reads.js';
 
 export interface ReplayStep {
   readonly op: CompletedOperation;
@@ -215,15 +214,11 @@ export function orderReplaySteps(
 
   flush();
 
-  // A credential the op read in the failed deploy counts: its record may no longer name the copy.
-  const newDeps = (id: string): string[] => {
-    const reads = journaledCredentialReads(firstNode.get(id)?.op ?? {});
-    const deps = stringDeps(current(id));
-    return reads === undefined || reads.length === 0
-      ? deps
-      : [...deps, ...reads.map((read) => read.producer)];
-  };
-  const newNearest = nearestMemberDependencies([...firstNode.keys()], newDeps, isOp);
+  const newNearest = nearestMemberDependencies(
+    [...firstNode.keys()],
+    (id) => stringDeps(current(id)),
+    isOp
+  );
   const dependents = new Map<string, string[]>();
   for (const [id, deps] of newNearest) {
     for (const dep of deps) {

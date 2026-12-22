@@ -1,217 +1,204 @@
-import { describe, expect, it } from 'vite-plus/test';
+/**
+ * go-to-k/cdkd#8841: which readers keep a rotated key's new copy (any whose op started after it
+ * existed, by every journaled source), and what its kept entry and remedy say.
+ */
+import { describe, it, expect } from 'vite-plus/test';
 import {
   credentialHoldFor,
   deleteKeptKeyCommand,
   heldCopyReaderNames,
   heldCopyRemedy,
+  heldKeysOfUser,
   mergeHolds,
 } from '../../../src/deployment/rollback-executor/credential-hold.js';
-import { credentialReadsOf } from '../../../src/deployment/credential-reads.js';
 import {
-  orphanReaders,
-  readerReferences,
-  revertReferences,
-} from '../../../src/deployment/rollback-executor/plan.js';
+  isCredentialRotation,
+  readsRotation,
+  startedCredentialReaders,
+} from '../../../src/deployment/rollback-executor/started-credential-readers.js';
+import type { CompletedOperation, FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
-const KEY = {
+const READ = { producer: 'Key', attribute: 'SecretAccessKey' };
+const KEY: CompletedOperation = {
   logicalId: 'Key',
+  changeType: 'UPDATE',
   resourceType: 'AWS::IAM::AccessKey',
-  newCredentialMacs: { SecretAccessKey: 'kms-hmac-sha256:arn:aws:kms:us-east-1:123456789012:key/k:AAAA' },
-  newCredentialMacBinding: { stackName: 'S', region: 'us-east-1', logicalId: 'Key' },
-} as never;
+  physicalId: 'AKIANEWEXAMPLE',
+  previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+  credentialReadersJournaled: true,
+} as CompletedOperation;
+const op = (logicalId: string, extra: Partial<CompletedOperation> = {}): CompletedOperation =>
+  ({ logicalId, changeType: 'UPDATE', resourceType: 'AWS::SSM::Parameter', physicalId: `/app/${logicalId}`, ...extra }) as CompletedOperation;
+const failedOp = (logicalId: string, extra: Partial<FailedOperation> = {}): FailedOperation =>
+  ({ logicalId, changeType: 'UPDATE', resourceType: 'AWS::SSM::Parameter', physicalId: `/app/${logicalId}`, ...extra }) as FailedOperation;
+const rec = (dependencies: string[] = []): ResourceState =>
+  ({ physicalId: '/app/x', resourceType: 'AWS::SSM::Parameter', properties: {}, dependencies }) as ResourceState;
 
-const STATE: Record<string, ResourceState> = {
-  Param: {
-    physicalId: '/app/k',
-    resourceType: 'AWS::SSM::Parameter',
-    provisionedBy: 'sdk',
-    properties: { Name: '/app/k', Type: 'String', Value: '***' },
-  } as ResourceState,
-};
+describe('startedCredentialReaders (go-to-k/cdkd#8841)', () => {
+  const started = (
+    completed: CompletedOperation[],
+    failed: FailedOperation[] = [],
+    state: Record<string, ResourceState> = {},
+    outputs = false,
+    target: CompletedOperation = KEY
+  ): string[] => startedCredentialReaders(target, completed, failed, state, outputs);
 
-describe('credentialHoldFor (go-to-k/cdkd#8841)', () => {
-  it('holds nothing for a copy with no create-only credential', () => {
-    const queue = { logicalId: 'Q', resourceType: 'AWS::SQS::Queue' } as never;
-    expect(credentialHoldFor(queue, ['Param'], [], STATE)).toBeUndefined();
+  it('only a create-first replacement of a credential producer has started readers', () => {
+    expect(isCredentialRotation(KEY)).toBe(true);
+    expect(isCredentialRotation({ ...KEY, physicalId: 'AKIAOLDEXAMPLE' })).toBe(false);
+    expect(isCredentialRotation({ ...KEY, changeType: 'CREATE' })).toBe(false);
+    expect(isCredentialRotation({ ...KEY, resourceType: 'AWS::IAM::Role' })).toBe(false);
+    const role = { ...KEY, resourceType: 'AWS::IAM::Role' };
+    expect(started([role, op('R', { credentialReads: [READ] })], [], {}, false, role)).toEqual([]);
   });
 
-  it('holds nothing with no holder', () => {
-    expect(credentialHoldFor(KEY, [], [], STATE)).toBeUndefined();
+  it('a completed op after the rotation journaling a read of it started, whatever its kind', () => {
+    expect(
+      started([
+        KEY,
+        op('Upd', { credentialReads: [READ] }),
+        op('Created', { changeType: 'CREATE', credentialReads: [READ] }),
+        op('Replaced', { previousState: rec(), physicalId: '/app/new', credentialReads: [READ] }),
+        op('OtherKey', { credentialReads: [{ producer: 'Other', attribute: 'SecretAccessKey' }] }),
+        op('Plain'),
+      ])
+    ).toEqual(['Created', 'Replaced', 'Upd']);
   });
 
-  it('a completed reader known only from state is held without a position, under its masked properties', () => {
-    expect(credentialHoldFor(KEY, ['Param'], [], STATE)).toEqual({
-      macs: { SecretAccessKey: expect.stringMatching(/^kms-hmac-sha256:/) },
-      binding: { stackName: 'S', region: 'us-east-1', logicalId: 'Key' },
-      holders: [
-        {
-          logicalId: 'Param',
-          resourceType: 'AWS::SSM::Parameter',
-          physicalId: '/app/k',
-          provisionedBy: 'sdk',
-          attribute: 'SecretAccessKey',
-          properties: ['Value'],
-        },
-      ],
-    });
+  it('a completed op before the rotation cannot have read the new copy', () => {
+    expect(started([op('Early', { credentialReads: [READ] }), KEY])).toEqual([]);
   });
 
-  it('a reader whose record holds no masked value holds nothing (a recorded credential is always masked)', () => {
-    const plain = { Param: { ...STATE['Param']!, properties: { Value: 'plain' } } };
-    expect(credentialHoldFor(KEY, ['Param'], [], plain)).toBeUndefined();
+  it('a journaled rotation: a completed op without the field read nothing, though its record names the key', () => {
+    expect(started([KEY, op('Dep')], [], { Dep: rec(['Key']) })).toEqual([]);
   });
 
-  it('a reader that is no resource of this stack (a nested Output) is held with no type or properties', () => {
-    expect(credentialHoldFor(KEY, ['Outputs.Leak'], [], STATE)?.holders).toEqual([
-      { logicalId: 'Outputs.Leak', attribute: 'SecretAccessKey' },
-    ]);
+  it('an older journal (no marker): a completed op whose record names the key, or with no record, started', () => {
+    const legacy = { ...KEY, credentialReadersJournaled: undefined };
+    expect(
+      started([legacy, op('Dep'), op('Orphaned'), op('Unrelated')], [], {
+        Dep: rec(['Key']),
+        Unrelated: rec(['Other']),
+      }, false, legacy)
+    ).toEqual(['Dep', 'Orphaned']);
   });
 
-  it('an older-journal failed reader is held under the masked properties of its record, previous record and attempt', () => {
-    const failed = [
-      {
-        logicalId: 'Param',
-        resourceType: 'AWS::SSM::Parameter',
-        physicalId: '/app/k',
-        previousState: { properties: { Description: '***' } },
-        attemptedProperties: { Value: '***', Tier: 'Standard' },
-      },
-    ] as never;
-    expect(credentialHoldFor(KEY, ['Param'], failed, STATE)?.holders).toEqual([
-      expect.objectContaining({ logicalId: 'Param', properties: ['Description', 'Value'] }),
-    ]);
+  it('a malformed journaled list is unknown, so the op started', () => {
+    expect(started([KEY, op('Bad', { credentialReads: 'x' as never })])).toEqual(['Bad']);
   });
 
-  it('a failed reader journaled reading only another producer holds nothing', () => {
-    const failed = [
-      {
-        logicalId: 'Param',
-        resourceType: 'AWS::SSM::Parameter',
-        physicalId: '/app/k',
-        credentialReads: [{ producer: 'OtherKey', attribute: 'SecretAccessKey', path: ['Value'] }],
-      },
-    ] as never;
-    expect(credentialHoldFor(KEY, ['Param'], failed, STATE)).toBeUndefined();
+  it('every failed op of any kind reading it started: UPDATE, CREATE, a recovered or orphan CREATE', () => {
+    expect(
+      started(
+        [KEY],
+        [
+          failedOp('Upd', { credentialReads: [READ] }),
+          failedOp('Fn', {
+            changeType: 'CREATE',
+            physicalIdRecoveredFromError: true,
+            deletionPolicy: 'Retain',
+            credentialReads: [READ],
+          }),
+          failedOp('Swap', { replacementOrphaned: 'create-first', credentialReads: [] }),
+          failedOp('Swap', { changeType: 'CREATE', replacedPhysicalId: 'old', credentialReads: [READ] }),
+          failedOp('Gone', { changeType: 'DELETE', credentialReads: [] }),
+          failedOp('Plain', { credentialReads: [] }),
+        ]
+      )
+    ).toEqual(['Fn', 'Swap', 'Upd']);
   });
 
-  it("a failed reader's journaled position for this copy is carried", () => {
-    const failed = [
-      {
-        logicalId: 'Param',
-        resourceType: 'AWS::SSM::Parameter',
-        physicalId: '/app/k',
-        credentialReads: [{ producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'] }],
-      },
-    ] as never;
-    expect(credentialHoldFor(KEY, ['Param'], failed, STATE)?.holders).toEqual([
-      expect.objectContaining({
-        logicalId: 'Param',
-        attribute: 'SecretAccessKey',
-        path: ['Value'],
-        properties: ['Value'],
-      }),
-    ]);
+  it('an older failed op without the field started when a record names the key or none exists', () => {
+    expect(
+      started(
+        [KEY],
+        [failedOp('Dep', { previousState: rec(['Key']) }), failedOp('New', { changeType: 'CREATE' }), failedOp('Unrelated', { previousState: rec(['X']) })]
+      )
+    ).toEqual(['Dep', 'New']);
   });
 
-  it('copies the MACs, never sharing the journal object', () => {
-    const held = credentialHoldFor(KEY, ['Param'], [], STATE)!;
-    held.macs['SecretAccessKey'] = 'x';
-    expect((KEY as { newCredentialMacs: Record<string, string> }).newCredentialMacs['SecretAccessKey']).not.toBe('x');
+  it("a nested child's published Outputs reading it started; outside a nested revert they did not", () => {
+    const key = { ...KEY, newCredentialOutputReads: ['Leak'] };
+    expect(started([key], [], {}, true, key)).toEqual(['Outputs.Leak']);
+    expect(started([key], [], {}, false, key)).toEqual([]);
+    const bad = { ...KEY, newCredentialOutputReads: 'Leak' as never };
+    expect(started([bad], [], {}, true, bad)).toEqual(['Outputs']);
+  });
+
+  it('readsRotation keeps a failed reader journaled while a rotation it reads remains', () => {
+    expect(readsRotation(failedOp('R', { credentialReads: [READ] }), [KEY])).toBe(true);
+    expect(readsRotation(failedOp('R', { credentialReads: [] }), [KEY])).toBe(false);
+    expect(readsRotation(failedOp('R'), [KEY])).toBe(true);
+    expect(readsRotation(failedOp('R', { credentialReads: [READ] }), [op('Plain')])).toBe(false);
   });
 });
 
-describe('a completed reader of the rotated copy (go-to-k/cdkd#8841)', () => {
-  // The forward template the failed deploy journaled for the completed op, read by the shared walker.
-  const templateWith = (value: unknown) => ({
-    Resources: {
-      Key: { Type: 'AWS::IAM::AccessKey', Properties: { UserName: 'u' } },
-      Param: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: value } },
-    },
-  });
-  const completedWith = (value: unknown) => [
-    {
-      logicalId: 'Param',
-      changeType: 'UPDATE',
-      resourceType: 'AWS::SSM::Parameter',
-      physicalId: '/app/k',
-      credentialReads: credentialReadsOf(templateWith(value) as never, 'Param'),
-    },
-  ] as never;
-
-  it('a bare GetAtt in its journaled template gives it the exact position', () => {
-    const value = { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] };
-    const held = credentialHoldFor(KEY, ['Param'], [], STATE, { completed: completedWith(value) });
-    expect(held?.holders).toEqual([
-      expect.objectContaining({ logicalId: 'Param', path: ['Value'], properties: ['Value'] }),
-    ]);
+describe('credentialHoldFor (go-to-k/cdkd#8841)', () => {
+  it('holds nothing with no started reader', () => {
+    expect(credentialHoldFor([], [KEY], {})).toBeUndefined();
   });
 
-  it.each([
-    ['another physical id', { physicalId: '/app/other' }],
-    ['another type', { resourceType: 'AWS::SecretsManager::Secret' }],
-    ['another route', { provisionedBy: 'cc-api' }],
-  ])('a record with %s than the op holds both, by identity and without a position', (_l, over) => {
-    const value = { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] };
-    const state = { Param: { ...STATE['Param']!, ...over } as ResourceState };
-    const held = credentialHoldFor(KEY, ['Param'], [], state, { completed: completedWith(value) });
-    expect(held?.holders.map((h) => [h.physicalId, h.resourceType, h.provisionedBy, h.path])).toEqual([
-      ['/app/k', 'AWS::SSM::Parameter', undefined, undefined],
-      [state['Param']!.physicalId, state['Param']!.resourceType, state['Param']!.provisionedBy, undefined],
-    ]);
+  it('names each reader by its op or record, never a value', () => {
+    const hold = credentialHoldFor(['Param', 'Rec', 'Outputs.Leak'], [failedOp('Param')], {
+      Rec: rec(),
+    });
+    expect(hold).toEqual({
+      holders: [
+        { logicalId: 'Param', resourceType: 'AWS::SSM::Parameter', physicalId: '/app/Param' },
+        { logicalId: 'Rec', resourceType: 'AWS::SSM::Parameter', physicalId: '/app/x' },
+        { logicalId: 'Outputs.Leak' },
+      ],
+    });
+  });
+});
+
+describe('mergeHolds (go-to-k/cdkd#8841)', () => {
+  it('keeps every earlier holder and the recorded user beside the later ones, once each', () => {
+    const merged = mergeHolds(
+      { holders: [{ logicalId: 'A' }, { logicalId: 'B' }], user: { logicalId: 'U', userName: 'u2' } },
+      { holders: [{ logicalId: 'B' }, { logicalId: 'C' }] }
+    );
+    expect(merged.holders.map((h) => h.logicalId)).toEqual(['B', 'C', 'A']);
+    expect(merged.user).toEqual({ logicalId: 'U', userName: 'u2' });
+  });
+});
+
+describe('heldKeysOfUser (go-to-k/cdkd#8841)', () => {
+  const row = (logicalId: string, userName: string, held = true) => ({
+    logicalId,
+    supersededAt: 1,
+    state: { physicalId: `AKIA${logicalId}`, resourceType: 'AWS::IAM::AccessKey', properties: { UserName: userName } },
+    ...(held && { heldForCredentialReaders: { holders: [] } }),
   });
 
-  it('an op journaled reading only another key holds nothing, though its record names another resource', () => {
-    const completed = [
-      {
-        logicalId: 'Param',
-        changeType: 'UPDATE',
-        resourceType: 'AWS::SSM::Parameter',
-        physicalId: '/old',
-        credentialReads: [{ producer: 'OtherKey', attribute: 'SecretAccessKey', path: ['Value'] }],
-      },
-    ] as never;
-    expect(credentialHoldFor(KEY, ['Param'], [], STATE, { completed })).toBeUndefined();
-  });
-
-  it('an op with no journaled reads whose record names another resource holds both, without a position', () => {
-    const completed = [
-      { logicalId: 'Param', changeType: 'UPDATE', resourceType: 'AWS::SSM::Parameter', physicalId: '/old', provisionedBy: 'sdk' },
-    ] as never;
-    const held = credentialHoldFor(KEY, ['Param'], [], STATE, { completed });
-    expect(held?.holders.map((h) => [h.physicalId, h.path])).toEqual([
-      ['/old', undefined],
-      ['/app/k', undefined],
-    ]);
-  });
-
-  it('a composite read stays pathless, though state masks the whole leaf', () => {
-    const value = { 'Fn::Join': ['', ['{"k":"', { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] }, '"}']] };
-    const held = credentialHoldFor(KEY, ['Param'], [], STATE, { completed: completedWith(value) });
-    expect(held?.holders).toHaveLength(1);
-    expect(held!.holders[0]).not.toHaveProperty('path');
-    expect(held!.holders[0]!.properties).toEqual(['Value']);
-  });
-
-  it('with no journaled reads it stays pathless, never positioned from its masked state leaf', () => {
-    const completed = [{ logicalId: 'Param', changeType: 'UPDATE', resourceType: 'AWS::SSM::Parameter' }] as never;
-    const held = credentialHoldFor(KEY, ['Param'], [], STATE, { completed });
-    expect(held!.holders[0]).not.toHaveProperty('path');
+  it('only a kept key of that user', () => {
+    const rows = [row('A', 'u2'), row('B', 'u1'), row('C', 'u2', false)] as never[];
+    expect(heldKeysOfUser(rows, 'u2').map((r: { logicalId: string }) => r.logicalId)).toEqual(['A']);
+    expect(heldKeysOfUser(rows, undefined)).toEqual([]);
+    expect(heldKeysOfUser(rows, '')).toEqual([]);
   });
 });
 
 describe('heldCopyRemedy (go-to-k/cdkd#8841)', () => {
   const key = { physicalId: 'AKIAKEPT0000000000', properties: { UserName: 'app-user' } };
 
-  it('names the steps, the pasteable IAM delete and the two-key limit', () => {
+  it('names the four steps, the pasteable IAM delete and the two-key limit', () => {
     const text = heldCopyRemedy(key);
-    expect(text).toContain('point each reader named at the current key, or remove it');
+    expect(text).toContain('cdkd never deletes it; it drops the record only once IAM reports the key gone');
+    expect(text).toContain('(1) change each reader named so it no longer reads the kept key, or remove it');
     expect(text).toContain(
-      "aws iam delete-access-key --user-name app-user --access-key-id AKIAKEPT0000000000"
+      '(2) delete the kept key: aws iam delete-access-key --user-name app-user --access-key-id AKIAKEPT0000000000'
     );
-    expect(text).toContain('drops the record');
-    expect(text).toContain('IAM allows two access keys per user');
-    expect(text).not.toMatch(/rewrite|proves/);
+    expect(text).toContain('(3) the next `cdkd deploy` drops the record;');
+    expect(text).toContain('(4) only then rotate the key again: IAM allows two access keys per user');
+    expect(text).not.toMatch(/point .* at the current key|deploy` deletes/);
+  });
+
+  it('names the IAM user it kept for the key', () => {
+    expect(heldCopyRemedy(key, { user: { logicalId: 'User2', userName: 'u2' } })).toContain(
+      'drops the record, then deletes User2, the IAM user it kept for the key, unless the template still declares it;'
+    );
   });
 
   it.each([
@@ -222,77 +209,10 @@ describe('heldCopyRemedy (go-to-k/cdkd#8841)', () => {
     expect(deleteKeptKeyCommand(k)).toContain(hole);
   });
 
-  it('names each holder once, and an unnamed one as such', () => {
+  it('names each holder once, and an unnamed or malformed one as such', () => {
     expect(heldCopyReaderNames([{ logicalId: 'B' }, { logicalId: 'A' }, { logicalId: 'B' }])).toBe('A, B');
     expect(heldCopyReaderNames([{ logicalId: 'A' }, null])).toBe('A, a reader cdkd could not name');
     expect(heldCopyReaderNames([])).toBe('a reader cdkd could not name');
-  });
-});
-
-describe('mergeHolds (go-to-k/cdkd#8841)', () => {
-  it('keeps every earlier holder beside the later ones, once each', () => {
-    const a = credentialHoldFor(KEY, ['Param'], [], STATE)!;
-    const b = credentialHoldFor(KEY, ['Later'], [], {
-      Later: { ...STATE['Param']!, physicalId: '/app/later' },
-    })!;
-    expect(mergeHolds(a, b).holders.map((h) => h.logicalId)).toEqual(['Later', 'Param']);
-    expect(mergeHolds(a, a).holders).toHaveLength(1);
-    expect(mergeHolds(undefined, b)).toBe(b);
-  });
-
-  describe('fail-closed holder records', () => {
-    const plain: Record<string, ResourceState> = {
-      Param: { ...STATE['Param']!, properties: { Name: '/app/k', Type: 'String', Value: 'clear' } },
-    };
-    const failed = [
-      {
-        logicalId: 'Param',
-        changeType: 'UPDATE',
-        resourceType: 'AWS::SSM::Parameter',
-        physicalId: '/app/k',
-        attemptedProperties: { Value: 'clear' },
-      },
-    ] as never;
-
-    it('an unconfirmed reader with nothing masked (a clear-text journal) is still held, without properties', () => {
-      expect(credentialHoldFor(KEY, ['Param'], failed, plain)).toBeUndefined();
-      const held = credentialHoldFor(KEY, ['Param'], failed, plain, { unconfirmed: new Set(['Param']) });
-      expect(held?.holders).toEqual([
-        { logicalId: 'Param', resourceType: 'AWS::SSM::Parameter', physicalId: '/app/k', provisionedBy: 'sdk', attribute: 'SecretAccessKey' },
-      ]);
-    });
-
-    it('a reader whose failed update may still land is marked, and the mark survives a merge', () => {
-      const held = credentialHoldFor(KEY, ['Param'], failed, STATE, { mayStillApply: (op) => op !== undefined })!;
-      expect(held.holders.every((h) => h.mayStillApply === true)).toBe(true);
-      const unmarked = credentialHoldFor(KEY, ['Param'], failed, STATE)!;
-      expect(unmarked.holders.some((h) => h.mayStillApply === true)).toBe(false);
-      expect(mergeHolds(held, unmarked).holders.every((h) => h.mayStillApply === true)).toBe(true);
-    });
-  });
-});
-
-describe('a completed reader known by its journaled read only (go-to-k/cdkd#8841)', () => {
-  const op = {
-    logicalId: 'Later',
-    changeType: 'UPDATE',
-    resourceType: 'AWS::SSM::Parameter',
-    physicalId: '/a',
-    previousState: { physicalId: '/b', resourceType: 'AWS::SSM::Parameter', properties: {}, dependencies: [] },
-    credentialReads: [{ producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'] }],
-  } as never;
-  const state = {
-    Later: { physicalId: '/c', resourceType: 'AWS::SSM::Parameter', properties: {}, dependencies: [] },
-  } as Record<string, ResourceState>;
-
-  it('names the key among its references, though neither record does', () => {
-    expect(revertReferences(op, state).has('Key')).toBe(false);
-    expect(readerReferences(op, state).has('Key')).toBe(true);
-  });
-
-  it('an --orphan-ed one counts as a reader of the key', () => {
-    expect(orphanReaders([{ operations: [op] }], state, new Set(['Later'])).get('Later')).toEqual(
-      new Set(['Key'])
-    );
+    expect(heldCopyReaderNames('x')).toBe('a reader cdkd could not name');
   });
 });

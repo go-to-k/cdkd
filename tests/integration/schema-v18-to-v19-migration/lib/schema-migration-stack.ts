@@ -7,13 +7,13 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 /**
  * covers: AWS::IAM::User, AWS::IAM::AccessKey, AWS::SecretsManager::Secret, AWS::Lambda::Function
  *
- * go-to-k/cdkd#8841: a secret and a function's environment variable hold an access key's
- * SecretAccessKey, so a rollback that keeps the rotated key holds it for both.
+ * go-to-k/cdkd#8841: a secret and a function's environment variable read an access key's
+ * SecretAccessKey, so a rollback of a rotation whose reader updates started keeps the new key.
  * CDKD_TEST_SERIAL rotates the key (a replacement). CDKD_TEST_TAG_REJECTED=true
  * gives both readers a tag value over the 256-character limit: each update applies the new key's
  * secret, then its tag write is rejected, so it fails after it landed. CDKD_TEST_SECRET_PLAIN=true
- * makes both values literals, so neither reads the key. CDKD_TEST_USER_NAME names the
- * user per run.
+ * makes both values literals, so neither reads the key. CDKD_TEST_USER2=true moves the key to a
+ * second user (a replacement). CDKD_TEST_USER_NAME names the users per run.
  */
 export class SchemaV18ToV19MigrationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -25,9 +25,14 @@ export class SchemaV18ToV19MigrationStack extends cdk.Stack {
     }
     const user = new iam.User(this, 'User', { userName });
     (user.node.defaultChild as cdk.CfnResource).overrideLogicalId('User');
+    let keyUser = user;
+    if (process.env['CDKD_TEST_USER2'] === 'true') {
+      keyUser = new iam.User(this, 'User2', { userName: `${userName}-2` });
+      (keyUser.node.defaultChild as cdk.CfnResource).overrideLogicalId('User2');
+    }
 
     const serial = Number(process.env['CDKD_TEST_SERIAL'] ?? '1');
-    const key = new iam.AccessKey(this, 'Key', { user, serial });
+    const key = new iam.AccessKey(this, 'Key', { user: keyUser, serial });
     (key.node.defaultChild as cdk.CfnResource).overrideLogicalId('Key');
 
     const plain = process.env['CDKD_TEST_SECRET_PLAIN'] === 'true';
@@ -55,7 +60,7 @@ export class SchemaV18ToV19MigrationStack extends cdk.Stack {
       runtime: lambda.Runtime.NODEJS_20_X,
       handler: 'index.handler',
       code: lambda.Code.fromInline('exports.handler = async () => ({});'),
-      environment: { K: plain ? 'not-a-key' : key.secretAccessKey.unsafeUnwrap() },
+      environment: { KEY: plain ? 'not-a-key' : key.secretAccessKey.unsafeUnwrap() },
     });
     const cfnFn = fn.node.defaultChild as lambda.CfnFunction;
     cfnFn.overrideLogicalId('Fn');

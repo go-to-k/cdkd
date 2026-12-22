@@ -46,24 +46,18 @@ function carriesVersionAttestation(record: unknown): boolean {
 }
 
 export function stateSchemaVersionFor(state: StoredRecordHolder): StateSchemaVersion {
-  if (holdsCredentialCopy(state)) return STATE_SCHEMA_VERSION_CURRENT;
-  const records = storedRecordsOf(state);
+  let holdsCredentialCopy = false;
+  const records = storedRecordsOf(state, (entry) => {
+    holdsCredentialCopy ||=
+      entry !== null &&
+      typeof entry === 'object' &&
+      (entry as { heldForCredentialReaders?: unknown }).heldForCredentialReaders !== undefined;
+  });
+  if (holdsCredentialCopy) return STATE_SCHEMA_VERSION_CURRENT;
   if (records.some(carriesVersionAttestation)) return STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION;
   return records.some(carriesNoEchoValueMacs)
     ? STATE_SCHEMA_VERSION_WITH_NOECHO_MACS
     : STATE_SCHEMA_VERSION_WITHOUT_NOECHO_MACS;
-}
-
-function holdsCredentialCopy(state: StoredRecordHolder): boolean {
-  return (
-    Array.isArray(state.supersededResources) &&
-    (state.supersededResources as unknown[]).some(
-      (entry) =>
-        entry !== null &&
-        typeof entry === 'object' &&
-        (entry as { heldForCredentialReaders?: unknown }).heldForCredentialReaders !== undefined
-    )
-  );
 }
 
 export interface StoredRecordHolder {
@@ -72,7 +66,10 @@ export interface StoredRecordHolder {
   supersededResources?: unknown;
 }
 
-export function storedRecordsOf(state: StoredRecordHolder): unknown[] {
+export function storedRecordsOf(
+  state: StoredRecordHolder,
+  onSupersededEntry?: (entry: unknown) => void
+): unknown[] {
   const records: unknown[] = [];
   if (state.resources !== null && typeof state.resources === 'object') {
     records.push(...Object.values(state.resources as object));
@@ -84,6 +81,7 @@ export function storedRecordsOf(state: StoredRecordHolder): unknown[] {
   }
   if (Array.isArray(state.supersededResources)) {
     for (const entry of state.supersededResources as unknown[]) {
+      onSupersededEntry?.(entry);
       records.push((entry as { state?: unknown } | null)?.state);
     }
   }

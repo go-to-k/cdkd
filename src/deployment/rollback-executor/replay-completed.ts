@@ -34,7 +34,6 @@ import {
   orphanedReaderRefs,
   renamedReverseReplacement,
   replaySteps,
-  readerReferences,
   revertReferences,
 } from './plan.js';
 import { isReplacementOp, withRecreatedId } from './plan/classify.js';
@@ -60,13 +59,8 @@ import {
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
-import {
-  failedUpdateMayLand,
-  landedCredentialReaders,
-  type LandedReaderVerdict,
-} from './landed-credential-readers.js';
-import { credentialHoldFor } from './credential-hold.js';
-import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
+import { startedCredentialReaders } from './started-credential-readers.js';
+import { credentialHoldFor, heldKeysOfUser } from './credential-hold.js';
 import type { HeldCredentialReaders } from '../../types/state.js';
 export { replaySingle } from './replay-single.js';
 
@@ -88,8 +82,6 @@ export async function replayRollbackUnbound(
      */
     inlinePolicyWriters?: RollbackInlinePolicyWriters;
     failedOperations?: readonly FailedOperation[] | undefined;
-    /** A failed UPDATE whose call or keys may still be moving: its live read proves nothing yet. */
-    failedUpdateUnsettled?: ((logicalId: string) => boolean) | undefined;
     onSuperseded?: (entry: SupersededResourceRecord) => void;
     onSupersededSettled?: (entry: SupersededResourceRecord) => void;
     movedIdCleanups?: MovedIdCleanupQueue;
@@ -117,10 +109,19 @@ export async function replayRollbackUnbound(
     rolledBackCreates: [],
   };
 
+  // Entries this replay records: a kept rotated key's IAM user must outlive it.
+  const recordedSuperseded: SupersededResourceRecord[] = [];
+  const onSuperseded =
+    options.onSuperseded === undefined
+      ? undefined
+      : (entry: SupersededResourceRecord): void => {
+          recordedSuperseded.push(entry);
+          options.onSuperseded!(entry);
+        };
   const movedIdCleanups =
     options.movedIdCleanups ??
     newMovedIdCleanupQueue({
-      onSuperseded: options.onSuperseded,
+      onSuperseded,
       onSupersededSettled: options.onSupersededSettled,
     });
   const runCleanups = (): Promise<void> =>
@@ -159,15 +160,21 @@ export async function replayRollbackUnbound(
   const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
-  // Read before any step deletes a rotated credential's new copy; a failed reader holding it (or
-  // not proven not to) is a settled reader that keeps the copy.
-  const landedReaders = await landedCredentialReaders(
-    operations,
-    options.failedOperations,
-    ctx,
-    options.failedUpdateUnsettled,
-    stateResources
-  );
+  const startedReaders = new Map<CompletedOperation, string[]>();
+  const startedOf = (target: CompletedOperation): string[] => {
+    let readers = startedReaders.get(target);
+    if (readers === undefined) {
+      readers = startedCredentialReaders(
+        target,
+        operations,
+        options.failedOperations,
+        stateResources,
+        ctx.nestedChildRevert === true
+      );
+      startedReaders.set(target, readers);
+    }
+    return readers;
+  };
   const regenerated = new Map<string, Set<string>>();
   const pendingRegenerating = new Map(
     steps
@@ -179,10 +186,8 @@ export async function replayRollbackUnbound(
   const pendingNewDeletes = new Map<
     CompletedOperation,
     {
-      finish: (finalReaders?: () => HeldCredentialReaders | undefined) => Promise<void>;
-      keep:
-        | ((reason: string, held?: HeldCredentialReaders, final?: boolean) => Promise<void>)
-        | undefined;
+      finish: () => Promise<void>;
+      keep: ((reason: string, held?: HeldCredentialReaders) => Promise<void>) | undefined;
     }
   >();
   const recreatedAhead = new Set<CompletedOperation>();
@@ -199,6 +204,19 @@ export async function replayRollbackUnbound(
   }
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
+  /** The kept rotated keys an IAM user `target` creates or replaces owns, with the user noted. */
+  function heldKeysOf(target: CompletedOperation): string[] {
+    if (target.resourceType !== 'AWS::IAM::User') return [];
+    const rows = [...recordedSuperseded, ...(ctx.supersededResources ?? [])];
+    const held = heldKeysOfUser(rows, target.physicalId);
+    for (const row of held) {
+      row.heldForCredentialReaders!.user = {
+        logicalId: target.logicalId,
+        userName: target.physicalId!,
+      };
+    }
+    return [...new Set(held.map((row) => row.logicalId))].sort();
+  }
   /**
    * Excludes settled skips and `--orphan`ed ops, which would otherwise keep the segment on every
    * run.
@@ -214,36 +232,19 @@ export async function replayRollbackUnbound(
       ...new Set([
         ...readersAmong(target, (failed) => settledSkips.has(failed)),
         ...orphanedReadersOf(target),
-        ...(landedReaders.get(target.logicalId)?.keys() ?? []),
+        ...startedOf(target),
+        ...heldKeysOf(target),
       ]),
     ].sort();
-  }
-  function landedReadersOf(target: CompletedOperation, verdict: LandedReaderVerdict): string[] {
-    return [...(landedReaders.get(target.logicalId) ?? [])]
-      .filter(([, v]) => v === verdict)
-      .map(([id]) => id)
-      .sort();
   }
   function orphanedReadersOf(target: CompletedOperation): string[] {
     return [...orphanedReaders]
       .filter(([id, refs]) => id !== target.logicalId && refs.has(target.logicalId))
       .map(([id]) => id);
   }
-  /** The completed ops `include` admits whose records still name `target`. */
-  function readersOf(
-    target: CompletedOperation,
-    include: (other: CompletedOperation) => boolean
-  ): string[] {
-    return operations
-      .filter(
-        (other) =>
-          other !== target &&
-          include(other) &&
-          readerReferences(other, stateResources).has(target.logicalId)
-      )
-      .map((other) => other.logicalId);
-  }
   function newCopyReaders(target: CompletedOperation, peek = false): NewCopyReaders {
+    const started = startedOf(target);
+    const heldKeys = heldKeysOf(target);
     const blocking = failedReadersOf(target);
     if (blocking.length > 0 && !peek) keptForReaders.add(target);
     const settled = settledReadersOf(target);
@@ -253,26 +254,15 @@ export async function replayRollbackUnbound(
       settled,
       settledLost: settled.filter((id) => settledLostIds.has(id)),
       settledOrphaned: settled.filter((id) => orphaned.has(id)),
-      settledLanded: landedReadersOf(target, 'landed'),
-      settledUnconfirmed: landedReadersOf(target, 'unconfirmed'),
-      recordSuperseded: options.onSuperseded,
-      unreverted: () => readersOf(target, (other) => !reversalRan.has(other.logicalId)),
-      // A blocking reader's revert may never run: it holds the copy like a settled one.
-      credentialHold: (extra) =>
-        createOnlyCredentialAttributesOf(target.resourceType).length === 0
-          ? undefined
-          : credentialHoldFor(
-              target,
-              [...new Set([...blocking, ...settled, ...(extra?.() ?? [])])].sort(),
-              options.failedOperations,
-              stateResources,
-              {
-                unconfirmed: new Set(landedReadersOf(target, 'unconfirmed')),
-                mayStillApply: (failed) =>
-                  failedUpdateMayLand(failed, options.failedUpdateUnsettled, stateResources),
-                completed: operations,
-              }
-            ),
+      settledStarted: started,
+      settledHeldKeys: heldKeys,
+      recordSuperseded: onSuperseded,
+      credentialHold: () =>
+        credentialHoldFor(
+          started,
+          [...operations, ...(options.failedOperations ?? [])],
+          stateResources
+        ),
     };
   }
   function readersAmong(
@@ -286,7 +276,7 @@ export async function replayRollbackUnbound(
             (failed) =>
               failed !== target &&
               include(failed) &&
-              readerReferences(failed, stateResources).has(target.logicalId)
+              revertReferences(failed, stateResources).has(target.logicalId)
           )
           .map((failed) => failed.logicalId)
       ),
@@ -590,15 +580,15 @@ export async function replayRollbackUnbound(
         },
         defer: (finish, keep) => {
           pendingNewDeletes.set(op, {
-            finish: async (finalReaders) => {
-              await finish(finalReaders);
+            finish: async () => {
+              await finish();
               if (typeof newId === 'string') pendingNewIds.delete(newId);
             },
             keep,
           });
           if (typeof newId === 'string') pendingNewIds.add(newId);
         },
-        onSuperseded: options.onSuperseded,
+        onSuperseded,
         onSupersededSettled: options.onSupersededSettled,
       });
       if (postponed) {
@@ -614,21 +604,17 @@ export async function replayRollbackUnbound(
       if (pending?.keep !== undefined && usedByFailedRevert(op)) {
         const readers = newCopyReaders(op, true);
         const orphaned = readers.settledOrphaned ?? [];
-        const credential = [
-          ...(readers.settledLanded ?? []),
-          ...(readers.settledUnconfirmed ?? []),
-        ];
+        const kept = [...(readers.settledStarted ?? []), ...(readers.settledHeldKeys ?? [])];
         await pending.keep(
           orphaned.length > 0
             ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
-            : credential.length > 0 && readers.blocking.length === 0
+            : kept.length > 0
               ? safeMsg`${readers.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${readers.settled.length === 1 ? 'uses' : 'use'} it`
               : 'a resource that references it did not revert',
-          readers.credentialHold?.(),
-          true
+          readers.credentialHold?.()
         );
       } else {
-        await pending?.finish(() => newCopyReaders(op, true).credentialHold?.());
+        await pending?.finish();
       }
       continue;
     }
@@ -641,11 +627,9 @@ export async function replayRollbackUnbound(
   // superseded or delete it now.
   for (const [op, pending] of pendingNewDeletes) {
     if (pending.keep !== undefined) {
-      // Any op whose revert has not run may still read the new copy.
       await pending.keep(
         'the rollback was interrupted',
-        newCopyReaders(op, true).credentialHold?.(() => readersOf(op, () => true)),
-        true
+        newCopyReaders(op, true).credentialHold?.()
       );
     } else await pending.finish();
   }

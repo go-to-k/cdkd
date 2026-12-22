@@ -79,7 +79,7 @@ const SITES: Record<string, Site> = {
   [`${ENGINE}/execute/rollback-after-failure.ts#rollbackFailedDeploy#engine.withParentInfo(postRollbackState)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/nested-cleanup.ts#persistDropped#engine.withParentInfo(next)`]: { kind: 'redacted', count: 1 },
 
-  [`${ENGINE}/rollback/journal-write.ts#write#segment`]: {
+  [`${ENGINE}/rollback/journal-write.ts#writeRollbackJournalSegment#segment`]: {
     kind: 'scrubbed',
     via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
     count: 1,

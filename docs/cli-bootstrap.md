@@ -365,10 +365,7 @@ Bootstrap does not create a KMS key. A deploy creates the `NoEcho` value MAC
 key, `alias/cdkd-noecho-mac`, the first time it needs one in an account and
 region: when it creates or updates a resource that reads a `NoEcho` parameter
 ([Comparing a value AWS does not report](state-management-secrets.md#how-a-deploy-compares-a-masked-value)).
-It also creates it when a deploy replaces an `AWS::IAM::AccessKey` whose
-secret a resource reads, to MAC the new secret for the rollback
-([What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
-An app with neither never creates one, so it costs nothing.
+An app with no `NoEcho` parameter never creates one, so it costs nothing.
 
 | Key property | Value |
 | --- | --- |

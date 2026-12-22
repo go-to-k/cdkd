@@ -276,21 +276,18 @@ re-create. A failed UPDATE whose own call reached AWS and marked keys
 unsettled records `ownUpdateMarked: true` (additive, no bump; #8662), so a
 later `--revert-failed` that finds its resource gone re-creates it, as the
 automatic rollback does on the run's marks. An absent value (an older binary's
-journal) leaves the record's unsettled names to decide. A replacement of a
-resource with a create-only credential (an access key rotated by `Serial`)
-that a template resource reads records `newCredentialMacs` (additive, no
-bump): a KMS keyed MAC of the new copy's credential, never the value. A failed
-UPDATE records `credentialReads` (additive, no bump): where its template reads
-such a credential. The rollback MACs a failed reader's live value at that
-position and keeps the new copy unless the MACs differ; an absent field (an
-older binary's journal) keeps it for every failed UPDATE that sent something.
-The MAC's binding (stack name and region) is journaled beside it
-(`newCredentialMacBinding`), so a rollback from another stack name or region
-recomputes the same message. A stack's `Outputs` reading the credential are
-journaled as `newCredentialOutputReads`, which a nested child's revert keeps
-the new copy for. No `journalVersion` bump: a bump makes an older binary refuse
-every journal; that binary instead ignores these fields and keeps its own
-behavior, deleting the new copy as it did before.
+journal) leaves the record's unsettled names to decide. A create-first
+replacement of a resource with a create-only credential (an access key rotated
+by `Serial`) records `credentialReadersJournaled: true`, and its Outputs
+reading the credential as `newCredentialOutputReads`. Every failed op records
+`credentialReads` (`[]` for a DELETE), and a completed op after the rotation
+records it when it reads that credential: producer and attribute only, never a
+value. The rollback keeps the new copy when any of them reads it; with the
+marker, a completed op without the field read nothing, and without it (an
+older binary's journal) every op whose record names the producer, or with no
+record, counts, as does a malformed field. All additive, no `journalVersion`
+bump: a bump makes an older binary refuse every journal; that binary instead
+ignores these fields and deletes the new copy as it did before.
 It is deliberately **not** part of the state
 schema (its own `journalVersion` field, no `StackState.version` bump) and
 **not** under the `deployments/` prefix (that layer survives destroy by
@@ -1868,45 +1865,27 @@ deploy re-sends and attests).
 
 Schema `version: 19` adds `SupersededResourceRecord.heldForCredentialReaders`
 (issue [#8841](https://github.com/go-to-k/cdkd/issues/8841)). A rollback keeps
-a rotated access key's new copy when a reader may hold its secret: a failed
-reader update that landed or could not be ruled out, or a completed reader the
-rollback left on it. The entry records each such reader (logical id, type,
-physical id, the attribute and position it reads), the copy's journaled KMS
-keyed MACs and their binding: never a value, never a hash. A credential
-reader's record holds only `***`, so no record names the copy's physical id and
-the ordinary superseded retry would delete it.
+a rotated access key's new copy when any reader's operation in the failed
+deploy started ([What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
+The entry names those readers (`holders`: logical id, type, physical id) and,
+when the rollback also kept the IAM user owning the key, that user (`user`:
+logical id and user name). It never holds a value or a hash. The holders are
+informational: they name the readers in the warning and release nothing.
 
-Each holder also records `properties`, the top-level keys that may hold the
-secret (its journaled read's key, else every masked key of its records); a
-holder with none is not recorded unless its journal predates the read record (a
-clear-text journal: it is then recorded with no keys), and one outside the
-stack (a parent's reader of a nested Output) carries no type and no keys. A
-holder whose failed update may still land carries `mayStillApply: true`. A
-completed reader whose record a later attempt replaced is recorded twice, by
-the resource its op wrote and by the one its record names now, with no
-position; one whose journaled reads name only another key is not recorded. The
-MAC binding carries the producer's logical id at the MAC, so a later rename
-does not change it.
-
-At each later deploy's cleanup (only when such an entry exists), the copy is
-released only when AWS reports every holder gone, concurrently, on two reads of
-its recorded route (a holder with no recorded physical id counts as gone once
-state no longer holds its logical id; one with no type never does). A reader
-that moved to another value releases nothing: no write and no live value read
-proves the key unused. A gone holder is removed from the saved entry, and an
-entry whose every holder is gone loses its hold before the delete. Otherwise a
-copy AWS reports gone on two reads is dropped from state without a delete (a
-read can miss a live key), and any other answer keeps it and warns with the
-stack, the key's logical id and access key ID, each holder's logical id, and
-the `aws iam delete-access-key` command to run once the readers are off it.
-Any malformed holder field (an unknown route, an empty id, a position outside
-its recorded keys) keeps the copy. `cdkd destroy` deletes it like any
+No deploy deletes such an entry. Each later deploy warns from state before
+anything else runs, and its cleanup reads the key through its recorded route
+(SDK or Cloud Control, concurrently, only when such an entry exists): only two
+reads reporting it gone drop the entry, with no delete sent; any other answer
+keeps it. An old copy of the IAM user owning a kept key is not deleted, and a
+removed user owning one is held, until the key is gone. `cdkd diff` does not
+list the entry as a pending delete. `cdkd destroy` deletes it like any
 superseded entry.
 
 A bump, because the field is a protection flag: an older binary ignores it and
-deletes the copy a reader still uses. Conditional like 17 and 18, and with no
-`minReaderVersion`, since even an older binary's read-only consumer is refused
-rather than trusted to skip the entry. A v18 document is read unchanged.
+deletes the copy a reader may still use. Conditional like 17 and 18, and with
+no `minReaderVersion`, since even an older binary's read-only consumer is
+refused rather than trusted to skip the entry. A v18 document is read
+unchanged.
 
 The `heldForConsumers` mark (#7017) was added without a bump although it is
 also a protection flag; it is unchanged here.

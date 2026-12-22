@@ -3,14 +3,8 @@ import fc from 'fast-check';
 import {
   replayRollback,
   type CompletedOperation,
-  type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import { setCredentialRereadDelayMs } from '../../../src/deployment/rollback-executor/landed-credential-readers.js';
-import {
-  settleRotatedCredentialMacs,
-  startRotatedCredentialMacs,
-} from '../../../src/deployment/rotated-credential-macs.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
@@ -25,22 +19,6 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   AwsClients: vi.fn(),
 }));
 
-/** HMAC-SHA256 under a local key, standing in for kms:GenerateMac (#8841). */
-vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
-  const actual = (await importOriginal()) as object;
-  const { createHmac: hmac } = await import('node:crypto');
-  class FakeKMSClient {
-    async send(command: { input: { Message: Uint8Array } }): Promise<unknown> {
-      return {
-        KeyId: 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555',
-        Mac: new Uint8Array(hmac('sha256', 'local-hmac-key').update(command.input.Message).digest()),
-      };
-    }
-    destroy(): void {}
-  }
-  return { ...actual, KMSClient: FakeKMSClient };
-});
-
 const SEED = Number(process.env['CDKD_PBT_SEED'] ?? 8469);
 const NUM_RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 120);
 const ROLE = 'AWS::IAM::Role';
@@ -50,19 +28,7 @@ const NEW = 'App-Target-gen2-0a1b2c3d4e5f';
 const DOC = { Version: '2012-10-17', Statement: [] };
 
 type Target = 'created' | 'reversal' | 'readopt' | 'unrecordable' | 'delete-first';
-type Fate =
-  | 'reverts'
-  | 'fails'
-  | 'orphan'
-  | 'credential'
-  | 'fwd-landed'
-  | 'fwd-rejected'
-  | 'fwd-unreadable';
-const FORWARD_FAILED: ReadonlySet<Fate> = new Set(['fwd-landed', 'fwd-rejected', 'fwd-unreadable']);
-const ACCESS_KEY = 'AWS::IAM::AccessKey';
-const PARAM = 'AWS::SSM::Parameter';
-const NEW_SECRET = 'value-minted-by-the-new-copy-8832';
-const OLD_SECRET = 'value-of-the-old-copy-8841';
+type Fate = 'reverts' | 'fails' | 'orphan' | 'credential' | 'started';
 interface Reader {
   readonly kind: 'update' | 'create';
   readonly fate: Fate;
@@ -75,8 +41,7 @@ const rec = (
   dependencies: string[] = []
 ): ResourceState => ({ physicalId, resourceType, properties, attributes: {}, dependencies, provisionedBy: 'sdk' });
 
-async function scenario(target: Target, readers: readonly Reader[]) {
-  const failed: FailedOperation[] = [];
+function scenario(target: Target, readers: readonly Reader[]) {
   const ops: CompletedOperation[] = [
     target === 'created'
       ? ({ logicalId: 'Target', changeType: 'CREATE', resourceType: ROLE, physicalId: NEW, provisionedBy: 'sdk' } as CompletedOperation)
@@ -92,50 +57,21 @@ async function scenario(target: Target, readers: readonly Reader[]) {
         } as CompletedOperation),
   ];
   const state: Record<string, ResourceState> = { Target: rec(NEW, ROLE, { AssumeRolePolicyDocument: DOC }) };
+  // A rotated access key: a reader journaled reading its secret keeps the copy, its revert aside.
+  const rotation = readers.some((r) => r.fate === 'started');
+  if (rotation) Object.assign(ops[0]!, { resourceType: 'AWS::IAM::AccessKey', credentialReadersJournaled: true });
   // Only a create-only credential producer (an access key) counts, so the copy must take that
   // type.
-  if (readers.some((r) => r.fate === 'credential')) {
+  if (rotation || readers.some((r) => r.fate === 'credential')) {
     state['Target'] = {
       ...state['Target']!,
       resourceType: 'AWS::IAM::AccessKey',
       noEchoAttributeNames: ['SecretAccessKey'],
     } as ResourceState;
   }
-  // A rotation (the copy is an access key's new copy) whose MAC the deploy took.
-  if (readers.some((r) => FORWARD_FAILED.has(r.fate))) {
-    const key = ops[0]!;
-    key.resourceType = ACCESS_KEY;
-    key.previousState = { ...key.previousState!, resourceType: ACCESS_KEY };
-    state['Target'] = { ...state['Target']!, resourceType: ACCESS_KEY } as ResourceState;
-    startRotatedCredentialMacs(
-      key,
-      { physicalId: NEW, resourceType: ACCESS_KEY, properties: {}, attributes: { SecretAccessKey: NEW_SECRET } },
-      { stackName: 'S', region: 'us-east-1', logger: { debug: () => {}, info: () => {} } }
-    );
-    await settleRotatedCredentialMacs([key]);
-  }
   if (target === 'unrecordable') state['Target'] = { ...state['Target']!, noEchoLeaves: [['Secret']] } as ResourceState;
   readers.forEach((r, i) => {
     const arn = `arn:aws:iam::111122223333:policy/R${i}`;
-    if (FORWARD_FAILED.has(r.fate)) {
-      const name = `/app/R${i}`;
-      const prior = {
-        ...rec(name, PARAM, { Name: name, Type: 'String', Value: '***' }, ['Target']),
-        noEchoLeaves: [['Value']],
-      } as ResourceState;
-      failed.push({
-        logicalId: `R${i}`,
-        changeType: 'UPDATE',
-        resourceType: PARAM,
-        provisionedBy: 'sdk',
-        physicalId: name,
-        previousState: prior,
-        attemptedProperties: { Name: name, Type: 'String', Value: '***' },
-        credentialReads: [{ producer: 'Target', attribute: 'SecretAccessKey', path: ['Value'] }],
-      });
-      state[`R${i}`] = prior;
-      return;
-    }
     ops.push(
       r.kind === 'create'
         ? ({ logicalId: `R${i}`, changeType: 'CREATE', resourceType: MANAGED, physicalId: arn, provisionedBy: 'sdk' } as CompletedOperation)
@@ -154,13 +90,15 @@ async function scenario(target: Target, readers: readonly Reader[]) {
                 : rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [OLD] }, ['Target']),
           } as CompletedOperation)
     );
+    if (rotation) {
+      ops.at(-1)!.credentialReads = r.fate === 'started' ? [{ producer: 'Target', attribute: 'SecretAccessKey' }] : [];
+    }
     state[`R${i}`] = rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [NEW] }, ['Target']);
   });
-  return { ops, state, failed };
+  return { ops, state };
 }
 
 async function run(target: Target, readers: readonly Reader[]) {
-  setCredentialRereadDelayMs(0);
   const failing = new Set(readers.flatMap((r, i) => (r.fate === 'fails' ? [`R${i}`] : [])));
   const live = new Set<string>([NEW]);
   const provider = {
@@ -177,14 +115,11 @@ async function run(target: Target, readers: readonly Reader[]) {
       }
       return { physicalId, wasReplaced: false };
     }),
-    readCurrentState: vi.fn(async (physicalId: string) => {
-      const fate = readers[Number(physicalId.slice(physicalId.lastIndexOf('R') + 1))]?.fate;
-      if (fate === 'fwd-unreadable') throw new Error('AccessDenied');
-      if (physicalId.startsWith('/app/')) {
-        return { Type: 'String', Value: fate === 'fwd-rejected' ? OLD_SECRET : NEW_SECRET };
-      }
-      return { PolicyDocument: DOC, Roles: [NEW], Description: NEW_SECRET };
-    }),
+    readCurrentState: vi.fn(async () => ({
+      PolicyDocument: DOC,
+      Roles: [NEW],
+      Description: 'value-minted-by-the-new-copy-8832',
+    })),
     delete: vi.fn(async (logicalId: string, physicalId: string) => {
       // A failing CREATE reader is deleted, not reverted, so its delete must fail for it to stay.
       if (failing.has(logicalId)) {
@@ -206,9 +141,8 @@ async function run(target: Target, readers: readonly Reader[]) {
     logger,
     providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
   } as unknown as RollbackExecutorContext;
-  const { ops, state, failed } = await scenario(target, readers);
+  const { ops, state } = scenario(target, readers);
   await replayRollback(ops, state, 'S', ctx, {
-    failedOperations: failed,
     orphanLogicalIds: new Set(readers.flatMap((r, i) => (r.fate === 'orphan' ? [`R${i}`] : []))),
     onSuperseded: vi.fn(),
     onSupersededSettled: vi.fn(),
@@ -218,15 +152,7 @@ async function run(target: Target, readers: readonly Reader[]) {
 
 const readerArb = fc.record({
   kind: fc.constantFrom<'update' | 'create'>('update', 'create'),
-  fate: fc.constantFrom<Fate>(
-    'reverts',
-    'fails',
-    'orphan',
-    'credential',
-    'fwd-landed',
-    'fwd-rejected',
-    'fwd-unreadable'
-  ),
+  fate: fc.constantFrom<Fate>('reverts', 'fails', 'orphan', 'credential', 'started'),
 });
 const caseArb = fc
   .record({
@@ -239,10 +165,9 @@ const caseArb = fc
     target === 'created'
       ? {
           target,
+          // A created key is no rotation: its CREATE readers follow CloudFormation's delete.
           readers: readers.map((r) =>
-            (r.kind === 'create' && r.fate === 'credential') || FORWARD_FAILED.has(r.fate)
-              ? { ...r, fate: 'reverts' as const }
-              : r
+            (r.kind === 'create' && r.fate === 'credential') || r.fate === 'started' ? { ...r, fate: 'reverts' as const } : r
           ),
         }
       : {
@@ -253,7 +178,9 @@ const caseArb = fc
             // NoReaderOnDeletedCopy, so it is not generated.
             fate:
               (target === 'unrecordable' || target === 'delete-first') &&
-              (r.fate === 'fails' || r.fate === 'credential')
+              (r.fate === 'fails' ||
+                r.fate === 'credential' ||
+                (r.fate === 'started' && target === 'delete-first'))
                 ? 'reverts'
                 : r.fate,
           })),
@@ -264,13 +191,10 @@ describe('orphan-reader twin (#8469): the copy goes exactly when no reader is le
   it('NoReaderOnDeletedCopy and NoNeedlessKeep over every arm and reader mix', async () => {
     let held = 0;
     let freed = 0;
-    const forward = new Set<Fate>();
     await fc.assert(
       fc.asyncProperty(caseArb, async ({ target, readers }) => {
-        // A rejected forward update never moved its reader; an unreadable one is kept fail-closed.
-        const leftOnCopy = readers.some((r) => r.fate !== 'reverts' && r.fate !== 'fwd-rejected');
+        const leftOnCopy = readers.some((r) => r.fate !== 'reverts');
         const { copyDeleted } = await run(target, readers);
-        for (const r of readers) if (FORWARD_FAILED.has(r.fate)) forward.add(r.fate);
         if (leftOnCopy) held++;
         else freed++;
         expect(copyDeleted).toBe(!leftOnCopy);
@@ -279,7 +203,5 @@ describe('orphan-reader twin (#8469): the copy goes exactly when no reader is le
     );
     expect(held).toBeGreaterThan(0);
     expect(freed).toBeGreaterThan(0);
-    // Every forward-failed reader shape reached a rotation.
-    expect([...forward].sort()).toEqual([...FORWARD_FAILED].sort());
   });
 });
