@@ -166,7 +166,8 @@ export async function recreateOldResource(
                 replayingStateCreateContext(
                   secrets,
                   prev.typedPayloadLeaves,
-                  prev.customResourceStackId
+                  prev.customResourceStackId,
+                  prev.observedProperties
                 )
               )
             )
@@ -216,7 +217,12 @@ export async function recreateOldResource(
           op.logicalId,
           oldType,
           replayCreateProps(),
-          replayingStateCreateContext(secrets, prev.typedPayloadLeaves, prev.customResourceStackId)
+          replayingStateCreateContext(
+            secrets,
+            prev.typedPayloadLeaves,
+            prev.customResourceStackId,
+            prev.observedProperties
+          )
         )
       )
     );
@@ -237,7 +243,12 @@ export async function recreateOldResource(
           op.logicalId,
           oldType,
           replayCreateProps(),
-          replayingStateCreateContext(secrets, prev.typedPayloadLeaves, prev.customResourceStackId),
+          replayingStateCreateContext(
+            secrets,
+            prev.typedPayloadLeaves,
+            prev.customResourceStackId,
+            prev.observedProperties
+          ),
           replacedCopy(current, current.resourceType),
           (preflight) =>
             preflightWithRollbackRetry(
@@ -273,7 +284,8 @@ export async function recreateOldResource(
                 replayingStateCreateContext(
                   secrets,
                   prev.typedPayloadLeaves,
-                  prev.customResourceStackId
+                  prev.customResourceStackId,
+                  prev.observedProperties
                 )
               )
             )

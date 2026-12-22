@@ -1805,6 +1805,11 @@ bundle. cdkd resends both write-only source fields, so this
 removal is allowed only with the S3 bucket and key still declared.
 The same condition applies to the template restored during rollback.
 The Glue data quality ruleset `ClientToken` can be omitted after creation.
+Removing `After` from an SES receipt rule moves the rule to the head of its
+rule set, as CloudFormation does: an `update-step-cfn-parity` row is applied by
+a step after the Cloud Control update, here `ses:SetReceiptRulePosition`
+(`src/provisioning/cloud-control/ses-receipt-rule-position.ts`). If that call
+fails, the update fails.
 A Service Catalog product or constraint can drop its request language
 (`AcceptLanguage`). A product can also drop `ReplaceProvisioningArtifacts`.
 For each product option, adding v2 during removal preserved the v1 artifact ID.

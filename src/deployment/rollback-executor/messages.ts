@@ -112,13 +112,15 @@ const REPLAYING_STATE_CREATE_CONTEXT: CreateContext = { replayingState: true };
 export function replayingStateCreateContext(
   secrets: RecordedSecretValues,
   typedPayloadLeaves?: (string | number)[][],
-  customResourceStackId?: string
+  customResourceStackId?: string,
+  restoredObservedProperties?: Readonly<Record<string, unknown>>
 ): CreateContext {
   return {
     ...REPLAYING_STATE_CREATE_CONTEXT,
     maskSecrets: createSecretMasker(secrets),
     ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
     ...(customResourceStackId !== undefined && { customResourceStackId }),
+    ...(restoredObservedProperties !== undefined && { restoredObservedProperties }),
   };
 }
 

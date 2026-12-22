@@ -1878,6 +1878,7 @@
         "dynamodb-globaltable-replica-settings",
         "dynamodb-globaltable-unsettled-index-insights",
         "dynamodb-globaltable-unsettled-replica-capacity",
+        "globaltable-absent-billing-mode",
         "globaltable-delete-protection-preflight",
         "globaltable-fix-forward-orphan",
         "globaltable-keyschema-replace",
@@ -1915,6 +1916,10 @@
         ],
         "dynamodb-globaltable-unsettled-replica-capacity": [
           "l2",
+          "literal"
+        ],
+        "globaltable-absent-billing-mode": [
+          "l1",
           "literal"
         ],
         "globaltable-delete-protection-preflight": [
@@ -13431,6 +13436,7 @@
         "secret-derived-immutable-names",
         "secrets-dynamic-ref",
         "servicecatalog-product-stack",
+        "ses-receipt-rule-head",
         "sg-ingress-source-replacement",
         "sns-inline-subscription",
         "sns-sqs-event",
@@ -13938,6 +13944,9 @@
           "l1"
         ],
         "servicecatalog-product-stack": [
+          "l1"
+        ],
+        "ses-receipt-rule-head": [
           "l1"
         ],
         "sg-ingress-source-replacement": [

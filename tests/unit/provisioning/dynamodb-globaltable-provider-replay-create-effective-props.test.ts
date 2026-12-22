@@ -74,8 +74,15 @@ describe('DynamoDBGlobalTableProvider replay-CREATE effectiveProperties (issues 
     Replicas: [{ Region: 'us-east-1' }],
   };
 
-  const replayCreate = (props: Record<string, unknown>) =>
-    provider.create('MyTable', RESOURCE_TYPE, props, { replayingState: true });
+  const ON_DEMAND_READING = { BillingMode: 'PAY_PER_REQUEST' };
+  const replayCreate = (
+    props: Record<string, unknown>,
+    restoredObservedProperties?: Record<string, unknown>
+  ) =>
+    provider.create('MyTable', RESOURCE_TYPE, props, {
+      replayingState: true,
+      restoredObservedProperties,
+    });
 
   it('DROPS GlobalSecondaryIndexes from the effective bag when the block was omitted', async () => {
     const result = await replayCreate({
@@ -434,7 +441,7 @@ describe('DynamoDBGlobalTableProvider replay-CREATE effectiveProperties (issues 
       ...ORPHANING_PROPS,
       BillingMode: '',
       WriteProvisionedThroughputSettings: { WriteCapacityUnits: 25 },
-    });
+    }, ON_DEMAND_READING);
 
     expect(result.effectiveProperties?.['BillingMode']).toBe('PAY_PER_REQUEST');
     expect(result.effectiveProperties?.['AttributeDefinitions']).toEqual([
@@ -479,7 +486,7 @@ describe('DynamoDBGlobalTableProvider replay-CREATE effectiveProperties (issues 
       ...baseProps,
       BillingMode: '',
       WriteProvisionedThroughputSettings: { WriteCapacityUnits: 25 },
-    });
+    }, ON_DEMAND_READING);
 
     expect(result.effectiveProperties?.['BillingMode']).toBe('PAY_PER_REQUEST');
     expect('WriteProvisionedThroughputSettings' in result.effectiveProperties!).toBe(false);
@@ -578,7 +585,7 @@ describe('DynamoDBGlobalTableProvider replay-CREATE effectiveProperties (issues 
       ...baseProps,
       BillingMode: '',
       WriteProvisionedThroughputSettings: { WriteCapacityUnits: 25 },
-    });
+    }, ON_DEMAND_READING);
     expect(createInput()['ProvisionedThroughput']).toBeUndefined();
     expect(createInput()['BillingMode']).toBe('PAY_PER_REQUEST');
   });
@@ -618,21 +625,31 @@ describe('DynamoDBGlobalTableProvider replay-CREATE effectiveProperties (issues 
     expect('GlobalSecondaryIndexes' in replica).toBe(false);
   });
 
-  it('strips capacity on the ABSENT-BillingMode replay sibling WITHOUT inventing a mode', async () => {
-    const desired = { ...baseProps, WriteProvisionedThroughputSettings: { WriteCapacityUnits: 9 } };
+  it('keeps the record whole for an ABSENT BillingMode, so the next deploy sees no new capacity', async () => {
+    const desired = {
+      ...baseProps,
+      Replicas: [
+        { Region: 'us-east-1', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 9 } },
+      ],
+    };
     delete (desired as Record<string, unknown>)['BillingMode'];
 
     const result = await replayCreate(desired);
 
-    expect('WriteProvisionedThroughputSettings' in result.effectiveProperties!).toBe(false);
-    expect('BillingMode' in result.effectiveProperties!).toBe(false);
+    expect(result.effectiveProperties).toBeUndefined();
     expect(childLogger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('declares no BillingMode')
+      expect.stringContaining('declares no usable BillingMode')
     );
   });
 
   it('reports NO effective bag for an absent BillingMode on a TEMPLATE-path create', async () => {
-    const desired = { ...baseProps, WriteProvisionedThroughputSettings: { WriteCapacityUnits: 9 } };
+    const desired = {
+      ...baseProps,
+      WriteProvisionedThroughputSettings: { WriteCapacityUnits: 9 },
+      Replicas: [
+        { Region: 'us-east-1', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 9 } },
+      ],
+    };
     delete (desired as Record<string, unknown>)['BillingMode'];
 
     const result = await provider.create('MyTable', RESOURCE_TYPE, desired);
@@ -646,7 +663,7 @@ describe('DynamoDBGlobalTableProvider replay-CREATE effectiveProperties (issues 
       BillingMode: '',
       WriteProvisionedThroughputSettings: { WriteCapacityUnits: 25 },
       GlobalSecondaryIndexes: 'bad',
-    });
+    }, ON_DEMAND_READING);
 
     expect(result.effectiveProperties?.['BillingMode']).toBe('PAY_PER_REQUEST');
     expect('WriteProvisionedThroughputSettings' in result.effectiveProperties!).toBe(false);
