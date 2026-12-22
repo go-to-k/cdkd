@@ -5,6 +5,7 @@ import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-conve
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
+import { retryHandlerToken } from '../../../src/provisioning/cloud-control/handler-token-retry.js';
 import { fakeAttempts } from './fake-attempts.js';
 
 const { cc, cfn, ga } = vi.hoisted(() => ({ cc: vi.fn(), cfn: vi.fn(), ga: vi.fn() }));
@@ -351,18 +352,41 @@ describe('an attachment whose tags Cloud Control cannot change (#8876)', () => {
     it('gives up after three pauses, with the error of the handler', async () => {
       refuse(Number.POSITIVE_INFINITY);
       await expect(rename()).rejects.toThrow('UnrecognizedClientException');
+      expect(waited()).toBeGreaterThanOrEqual(35_000);
     });
 
-    it('does not repeat an update another error ended', async () => {
-      refuse(Number.POSITIVE_INFINITY, 'Name is taken (Error Code: ConflictException)');
-      await expect(rename()).rejects.toThrow('ConflictException');
+    it.each([
+      ['another error', 'Name is taken (Error Code: ConflictException)', 'GeneralServiceException'],
+      ['another handler code', refused, 'AccessDenied'],
+    ])('does not wait to repeat an update that ended in %s', async (_, message, code) => {
+      refuse(Number.POSITIVE_INFINITY, message, code);
+      await expect(rename()).rejects.toThrow(message);
       expect(waited()).toBeLessThan(5_000);
     });
+  });
+
+  it('retries that error for no other type', async () => {
+    const error = Object.assign(new Error('Error Code: UnrecognizedClientException'), {
+      ccErrorCode: 'GeneralServiceException',
+    });
+    const send = vi.fn(() => Promise.reject(error));
+    const options = { sleep: () => Promise.resolve(), debug: () => undefined };
+    await expect(retryHandlerToken('AWS::SNS::Topic', send, options)).rejects.toBe(error);
+    expect(send).toHaveBeenCalledTimes(1);
+    await expect(retryHandlerToken(TYPE, send, options)).rejects.toBe(error);
+    expect(send).toHaveBeenCalledTimes(5);
   });
 
   it('marks both unsettled when AWS shows neither yet', async () => {
     lagging = { until: Number.POSITIVE_INFINITY, shown: { Name: 'old', tags: { a: 'old' } } };
     const before = bag('old', { a: 'old' });
+    const result = await provider.update('R', ARN, TYPE, bag('new', { a: 'new' }), before);
+    expect(result.leftUnsettled).toEqual(['Name', 'Tags']);
+  });
+
+  it('marks both unsettled when AWS shows the old name and one removed tag', async () => {
+    lagging = { until: Number.POSITIVE_INFINITY, shown: { Name: 'old', tags: { a: 'new', gone: 'x' } } };
+    const before = bag('old', { a: 'old', gone: 'x' });
     const result = await provider.update('R', ARN, TYPE, bag('new', { a: 'new' }), before);
     expect(result.leftUnsettled).toEqual(['Name', 'Tags']);
   });

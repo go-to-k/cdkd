@@ -37,11 +37,11 @@ export function segmentTagBaseline(
   live: Model,
   context?: UpdateContext
 ): Model {
+  previous = withoutUnprovenTags(previous, desired, context);
   const attempted = context?.unsettledItems?.get('Tags');
   const recorded = readTagList(previous['Tags'], 'recorded');
   const held = readTagList(live['Tags'], 'recorded');
   if (recorded.kind !== 'tags' || held.kind !== 'tags') return previous;
-  previous = withoutUnprovenTags(previous, desired, context);
   if (!attempted?.size) return previous;
   const additions = held.tags.filter(
     ({ Key }) =>

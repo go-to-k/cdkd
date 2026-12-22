@@ -7,7 +7,9 @@ import { fakeAttempts } from '../provisioning/fake-attempts.js';
  * `k=mine`. `ROWS` is the whole rule: a tag goes only when the record says that cdkd added it, and a
  * tag the rollback cannot decide stays and is named. "Recorded" means: AWS held no such tag just before
  * cdkd's call, and AWS did not refuse that call. That is proof enough even when the call timed out or
- * AWS answered 5xx; only another owner who sets the same key after that read would lose it. Each row runs the real rollback and the real
+ * AWS answered 5xx; only another owner who sets the same key after that read would lose it. The
+ * `markAttempted` cases of cc-service-tag-types-8873 and cloud-control-omics-workflow-update-8798 prove
+ * that side. The run that failed names nothing: its own error already told about the tag. Each row runs the real rollback and the real
  * provider against a fake service, for a tag list (Global Accelerator) and a tag map (Omics).
  */
 const { cc, cfn, ga, omics, warn } = vi.hoisted(() => ({
@@ -55,6 +57,7 @@ import {
   type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
+import { unprovenTagsWarning } from '../../../src/provisioning/cloud-control/rollback-tag-ownership.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 type Tags = Record<string, string>;
@@ -133,6 +136,7 @@ const ROWS: Row[] = [
   { who: 'the failed update, recorded; AWS shows it late', unsettled: BOTH, added: ['k'], live: { k: 'mine' }, late: true, after: {}, says: false },
   { who: 'the failed update, recorded; already gone', unsettled: BOTH, added: ['k'], live: {}, after: {}, says: false },
   { who: 'the failed update, which rolls back itself', sameRun: true, unsettled: BOTH, added: ['k'], live: { k: 'mine' }, after: {}, says: false },
+  { who: 'someone else, in the run that rolls back itself', sameRun: true, unsettled: BOTH, live: { k: 'other' }, after: { k: 'other' }, says: false },
   { who: 'an update that completed', completed: true, live: { k: 'mine' }, after: {}, says: false },
   { who: 'an update that completed; changed since', completed: true, live: { k: 'other' }, after: {}, says: false },
   // No record that the failed update added it: someone else, or nobody can tell.
@@ -256,7 +260,7 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
       expect(result.failures, JSON.stringify(warn.mock.calls)).toBe(0);
     }
     expect(name).toBe('old');
-    return warn.mock.calls.map(([message]) => String(message)).filter((m) => m.includes('no record that it added'));
+    return warn.mock.calls.map(([message]) => String(message)).filter((m) => m.includes('no record that it added one'));
   }
 
   it.each(ROWS)('$who: $live -> $after', async (row) => {
@@ -264,15 +268,21 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
     expect(tags).toEqual({ ...kept, ...row.after });
     expect(said).toHaveLength(row.says ? 1 : 0);
     if (row.says) {
-      expect(said[0]).toContain('with the key k:');
+      expect(said[0]).toContain('with the key k, but');
       // Never the value: it can be a secret.
       expect(said[0]).not.toContain('mine');
       expect(calls.filter((call) => call.startsWith('untag'))).toEqual([]);
     }
   });
 
-  it('names the tag when AWS cannot be read any more', async () => {
-    if (label.includes('Omics')) return;
+  it('masks a secret inside the key', async () => {
+    const warning = unprovenTagsWarning('R', ['team-hunter22'], undefined, {
+      maskSecrets: (text) => text.replaceAll('hunter22', '***'),
+    });
+    expect(warning).toContain('with the key team-***, but');
+  });
+
+  it.runIf(label.includes('Accelerator'))('names the tag when AWS cannot be read any more', async () => {
     listingFailsAfter = 1;
     const said = await rollback({ who: '', unsettled: ['Name'], live: {}, after: {}, says: true });
     expect(said).toHaveLength(1);

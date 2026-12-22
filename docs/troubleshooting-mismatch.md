@@ -141,14 +141,14 @@ read omits the property, such as the tags of an
 `cdkd rollback --revert-failed` finishes and warns:
 
 ```text
-MyAttachment: the rollback removes no tag with the key owner: the failed update
-asked for it, but cdkd has no record that it added it, so it can be another
-owner's.
+MyAttachment: the failed update asked for a tag with the key owner, but cdkd has
+no record that it added one, so the tag can be another owner's.
 ```
 
 The key held a tag before that deploy, AWS refused the deploy's tag call, or the
-deploy was force-quit before it saved what it added. cdkd cannot tell these
-apart, so it removes nothing. If AWS shows the tag and nothing else needs it,
+deploy was force-quit before it saved what it added. A key that holds a secret is
+masked in the record, so cdkd cannot match it either. cdkd cannot tell these
+apart, so it does not remove the tag. If AWS still shows the tag and nothing else needs it,
 remove it yourself. This applies to the types whose tags cdkd changes through
 the service's own API.
 

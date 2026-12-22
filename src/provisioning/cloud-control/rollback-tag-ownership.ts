@@ -51,7 +51,7 @@ export function unprovenTagsWarning(
   const named = all ? unproven : unproven.filter((key) => shown.has(key));
   if (named.length === 0) return undefined;
   const keys = maskerOrIdentity(context?.maskSecrets)(named.join(', '));
-  return safeMsg`${displaySafe(logicalId)}: the rollback removes no tag with the key ${displaySafe(keys)}: the failed update asked for it, but cdkd has no record that it added it, so it can be another owner's. If AWS shows the tag and nothing else needs it, remove it yourself (go-to-k/cdkd#8876).`;
+  return safeMsg`${displaySafe(logicalId)}: the failed update asked for a tag with the key ${displaySafe(keys)}, but cdkd has no record that it added one, so the tag can be another owner's. If AWS still shows it and nothing else needs it, remove it yourself (go-to-k/cdkd#8876).`;
 }
 
 /** The keys of a CloudFormation tag list or tag map; undefined when it is neither. */

@@ -33,7 +33,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  if [ -n "${STATE_BUCKET:-}" ] && [ -f "${LOCAL_DIST}" ]; then
+  if [ -n "${STATE_BUCKET:-}" ] && [ -f "${LOCAL_DIST}" ] && ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" --region "${REGION}"; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1 ||
       echo "WARN: state destroy of ${STACK} failed; check for a leftover stream ${STREAM:-}, document ${DOC:-} and attachment ${ATTACHMENT:-}" >&2
   fi
@@ -124,7 +124,7 @@ OUT="$(RES_REFUSED_TAG=1 deploy 3 "${PIN[@]}" --no-rollback 2>&1)" || RC=$?
 expect "the attachment (name changed, tags refused)" "$(attachment)" 'cdkd-cc-removal-refused {"a":"2","new":"1","owner":"external"}'
 OUT="$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert-failed --force 2>&1)" || { echo "${OUT}"; echo "FAIL: the rollback failed" >&2; exit 1; }
 echo "${OUT}"
-grep -q "removes no tag with the key .*owner" <<<"${OUT}" || { echo "FAIL: the rollback does not name the tag it left" >&2; exit 1; }
+grep -qF "asked for a tag with the key owner, but" <<<"${OUT}" || { echo "FAIL: the rollback does not name the tag it left" >&2; exit 1; }
 expect "the attachment (rolled back)" "$(attachment)" 'cdkd-cc-removal-two {"a":"2","new":"1","owner":"external"}'
 
 echo "==> Phase 4: remove StreamModeDetails without a ShardCount (refused before any AWS call)"

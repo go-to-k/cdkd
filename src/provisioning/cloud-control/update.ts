@@ -565,7 +565,7 @@ export async function applyUpdateInIdLogScope(
     );
 
     await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
-    const submit = async (ops: readonly JsonPatchOp[]) => {
+    const submitOnce = async (ops: readonly JsonPatchOp[]) => {
       const updateResponse = await this.cloudControlClient.send(
         new UpdateResourceCommand({
           TypeName: resourceType,
@@ -590,6 +590,11 @@ export async function applyUpdateInIdLogScope(
       await moveTarget();
       return event;
     };
+    const submit = (ops: readonly JsonPatchOp[]) =>
+      retryHandlerToken(resourceType, () => submitOnce(ops), {
+        sleep: (ms) => this.sleep(ms),
+        debug: (message) => idLog.debug(message),
+      });
     const sent: string[] = [];
     const stepUnapplied: string[][] = [];
     let preSendLive: Record<string, unknown> | undefined;
@@ -661,10 +666,7 @@ export async function applyUpdateInIdLogScope(
               updateSent = true;
               live.invalidate();
               sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
-              return retryHandlerToken(resourceType, () => submit(ops), {
-                sleep: (ms) => this.sleep(ms),
-                debug: (message) => idLog.debug(message),
-              });
+              return submit(ops);
             },
           }),
           ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog)),
@@ -784,7 +786,7 @@ export async function applyUpdateInIdLogScope(
           `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value and marks it unsettled, so the next deploy, or a rollback, sends it again (AWS may still apply this change after the read; go-to-k/cdkd#8098). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
         );
         result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied, context); // prettier-ignore
-        result.leftUnsettled = unappliedTopLevelNames(unapplied);
+        result.leftUnsettled = unappliedTopLevelNames([...unapplied, ...stepUnapplied]);
       }
       const cleared = await settleClearedSiblings({
         logicalId,
