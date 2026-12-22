@@ -70,6 +70,7 @@ import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from './replaced-survivor.js
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { recordedUnsettledValues, unsettledContextOf } from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
+import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 
 /**
@@ -617,7 +618,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       physicalId: stateResources[op.logicalId]!.physicalId,
       resourceType: op.resourceType,
       recordedProperties: current.properties ?? {},
-      names: converge.unsettledProperties ?? new Set(),
+      names: namesToConfirm(converge.unsettledProperties, revertResult),
       desired: desiredProps ?? {},
       ...(converge.unsettledItems !== undefined && {
         attemptedItems: converge.unsettledItems,

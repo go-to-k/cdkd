@@ -33,6 +33,7 @@ import {
   splitUnhandledRemovals,
   unsettledAfterUpdateWithItems,
 } from '../unsettled-convergence.js';
+import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnchangedSecretPrincipalLists } from '../../provisioning/iam-policy-targets.js';
 import { withRecreatedAttachmentsDropped } from '../child-of-recreated-parent.js';
 import { sdkAddressedRecord } from '../../provisioning/provider-registry.js';
@@ -89,6 +90,7 @@ export async function updateInPlace(
   {
     changedProperties,
     noEchoOnlyChangedProperties,
+    unmovedUnsettledProperties,
     conditions,
     counts,
     currentProps,
@@ -112,6 +114,7 @@ export async function updateInPlace(
   }: {
     changedProperties: ReadonlySet<string>;
     noEchoOnlyChangedProperties?: ReadonlySet<string>;
+    unmovedUnsettledProperties?: ReadonlySet<string>;
     conditions: Record<string, boolean> | undefined;
     counts: ProvisionCounts | undefined;
     currentProps: Record<string, unknown>;
@@ -214,6 +217,7 @@ export async function updateInPlace(
   const previousForUpdate = reattached?.previous ?? previousWithSecretsDropped;
   const changedForProvider = new Set(changedProperties);
   const noEchoOnlyForProvider = new Set(noEchoOnlyChangedProperties ?? []);
+  const unmovedForProvider = new Set(unmovedUnsettledProperties ?? []);
   for (const key of new Set([
     ...Object.keys(previousWithNoEchoHeld),
     ...Object.keys(previousForUpdate),
@@ -223,6 +227,7 @@ export async function updateInPlace(
     ) {
       changedForProvider.add(key);
       noEchoOnlyForProvider.delete(key);
+      unmovedForProvider.delete(key);
     }
   }
   // prettier-ignore
@@ -346,6 +351,9 @@ export async function updateInPlace(
               ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
               ...unsettledMarkSinks(engine, logicalId, resolvedProps, currentResource),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
+              ...(unmovedForProvider.size > 0 && {
+                unmovedUnsettledProperties: unmovedForProvider,
+              }),
               ...recordObservedContext(unsettled, currentResource),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),
@@ -488,7 +496,7 @@ export async function updateInPlace(
     ? { kept: [], heldItems: new Map<string, ReadonlySet<string>>() }
     : await unsettledAfterUpdateWithItems({
         ...unsettledIdentity,
-        names: unsettled,
+        names: namesToConfirm(unsettled, result),
         desired: updateProps,
         attemptedItems: unsettledItems,
       });

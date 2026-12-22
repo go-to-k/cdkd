@@ -18,6 +18,8 @@ interface ServiceTagType {
   readonly evidence: string;
   /** The part of that answer that tells it from a refusal of the template's own values. */
   readonly refusal: string;
+  /** The refused member is required and never read back, so no update of any resource can pass. */
+  readonly neverUpdates?: true;
   readonly open: (region: string, arn: string) => Promise<ServiceTagClient>;
 }
 
@@ -61,6 +63,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       service: 'Certificate Manager',
       evidence: '`required key [CertificateAuthority] not found`, also when the patch adds it',
       refusal: 'required key [CertificateAuthority] not found',
+      neverUpdates: true,
       open: async (region, ResourceArn) => {
         const { ACMClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-acm');
@@ -106,6 +109,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       evidence:
         '`required key [ProviderConfigurationInput] not found`, also when the patch adds it',
       refusal: 'required key [ProviderConfigurationInput] not found',
+      neverUpdates: true,
       open: async (region, resourceArn) => {
         const { CredentialBrokerControlClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-credentialbroker-control');
@@ -156,7 +160,7 @@ export interface TypeTagsInput {
  * The patch re-sends unchanged write-only values too, and sending a secret only to reach a tag could
  * rotate it. A reference resolved to its value is no change, unless the engine names the key changed.
  */
-function changesOnlyTags(input: Omit<TypeTagsInput, 'live'>): boolean {
+function changesOnlyTags(input: Omit<TypeTagsInput, 'live'>, neverUpdates: boolean): boolean {
   const { patch, previous, desired, context } = input;
   const changed = context?.changedProperties;
   const keys = new Set(patch.map((op) => parsePointer(op.path)?.[0]));
@@ -164,12 +168,14 @@ function changesOnlyTags(input: Omit<TypeTagsInput, 'live'>): boolean {
   return [...keys].every(
     (key) =>
       key !== undefined &&
-      context?.unsettledProperties?.has(key) !== true &&
-      Object.hasOwn(previous, key) &&
-      Object.hasOwn(desired, key) &&
-      (isDeepStrictEqual(desired[key], previous[key]) ||
-        (changed?.has(key) === false &&
-          onlySecretReferencesDiffer(desired[key], previous[key], context?.maskSecrets)))
+      (context?.unsettledProperties?.has(key) === true
+        ? // The failed update that left this mark was refused whole, so AWS still holds the record's value.
+          neverUpdates && context.unmovedUnsettledProperties?.has(key) === true
+        : Object.hasOwn(previous, key) &&
+          Object.hasOwn(desired, key) &&
+          (isDeepStrictEqual(desired[key], previous[key]) ||
+            (changed?.has(key) === false &&
+              onlySecretReferencesDiffer(desired[key], previous[key], context?.maskSecrets))))
   );
 }
 
@@ -182,7 +188,7 @@ export async function applyTypeTags(
   input: TypeTagsInput
 ): Promise<ServiceTagsResult | undefined> {
   const type = SERVICE_TAG_TYPES.get(resourceType);
-  if (type === undefined || !changesOnlyTags(input)) return undefined;
+  if (type === undefined || !changesOnlyTags(input, type.neverUpdates === true)) return undefined;
   const { logicalId, physicalId, live } = input;
   const fail = (message: string): never => {
     throw new ProvisioningError(message, resourceType, logicalId, physicalId);

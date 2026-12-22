@@ -20,7 +20,9 @@ const level = { Key: 'level', Value: 'a' };
 it.each([true, false])(
   'names the attribute a failed update added (own marks of the run: %s)',
   async (automatic) => {
-    const update = vi.fn().mockResolvedValue({ physicalId: 'tg', wasReplaced: false });
+    const update = vi
+      .fn()
+      .mockResolvedValue({ physicalId: 'tg', wasReplaced: false, confirmedLists: [KEY] });
     const previousState: ResourceState = {
       physicalId: 'tg',
       resourceType: TYPE,
@@ -30,9 +32,11 @@ it.each([true, false])(
       dependencies: [],
     };
     const attemptedProperties = { [KEY]: [level, { Key: 'idle', Value: '90' }] };
-    // AWS shows the attempted list until the rollback's own update.
+    // AWS shows the attempted value until the rollback's own update, then the default.
     const readCurrentState = vi.fn(() =>
-      Promise.resolve(update.mock.calls.length > 0 ? previousState.properties : attemptedProperties)
+      Promise.resolve(update.mock.calls.length > 0
+          ? { [KEY]: [level, { Key: 'idle', Value: '60' }] }
+          : attemptedProperties)
     );
     const provider = { update, readCurrentState };
     const op: FailedOperation = {
@@ -63,7 +67,7 @@ it.each([true, false])(
     expect(vi.mocked(ctx.logger.warn).mock.calls).toEqual([]);
     expect(update).toHaveBeenCalledTimes(1);
     const context = update.mock.calls[0]![5];
-    const told = [context.unsettledForwardValues, context.unsettledRecordedValues];
-    expect(told).toContainEqual(attemptedProperties);
+    const told = automatic ? context.unsettledForwardValues : context.unsettledRecordedValues;
+    expect(told).toEqual(attemptedProperties);
   }
 );

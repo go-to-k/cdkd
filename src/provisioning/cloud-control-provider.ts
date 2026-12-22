@@ -122,7 +122,6 @@ export {
   CloudControlWaitAbandonedError,
 } from './cloud-control/shared.js';
 export type { AbandonedRequestOutcome } from './cloud-control/shared.js';
-import { sentListShown } from './cloud-control/settled-lists.js';
 export { isTransientPollFailure, isNotFoundMessage } from './cloud-control/poll-failure.js';
 export {
   CALLER_PRINCIPAL_MASK,
@@ -710,16 +709,6 @@ export class CloudControlProvider implements ResourceProvider {
 
   getDriftUnorderedPaths(resourceType: string): string[] {
     return [...registryDriftUnorderedPaths(resourceType)];
-  }
-
-  /** A key the template dropped is not judged here: the update confirmation reports it itself. */
-  unsettledValueSettled(
-    resourceType: string,
-    name: string,
-    desired: Record<string, unknown>,
-    live: unknown
-  ): boolean | undefined {
-    return sentListShown(resourceType, name, desired[name], { [name]: live });
   }
 
   getDriftUnknownPaths(resourceType: string): string[] {

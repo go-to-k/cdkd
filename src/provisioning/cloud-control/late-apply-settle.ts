@@ -14,7 +14,7 @@ import { isRefusedBeforeSend } from './update-live-read.js';
 import { sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES } from './service-tag-types.js';
-import { sentListShown } from './settled-lists.js';
+import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
@@ -219,7 +219,7 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS held the sent ${names.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s after ${resends} re-send(s) (go-to-k/cdkd#8098)`
         );
-        return withConfirmed(result, names, desired);
+        return withConfirmedLists(input.resourceType, withConfirmed(result, names, desired), names);
       }
     } else {
       heldSince = undefined;

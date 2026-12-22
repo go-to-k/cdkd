@@ -42,9 +42,11 @@ export interface ServiceTagsResult {
 }
 
 function refusedByService(error: unknown): boolean {
-  const status = (error as { $metadata?: { httpStatusCode?: number } } | undefined)?.$metadata
-    ?.httpStatusCode;
-  return status !== undefined && status >= 400 && status < 500;
+  const { httpStatusCode: status, attempts = 1 } =
+    (error as { $metadata?: { httpStatusCode?: number; attempts?: number } } | undefined)
+      ?.$metadata ?? {};
+  // After an SDK retry, an earlier attempt can have been applied.
+  return status !== undefined && status >= 400 && status < 500 && attempts === 1;
 }
 
 export async function applyServiceTags(input: ServiceTagsInput): Promise<ServiceTagsResult> {

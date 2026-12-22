@@ -12,6 +12,7 @@ import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator
 const calls: Array<{ client: string; region: unknown; command: string; input: unknown }> = [];
 const failing = new Set<string>();
 let status: number | undefined;
+let attempts = 1;
 const destroyed: string[] = [];
 let tags: Map<string, string>;
 
@@ -22,7 +23,7 @@ function fake(name: string) {
       const kind = command.constructor.name;
       calls.push({ client: name, region: this.config.region, command: kind, input: command.input });
       if (failing.has(kind)) {
-        const $metadata = { httpStatusCode: status };
+        const $metadata = { httpStatusCode: status, attempts };
         return Promise.reject(Object.assign(new Error(`${kind} denied`), { $metadata }));
       }
       const set = command.input['tags'] ?? command.input['Tags'];
@@ -101,6 +102,7 @@ afterEach(() => {
   destroyed.length = 0;
   failing.clear();
   status = undefined;
+  attempts = 1;
 });
 
 describe('a tags-only update of a type Cloud Control cannot update (#8873)', () => {
@@ -199,15 +201,39 @@ describe('what reaches the service', () => {
   });
 
   it.each([
-    ['may have applied', undefined, 1],
-    ['may have applied', 500, 1],
-    ['refused', 403, 0],
-  ])('a tag call AWS %s (status %s) records the added keys %s time(s)', async (_, code, times) => {
+    ['may have applied', undefined, 1, 1],
+    ['may have applied', 500, 1, 1],
+    ['refused', 403, 1, 0],
+    ['refused only when retried', 429, 2, 1],
+  ])('a tag call AWS %s (status %s, attempt %s) records the added keys %s time(s)', async (_, code, tries, times) => {
     failing.add('TagResourceCommand');
     status = code;
+    attempts = tries;
     const markAttempted = vi.fn();
     await expect(run(PROVIDER, { context: { markAttempted } })).rejects.toThrow('denied');
     expect(markAttempted).toHaveBeenCalledTimes(times);
+  });
+
+  it('restores the tags beside a secret a rollback resolved on both sides', async () => {
+    const same = { ...bags({ a: 'hunter22' }, { a: 'hunter22' }), patch: [TAGS, input] };
+    expect(await run(PROVIDER, { ...same, context: { replayingState: true } })).toBeDefined();
+  });
+
+  it.each([
+    [PROVIDER, true, true],
+    [PROVIDER, false, false],
+    ['AWS::SCN::Dataset', true, false],
+  ])('%s: a mark of an earlier refused update, unmoved %s, lets the tags through: %s', async (type, unmoved, through) => {
+    const marks = new Set(['Tags', 'ProviderConfigurationInput']);
+    // The previous side of a marked property is what AWS reads back: nothing, for a write-only one.
+    const marked = { ...bags({ a: 'x' }, { a: 'x' }), patch: [TAGS, input] };
+    delete (marked.previous as Record<string, unknown>)['ProviderConfigurationInput'];
+    const context = {
+      unsettledProperties: marks,
+      changedProperties: marks,
+      ...(unmoved && { unmovedUnsettledProperties: marks }),
+    };
+    expect((await run(type, { ...marked, context })) !== undefined).toBe(through);
   });
 
   it('refuses an unknown region', async () => {

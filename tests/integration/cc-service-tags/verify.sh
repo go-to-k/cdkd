@@ -69,6 +69,7 @@ cc_delete() { # type, identifier; waits, so that a pool goes after its provider
     sleep 5
   done
   echo "WARN: $1 was not deleted (${status:-unknown})" >&2
+  return 1
 }
 # Delete what this run created and the state does not hold, matched by the run's own name or, for
 # the endpoint, which has none, by the run's tag.
@@ -78,7 +79,7 @@ sweep() { # type, jq condition on the model, optional list model
     ${3:+--resource-model "$3"} --output json | jq -r '.ResourceDescriptions[].Identifier'); do
     if model "$1" "${id}" | jq -e --arg n "${NAME}" --arg r "${CDKD_TEST_RUN_ID}" "$2" >/dev/null 2>&1; then
       echo "sweeping $1" >&2
-      cc_delete "$1" "${id}"
+      cc_delete "$1" "${id}" || echo "WARN: a $1 of run ${CDKD_TEST_RUN_ID} may still exist" >&2
     fi
   done
 }
@@ -106,8 +107,8 @@ cleanup() { (
         --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
     fi
     # Its run tag is gone after the last update, so the recorded ARN comes first.
-    if [ -n "${ENDPOINT}" ] && model "${ENDPOINT_TYPE}" "${ENDPOINT}" >/dev/null 2>&1; then
-      cc_delete "${ENDPOINT_TYPE}" "${ENDPOINT}"
+    if [ -n "${ENDPOINT}" ] && ! (gone_probe aws cloudcontrol get-resource --type-name "${ENDPOINT_TYPE}" --identifier "${ENDPOINT}" --region "${REGION}"); then
+      cc_delete "${ENDPOINT_TYPE}" "${ENDPOINT}" || echo "WARN: the endpoint may still exist" >&2
     fi
     sweep "${ENDPOINT_TYPE}" 'any(.Tags[]?; .Key == "Run" and .Value == $r)'
     sweep "${ENVIRONMENT_TYPE}" '.EnvironmentName == $n'
@@ -157,7 +158,9 @@ CDKD_TEST_UPDATE=after deploy
 assert_tags "${AFTER}"
 
 echo "==> A failed deploy puts the tags back"
-if out="$(CDKD_TEST_UPDATE=rollback deploy 2>&1 | plain)"; then fail "the refused role deployed"; fi
+# Colors are stripped after the run: a pipe would die first on Ctrl-C, and cdkd with it.
+if out="$(CDKD_TEST_UPDATE=rollback deploy 2>&1)"; then fail "the refused role deployed"; fi
+out="$(plain <<<"${out}")"
 grep -qF 'Failed to create resource Refused' <<<"${out}" || fail "the role was not what failed: ${out}"
 for id in Endpoint Provider Environment; do
   grep -qE "✓ ${id} .*updated" <<<"${out}" || fail "${id} was not updated before the failure: ${out}"
@@ -167,9 +170,10 @@ assert_tags "${AFTER}"
 
 echo "==> Another change beside the tags is refused, and the next tag change still deploys"
 for id in Environment Endpoint; do
-  if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback 2>&1 | plain)"; then
+  if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback 2>&1)"; then
     fail "Cloud Control now updates ${id}: review its tag step"
   fi
+  out="$(plain <<<"${out}")"
   grep -qF 'cdkd can change its Tags, in an update that changes nothing else' <<<"${out}" ||
     fail "the refusal does not say what can be changed: ${out}"
   state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"

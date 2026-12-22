@@ -70,6 +70,7 @@ import {
   withUnsettledItems,
   withUnsettledProperties,
 } from '../../state/unsettled-properties.js';
+import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
@@ -697,7 +698,7 @@ export async function replayFailedOperationsUnbound(
               physicalId: stateResources[op.logicalId]!.physicalId,
               resourceType: op.resourceType,
               recordedProperties: current.properties ?? {},
-              names: converge.unsettledProperties ?? new Set(),
+              names: namesToConfirm(converge.unsettledProperties, revertFailedResult),
               desired: desiredProps ?? {},
               ...(converge.unsettledItems !== undefined && {
                 attemptedItems: converge.unsettledItems,

@@ -6,11 +6,13 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
+import { withUnsettledRecordChanges } from '../../../src/cli/commands/drift/unsettled-changes.js';
+import { unappliedMarkKeys } from '../../../src/cli/commands/drift/revert-unapplied-mark.js';
 import { confirmLateApplyRevert } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import {
   isDefaultedAttributeList,
   isOwnTagList,
+  withConfirmedLists,
 } from '../../../src/provisioning/cloud-control/settled-lists.js';
 import { SEGMENT_TYPE } from '../../../src/provisioning/cloud-control/segment-tags.js';
 import { SERVICE_TAG_TYPES } from '../../../src/provisioning/cloud-control/service-tag-types.js';
@@ -61,6 +63,14 @@ async function settles(
   } as Input);
   return result.leftUnsettled === undefined;
 }
+/** The same for a rollback, which throws at the bound. */
+const restores = (
+  type: string,
+  name: string,
+  sent: unknown,
+  live: unknown,
+  context: Parameters<typeof settles>[5]
+) => settles(type, name, sent, live, undefined, context).catch(() => false);
 const entry = (Key: string, Value: string) => ({ Key, Value });
 const SYSTEM = entry('aws:cloudformation:stack-name', 'S');
 
@@ -109,6 +119,15 @@ describe('the aws: tags AWS keeps beside the sent ones (go-to-k/cdkd#8873)', () 
   it.each(['key', 'TagKey'])('reads a tag spelled with %s', async (key) => {
     const tag = (k: string) => ({ [key]: k, value: 'v' });
     expect(await settles('AWS::T::T', 'Tags', [tag('a')], [tag('a'), tag('aws:x')])).toBe(true);
+  });
+
+  it('compares each tag by exact text, a stand-in only for itself', async () => {
+    const at = (sent: unknown[], live: unknown[]) =>
+      settles('AWS::Route53::HealthCheck', 'HealthCheckTags', sent, live);
+    expect(await at([entry('Env', 'Prod')], [entry('Env', 'prod')])).toBe(false);
+    const reference = entry('a', '{{resolve:ssm:a}}');
+    expect(await at([reference, entry('b', 'new')], [entry('a', 's'), entry('b', 'old')])).toBe(false);
+    expect(await at([reference, entry('b', 'new')], [entry('a', 's'), entry('b', 'new')])).toBe(true);
   });
 
   it('compares an aws: tag the template itself sends', async () => {
@@ -181,11 +200,22 @@ describe('attribute lists AWS reads back whole (go-to-k/cdkd#8873)', () => {
       expect(await at(reference)).toBe(false);
     });
 
-    it('does not settle on a value a failed update left under a dropped key', async () => {
+    it('settles on the default AWS put back under a dropped key, however often it is sent', async () => {
+      // A retry of a drop AWS already applied: before and after the update AWS shows the default.
       const unsettledRecordedValues = { [name]: [entry('idle', '90')] };
-      expect(await at(live, { unsettledRecordedValues })).toBe(false);
-      const moved = [entry('level', 'debug'), entry('idle', '30'), entry('acl', '')];
-      expect(await at(moved, { unsettledRecordedValues })).toBe(true);
+      expect(await at(live, { unsettledRecordedValues })).toBe(true);
+      const kept = [entry('level', 'debug'), entry('idle', '90'), entry('acl', '')];
+      expect(await at(kept, { unsettledRecordedValues }, kept)).toBe(false);
+    });
+
+    it('settles a rollback on what AWS held before the failed deploy', async () => {
+      const context = {
+        replayingState: true,
+        unsettledForwardValues: { [name]: [entry('idle', '60')] },
+      };
+      const before = { restoredObservedProperties: { [name]: live } };
+      expect(await restores(type, name, sent, live, { ...context, ...before })).toBe(true);
+      expect(await restores(type, name, sent, live, context)).toBe(false);
     });
 
     it('compares the values by exact text', async () => {
@@ -193,34 +223,34 @@ describe('attribute lists AWS reads back whole (go-to-k/cdkd#8873)', () => {
       expect(await at(undefined, {}, shown)).toBe(false);
     });
 
-    it('stays settled in the check the engine makes after the update', async () => {
+    it('names the list confirmed, and leaves drift to report a dropped key AWS kept', async () => {
+      expect(withConfirmedLists(type, { physicalId: 'r' }, ['Name', 'Tags', name])).toEqual({
+        physicalId: 'r',
+        confirmedLists: [name],
+      });
+      const properties = { [name]: sent };
+      const resource = {
+        ...{ physicalId: 'r', resourceType: type, properties, attributes: {}, dependencies: [] },
+        ...{ observedProperties: { [name]: live }, unsettledProperties: [name] },
+      };
       const provider = new CloudControlProvider();
-      const held = (list: unknown) =>
-        provider.unsettledValueSettled(type, name, { [name]: sent }, list);
-      expect(held(live)).toBe(true);
-      expect(held([entry('level', 'info'), live[1]])).toBe(false);
-      expect(provider.unsettledValueSettled(type, name, {}, live)).toBeUndefined();
-      const names = new Set([name]);
-      const args = { provider, logicalId: 'R', physicalId: 'r', resourceType: type, names };
-      const read = vi.spyOn(provider, 'readCurrentState').mockResolvedValue({ [name]: live });
-      const kept = () =>
-        unsettledAfterUpdate({ ...args, recordedProperties: {}, desired: { [name]: sent } });
-      expect(await kept()).toEqual([]);
-      read.mockResolvedValue({ [name]: [entry('level', 'info'), live[1]] });
-      expect(await kept()).toEqual([name]);
+      const aws = { [name]: live };
+      const reported = await withUnsettledRecordChanges({ resource, provider, aws, changes: [] });
+      expect(reported.map((change) => change.path)).toEqual([name]);
+      expect(await unappliedMarkKeys(resource, provider)).toEqual([name]);
     });
 
-    it('does not settle on a key only the reverted update set', async () => {
-      const context = { unsettledForwardValues: { [name]: [entry('idle', '90')] } };
+    it('does not settle while a key only the reverted update set keeps its value', async () => {
+      const context = { unsettledForwardValues: { [name]: [entry('idle', '60')] } };
       expect(await at(live, context)).toBe(false);
+      const other = { unsettledForwardValues: { [name]: [entry('idle', '90')] } };
+      expect(await at(live, other)).toBe(true);
     });
   });
 
-  it('leaves every other property to the usual comparison', () => {
-    const provider = new CloudControlProvider();
-    expect(provider.unsettledValueSettled('AWS::T::T', 'List', { List: ['a'] }, ['a'])).toBe(
-      undefined
-    );
+  it('confirms no list of another kind', () => {
+    const result = { physicalId: 'r' };
+    expect(withConfirmedLists('AWS::T::T', result, ['List', 'Tags'])).toBe(result);
   });
 
   it('compares any other attribute list as a whole', async () => {

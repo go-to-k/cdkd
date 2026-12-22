@@ -47,9 +47,27 @@ const member = (entry: unknown, names: readonly string[]): unknown => {
   return names.map((name) => bag[name]).find((value) => value !== undefined);
 };
 const keyOf = (entry: unknown): unknown => member(entry, ['Key', 'key', 'TagKey']);
-const valueOf = (entry: unknown): unknown => member(entry, ['Value']);
+const valueOf = (entry: unknown): unknown => member(entry, ['Value', 'value', 'TagValue']);
 const listOf = (bag: Bag | undefined, name: string): unknown[] =>
   Array.isArray(bag?.[name]) ? (bag[name] as unknown[]) : [];
+
+/** `result`, naming the lists among `names` that only this module can compare. */
+export function withConfirmedLists<R extends object>(
+  resourceType: string,
+  result: R,
+  names: readonly string[]
+): R & { confirmedLists?: readonly string[] } {
+  const lists = names.filter(
+    (name) =>
+      name !== 'Tags' &&
+      (isOwnTagList(resourceType, name) || isDefaultedAttributeList(resourceType, name))
+  );
+  return lists.length === 0 ? result : { ...result, confirmedLists: lists };
+}
+
+/** By exact text: an S3 prefix or a tag is one of these values, and its case matters. */
+const sameValue = (sent: unknown, live: unknown): boolean =>
+  holdsStandIn(sent) || String(sent) === String(live);
 
 /**
  * Whether AWS shows the sent list, leaving out the entries it holds whatever list was sent.
@@ -66,27 +84,28 @@ export function sentListShown(
   const held = live[name];
   if (!Array.isArray(sent) || !Array.isArray(held)) return undefined;
   const own = new Set(sent.map(keyOf));
+  const values = new Map(held.map((entry) => [keyOf(entry), valueOf(entry)]));
+  const holdsEach = sent.every(
+    (entry) => values.has(keyOf(entry)) && sameValue(valueOf(entry), values.get(keyOf(entry)))
+  );
   if (isOwnTagList(resourceType, name)) {
     const system = (entry: unknown): boolean => String(keyOf(entry)).startsWith('aws:');
-    return showsDesired(
-      sent,
-      held.filter((entry) => own.has(keyOf(entry)) || !system(entry))
+    return (
+      holdsEach &&
+      showsDesired(
+        sent,
+        held.filter((entry) => own.has(keyOf(entry)) || !system(entry))
+      )
     );
   }
   if (!isDefaultedAttributeList(resourceType, name)) return undefined;
-  const values = new Map(held.map((entry) => [keyOf(entry), valueOf(entry)]));
-  // Exact text: an S3 prefix is one of these values, and its case matters.
   return (
-    sent.every(
-      (entry) =>
-        holdsStandIn(valueOf(entry)) ||
-        (values.has(keyOf(entry)) && String(values.get(keyOf(entry))) === String(valueOf(entry)))
-    ) &&
+    holdsEach &&
     !held.some((entry) => !own.has(keyOf(entry)) && dropped(name, entry, held, previous, context))
   );
 }
 
-/** Whether AWS still shows a key the template dropped as it was before the update. */
+/** Whether AWS still shows a dropped key at a value cdkd set, not at its default. */
 function dropped(
   name: string,
   entry: unknown,
@@ -94,20 +113,19 @@ function dropped(
   previous: Bag | undefined,
   context: UpdateContext | undefined
 ): boolean {
-  const key = keyOf(entry);
   const at = (list: readonly unknown[]): unknown[] =>
-    list.filter((old) => keyOf(old) === key).map(valueOf);
+    list.filter((old) => keyOf(old) === keyOf(entry)).map(valueOf);
   const before = listOf(previous, name);
   const recorded = context?.unsettledRecordedValues;
   // The previous side of an unsettled property is AWS's own list, whose keys are not the template's.
   const readBack = held.every((shown) => before.some((old) => keyOf(old) === keyOf(shown)));
   const template = recorded?.[name] !== undefined ? listOf(recorded, name) : readBack ? [] : before;
-  const given = at(template);
-  if (given.length === 0) {
-    return listOf(context?.unsettledForwardValues, name).some((old) => keyOf(old) === key);
+  const live = valueOf(entry);
+  if (context?.replayingState === true) {
+    const restored = at(listOf(context.restoredObservedProperties, name));
+    if (restored.some((old) => !holdsStandIn(old) && String(old) === String(live))) return false;
   }
-  // A failed update can have left a third value, which only the read before this one shows.
-  return [...given, ...at(before)].some(
-    (old) => holdsStandIn(old) || String(old) === String(valueOf(entry))
+  return [...at(template), ...at(listOf(context?.unsettledForwardValues, name))].some((set) =>
+    sameValue(set, live)
   );
 }
