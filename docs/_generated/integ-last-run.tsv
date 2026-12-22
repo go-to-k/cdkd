@@ -329,7 +329,7 @@ groundstation-telemetry-sink	2026-12-21T09:16:15Z	PASS	81	verify.sh	rc ok, orph 
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-12-11T01:01:50Z	PASS	312	verify.sh	rc ok, orph clean; #8019 07f4601d5
 held-key-rename	2026-12-13T15:29:01Z	PASS	180	verify.sh	us-east-1; #8236 PR #8239
-iam-access-key	2026-12-22T06:05:05Z	PASS	836	verify.sh	882642a42 us-east-1; orph clean
+iam-access-key	2026-12-22T06:29:53Z	PASS	776	verify.sh	98530eb82 us-east-1; orph clean
 iam-managed-policy	2026-11-29T10:59:28Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-managed-policy-outside-principal	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 iam-oidc-provider	2026-11-28T20:12:42Z	PASS	127	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
@@ -382,6 +382,7 @@ kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refu
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-22T06:18:28Z	PASS	130	verify.sh	rc ok, orph clean
 lambda	2026-12-22T05:15:56Z	PASS	136	verify.sh	dd211c5d8 rc ok, orph clean (fixture comment trim)
+lambda	2026-12-22T06:46:13Z	PASS	135	verify.sh	98530eb82 us-east-1; orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -489,8 +490,8 @@ nested-stack-replace-guard	2026-12-22T05:46:07Z	PASS	56	verify.sh	#8844 plan ref
 nested-stack-rollback	2026-12-22T04:24:13Z	PASS	101	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 nested-stack-secret	2026-11-30T13:43:43Z	PASS	391	verify.sh	rc ok, orph clean (#7388)
 nested-stack-replace-guard	2026-11-29T12:52:55Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-stack-rollback	2026-12-22T05:47:37Z	PASS	100	verify.sh	882642a42 us-east-1; own bucket, deleted; orph clean
-nested-stack-secret	2026-12-22T05:45:28Z	PASS	351	verify.sh	882642a42 us-east-1; orph clean
+nested-stack-rollback	2026-12-22T06:32:42Z	PASS	100	verify.sh	98530eb82 us-east-1; own bucket, deleted; orph clean
+nested-stack-secret	2026-12-22T06:39:57Z	PASS	335	verify.sh	98530eb82 us-east-1; orph clean
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -637,7 +638,7 @@ schema-v6-to-v7-migration	2026-11-29T12:49:16Z	PASS	57	verify.sh	rc ok, orph cle
 schema-v7-to-v8-migration	2026-11-29T11:38:43Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v8-to-v9-migration	2026-11-29T10:56:07Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v9-to-v10-migration	2026-11-29T11:27:07Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
-scrub-nested-child	2026-12-22T05:50:42Z	PASS	155	verify.sh	882642a42 us-east-1; own bucket, deleted; orph clean
+scrub-nested-child	2026-12-22T06:43:16Z	PASS	155	verify.sh	98530eb82 us-east-1; own bucket, deleted; orph clean
 sdk-ccapi-crossref	2026-11-29T12:31:56Z	PASS	128	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-to-cc-autoroute	2026-12-16T20:47:27Z	PASS	301	verify.sh	rc ok, orph clean (PR #8478)
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
