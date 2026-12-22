@@ -128,7 +128,7 @@ describe('delete a retained reference before its target (#8260)', () => {
     expect(reset).toBeGreaterThan(0);
   });
 
-  it('classifies every measured kept Id(s) or Target and orders only the matching physical resource and type', () => {
+  it('classifies every measured kept Id(s), SecurityGroups or Target and orders only the matching physical resource and type', () => {
     const network = 'global-network-0123456789abcdef0';
     const site = 'site-0123456789abcdef0';
     const kms = '00000000-0000-0000-0000-000000000001';
@@ -175,10 +175,27 @@ describe('delete a retained reference before its target (#8260)', () => {
       ['AWS::ElastiCache::ReplicationGroup.SnapshottingClusterId', undefined],
       // Names a cluster, parameter group, snapshot or security group by SourceType.
       ['AWS::Redshift::EventSubscription.SourceIds', undefined],
+      // #8040 batch 14.
+      ['AWS::AmazonMQ::Broker.SecurityGroups', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::ElastiCache::ServerlessCache.SecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::DMS::ReplicationInstance.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::DocDB::DBCluster.MasterUserSecretKmsKeyId', ['AWS::KMS::Key', kms, kms]],
+      ['AWS::EC2::ClientVpnEndpoint.SecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::EC2::ClientVpnEndpoint.VpcId', ['AWS::EC2::VPC', 'vpc-abcd1234', 'vpc-abcd1234']],
+      ['AWS::NetworkFirewall::Firewall.TransitGatewayId', ['AWS::EC2::TransitGateway', 'tgw-abcd1234', 'tgw-abcd1234']],
+      ['AWS::Redshift::Cluster.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
+      ['AWS::Redshift::Cluster.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::Route53Resolver::ResolverRule.ResolverEndpointId', ['AWS::Route53Resolver::ResolverEndpoint', 'rslvr-out-abcd1234', 'rslvr-out-abcd1234']],
+      ['AWS::SecurityAgent::AgentSpace.TargetDomainIds', ['AWS::SecurityAgent::TargetDomain', 'td-0abcd123-0123-5678-9abc-0123456789ab', 'td-0abcd123-0123-5678-9abc-0123456789ab']],
+      // A foundation model, zone names and a policy name, then a group id read with the holder's instance (next test).
+      ['AWS::OpenSearchMemory::Space.ExtractionModelId', undefined],
+      ['AWS::AutoScaling::AutoScalingGroup.AvailabilityZoneIds', undefined],
+      ['AWS::FSx::SnapmirrorRelationship.PolicyId', undefined],
+      ['AWS::Connect::SecurityProfile.AllowedAccessControlHierarchyGroupId', undefined],
     ]);
     for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
       for (const [key, row] of Object.entries(rows)) {
-        if (row.verdict !== 'kept-cfn-parity' || !/ids?$|^Target$/i.test(key)) continue;
+        if (row.verdict !== 'kept-cfn-parity' || !/ids?$|^Target$|^SecurityGroups$/i.test(key)) continue;
         const name = `${resourceType}.${key}`;
         const entry = cases.get(name);
         expect(cases.delete(name), name).toBe(true);
@@ -228,6 +245,85 @@ describe('delete a retained reference before its target (#8260)', () => {
       });
       expect(computeImplicitDeleteEdges(state.resources), type).toEqual([{ before: 'Holder', after: 'Target' }]);
     }
+  });
+
+  const connect = 'arn:aws:connect:us-east-1:<ACCOUNT_ID>:instance/00000000-0000-0000-0000-00000000000a';
+  const groupId = '00000000-0000-0000-0000-00000000000b';
+  const arnOf = (service: string, name: string) => `arn:aws:${service}:us-east-1:<ACCOUNT_ID>:${name}`;
+  it.each<[string, string, unknown, string, string, string?]>([
+    ['AWS::Connect::SecurityProfile', 'AllowedAccessControlHierarchyGroupId', groupId,
+      'AWS::Connect::UserHierarchyGroup', `${connect}/agent-group/${groupId}`, `${connect}/security-profile/${groupId}`],
+    ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'group-1', 'AWS::DMS::ReplicationSubnetGroup', 'group-1'],
+    ['AWS::ElasticLoadBalancingV2::Listener', 'MutualAuthentication', { Mode: 'verify', TrustStoreArn: arnOf('elasticloadbalancing', 'truststore/t/1') },
+      'AWS::ElasticLoadBalancingV2::TrustStore', arnOf('elasticloadbalancing', 'truststore/t/1')],
+    ...['AWS::Elasticsearch::Domain', 'AWS::OpenSearchService::Domain'].map((domain): [string, string, unknown, string, string] => [
+      domain, 'DomainEndpointOptions', { CustomEndpointEnabled: true, CustomEndpointCertificateArn: arnOf('acm', 'certificate/c1') },
+      'AWS::CertificateManager::Certificate', arnOf('acm', 'certificate/c1'),
+    ]),
+    ['AWS::IVSChat::Room', 'LoggingConfigurationIdentifiers', [arnOf('ivschat', 'logging-configuration/a1')],
+      'AWS::IVSChat::LoggingConfiguration', arnOf('ivschat', 'logging-configuration/a1')],
+    ['AWS::MSK::Cluster', 'ConfigurationInfo', { Arn: arnOf('kafka', 'configuration/c/1'), Revision: 1 },
+      'AWS::MSK::Configuration', arnOf('kafka', 'configuration/c/1')],
+    ['AWS::NetworkSecurityManager::Deployment', 'AssociatedPolicyList', [{ PolicyArn: arnOf('network-security-manager', 'policy:p') }],
+      'AWS::NetworkSecurityManager::Policy', arnOf('network-security-manager', 'policy:p')],
+    ['AWS::NetworkSecurityManager::Deployment', 'AssociatedScopeList', [{ ScopeArn: arnOf('network-security-manager', 'scope:s') }],
+      'AWS::NetworkSecurityManager::Scope', arnOf('network-security-manager', 'scope:s')],
+    ['AWS::NetworkSecurityManager::Policy', 'AssociatedTemplateAndRuleList', [{ RuleArn: arnOf('network-security-manager', 'rule:r') }],
+      'AWS::NetworkSecurityManager::Rule', arnOf('network-security-manager', 'rule:r')],
+    ['AWS::NetworkSecurityManager::Policy', 'AssociatedTemplateAndRuleList', [{ TemplateArn: arnOf('network-security-manager', 'template:t') }],
+      'AWS::NetworkSecurityManager::Template', arnOf('network-security-manager', 'template:t')],
+    ['AWS::NetworkSecurityManager::Template', 'AssociatedRuleList', [{ RuleArn: arnOf('network-security-manager', 'rule:r') }],
+      'AWS::NetworkSecurityManager::Rule', arnOf('network-security-manager', 'rule:r')],
+    ['AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', 'AWS::EC2::EIP', '192.0.2.10|eipalloc-0abc'],
+    ['AWS::Transfer::Connector', 'EgressConfig',
+      { VpcLattice: { ResourceConfigurationArn: arnOf('vpc-lattice', 'resourceconfiguration/rcfg-1'), PortNumber: 22 } },
+      'AWS::VpcLattice::ResourceConfiguration', arnOf('vpc-lattice', 'resourceconfiguration/rcfg-1')],
+  ])('orders %s before the target of its kept %s (#8040)', (resourceType, key, value, type, physicalId, holderId = 'holder') => {
+    expect(CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[key]?.verdict).toBe('kept-cfn-parity');
+    const holder = { resourceType, physicalId: holderId, properties: {}, observedProperties: { [key]: value } };
+    const target = { resourceType: type, physicalId, properties: {} };
+    const wrongId = physicalId.replace(/^([^|]*)/, '$10');
+    const lookup = { resourceType: 'Custom::Lookup', physicalId: 'lookup', properties: {}, attributes: { Arn: physicalId } };
+    expect(computeImplicitDeleteEdges(stack({
+      Holder: holder,
+      Target: target,
+      WrongId: { ...target, physicalId: wrongId },
+      WrongType: { ...target, resourceType: 'AWS::SSM::Parameter' },
+      SameArn: lookup,
+    }).resources)).toEqual([{ before: 'Holder', after: 'Target' }]);
+    expect(retainedReferences({ ...holder, properties: { [key]: value } })).toEqual(new Set());
+    for (const invalid of ['invalid/id', 7, null, { Other: 'x' }]) {
+      expect(retainedReferences({ ...holder, observedProperties: { [key]: invalid } })).toEqual(new Set());
+    }
+  });
+
+  it('matches a hierarchy group only in the Connect instance of the security profile (#8040)', () => {
+    const other = connect.replace(/a$/, 'c');
+    expect(computeImplicitDeleteEdges(stack({
+      Holder: {
+        resourceType: 'AWS::Connect::SecurityProfile', physicalId: `${other}/security-profile/${groupId}`, properties: {},
+        observedProperties: { AllowedAccessControlHierarchyGroupId: groupId },
+      },
+      Target: { resourceType: 'AWS::Connect::UserHierarchyGroup', physicalId: `${connect}/agent-group/${groupId}`, properties: {} },
+    }).resources)).toEqual([]);
+  });
+
+  it('matches an Elastic IP recorded by allocation id and a DMS subnet group in either case (#8040)', () => {
+    const edges = (resourceType: string, key: string, value: string, target: Partial<ResourceState>) =>
+      computeImplicitDeleteEdges(stack({
+        Holder: { resourceType, physicalId: 'holder', properties: {}, observedProperties: { [key]: value } },
+        Target: { resourceType: '', physicalId: '', properties: {}, ...target },
+      }).resources).length;
+    const eip = (PublicIp: string) => ({ resourceType: 'AWS::EC2::EIP', physicalId: 'eipalloc-0abc', attributes: { PublicIp } });
+    expect(edges('AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', eip('192.0.2.10'))).toBe(1);
+    expect(edges('AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', eip('192.0.2.11'))).toBe(0);
+    // The cleanup of a deploy keeps the address without the attributes.
+    const { attributes: _dropped, ...bare } = { ...eip('192.0.2.10'), ...projectCleanupTarget({ ...eip('192.0.2.10'), properties: {} }) };
+    expect(edges('AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', bare)).toBe(1);
+    const group = { resourceType: 'AWS::DMS::ReplicationSubnetGroup', physicalId: 'MyGroup' };
+    expect(edges('AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'mygroup', group)).toBe(1);
+    expect(edges('AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'MyGroup', group)).toBe(1);
+    expect(edges('AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'other', group)).toBe(0);
   });
 
   it('reads every kept DocDB security group of a list, and none while the template declares them (#8543)', () => {
@@ -556,6 +652,32 @@ describe('delete a retained reference before its target (#8260)', () => {
       { seed, numRuns, timeout: 3000 }
     );
   }, 30_000);
+
+  it.each([[true, ['Room', 'Logging']], [false, ['Logging', 'Room']]])(
+    'deletes a logging configuration after the room that keeps it, and at once without the readback: %s (#8040)',
+    async (readback, expected) => {
+      // The cc-kept-removal-omission shape: only the room's delete waits for the network.
+      const logging = arnOf('ivschat', 'logging-configuration/a1');
+      const state = stack({
+        Logging: { resourceType: 'AWS::IVSChat::LoggingConfiguration', physicalId: logging, properties: {} },
+        Room: {
+          resourceType: 'AWS::IVSChat::Room', physicalId: arnOf('ivschat', 'room/r1'), properties: { MaximumMessageLength: 321 },
+          ...(readback && { observedProperties: { LoggingConfigurationIdentifiers: [logging] } }),
+        },
+        Network: { resourceType: 'AWS::NetworkManager::GlobalNetwork', physicalId: 'n1', properties: {}, dependencies: ['Room'] },
+      });
+      const order: string[] = [];
+      await runDeletesInDependencyOrder({
+        ...buildDeleteGraph(state, logger as never),
+        supersededSlots: [],
+        interrupted: () => false,
+        deleteResource: async (id) => { order.push(id); },
+        deleteSupersededRow: async () => {},
+      });
+      expect(order).toHaveLength(3);
+      expect(order.filter((id) => id !== 'Network')).toEqual(expected);
+    }
+  );
 
   it('a kept old app holds its policy alone', () => {
     const held = new Map<string, string>();

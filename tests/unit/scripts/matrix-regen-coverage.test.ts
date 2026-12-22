@@ -51,6 +51,7 @@ describe('CI regenerates through gen:all-matrices (#1417)', () => {
         'gen:cc-update-measurements',
         'gen:getatt-attributes',
         'gen:credential-attributes',
+        'gen:handler-timeouts',
         'gen:held-key-creates',
         'gen:unreviewed-safety',
         'gen:in-place-attr-coverage',

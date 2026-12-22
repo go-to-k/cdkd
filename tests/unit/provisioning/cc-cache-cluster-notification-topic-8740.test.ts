@@ -75,12 +75,12 @@ describe('CacheCluster NotificationTopicArn on the Cloud Control route (go-to-k/
       refused: false,
       warned: false,
     });
-    // Another omitted key of the type keeps the class's refusal.
+    // Another omitted, unmeasured key of the type keeps the class's refusal.
     expect(
-      decideCcReadbackOmittedRemoval(CC, 'IpDiscovery', {
+      decideCcReadbackOmittedRemoval(CC, 'AZMode', {
         ...record,
-        properties: { IpDiscovery: 'ipv6' },
-        ccReadModelOmittedKeys: ['IpDiscovery'],
+        properties: { AZMode: 'cross-az' },
+        ccReadModelOmittedKeys: ['AZMode'],
       }).refused
     ).toBe(true);
   });

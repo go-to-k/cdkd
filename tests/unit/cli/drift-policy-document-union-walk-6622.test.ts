@@ -306,24 +306,22 @@ describe('the baselines and types the change leaves alone (go-to-k/cdkd#6622)', 
   });
 
   it('an unlisted type keeps the state-keys-only walk and the untemplated-key merge', async () => {
-    // OpenSearch access policies are not declared verbatim-echo (unmeasured),
-    // so a key only the live side holds is still not compared there...
     const c: Case = {
-      type: 'AWS::OpenSearchService::Domain',
-      physicalId: 'my-domain',
-      docKey: 'AccessPolicies',
-      properties: (d) => ({ DomainName: 'my-domain', AccessPolicies: d }),
-      readback: (d) => ({ DomainName: 'my-domain', AccessPolicies: d }),
+      type: 'AWS::SNS::Topic',
+      physicalId: 'arn:aws:sns:us-east-1:123456789012:t',
+      docKey: 'ArchivePolicy',
+      properties: (d) => ({ TopicName: 't', ArchivePolicy: d }),
+      readback: (d) => ({ TopicName: 't', ArchivePolicy: d }),
     };
     setUp(c);
     arm();
     liveDoc = doc({ ...DENY, Condition: CONDITION });
     expect(await runDrift([])).toBe(0);
-    // ...and a revert driven by a value drift beside it keeps that key.
+    // A revert driven by a value drift beside it keeps that key.
     liveDoc = doc({ ...DENY, Action: 's3:PutObject', Condition: CONDITION });
     expect(await runDrift(['--revert', '--yes'])).toBe(0);
     expect(sentBags).toHaveLength(1);
-    expect(sentBags[0]!['AccessPolicies']).toEqual(doc({ ...DENY, Condition: CONDITION }));
+    expect(sentBags[0]!['ArchivePolicy']).toEqual(doc({ ...DENY, Condition: CONDITION }));
     expect(stdout).toContain('AWS-authored');
   });
 });

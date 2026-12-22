@@ -91,6 +91,8 @@ export const resourceTimeoutOptions = [
     'Abort a single resource operation that exceeds this wall-clock duration. ' +
       'Repeatable: pass a bare duration (e.g. 30m) to set the global default, or ' +
       'TYPE=DURATION (e.g. AWS::CloudFront::Distribution=1h) for a per-type override. ' +
+      'With no value, an operation run through Cloud Control gets the time its resource ' +
+      'type states, up to 2h, and a nested stack has no limit of its own. ' +
       'Custom-Resource-heavy stacks may need to raise this above the default 30m ' +
       "(the Custom Resource provider's polling cap is 1h). " +
       'When this is shorter than the 5m --resource-warn-after default, ' +

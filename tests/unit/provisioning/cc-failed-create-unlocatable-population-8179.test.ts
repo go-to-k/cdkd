@@ -22,6 +22,10 @@ const REVIEWED_NO_RECOVERY: Readonly<Record<string, string>> = {
     'ACCOUNT-scope PolicyDocument were refused by request validation before the handler ran; an ' +
     'ORGANIZATION-scope PolicyDocument failing after the create needs AWS Organizations and was not ' +
     'measured',
+  'AWS::ResilienceHubV2::ScoringConfiguration':
+    'measured 2026-12-22 (#8891): creates PutScoringConfiguration refused (weights not adding up to ' +
+    '100, Good below Fair) each failed with the account id in the FAILED event, and no configuration ' +
+    'existed afterwards',
 };
 
 function unlocatablePopulation(): string[] {

@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts, #8006) */
+import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
 import { APPSYNC_FUNCTION_10, KEPT_10, RESET_10 } from './cc-top-level-removals-batch-10.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
@@ -60,8 +61,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::AppConfig::Extension', { Description: KEPT, Tags: RESET }],
-  ['AWS::AppConfig::ExtensionAssociation', { Tags: RESET }],
+  ['AWS::AppConfig::Extension', { Parameters: KEPT_14, Description: KEPT, Tags: RESET }],
+  ['AWS::AppConfig::ExtensionAssociation', { Parameters: KEPT_14, Tags: RESET }],
   [
     'AWS::AppSync::Api',
     {
@@ -151,6 +152,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::Batch::JobQueue',
     {
+      ServiceEnvironmentOrder: refused14(
+        'a job queue needs either ComputeEnvironmentOrder or ServiceEnvironmentOrder',
+        'keep ServiceEnvironmentOrder in the template',
+        { onlyWhileUndeclared: ['ComputeEnvironmentOrder'] }
+      ),
+      Tags: RESET_14,
       ComputeEnvironmentOrder: refused(
         'a job queue needs ComputeEnvironmentOrder or ServiceEnvironmentOrder; without either, Cloud Control and CloudFormation both refuse the update ("Required property [ComputeEnvironmentOrder] not found")',
         'keep ComputeEnvironmentOrder in the template',
@@ -161,7 +168,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       State: KEPT,
     },
   ],
-  ['AWS::Batch::SchedulingPolicy', { FairsharePolicy: KEPT, QuotaSharePolicy: KEPT }],
+  [
+    'AWS::Batch::SchedulingPolicy',
+    {
+      Tags: refused14(
+        'CloudFormation and Cloud Control both answer the removal of Tags with "Access denied"',
+        'keep Tags in the template; `aws batch untag-resource` removes the tags from AWS directly'
+      ),
+      FairsharePolicy: KEPT,
+      QuotaSharePolicy: KEPT,
+    },
+  ],
   [
     'AWS::Cassandra::Table',
     {
@@ -208,6 +225,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::CodeDeploy::DeploymentGroup',
     {
+      DeploymentQueue: RESET_14,
       AlarmConfiguration: KEPT,
       AutoRollbackConfiguration: KEPT,
       AutoScalingGroups: refused(
@@ -263,10 +281,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   ],
   [
     'AWS::CodeStarNotifications::NotificationRule',
-    {
-      CreatedBy: KEPT,
-      Status: KEPT,
-    },
+    { Tags: RESET_14, CreatedBy: KEPT, Status: KEPT },
   ],
   [
     'AWS::Cognito::UserPoolIdentityProvider',
@@ -275,6 +290,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::DSQL::Cluster',
     {
+      RecoveryPeriodInDays: RESET_14,
       DeletionProtectionEnabled: KEPT,
       KmsEncryptionKey: KEPT,
       MetricGroups: RESET,
@@ -617,6 +633,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::ServiceCatalog::CloudFormationProduct',
     {
+      ProductType: KEPT_14,
       Description: KEPT,
       Distributor: KEPT,
       ProvisioningArtifactParameters: refused(
@@ -708,7 +725,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::VpcLattice::Service', { AuthType: KEPT, IdleTimeoutSeconds: KEPT, Tags: RESET }],
+  [
+    'AWS::VpcLattice::Service',
+    {
+      CertificateArn: KEPT_14,
+      MaxRequestDurationSeconds: KEPT_14,
+      AuthType: KEPT,
+      IdleTimeoutSeconds: KEPT,
+      Tags: RESET,
+    },
+  ],
   ['AWS::VpcLattice::TargetGroup', { Tags: RESET, Targets: RESET }],
   [
     'AWS::XRay::Group',

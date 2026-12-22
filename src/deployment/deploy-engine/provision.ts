@@ -28,7 +28,8 @@ import { ProvisioningError, ResourceTimeoutError } from '../../utils/error-handl
 import { resourceDeadlineBudget } from './resource-budget.js';
 import { getLiveRenderer } from '../../utils/live-renderer.js';
 import { updateReplacesForCertain } from '../../analyzer/replacement-certainty.js';
-import { formatWarnElapsed, withResourceDeadline } from '../resource-deadline.js';
+import { withOptionalResourceDeadline } from '../optional-resource-deadline.js';
+import { formatWarnElapsed } from '../resource-deadline.js';
 import {
   maskSecretsInError,
   maskSecretsInText,
@@ -110,7 +111,11 @@ export async function provisionResource(
         ? 'DELETE'
         : 'UPDATE';
 
-  const { warnAfterMs, timeoutMs } = resourceDeadlineBudget(engine, resourceType, operationKind);
+  const { warnAfterMs, timeoutMs, isDefault } = resourceDeadlineBudget(
+    engine,
+    resourceType,
+    operationKind
+  );
 
   const eventOp: DeploymentResourceOperation = operationKind;
   const resourceStartedAt = Date.now();
@@ -155,7 +160,7 @@ export async function provisionResource(
   const deleteGuards: ReportedDeleteGuard[] = [];
   try {
     await withPrintingSecrets(printingRegistry, () =>
-      withResourceDeadline(
+      withOptionalResourceDeadline(
         trackInFlightBody(engine, logicalId, async () => {
           try {
             const { value: bodyResult, unaddressed } = await collectDeleteGuards(deleteGuards, () =>
@@ -218,6 +223,7 @@ export async function provisionResource(
         {
           warnAfterMs,
           timeoutMs,
+          isDefault,
           onWarn: (elapsedMs) => {
             const elapsed = formatWarnElapsed(elapsedMs);
             const warnSuffix = ` [taking longer than expected, ${elapsed}+]`;
@@ -230,14 +236,14 @@ export async function provisionResource(
               );
             });
           },
-          onTimeout: (elapsedMs) =>
+          onTimeout: (elapsedMs, limitMs) =>
             new ResourceTimeoutError(
               logicalId,
               resourceType,
               engine.stackRegion,
               elapsedMs,
               operationKind,
-              timeoutMs
+              limitMs
             ),
         }
       )

@@ -15,7 +15,6 @@ AWS::DataSync::LocationFSxWindows.CmkSecretConfig SecretArn
 AWS::DataSync::LocationHDFS.CmkSecretConfig SecretArn
 AWS::DataSync::LocationObjectStorage.CmkSecretConfig SecretArn
 AWS::DataSync::LocationSMB.CmkSecretConfig SecretArn
-AWS::DataZone::ProjectProfile.EnvironmentConfigurations *.ConfigurationParameters.ResolvedParameters *.EnvironmentConfigurationId
 AWS::EC2::VPCEndpointService.PrivateDnsNameConfiguration Name State Type Value
 AWS::EKS::Cluster.CertificateAuthority Active.ActivatedBy Active.Id Data
 AWS::ElastiCache::ServerlessCache.Endpoint Address Port
@@ -35,8 +34,6 @@ AWS::MSK::Configuration.LatestRevision CreationTime Description Revision
 AWS::MWAA::Environment.LoggingConfiguration DagProcessingLogs.CloudWatchLogGroupArn SchedulerLogs.CloudWatchLogGroupArn TaskLogs.CloudWatchLogGroupArn WebserverLogs.CloudWatchLogGroupArn WorkerLogs.CloudWatchLogGroupArn
 AWS::MediaPackage::Asset.EgressEndpoints *.PackagingConfigurationId *.Url
 AWS::MediaPackage::Channel.HlsIngest ingestEndpoints.*.Id ingestEndpoints.*.Password ingestEndpoints.*.Url ingestEndpoints.*.Username
-AWS::MediaPackageV2::OriginEndpoint.HlsManifests *.Url
-AWS::MediaPackageV2::OriginEndpoint.LowLatencyHlsManifests *.Url
 AWS::MemoryDB::Cluster.ClusterEndpoint Address Port
 AWS::ODB::CloudAutonomousVmCluster.IamRoles *.Status
 AWS::ODB::CloudVmCluster.DbNodes *.BackupIpId *.BackupVnic2Id *.CpuCoreCount *.DbNodeArn *.DbNodeId *.DbNodeStorageSizeInGBs *.DbSystemId *.HostIpId *.Hostname *.MemorySizeInGBs *.Ocid *.Status *.Vnic2Id *.VnicId

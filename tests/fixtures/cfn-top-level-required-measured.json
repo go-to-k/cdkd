@@ -2,7 +2,7 @@
   "_comment": ["Per type of tests/fixtures/cfn-registry-top-level-required.json with a required list: the","properties a CREATE change set of `Properties: {}` named as `Required property [X] not","found` (early validation; nothing executed). Written by scripts/measure-top-level-required.ts","(go-to-k/cdkd#8082); read by scripts/gen-top-level-required.ts."],
   "region": "us-east-1",
   "measuredOn": "2026-12-15",
-  "evidence": "#8082",
+  "evidence": "#8082, #8891",
   "types": {
     "Alexa::ASK::Skill": {"required":["AuthenticationConfiguration","SkillPackage","VendorId"],"refused":[]},
     "AWS::AccessAnalyzer::Analyzer": {"required":["Type"],"refused":["Type"]},
@@ -1354,6 +1354,7 @@
     "AWS::ResilienceHub::App": {"required":["AppTemplateBody","Name","ResourceMappings"],"refused":["AppTemplateBody","Name","ResourceMappings"]},
     "AWS::ResilienceHub::ResiliencyPolicy": {"required":["Policy","PolicyName","Tier"],"refused":["Policy","PolicyName","Tier"]},
     "AWS::ResilienceHubV2::Policy": {"required":["Name"],"refused":["Name"]},
+    "AWS::ResilienceHubV2::ScoringConfiguration": {"required":["ScoreThresholds","Signals"],"refused":["ScoreThresholds","Signals"]},
     "AWS::ResilienceHubV2::Service": {"required":["Name","Regions"],"refused":["Name","Regions"]},
     "AWS::ResilienceHubV2::ServiceFunction": {"required":["Criticality","Name","ServiceArn"],"refused":["Criticality","Name","ServiceArn"]},
     "AWS::ResilienceHubV2::System": {"required":["Name"],"refused":["Name"]},

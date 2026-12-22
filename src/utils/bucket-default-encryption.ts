@@ -3,6 +3,8 @@ import {
   PutBucketEncryptionCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
+import { CdkdError } from './error-handler.js';
+import { safeMsg } from './display-safe.js';
 
 export interface KmsDefaultEncryption {
   algorithm: 'aws:kms' | 'aws:kms:dsse';
@@ -106,6 +108,50 @@ export async function readBucketKmsDefaultEncryption(
     }
   }
   return { kind: 'sse-s3' };
+}
+
+// A key keeps DSSE-KMS and a Bucket Key that is off; an unreadable current default is refused
+// rather than risk that downgrade.
+export async function applyKeyedBucketEncryption(args: {
+  s3: Pick<S3Client, 'send'>;
+  bucket: string;
+  expectedBucketOwner: string;
+  created: boolean;
+  kmsKeyArn?: string;
+  flag: '--state-kms-key-id' | '--bootstrap-kms-key-id';
+  unreadCode: string;
+}): Promise<BucketEncryptionOutcome> {
+  const { s3, bucket, expectedBucketOwner, created, kmsKeyArn, flag, unreadCode } = args;
+  let kms: KmsDefaultEncryption | undefined;
+  if (kmsKeyArn !== undefined) {
+    kms = { algorithm: 'aws:kms', keyId: kmsKeyArn };
+    // Read even a just-created bucket: in us-east-1 CreateBucket returns 200 for one a concurrent
+    // run already set up.
+    const current = await readBucketKmsDefaultEncryption(s3, bucket, expectedBucketOwner);
+    if (current.kind === 'unread') {
+      throw new CdkdError(
+        safeMsg`Could not read the default encryption of ${bucket} (${current.reason}), ` +
+          `so ${flag} was not applied: without it cdkd cannot tell whether the bucket ` +
+          'uses DSSE-KMS, which the key change must keep. Grant s3:GetEncryptionConfiguration ' +
+          'on the bucket and re-run.',
+        unreadCode
+      );
+    }
+    if (current.kind === 'kms' && current.kms.algorithm === 'aws:kms:dsse') {
+      kms = { algorithm: 'aws:kms:dsse', keyId: kmsKeyArn };
+    } else if (current.kind === 'kms' && current.kms.bucketKeyEnabled === false) {
+      // A Bucket Key changes the KMS encryption context to the bucket ARN; key policies on object
+      // ARNs need it off.
+      kms = { ...kms, bucketKeyEnabled: false };
+    }
+  }
+  return applyBucketDefaultEncryption({
+    s3,
+    bucket,
+    expectedBucketOwner,
+    created,
+    ...(kms !== undefined && { kms }),
+  });
 }
 
 export function describeKmsDefault(kms: KmsDefaultEncryption): string {

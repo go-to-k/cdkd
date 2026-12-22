@@ -382,7 +382,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           provider,
           outcome.resourceType,
           stateResource.properties ?? {},
-          sentScalarTypes
+          sentScalarTypes,
+          stateResource.physicalId
         ),
     });
     recordReturnedIdentity(args, updateResult, 'reverted');

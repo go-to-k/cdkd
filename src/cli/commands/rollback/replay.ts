@@ -16,6 +16,7 @@ import {
 } from '../../../utils/pasteable-command.js';
 import { resolvePendingCloudControlRequests } from '../../../deployment/cc-pending-requests.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
+import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { forwardSigtermToSigint } from '../../../utils/interrupt-signals.js';
 import { PartialFailureError } from '../../../utils/error-handler.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
@@ -163,6 +164,11 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     process.stderr.write('\nInterrupted — stopping rollback after the current operation...\n');
     interrupted = true;
   };
+  const interruptedError = (): PartialFailureError =>
+    new PartialFailureError(
+      `Rollback interrupted. Journal preserved — re-run the rollback to finish.` +
+        rerunRollback(stackName)
+    );
   process.on('SIGINT', sigintHandler);
   const unforwardSigterm = forwardSigtermToSigint();
 
@@ -178,6 +184,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     const stateData = await setup.stateBackend.getState(stackName, region);
     const stackInstanceId = stackInstanceIdOf(stateData?.state, displayStackName(stackName));
     let journal = await setup.stateBackend.loadRollbackJournal(stackName, region);
+    if (interrupted) throw interruptedError();
     if (
       await resolvePendingCloudControlRequests({
         journal: setup.stateBackend,
@@ -195,6 +202,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
           stateData === null
             ? () => setup.stateBackend.readStackInstanceSibling(stackName, region)
             : stackInstanceId,
+      }).catch((error: unknown) => {
+        throw isInterruptedWaitError(error) ? interruptedError() : error;
       })
     ) {
       journal = await setup.stateBackend.loadRollbackJournal(stackName, region);
@@ -713,10 +722,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       );
     }
     if (interrupted) {
-      throw new PartialFailureError(
-        `Rollback interrupted. Journal preserved — re-run the rollback to finish.` +
-          rerunRollback(stackName)
-      );
+      throw interruptedError();
     }
     if (totalFailures > 0) {
       throw new PartialFailureError(

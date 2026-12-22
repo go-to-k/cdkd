@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-5 (dated in scripts/cfn-verdicts.ts) */
+import { RESET_14 } from './cc-top-level-removals-batch-14.js';
 import { RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -89,6 +90,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_5: ReadonlyArray<
   [
     'AWS::WAFv2::RuleGroup',
     {
+      MonetizationConfig: RESET_14,
       Capacity: {
         ...KEPT,
         schemaRequired: true,

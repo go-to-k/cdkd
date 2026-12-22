@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-9 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_14, RESET_14 } from './cc-top-level-removals-batch-14.js';
 import { refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { refused11 } from './cc-top-level-removals-batch-11.js';
@@ -76,6 +77,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::ApiGateway::Stage',
     {
+      AccessLogSetting: KEPT_14,
       DeploymentId: KEPT_9,
       Description: KEPT_9,
       MethodSettings: RESET_9,
@@ -92,6 +94,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::ApiGatewayV2::Integration',
     {
+      TlsConfig: KEPT_14,
       Description: KEPT_9,
       PassthroughBehavior: KEPT_9,
       RequestTemplates: KEPT_9,
@@ -142,6 +145,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::B2BI::Transformer',
     {
+      SampleDocument: KEPT_14,
+      SampleDocuments: KEPT_14,
       EdiType: KEPT_9,
       FileFormat: KEPT_9,
       InputConversion: KEPT_9,
@@ -155,6 +160,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::DocDB::DBCluster',
     {
+      MasterUserSecretKmsKeyId: KEPT_14,
+      NetworkType: KEPT_14,
       BackupRetentionPeriod: DOCDB_KEPT,
       CopyTagsToSnapshot: DOCDB_KEPT,
       DBClusterParameterGroupName: DOCDB_KEPT,
@@ -290,7 +297,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   ],
   [
     'AWS::InternetMonitor::Monitor',
-    { HealthEventsConfig: KEPT_9, MaxCityNetworksToMonitor: KEPT_9, Status: KEPT_9, Tags: RESET_9 },
+    {
+      InternetMeasurementsLogDelivery: KEPT_14,
+      Resources: KEPT_14,
+      TrafficPercentageToMonitor: KEPT_14,
+      HealthEventsConfig: KEPT_9,
+      MaxCityNetworksToMonitor: KEPT_9,
+      Status: KEPT_9,
+      Tags: RESET_9,
+    },
   ],
   ['AWS::MediaTailor::LiveSource', { Tags: RESET_9 }],
   ['AWS::MediaTailor::VodSource', { Tags: RESET_9 }],
@@ -309,6 +324,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::RUM::AppMonitor',
     {
+      CwLogEnabled: KEPT_14,
+      DeobfuscationConfiguration: KEPT_14,
+      ResourcePolicy: RESET_14,
       AppMonitorConfiguration: KEPT_9,
       CustomEvents: KEPT_9,
       Domain: KEPT_9,
@@ -345,7 +363,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   ],
   [
     'AWS::S3Tables::TableBucket',
-    { UnreferencedFileRemoval: KEPT_12, StorageClassConfiguration: KEPT_9, Tags: RESET_9 },
+    {
+      EncryptionConfiguration: RESET_14,
+      LoggingConfiguration: RESET_14,
+      MetricsConfiguration: RESET_14,
+      ReplicationConfiguration: RESET_14,
+      UnreferencedFileRemoval: KEPT_12,
+      StorageClassConfiguration: KEPT_9,
+      Tags: RESET_9,
+    },
   ],
   ['AWS::S3Vectors::VectorBucket', { LoggingConfiguration: LOGGING_8389, Tags: RESET_9 }],
   ['AWS::SSM::Parameter', { DataType: KEPT_9, Tags: RESET_9 }],
@@ -365,6 +391,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::WAFv2::WebACL',
     {
+      AnalyticsConfig: RESET_14,
+      MonetizationConfig: RESET_14,
       AssociationConfig: RESET_9,
       CaptchaConfig: RESET_9,
       ChallengeConfig: RESET_9,
@@ -398,5 +426,5 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       Tags: RESET_9,
     },
   ],
-  ['AWS::XRay::SamplingRule', { Tags: RESET_9 }],
+  ['AWS::XRay::SamplingRule', { RuleName: KEPT_14, Tags: RESET_9 }],
 ];

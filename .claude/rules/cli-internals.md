@@ -71,13 +71,14 @@ reaches stdout, so the payload is the LAST stdout line. Contract in
 - `--resource-warn-after` (default `5m`) and `--resource-timeout` (default
   `30m`) on deploy / destroy / state destroy. Both are REPEATABLE and take
   a bare `<duration>` (global) or `<TYPE>=<duration>` (per-type). Resolution:
-  `perTypeMs[resourceType] ?? max(provider.getMinResourceTimeoutMs?.(), slowCcOperationTimeoutMs(type, op), globalMs) ?? compileTimeDefault`
-  — a per-type CLI override always wins; otherwise the deadline is lifted for
-  that type by whichever is larger of the provider's self-reported minimum (the
-  Custom Resource provider reports its 1h polling cap) and the known-slow-type
-  floor in `src/provisioning/slow-cc-operation-timeouts.ts`, which ALSO lifts
-  `CloudControlProvider`'s internal poll cap so a CC-routed slow DELETE is not
-  aborted mid-delete.
+  `perTypeMs[type] ?? max(provider.getMinResourceTimeoutMs?.(), table floor, globalMs ?? default)`.
+  The default is 30m on the SDK route, `ccOperationBudget` (#8869) on the CC
+  route and NO deadline for a nested stack row (`optional-resource-deadline.ts`). That function in
+  `src/provisioning/slow-cc-operation-timeouts.ts` yields the CC poll cap AND
+  the deadline above it: size neither anywhere else. `CloudControlProvider`'s own
+  entry points raise the row's DEFAULT deadline (`enterCcOperation`), so callers
+  never guess the route. A window that must outlast an attempt derives from
+  `LONGEST_DEFAULT_DEADLINE_MS`.
   The warn timer mutates the live renderer's task label in place; the hard timer
   throws `ResourceTimeoutError`, wrapped as `ProvisioningError` like any other
   provider failure, so rollback and state preservation are

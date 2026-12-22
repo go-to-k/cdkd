@@ -133,8 +133,13 @@ export function classifyCcRemovals(
     if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     const declared = (sibling: string): boolean => declaresCcProperty(restored?.[sibling]);
-    if (!refusalAppliesBeside(measurement, declared, (key) => [removedFrom[key], restored?.[key]]))
-      continue;
+    // The two records are parsed apart: hand over one reference when a sibling holds the same value.
+    const sides = (key: string): readonly [unknown, unknown] => {
+      const held = removedFrom[key];
+      const wanted = restored?.[key];
+      return isDeepStrictEqual(held, wanted) ? [held, held] : [held, wanted];
+    };
+    if (!refusalAppliesBeside(measurement, declared, sides)) continue;
     sort(property);
   }
   if (!viaCloudControl) return out;
