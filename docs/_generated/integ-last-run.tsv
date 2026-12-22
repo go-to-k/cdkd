@@ -94,7 +94,7 @@ cc-removal-read-back-groups	2026-12-19T17:44:29Z	PASS	758	verify.sh	rc ok, orph 
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-required-write-only-create-only	2026-12-22T05:46:07Z	PASS	110	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 cc-scheduled-action-rhp-revert	2026-11-29T10:47:07Z	PASS	277	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-service-tags	2026-12-22T16:43:39Z	PASS	451	verify.sh	PR 8895 at cfb99dca0, us-east-1; rc ok, orph clean; Environment and Endpoint mixed updates refused
+cc-service-tags	2026-12-22T18:42:22Z	PASS	476	verify.sh	PR 8930 at e72501372; rc ok, orph clean; digit-first prefix, updated through Assurance (run 2; run 1 letter prefix passed)
 cc-slow-create-default-timeout	2026-12-22T12:14:44Z	PASS	2418	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1, polled 1819s; run1 FAIL was a host network outage
 cc-to-sdk-reroute	2026-12-15T16:52:45Z	PASS	171	verify.sh	rc ok, AWS pending confirmation metadata awaiting automatic expiry, us-west-2
 cc-to-sdk-reroute-cloudfront-distribution	2026-11-29T09:59:38Z	PASS	478	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -278,7 +278,7 @@ elasticache-replicationgroup-getatt	2026-12-20T20:00:30Z	PASS	1424	verify.sh	rc 
 elasticache-snapshot-arns	2026-12-20T19:46:18Z	PASS	646	verify.sh	rc ok, orph clean (PR #8767)
 elasticsearch-domain-removal-replace	2026-12-22T10:12:56Z	PASS	3049	verify.sh	rc ok, orph clean
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
-elb-classic-policy-detach	2026-12-22T16:21:34Z	PASS	556	verify.sh	rc 0, 0 orphans; HEAD 7828766b58, us-east-1 (PR #8909)
+elb-classic-policy-detach	2026-12-22T20:05:19Z	PASS	652	verify.sh	rc ok, orph clean; #8906 phase 1c
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
 emr-cluster	2026-12-17T16:07:50Z	PASS	2418	verify.sh	rc ok, orph clean, phases 3f/3g
 emr-instance-configs	2026-12-18T23:13:12Z	PASS	1959	verify.sh	rc ok, orph clean

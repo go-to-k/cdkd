@@ -153,7 +153,7 @@ cc-api AWS::APS::Workspace KmsKeyArn WorkspaceConfiguration
 cc-api AWS::ARCRegionSwitch::Plan ExecutionRole Name PrimaryRegion RecoveryApproach Regions ServiceQuotaChecksEnabled Workflows
 cc-api AWS::ARCZonalShift::AutoshiftObserverNotificationStatus Status
 cc-api AWS::ARCZonalShift::ZonalAutoshiftConfiguration PracticeRunConfiguration ResourceIdentifier
-cc-api AWS::Assurance::Environment Description DomainPrefix EnvironmentName EnvironmentScope IdentityStore KmsKeyArn OperatorRole OrganizationalUnitIds Regions Tags
+cc-api AWS::Assurance::Environment Description DomainPrefix EnvironmentName EnvironmentScope IdentityStore OperatorRole OrganizationalUnitIds Regions
 cc-api AWS::Athena::CapacityReservation Name TargetDpus
 cc-api AWS::Athena::DataCatalog ConnectionType Error Name Parameters Status Type
 cc-api AWS::Athena::NamedQuery Database Description Name QueryString WorkGroup

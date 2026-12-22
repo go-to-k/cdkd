@@ -4,7 +4,8 @@ import type { Construct } from 'constructs';
 
 /**
  * Cloud Control refuses every update of the first two types, and of an environment whose generated
- * domain prefix starts with a digit, so their tags change through each service.
+ * domain prefix starts with a digit, so their tags, and the environment's other properties, change
+ * through each service.
  *
  * covers: AWS::CertificateManager::AcmeEndpoint
  * covers: AWS::CredentialBroker::CredentialProvider
@@ -55,8 +56,10 @@ export class CcServiceTagsStack extends cdk.Stack {
       add('Environment', 'AWS::Assurance::Environment', {
         // No DomainPrefix: whether Cloud Control takes an update depends on the one AWS generates.
         EnvironmentName: name,
-        Description: mixed === 'Environment' ? 'changed' : 'probe',
-        Regions: [this.region],
+        Description: mixed === 'Environment' || phase === 'rollback' ? 'changed' : 'probe',
+        // AWS keeps the regions when the template drops them, and clears the scope.
+        Regions: phase === 'untagged' ? undefined : [this.region],
+        EnvironmentScope: mixed === 'Environment' ? 'SINGLE_ACCOUNT' : undefined,
         Tags: tagsOf('Environment'),
       }),
     ];
