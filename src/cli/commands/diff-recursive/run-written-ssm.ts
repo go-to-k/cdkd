@@ -1,3 +1,4 @@
+import { dynamicReferenceTokens } from '../../../deployment/secret-redaction.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { withDependencyStacks } from '../deploy/dependency-closure.js';
 import { indexNestedChildTemplates, readNestedTemplate } from './nested-template.js';
@@ -12,6 +13,8 @@ interface SsmMentions {
   readonly writers: string[];
   readonly resources: string[];
   readonly computedName: boolean;
+  /** Each name a custom resource passes to `putParameter`, split at its computed values. */
+  readonly computedCustomNames: string[][];
 }
 
 const CUSTOM_WRITER_TYPES: ReadonlySet<string> = new Set([
@@ -23,6 +26,7 @@ function scanTemplates(templates: Iterable<CloudFormationTemplate>): SsmMentions
   const writers: string[] = [];
   const resources: string[] = [];
   let computedName = false;
+  const computedCustomNames: string[][] = [];
   for (const template of templates) {
     for (const resource of Object.values(template.Resources ?? {})) {
       const text = JSON.stringify(resource) ?? '';
@@ -34,10 +38,63 @@ function scanTemplates(templates: Iterable<CloudFormationTemplate>): SsmMentions
         writers.push(JSON.stringify(name) ?? '');
       } else if (type.startsWith('Custom::') || CUSTOM_WRITER_TYPES.has(type)) {
         writers.push(text);
+        if (/putParameter/i.test(text)) {
+          computedCustomNames.push(...computedPutParameterNames(resource.Properties));
+        }
       }
     }
   }
-  return { writers, resources, computedName };
+  return { writers, resources, computedName, computedCustomNames };
+}
+
+/** Stands for a computed value: a noncharacter, so no template text holds it. */
+const COMPUTED = '\uffff';
+
+/** An `AwsCustomResource` holds its call as JSON text, joined around each computed value. */
+function* computedPutParameterNames(
+  properties: Record<string, unknown> | undefined
+): Generator<string[]> {
+  // `Delete` never runs before a reader of the same deploy.
+  for (const value of [properties?.['Create'], properties?.['Update']]) {
+    const call = renderComputed(value);
+    if (!/"action":"putParameter(?:Command)?"/i.test(call)) continue;
+    for (const [, text = ''] of call.matchAll(/"Name":"([^"]*)"/g)) {
+      let name = text.replaceAll('PHYSICAL:RESOURCEID:', COMPUTED);
+      for (const token of dynamicReferenceTokens(name)) name = name.replace(token, COMPUTED);
+      yield name.split(COMPUTED);
+    }
+  }
+}
+
+function renderComputed(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object') return COMPUTED;
+  const { 'Fn::Join': join, 'Fn::Sub': sub } = value as Record<string, unknown>;
+  if (Array.isArray(join) && typeof join[0] === 'string' && Array.isArray(join[1])) {
+    return join[1].map(renderComputed).join(join[0]);
+  }
+  const [text, variables] = (Array.isArray(sub) ? sub : [sub]) as [unknown, unknown?];
+  if (typeof text !== 'string') return COMPUTED;
+  const bound = new Map(Object.entries(variables ?? {}));
+  return text.replace(/\$\{([^!}][^}]*)\}/g, (_match, name: string) =>
+    renderComputed(bound.get(name))
+  );
+}
+
+/** A wildcard match in linear time: a regular expression could backtrack between the parts. */
+function canResolveTo(parts: readonly string[], name: string): boolean {
+  if (parts.length === 1) return parts[0] === name;
+  const first = parts[0] ?? '';
+  const last = parts.at(-1) ?? '';
+  const end = name.length - last.length;
+  if (first.length > end || !name.startsWith(first) || !name.endsWith(last)) return false;
+  let at = first.length;
+  for (const part of parts.slice(1, -1)) {
+    const found = name.indexOf(part, at);
+    if (found === -1) return false;
+    at = found + part.length;
+  }
+  return at <= end;
 }
 
 /**
@@ -58,8 +115,16 @@ export function templatesMayWriteSsm(load: () => Iterable<CloudFormationTemplate
     ).replace(/:[^:/]+$/, '');
     const asSpelled = mentionOf(name);
     if (found.resources.some((text) => asSpelled.test(text))) return true;
-    // SSM treats `x` and `/x` as one parameter, and an ARN spells both the same way. A bare word
-    // is too common to look for outside a writer.
+    // SSM treats `x` and `/x` as one parameter, and an ARN spells both the same way.
+    const spellings = /^\/?[^/]+$/.test(name)
+      ? [name.replace(/^\//, ''), `/${name.replace(/^\//, '')}`]
+      : [name];
+    if (
+      found.computedCustomNames.some((computed) => spellings.some((s) => canResolveTo(computed, s)))
+    ) {
+      return true;
+    }
+    // A bare word is too common to look for outside a writer.
     if (!/^\/[^/]+$/.test(name)) return false;
     const bare = mentionOf(name.slice(1));
     return found.writers.some((text) => bare.test(text));
