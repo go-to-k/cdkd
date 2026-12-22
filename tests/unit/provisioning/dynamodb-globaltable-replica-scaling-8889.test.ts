@@ -1001,12 +1001,15 @@ describe('any run of updates with refused scaling calls (generated)', () => {
           if ((context.unsettledProperties?.size ?? 0) > 0) await run(templateOf(last));
           expect(context.unsettledProperties?.size ?? 0).toBe(0);
           const settled = [...aws.targets.keys()].sort();
-          // The first table's own write targets are not this run's to make.
+          // No step makes or drops a table's own write target or a replica: examples above cover them.
           const made = declared(last).filter((key) => !key.endsWith('table Write'));
           expect(settled.filter((key) => !key.endsWith('table Write'))).toEqual(made);
         }
       ),
-      { numRuns: 150 }
+      {
+        seed: Number(process.env['CDKD_PBT_SEED'] ?? 8889),
+        numRuns: Number(process.env['CDKD_PBT_RUNS'] ?? 150),
+      }
     );
   });
 });
