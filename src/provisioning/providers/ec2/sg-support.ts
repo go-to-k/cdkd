@@ -7,6 +7,7 @@ import type { ResourceState } from '../../../types/state.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { markNonRetryable, THROTTLING_ERROR_NAMES } from '../../../deployment/retryable-errors.js';
 import { scalarText } from '../../comparable-scalars.js';
+import { errorCode, isConnectTimeout, neverReachedAws } from '../../never-reached-aws.js';
 import {
   SG_RULE_ID_PATTERN,
   cfnIngressPortValue,
@@ -14,6 +15,7 @@ import {
   sgCidrKey,
   sgProtocolKey,
 } from '../../sg-rule-identity.js';
+export { isConnectTimeout };
 export { sgCidrKey } from '../../sg-rule-identity.js';
 
 export { SG_RULE_ID_PATTERN, cfnIngressPortValue, recordedSgRuleId, sgProtocolKey };
@@ -404,41 +406,12 @@ export function descriptionKey(value: unknown): string {
 export const AUTHORIZE_SOCKET_RESENDS = 2;
 export const AUTHORIZE_SOCKET_RESEND_DELAY_MS = 500;
 
-const NEVER_CONNECTED_SOCKET_CODES: ReadonlySet<string> = new Set([
-  'ECONNREFUSED',
-  'ENOTFOUND',
-  'EHOSTUNREACH',
-  'ENETUNREACH',
-  'EAI_AGAIN',
-]);
-
 const RESENDABLE_SOCKET_CODES: ReadonlySet<string> = new Set([
   'ECONNRESET',
   'EPIPE',
   'ETIMEDOUT',
   'EADDRNOTAVAIL',
 ]);
-
-function errorCode(error: unknown): unknown {
-  return (error as { code?: unknown } | null)?.code;
-}
-
-export function isConnectTimeout(error: unknown): boolean {
-  const e = error as { name?: unknown; code?: unknown; message?: unknown } | null;
-  return (
-    e?.name === 'TimeoutError' &&
-    e.code === undefined &&
-    typeof e.message === 'string' &&
-    e.message.includes('did not establish a connection')
-  );
-}
-
-function neverReachedAws(error: unknown): boolean {
-  if (isConnectTimeout(error)) return true;
-  const code = errorCode(error);
-  if (typeof code === 'string' && NEVER_CONNECTED_SOCKET_CODES.has(code)) return true;
-  return (error as { name?: unknown } | null)?.name === 'CredentialsProviderError';
-}
 
 export function isResendableSocketFailure(error: unknown): boolean {
   if (isConnectTimeout(error)) return false;

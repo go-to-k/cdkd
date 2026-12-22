@@ -260,6 +260,10 @@ export async function finishUpdate(
   }
   // Compute before the witness restores the previous side's plaintext; an unconfirmed fresh NoEcho
   // value counts as changed.
+  const moved = (key: string): boolean =>
+    movedAsWritten(key) ||
+    (!confirmedPaths.has(key) && (pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0));
+  const unmovedUnsettledProperties = new Set([...unsettledNames].filter((key) => !moved(key)));
   const changedProperties = new Set(
     [
       ...new Set([
@@ -268,13 +272,7 @@ export async function finishUpdate(
         ...Object.keys(resolvedProps),
         ...unsettledNames,
       ]),
-    ].filter(
-      (key) =>
-        unsettledNames.has(key) ||
-        movedAsWritten(key) ||
-        (!confirmedPaths.has(key) &&
-          (pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0))
-    )
+    ].filter((key) => unsettledNames.has(key) || moved(key))
   );
   const noEchoOnlyChangedProperties = new Set(
     [...changedProperties].filter(
@@ -308,6 +306,7 @@ export async function finishUpdate(
       currentPropsAsWritten: previousForProvider,
       changedProperties,
       noEchoOnlyChangedProperties,
+      unmovedUnsettledProperties,
       currentResource,
       dependencies,
       desiredForSkipCheckAsWritten,

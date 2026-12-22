@@ -76,6 +76,7 @@ import {
   owedDeleteContext,
 } from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
+import { namesToConfirm, unmovedInReplay } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 
 /**
@@ -564,6 +565,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           // What either record names unsettled is converged against AWS, since the record built
           // below clears it.
           ...converge,
+          ...unmovedInReplay(converge.unsettledProperties, currentProps, desiredProps),
           unsettledRecordedValues: recordedUnsettledValues(current.properties, converge.unsettledProperties, current.awsReadRecordedKeys), // prettier-ignore
           unsettledForwardValues: op.forwardUnsettledValues,
           typedPayloadLeaves: restored.typedPayloadLeaves,
@@ -629,7 +631,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       physicalId: stateResources[op.logicalId]!.physicalId,
       resourceType: op.resourceType,
       recordedProperties: current.properties ?? {},
-      names: converge.unsettledProperties ?? new Set(),
+      names: namesToConfirm(converge.unsettledProperties, revertResult),
       desired: desiredProps ?? {},
       ...(converge.unsettledItems !== undefined && {
         attemptedItems: itemsNotReported(converge.unsettledItems, revertResult),

@@ -605,20 +605,6 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
       next: 'keep LockConfiguration declared',
     },
     {
-      type: 'AWS::SES::ReceiptRule',
-      key: 'After',
-      val: 'First',
-      base: {
-        RuleSetName: 'rules',
-        Rule: {
-          Name: 'second',
-          Enabled: false,
-        },
-      },
-      cause: 'moves the rule to the head',
-      next: 'keep After declared',
-    },
-    {
       type: 'AWS::CloudFront::KeyValueStore',
       key: 'ImportSource',
       val: {

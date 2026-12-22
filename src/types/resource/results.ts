@@ -60,6 +60,8 @@ interface ResourceUpdateResultBase
    * recorded one, so an empty list says that nothing is left of it.
    */
   leftUnsettledItems?: Readonly<Record<string, readonly string[]>>;
+  /** Lists the provider saw AWS hold although AWS reads them back with entries nobody sent. */
+  confirmedLists?: readonly string[];
   /** Never include a value. */
   withheld?: ReadonlyArray<{ path: string; reason: string }>;
 }
