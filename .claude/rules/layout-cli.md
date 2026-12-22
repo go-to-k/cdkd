@@ -142,7 +142,9 @@ Index of every area: [code-layout.md](code-layout.md).
   never touched). It scans EVERY state file and pending rollback journal in the bucket for asset
   references (`STACK_OBJECT_ASSET_SOURCES` in `state-file-keys.ts`, shared with
   bootstrap --destroy's in-use check);
-  guards are lock.json and malformed-state aborts, the `--older-than` age
+  guards are lock.json and malformed-state aborts, a scan a deploy or rollback
+  overlapped (`unsettledDuringScan`: locks, or a source's ETag, across two
+  listings), the `--older-than` age
   guard (default 30d, inclusive-KEEP at the boundary) and `ExpectedBucketOwner`
   on every S3 call. It shares `state-file-keys.ts` with `bootstrap-destroy.ts` so
   the two commands' state discovery cannot drift. It also sweeps abandoned
