@@ -40,6 +40,7 @@ import {
   isMarkedNonRetryable,
   isRetryableTransientError,
 } from '../../../src/deployment/retryable-errors.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 import {
   RecordedIdentityError,
@@ -62,6 +63,8 @@ let refuse: (call: string) => Error | undefined;
 let protection: boolean;
 let replica: boolean;
 let deleted: boolean;
+/** The status of the table's index, one per read of the table (the last one repeats). */
+let indexStatus: string[];
 
 const gone = (): Error =>
   new ResourceNotFoundException({ message: 'Requested resource not found', $metadata: {} });
@@ -79,6 +82,7 @@ beforeEach(() => {
   protection = false;
   replica = true;
   deleted = false;
+  indexStatus = [];
   warnSpy.mockReset();
   vi.useFakeTimers({ toFake: ['setTimeout'] });
   ddbSend.mockReset().mockImplementation(async (command: Command, region: string) => {
@@ -96,6 +100,7 @@ beforeEach(() => {
     if (name !== 'DescribeTable') return {};
     if (region === WEST ? !replica : deleted) throw gone();
     const id = ids.length > 1 ? ids.shift() : ids[0];
+    const status = indexStatus.length > 1 ? indexStatus.shift() : indexStatus[0];
     return {
       Table: {
         TableName: NAME,
@@ -103,6 +108,7 @@ beforeEach(() => {
         TableArn: `arn:aws:dynamodb:${region}:0:table/${NAME}`,
         ...(region === WEST ? { TableId: 'id-of-the-replica' } : id !== undefined && { TableId: id }),
         DeletionProtectionEnabled: protection,
+        ...(status && { GlobalSecondaryIndexes: [{ IndexName: 'gsi1', IndexStatus: status }] }),
         Replicas: replica ? [{ RegionName: WEST, ReplicaStatus: 'ACTIVE' }] : [],
       },
     };
@@ -183,6 +189,113 @@ describe('a GlobalTable delete compares the recorded TableId', () => {
       expect(flipWarnings()).toEqual([]);
     }
   );
+
+  it.each<[string, DeleteContext]>([
+    ['a recorded id', recorded()],
+    ['a record without an id', { expectedRegion: 'us-east-1' }],
+  ])('a table that takes the name while a replica goes is not deleted (%s)', async (_l, context) => {
+    const answer = ddbSend.getMockImplementation()!;
+    ddbSend.mockImplementation(async (command: Command, region: string) => {
+      if (!replica) ids = [THEIRS];
+      return answer(command, region);
+    });
+    const error = await failure(context);
+    expect(error).toBeInstanceOf(RecordedIdentityError);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(isMarkedNotGone(error)).toBe(true);
+    expect(error.message).toContain('Another DynamoDB table took the name');
+    expect(error.message).not.toMatch(/id-recorded|id-of-another/);
+    expect(deleted).toBe(false);
+    expect(sent.filter((call) => /Scal.* us-east-1/.test(call))).toEqual([]);
+  });
+
+  it.each([
+    [recorded(), false],
+    [{ expectedRegion: 'us-east-1' }, true],
+  ])('a failed read after a replica went stops only a delete by id (%o)', async (context, goes) => {
+    let dropped = false;
+    refuse = (call) => {
+      if (call.startsWith('DeleteTable')) return undefined;
+      if (dropped && call === 'DescribeTable us-east-1' && !deleted)
+        return awsError('InternalServerError');
+      dropped ||= call === 'DescribeTable us-west-2' && !replica;
+      return undefined;
+    };
+    await destroy(context).catch(() => {});
+    expect(deleted).toBe(goes);
+  });
+
+  it('a table deleted by hand while a replica goes is not deleted by name', async () => {
+    const answer = ddbSend.getMockImplementation()!;
+    ddbSend.mockImplementation(async (command: Command, region: string) => {
+      if (!replica) deleted = true;
+      return answer(command, region);
+    });
+    await destroy(recorded());
+    expect(sent).not.toContain('DeleteTable us-east-1');
+  });
+
+  it('a table that takes the name while a refused DeleteTable waits is not deleted', async () => {
+    replica = false;
+    indexStatus = ['ACTIVE'];
+    refuse = (call) => {
+      if (!call.startsWith('DeleteTable')) return undefined;
+      ids = [THEIRS];
+      refuse = () => undefined;
+      return awsError(
+        'ResourceInUseException',
+        'Cannot delete table while indexes are being created, updated, or deleted.'
+      );
+    };
+    const error = await failure(recorded());
+    expect(error.message).toContain('Another DynamoDB table took the name');
+    expect(deleted).toBe(false);
+  });
+
+  it('a deadline that passes during the read turns no protection off', async () => {
+    protection = true;
+    const answer = ddbSend.getMockImplementation()!;
+    ddbSend.mockImplementation(async (command: Command, region: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 4_000));
+      return answer(command, region);
+    });
+    let inner: Promise<Error> | undefined;
+    const outer = withResourceDeadline(
+      () => {
+        inner = failure(recorded({ removeProtection: true }));
+        return inner;
+      },
+      {
+        warnAfterMs: 1_000,
+        timeoutMs: 3_000,
+        logicalId: 'T',
+        resourceType: TYPE,
+        region: 'us-east-1',
+        operation: 'DELETE',
+        onTimeout: (elapsedMs: number) => new Error(`timed out after ${elapsedMs}`),
+      }
+    );
+    await expect(outer).rejects.toThrow('timed out');
+    await inner;
+    expect(describes()).toBe(1);
+    expect(writes()).toEqual([]);
+  });
+
+  it('a table that takes the name while an index settles is not deleted', async () => {
+    replica = false;
+    indexStatus = ['CREATING', 'ACTIVE'];
+    ids = [OURS, THEIRS];
+    const error = await failure(recorded());
+    expect(error.message).toContain('Another DynamoDB table took the name');
+    expect(deleted).toBe(false);
+  });
+
+  it('a table with no replica and no unsettled index is read no second time', async () => {
+    replica = false;
+    indexStatus = ['ACTIVE'];
+    await destroy(recorded());
+    expect(sent.slice(0, sent.indexOf('DeleteTable us-east-1')).filter((c) => c === 'DescribeTable us-east-1')).toHaveLength(1);
+  });
 
   it('a stale first read is read again, and the table is deleted', async () => {
     ids = [THEIRS, OURS];

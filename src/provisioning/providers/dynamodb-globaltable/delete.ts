@@ -46,6 +46,8 @@ import {
 } from './capacity.js';
 import { protectedDeleteMessage } from './protection-preflight.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { markNotGone } from '../../not-gone.js';
+import { isUsableIdentityValue } from '../../../deployment/recorded-identity-attributes.js';
 import { readRecordedTable } from '../dynamodb-recorded-table.js';
 import { replicaTeardownPlan } from './delete-replicas.js';
 import { declaredIndexTargets, owedAtDelete } from './scaling-leftovers.js';
@@ -182,6 +184,7 @@ export async function deleteGlobalTableResource(
     }
   }
 
+  if (identityRead) throwIfDeadlineExpired();
   let beforeFlipId: string | undefined;
   if (context?.removeProtection === true && alreadyGone === undefined) {
     try {
@@ -295,6 +298,32 @@ export async function deleteGlobalTableResource(
       );
     }
   };
+  // After a wait, another table can hold the name.
+  const confirmSameTable = async (): Promise<void> => {
+    const expected = preDeleteTable?.TableId;
+    if (!isUsableIdentityValue(expected)) return;
+    let current: DescribeTableCommandOutput;
+    try {
+      current = await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: physicalId }));
+    } catch (error) {
+      // Without a recorded id the delete goes by name, whatever a failed read says.
+      if (!identityRead) return;
+      if (error instanceof ResourceNotFoundException) alreadyGone = error;
+      throw error;
+    }
+    if (current.Table?.TableId === expected) return;
+    keepProtectionOff();
+    throw markNonRetryable(
+      markNotGone(
+        new RecordedIdentityError(
+          'Another DynamoDB table took the name while cdkd was removing the replicas or waiting for the indexes. It was not deleted. Check which table holds the name before retrying.',
+          resourceType,
+          logicalId,
+          physicalId
+        )
+      )
+    );
+  };
   try {
     if (alreadyGone) throw alreadyGone;
     // After a protection flip the first read is stale.
@@ -303,6 +332,7 @@ export async function deleteGlobalTableResource(
       (await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: physicalId })));
     const replicas = describe.Table?.Replicas ?? [];
     preDeleteTable = describe.Table;
+    const replicasBefore = replicas.filter((r) => r.RegionName !== currentRegion).length;
     if (beforeFlipId && preDeleteTable?.TableId !== beforeFlipId) {
       flip.flippedOffByThisRun = false;
       throw markNonRetryable(
@@ -432,6 +462,7 @@ export async function deleteGlobalTableResource(
         }
       }
     }
+    if (replicasBefore > 0) await confirmSameTable();
     const localAsClient = await this.getLocalAutoScalingClient();
     await this.applyAutoScalingDiff(
       physicalId,
@@ -511,6 +542,7 @@ export async function deleteGlobalTableResource(
         budget,
         ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
       });
+      await confirmSameTable();
     }
     await deleteTableWithIndexBusyRetry({
       logicalId,
@@ -523,14 +555,16 @@ export async function deleteGlobalTableResource(
         await this.dynamoDBClient.send(new DeleteTableCommand({ TableName: physicalId }));
         flip.deleteAccepted = true;
       },
-      reArm: () =>
-        this.waitForIndexesActive(physicalId, logicalId, {
+      reArm: async () => {
+        await this.waitForIndexesActive(physicalId, logicalId, {
           maxAttempts: VECTOR_INDEX_BUSY_REARM_MAX_ATTEMPTS,
           shortCapUnlessVectorBusy: DELETE_INDEX_BUSY_REARM_MAX_ATTEMPTS,
           proceedNote: DELETE_INDEX_WAIT_PROCEED_NOTE,
           budget,
           ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
-        }),
+        });
+        await confirmSameTable();
+      },
       protectionFlip: flip,
       confirmTagRetry: confirmTableForRetry(
         this.dynamoDBClient,
