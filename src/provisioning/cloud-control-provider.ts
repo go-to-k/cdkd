@@ -11,6 +11,11 @@ import {
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { getLogger } from '../utils/logger.js';
 import { JsonPatchGenerator } from './json-patch-generator.js';
+import {
+  CLASSIC_ELB_RESOURCE_TYPE,
+  attachmentsFingerprint,
+  classicElbPoliciesShown,
+} from './cloud-control/elb-classic-policy-detach.js';
 import type { ApiGatewayV2Reimport } from './apigwv2-body-import-patch.js';
 import type { MaskerFn } from './masked-retry-logger.js';
 import type { DeleteContext, RegionCheckPhase } from './region-check.js';
@@ -595,6 +600,40 @@ export class CloudControlProvider implements ResourceProvider {
 
   ccClientRegion(): Promise<string | undefined> {
     return ccClientRegion.call(this);
+  }
+
+  /** Classic ELB attachments a settle confirmed with ELB, by physical id; read once. */
+  private readonly classicElbAttachmentsHeld = new Map<string, string>();
+
+  noteClassicElbAttachmentsHeld(
+    physicalId: string,
+    desired: Record<string, unknown> | undefined
+  ): void {
+    if (desired === undefined) this.classicElbAttachmentsHeld.delete(physicalId);
+    else this.classicElbAttachmentsHeld.set(physicalId, attachmentsFingerprint(desired));
+  }
+
+  /**
+   * The read model cannot show a Classic ELB policy's ports, so `Policies` counts as held only
+   * where this provider's own settle just confirmed the attachments with ELB.
+   */
+  unsettledValueSettled(
+    resourceType: string,
+    name: string,
+    desired: Record<string, unknown>,
+    _live: unknown,
+    liveProperties?: Record<string, unknown>,
+    physicalId?: string
+  ): boolean | undefined {
+    if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || name !== 'Policies') return undefined;
+    if (physicalId === undefined) return undefined;
+    const confirmed = this.classicElbAttachmentsHeld.get(physicalId);
+    this.classicElbAttachmentsHeld.delete(physicalId);
+    if (confirmed !== attachmentsFingerprint(desired)) return undefined;
+    // The settle already judged the extra live policies against the previous side.
+    return (
+      liveProperties !== undefined && classicElbPoliciesShown(desired, liveProperties, () => true)
+    );
   }
 
   getResourceState(
