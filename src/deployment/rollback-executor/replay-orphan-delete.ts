@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../state/unsettled-properties.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import {
   noteRolledBackCreate,
@@ -237,6 +238,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
         recordedNoEchoLeaves: stateResources[op.logicalId]?.noEchoLeaves,
         recordedTypedPayloadLeaves: stateResources[op.logicalId]?.typedPayloadLeaves,
         recordedCustomResourceStackId: stateResources[op.logicalId]?.customResourceStackId,
+        ...owedDeleteContext(stateResources[op.logicalId]),
         maskSecrets: mask,
       })
     );

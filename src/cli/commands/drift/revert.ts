@@ -27,6 +27,7 @@ import {
   withoutUnsettledProperties,
   unsettledPropertiesOf,
   unsettledItemsField,
+  unsettledItemsOf,
 } from '../../../state/unsettled-properties.js';
 import { secretNamePrintingBag } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
@@ -523,7 +524,11 @@ export async function runRevert(
             const left = unsettledPropertiesOf(settled);
             const before = unsettledPropertiesOf(existing);
             if ([...before].some((name) => !left.has(name))) settledCount++;
-            if ([...left].some((name) => !before.has(name))) leftCount++;
+            const itemsBefore = unsettledItemsOf(existing);
+            const newItem = [...unsettledItemsOf(settled)].some(([path, items]) =>
+              [...items].some((item) => itemsBefore.get(path)?.has(item) !== true)
+            );
+            if (newItem || [...left].some((name) => !before.has(name))) leftCount++;
           }
           let recordedCount = 0;
           const liveByLogicalId = new Map<string, Record<string, unknown>>();
