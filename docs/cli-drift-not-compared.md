@@ -259,7 +259,7 @@ of the report.
 | A name with the stack-name prefix | It is the same name. |
 | An IAM user's `PasswordResetRequired` cleared where the template sets `true` | IAM clears it when the user sets a new password at sign-in. The reverse is still drift. |
 | An IAM user's `PasswordResetRequired` where the template's `LoginProfile` does not set it | The template does not manage it: a deploy leaves it as it is, as CloudFormation does, and IAM clears it at sign-in. |
-| An allow-all IPv6 egress rule (`::/0`, no description) on a security group that allows all IPv4 egress (the CDK `allowAllOutbound` default) and declares no IPv6 range or prefix list for egress | AWS adds the rule by itself when the group's VPC gains an IPv6 block. CloudFormation leaves it too. `--revert` keeps it. |
+| An allow-all IPv6 egress rule (`::/0`, no description) on a security group that allows all IPv4 egress (the CDK `allowAllOutbound` default) and declares no IPv6 range, prefix list or ICMPv6 rule for egress | AWS adds the rule by itself when the group's VPC gains an IPv6 block. CloudFormation leaves it too. `--revert` keeps it. |
 | A Glue view's SQL in a representation other than `SPARK`, and every `ValidationConnection` | AWS returns an `ATHENA` view's SQL rewritten and no connection. `--revert` leaves such a view as it is, and refuses to put back one whose definition drifted. |
 
 ### Keys recorded empty
