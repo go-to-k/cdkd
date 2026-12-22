@@ -180,7 +180,8 @@ function keptNamesOf(
   change: ResourceChange,
   oldResourceType: string,
   resourceType: string,
-  replace: boolean
+  replace: boolean,
+  pending?: ReadonlySet<PropertyChange>
 ): {
   keptNames: { path: string; name: string }[];
   keptNameList: string;
@@ -189,7 +190,9 @@ function keptNamesOf(
   const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
   const keptNames = replacing.flatMap((pc) => {
     const name = SPEC_REPLACEMENT_CFN_KEEPS_NAME.get([oldResourceType, pc.path].join('#'));
-    return name === undefined || replacing.some((other) => other.path === name)
+    return name === undefined ||
+      pending?.has(pc) === true ||
+      replacing.some((other) => other.path === name)
       ? []
       : [{ path: pc.path, name }];
   });
@@ -251,10 +254,15 @@ export function refuseStatefulPropertyReplacement(
       change,
       oldResourceType,
       resourceType,
-      deps.replace
+      deps.replace,
+      pending
     );
     const ifPendingKept =
-      pending === undefined || pending.size === 0 || keptNames.length > 0 || declaredName
+      pending === undefined ||
+      pending.size === 0 ||
+      keptNames.length > 0 ||
+      declaredName !== undefined ||
+      (deps.replace && replaceFreesKeptName(resourceType))
         ? undefined
         : keptNamesOf(
             {
@@ -265,7 +273,11 @@ export function refuseStatefulPropertyReplacement(
             resourceType,
             deps.replace
           );
-    const pendingName = ifPendingKept?.keptNameList || ifPendingKept?.declaredName;
+    const keptIfUnmoved = ifPendingKept?.keptNameList || ifPendingKept?.declaredName;
+    // Not a pending scope of the name (a CodeArtifact domain): the name itself is known then.
+    const pendingName = [...(pending ?? [])].some((pc) => pc.path === keptIfUnmoved?.split('.')[0])
+      ? keptIfUnmoved
+      : undefined;
     const leftovers = STATEFUL_REPLACE_LEFTOVERS.get(oldResourceType);
     // markNonRetryable: the message embeds a template-controlled logical id that
     // substring-matching retry classifiers read.
@@ -287,9 +299,8 @@ export function refuseStatefulPropertyReplacement(
               ? safeMsg`CloudFormation was measured replacing it on a ${keptNames.map((k) => k.path).join(' / ')} change, and failing that replacement on the ${keptNameList} it keeps: it replaces only when the name changes too. `
               : '') +
             (pendingName
-              ? safeMsg`Its new ${pendingName} is not known before the deploy: if it stays the ` +
-                safeMsg`same, the replacement collides with the old resource, so change ` +
-                safeMsg`${pendingName} as well. `
+              ? safeMsg`cdkd cannot tell yet whether ${pendingName} changes: if it stays the same, ` +
+                safeMsg`the replacement collides with the old resource, so change ${pendingName} as well. `
               : '') +
             (leftovers !== undefined ? safeMsg`On a replacement, ${leftovers}. ` : '') +
             (protection

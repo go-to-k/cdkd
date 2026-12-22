@@ -540,7 +540,7 @@ describe('findStatefulTemplateReplacementRefusals - what a pending row says', ()
   });
   const pendingRow = (path: string) =>
     row(path, { newValue: { 'Fn::GetAtt': ['P', 'X'] }, replacementPropagated: true });
-  const COLLIDES = /Its new (\w+) is not known before the deploy: if it stays the same/;
+  const COLLIDES = /cannot tell yet whether (\w+) changes: if it stays the same/;
 
   it('names only the proven row as changed', () => {
     const text = messageOf('AWS::StepFunctions::StateMachineVersion', [
@@ -558,6 +558,30 @@ describe('findStatefulTemplateReplacementRefusals - what a pending row says', ()
     expect(COLLIDES.exec(messageOf(type, [row(path), pendingRow(name)]))?.[1]).toBe(name);
     // Both proven: the name moves, so nothing collides.
     expect(messageOf(type, [row(path), row(name)])).not.toMatch(COLLIDES);
+    // `--replace` deletes the old holder first.
+    expect(messageOf(type, [row(path), pendingRow(name)], true)).not.toMatch(COLLIDES);
+  });
+
+  it('warns when only the recorded name is unreadable', () => {
+    const text = messageOf('AWS::DynamoDB::Table', [
+      row('KeySchema'),
+      row('TableName', { oldValue: '{{resolve:ssm:/name}}' }),
+    ]);
+    expect(COLLIDES.exec(text)?.[1]).toBe('TableName');
+  });
+
+  it('does not call a known name undecided for its pending scope', () => {
+    const text = messageOf('AWS::CodeArtifact::Repository', [
+      row('DomainOwner'),
+      pendingRow('DomainName'),
+      row('RepositoryName', { newValue: 'a', requiresReplacement: false }),
+    ]);
+    expect(text).not.toMatch(COLLIDES);
+  });
+
+  it('credits no measured replacement to a pending row', () => {
+    const text = messageOf('AWS::SageMaker::Domain', [row('AuthMode'), pendingRow('VpcId')]);
+    expect(text).not.toContain('VpcId');
   });
 });
 

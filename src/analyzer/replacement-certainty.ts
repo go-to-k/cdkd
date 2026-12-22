@@ -29,7 +29,7 @@ export function updateReplacesForCertain(
   return (change.propertyChanges ?? []).some(isCertainReplacement);
 }
 
-/** The row compares the template with the record, with no value the deploy has yet to settle. */
+/** By the row's flags alone: its values may still hold a mask, a reference or an intrinsic. */
 export function isPlainTemplateDiffRow(pc: PropertyChange): boolean {
   return (
     pc.replacementPropagated !== true &&

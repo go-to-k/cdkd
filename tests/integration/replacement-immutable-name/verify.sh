@@ -250,7 +250,7 @@ CDKD_TEST_MIXED=true node "${LOCAL_DIST}" diff "${STACK}" \
   || { echo "FAIL: cdkd diff exited non-zero in Phase 1c" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
 grep -q 'cdkd deploy refuses this stateful replacement at its plan, before any change' "${MIXED_LOG}" \
   || { echo "FAIL: Phase 1c diff did not warn about the stateful refusal" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
-SMVERSION_ROWS="$(grep -A12 'SMVersion' "${MIXED_LOG}")"
+SMVERSION_ROWS="$(grep -A12 'SMVersion' "${MIXED_LOG}" || true)"
 { grep -qF -- '- Description: [requires replacement]' <<<"${SMVERSION_ROWS}" \
   && grep -qF -- '- StateMachineRevisionId: [may require replacement]' <<<"${SMVERSION_ROWS}"; } \
   || { echo "FAIL: Phase 1c diff shows no proven Description beside a pending StateMachineRevisionId" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
