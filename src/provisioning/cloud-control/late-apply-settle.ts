@@ -185,7 +185,8 @@ export async function confirmLateApplyRevert(
   // A live policy the previous sides never named is kept by the update too (out-of-band).
   const previouslyManaged = previouslyManagedNames(
     classicElbPreviousSides(input.previous, context),
-    { ...desired }
+    { ...desired },
+    false
   );
   const bound = boundMs(input.resourceType, replaying);
   const now = input.now ?? Date.now;
@@ -222,7 +223,12 @@ export async function confirmLateApplyRevert(
                   live[name]
                 )
               : elbPolicies(name)
-                ? !classicElbPoliciesShown({ ...desired }, live, (n) => !previouslyManaged.has(n))
+                ? !classicElbPoliciesShown(
+                    { ...desired },
+                    live,
+                    (n) => !previouslyManaged.has(n),
+                    previouslyManaged
+                  )
                 : removals.has(name)
                   ? !showsRemoved(input.resourceType, name, live[name], context)
                   : !showsSent(input.resourceType, name, desired[name], live, context)

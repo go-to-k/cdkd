@@ -179,7 +179,8 @@ function spellingOf(policy: Bag): string {
 export function classicElbPoliciesShown(
   desired: Bag,
   live: Bag,
-  tolerated: (name: string) => boolean = () => false
+  tolerated: (name: string) => boolean = () => false,
+  managed: ReadonlySet<string> = new Set()
 ): boolean {
   const want = new Map<string, string>();
   for (const [name, policy] of declaredPolicies(desired)) want.set(name, spellingOf(policy));
@@ -191,7 +192,8 @@ export function classicElbPoliciesShown(
   for (const entry of arrayOf(live['Policies'])) {
     const name = policyName(entry);
     if (name === undefined) continue;
-    if (!want.has(name) && (isDefaultSslPolicy(entry) || tolerated(name))) continue;
+    if (!want.has(name) && ((isDefaultSslPolicy(entry) && !managed.has(name)) || tolerated(name)))
+      continue;
     held.set(name, spellingOf(entry as Bag));
   }
   for (const [key, [attribute, type]] of Object.entries(STICKINESS_ATTRIBUTE)) {
@@ -215,13 +217,21 @@ export function classicElbPoliciesShown(
 }
 
 /**
- * The names the previous sides manage, less the ELB default SSL policy a read-back side lists
- * although no template names it.
+ * The names the previous sides manage; a read-back side also lists ELB's default SSL policy, which
+ * no template names (its shape is indistinguishable from a template SSL policy named like its reference).
  */
-export function previouslyManagedNames(previous: Bag | readonly Bag[], desired: Bag): Set<string> {
+export function previouslyManagedNames(
+  previous: Bag | readonly Bag[],
+  desired: Bag,
+  readBack: boolean
+): Set<string> {
   const declared = declaredPolicies(desired);
   const out = new Set<string>();
   for (const side of Array.isArray(previous) ? previous : [previous]) {
+    if (!readBack) {
+      for (const name of managedNames(side)) out.add(name);
+      continue;
+    }
     const defaults = new Set(
       [...declaredPolicies(side)]
         .filter(([name, entry]) => !declared.has(name) && isDefaultSslPolicy(entry))
@@ -232,6 +242,19 @@ export function previouslyManagedNames(previous: Bag | readonly Bag[], desired: 
   return out;
 }
 
+/** What the previous side manages; a read-back side's default SSL policy only when `recorded` declares it. */
+function previousManagedNames(
+  previous: Bag,
+  desired: Bag,
+  recorded: readonly Bag[] | undefined
+): Set<string> {
+  if (recorded === undefined) return managedNames(previous);
+  return new Set([
+    ...previouslyManagedNames(previous, desired, true),
+    ...recorded.flatMap((side) => [...managedNames(side)]),
+  ]);
+}
+
 /**
  * Whether ELB attaches exactly the template's policies at each port. Names the template never
  * mentions (an HTTPS listener's default SSL policy) are left out of the comparison.
@@ -239,11 +262,12 @@ export function previouslyManagedNames(previous: Bag | readonly Bag[], desired: 
 export function holdsDesiredAttachments(
   desired: Bag,
   live: ClassicElbAttachments,
-  previous: Bag | readonly Bag[] = {}
+  previous: Bag | readonly Bag[] = {},
+  previousReadBack = false
 ): boolean {
   const want = desiredAttachments(desired);
   const managed = new Set<string>([
-    ...previouslyManagedNames(previous, desired),
+    ...previouslyManagedNames(previous, desired, previousReadBack),
     ...managedNames(desired),
     ...[...want.listener.values()].flatMap((names) => [...names]),
   ]);
@@ -339,14 +363,12 @@ export function planClassicElbDetaches(
   live: ClassicElbAttachments,
   options: {
     desiredFromAwsReadback?: boolean | undefined;
-    previousPoliciesReadBack?: boolean | undefined;
+    previousPoliciesReadBack?: readonly Bag[] | undefined;
   } = {}
 ): ClassicElbDetach[] {
   const readback = options.desiredFromAwsReadback === true;
   const managed = new Set([
-    ...(options.previousPoliciesReadBack === true
-      ? previouslyManagedNames(previous, desired)
-      : managedNames(previous)),
+    ...previousManagedNames(previous, desired, options.previousPoliciesReadBack),
     ...managedNames(desired),
   ]);
   const wanted = desiredAttachments(desired);
@@ -419,7 +441,7 @@ export function keepUndeclaredLivePolicies(
   previous: Bag,
   desired: Bag,
   liveModel: Bag,
-  options: { readback?: boolean; previousPoliciesReadBack?: boolean } = {}
+  options: { readback?: boolean; previousPoliciesReadBack?: readonly Bag[] | undefined } = {}
 ): { patch: PatchOp[]; kept: string[] } | undefined {
   const out = [...patch];
   const kept: string[] = [];
@@ -432,15 +454,9 @@ export function keepUndeclaredLivePolicies(
       kept.push(...named(live));
     }
   } else {
-    // A read-back previous side lists ELB's default SSL policy; it stays, as on a deploy.
-    const managedBefore =
-      options.previousPoliciesReadBack === true
-        ? previouslyManagedNames(previous, desired)
-        : undefined;
+    const managedBefore = previousManagedNames(previous, desired, options.previousPoliciesReadBack);
     const declared = new Set([
-      ...[...declaredPolicies(previous).keys()].filter(
-        (name) => managedBefore === undefined || managedBefore.has(name)
-      ),
+      ...[...declaredPolicies(previous).keys()].filter((name) => managedBefore.has(name)),
       ...declaredPolicies(desired).keys(),
     ]);
     const keep = live.filter((entry) =>
@@ -709,8 +725,8 @@ export interface ClassicElbDetachInput {
   properties: Bag;
   previousProperties: Bag;
   desiredFromAwsReadback?: boolean | undefined;
-  /** The previous `Policies` is AWS's read-back (an unsettled `Policies`), so it lists ELB's default SSL policy. */
-  previousPoliciesReadBack?: boolean | undefined;
+  /** Set when the previous `Policies` is AWS's read-back: the template-sourced sides that name what cdkd sent. */
+  previousPoliciesReadBack?: readonly Bag[] | undefined;
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
@@ -751,7 +767,7 @@ export async function prepareClassicElbUpdate(
         ? undefined
         : keepUndeclaredLivePolicies(patch, previousProperties, properties, model, {
             readback: input.desiredFromAwsReadback === true,
-            previousPoliciesReadBack: input.previousPoliciesReadBack === true,
+            previousPoliciesReadBack: input.previousPoliciesReadBack,
           });
     if (rewritten === undefined) {
       markPolicyListsRestated(patch);

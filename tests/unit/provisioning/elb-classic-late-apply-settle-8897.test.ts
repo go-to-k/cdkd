@@ -198,7 +198,8 @@ describe('holdsDesiredAttachments', () => {
         ['80', ['stl']],
       ]),
     };
-    expect(holdsDesiredAttachments(httpsDesired, live, httpsReadModel)).toBe(true);
+    expect(holdsDesiredAttachments(httpsDesired, live, httpsReadModel, true)).toBe(true);
+    expect(holdsDesiredAttachments(httpsDesired, live, httpsReadModel, false)).toBe(false);
   });
 
   it('ignores a policy nobody names (an HTTPS listener default SSL policy)', () => {
@@ -656,14 +657,14 @@ describe('a revert whose previous side is the HTTPS read-back keeps the default 
   };
 
   it('plans no detach of it', () => {
-    const plan = planClassicElbDetaches(previous, httpsDesired, live, { previousPoliciesReadBack: true });
+    const plan = planClassicElbDetaches(previous, httpsDesired, live, { previousPoliciesReadBack: [] });
     expect(plan.flatMap((step) => step.drop)).not.toContain(DEFAULT_SSL);
   });
 
   it('keeps it in the patch, so the handler does not delete it', () => {
     const patch = [{ op: 'replace', path: '/Policies', value: httpsDesired.Policies }];
     const kept = keepUndeclaredLivePolicies(patch, previous, httpsDesired, httpsReadModel, {
-      previousPoliciesReadBack: true,
+      previousPoliciesReadBack: [],
     });
     expect(kept?.kept).toContain(DEFAULT_SSL);
   });
@@ -688,5 +689,57 @@ describe('a deploy whose previous side is the record still removes a policy it d
     const patch = [{ op: 'replace', path: '/Policies', value: [] }];
     const liveModel = { Policies: [{ ...own, LoadBalancerPorts: [] }] };
     expect(keepUndeclaredLivePolicies(patch, previous, desired, liveModel)?.kept ?? []).not.toContain(TLS12);
+  });
+});
+
+describe('a replay whose record declares an SSL policy named like its reference removes it', () => {
+  const own = {
+    PolicyName: TLS12,
+    PolicyType: 'SSLNegotiationPolicyType',
+    Attributes: [{ Name: 'Reference-Security-Policy', Value: TLS12 }],
+    LoadBalancerPorts: ['443'],
+  };
+  const readBack = { Policies: [{ ...own, LoadBalancerPorts: [] }] };
+  const recorded = [{ Policies: [own] }];
+  const desired = { Policies: [] };
+  const live: ClassicElbAttachments = { backend: new Map(), listener: new Map([['443', [TLS12]]]) };
+
+  it('detaches it', () => {
+    const plan = planClassicElbDetaches(readBack, desired, live, { previousPoliciesReadBack: recorded });
+    expect(plan.flatMap((step) => step.drop)).toContain(TLS12);
+  });
+
+  it('leaves it out of the patch', () => {
+    const patch = [{ op: 'replace', path: '/Policies', value: [] }];
+    const kept = keepUndeclaredLivePolicies(patch, readBack, desired, readBack, {
+      previousPoliciesReadBack: recorded,
+    });
+    expect(kept?.kept ?? []).not.toContain(TLS12);
+  });
+
+  it('is not shown removed while AWS still lists it', () => {
+    expect(classicElbPoliciesShown(desired, readBack, () => false, new Set([TLS12]))).toBe(false);
+    expect(classicElbPoliciesShown(desired, readBack)).toBe(true);
+  });
+});
+
+describe('a replay settle removing an SSL policy its record names like its reference', () => {
+  it('is not confirmed while AWS still lists the policy', async () => {
+    const own = {
+      PolicyName: TLS12,
+      PolicyType: 'SSLNegotiationPolicyType',
+      Attributes: [{ Name: 'Reference-Security-Policy', Value: TLS12 }],
+    };
+    const run = input({
+      previous: { ...desired, Policies: [...readModel.Policies, own] },
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Policies']),
+        unsettledRecordedValues: { Policies: [...desired.Policies, own] },
+      },
+      read: async () => ({ ...structuredClone(readModel), Policies: [...readModel.Policies, own] }),
+      attachmentsHeld: async () => true,
+    });
+    await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb.*Policies/);
   });
 });
