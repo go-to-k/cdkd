@@ -114,8 +114,10 @@ trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 LOG="$(mktemp)"
 
-deploy() { # usage: deploy <phase>
-  CRC_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+deploy() { # usage: deploy <phase> [flags...]
+  local phase="$1"
+  shift
+  CRC_PHASE="${phase}" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
 eq() { # usage: eq <description> <got> <want>
   [ "$2" = "$3" ] || { echo "FAIL: $1: got '$2', expected '$3'" >&2; exit 1; }
@@ -156,6 +158,8 @@ DEFAULT_RULES='{"e":[30],"i":[{"prefix":"","sizeLessThan":131072,"trigger":"ON_D
 
 echo "==> Phase 1: deploy every property under test"
 deploy 1 2>&1 | mask
+# The archive has an SDK provider that writes all it declares, so only a flag moves it to Cloud Control.
+deploy 1 --recreate-via-cc-api Archive --force-stateful-recreation 2>&1 | mask
 STATE="$(state_json)"
 for id in Files Connection Archive Location Package; do
   eq "phase 1: the route of ${id}" "$(jq -r --arg id "${id}" '.resources[$id].provisionedBy // "<absent>"' <<<"${STATE}")" cc-api
@@ -181,12 +185,13 @@ eq "phase 1: location key" "$(location_key)" "${KEY_A}"
 echo "    OK: all five on Cloud Control with the declared values live"
 
 echo "==> Phase 2: set the model package's ApprovalDescription by update"
-deploy 2 2>&1 | mask
+deploy 2 --pin-cc-api Archive 2>&1 | mask
 eq "phase 2: ApprovalDescription" "$(approval)" second
 echo "    OK: ApprovalDescription is live"
 
 echo "==> Phase 3: remove the five properties"
-deploy 3 2>&1 | mask
+deploy 3 --pin-cc-api Archive 2>&1 | mask
+eq "phase 3: the route of Archive" "$(state_json | jq -r .resources.Archive.provisionedBy)" cc-api
 eq "phase 3: physical ids" "$(state_json | jq -cS '[.resources | (.Files, .Connection, .Archive, .Location, .Package) | .physicalId]')" "${IDS}"
 eq "phase 3: synchronization rules are AWS's defaults" "$(sync_rules)" "${DEFAULT_RULES}"
 eq "phase 3: connection without its private endpoint" "$(connection_read)" '["AUTHORIZED",false,"cdkd integ","k"]'
@@ -203,7 +208,7 @@ echo "    OK: two resets, one clear and two kept values, as CloudFormation leave
 
 echo "==> Phase 4: add two back beside a failing queue; the rollback removes them again"
 set +e
-deploy 4 >"${LOG}" 2>&1
+deploy 4 --pin-cc-api Archive >"${LOG}" 2>&1
 RC=$?
 set -e
 mask <"${LOG}"
