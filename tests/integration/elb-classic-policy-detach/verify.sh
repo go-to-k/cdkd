@@ -164,7 +164,7 @@ fi
 LB="$(jq -r '.resources.Lb.physicalId' <<<"${STATE_JSON}")"
 expect_attachments "pp|st|pp|st=60" "Phase 1"
 
-echo "==> Phase 1b: a failing update after the detach, then rollback --revert-failed"
+echo "==> Phase 1b: a failing update after the detach, reverted by the automatic rollback"
 BAD_LOG="$(mktemp)"
 if CDKD_TEST_PHASE=bad node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes >"${BAD_LOG}" 2>&1; then
@@ -173,17 +173,22 @@ if CDKD_TEST_PHASE=bad node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${
   exit 1
 fi
 sed 's/^/    | /' "${BAD_LOG}"
-for needle in "detaching Classic ELB policy pp from backend port 80" "NoSuchPolicyType"; do
+for needle in "detaching Classic ELB policy pp from backend port 80" "NoSuchPolicyType" \
+  "reverting what the failed UPDATE of Lb"; do
   if ! grep -qF "${needle}" "${BAD_LOG}"; then
     echo "FAIL: Phase 1b: the failed deploy's output lacks '${needle}'" >&2
     exit 1
   fi
 done
+# go-to-k/cdkd#8897: the revert used to wait 300 s and fail although AWS held the pre-deploy policies.
+for needle in "did not hold the sent" "Rollback failed" "--revert-failed"; do
+  if grep -qF -- "${needle}" "${BAD_LOG}"; then
+    echo "FAIL: Phase 1b: the automatic rollback did not confirm the revert ('${needle}', go-to-k/cdkd#8897)" >&2
+    exit 1
+  fi
+done
 rm -f "${BAD_LOG}"
-# The handler deletes the detached pp and detaches st before it refuses the nonexistent type.
-expect_attachments "|||st=60" "Phase 1b (after the failed update)"
-node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-expect_attachments "pp|st|pp|st=60" "Phase 1b"
+expect_attachments "pp|st|pp|st=60" "Phase 1b (after the automatic rollback)"
 
 echo "==> Phase 2: an unattached policy added"
 deploy_phase add

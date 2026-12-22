@@ -20,6 +20,13 @@ import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
 import { showsMeasuredRemovedShape } from '../cc-read-only-removal-proof.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
+import {
+  CLASSIC_ELB_RESOURCE_TYPE,
+  buildClassicElbPolicyClient,
+  holdsDesiredAttachments,
+  policiesWithoutPorts,
+  type ClassicElbPolicyClient,
+} from './elb-classic-policy-detach.js';
 
 export const LATE_APPLY_STABLE_MS = 60_000;
 export const LATE_APPLY_BOUND_MS = 300_000;
@@ -39,6 +46,8 @@ export interface LateApplySettleInput {
   sleep: (ms: number) => Promise<void>;
   pause?: (ms: number) => Promise<boolean>;
   now?: () => number;
+  /** Classic ELB: whether ELB attaches the sent policies; the read model cannot show it. */
+  attachmentsHeld?: () => Promise<boolean>;
   debug: (message: string) => void;
   warn: (message: string) => void;
 }
@@ -137,6 +146,9 @@ function showsSent(
       return true;
     }
   }
+  if (resourceType === CLASSIC_ELB_RESOURCE_TYPE && name === 'Policies') {
+    return showsDesired(policiesWithoutPorts(sent), policiesWithoutPorts(live[name]));
+  }
   return showsDesired(sent, live[name]);
 }
 
@@ -206,6 +218,15 @@ export async function confirmLateApplyRevert(
                 ? !showsRemoved(input.resourceType, name, live[name], context)
                 : !showsSent(input.resourceType, name, desired[name], live, context)
           );
+    if (
+      live !== undefined &&
+      input.attachmentsHeld !== undefined &&
+      names.includes('Policies') &&
+      !off.includes('Policies') &&
+      !(await input.attachmentsHeld())
+    ) {
+      off = [...off, 'Policies'];
+    }
     const t = now();
     if (off.length === 0) {
       heldSince ??= t;
@@ -290,6 +311,8 @@ export async function confirmedUpdate(
       log: IdLogSink
     ) => Promise<Record<string, unknown> | undefined>;
     sleep: (ms: number) => Promise<void>;
+    cloudControlClient?: { config: { region: () => Promise<string | undefined> } };
+    buildClassicElbClient?: typeof buildClassicElbPolicyClient;
   },
   ids: {
     logicalId: string;
@@ -303,6 +326,27 @@ export async function confirmedUpdate(
   run: (previous?: Record<string, unknown>, physicalId?: string) => Promise<ResourceUpdateResult>
 ): Promise<ResourceUpdateResult> {
   let current = ids.physicalId;
+  let elb: Promise<ClassicElbPolicyClient> | undefined;
+  const attachmentsHeld =
+    ids.resourceType === CLASSIC_ELB_RESOURCE_TYPE && provider.cloudControlClient !== undefined
+      ? async (): Promise<boolean> => {
+          const client = provider.cloudControlClient;
+          if (client === undefined) return false;
+          elb ??= (provider.buildClassicElbClient ?? buildClassicElbPolicyClient)(() =>
+            client.config.region()
+          );
+          try {
+            const live = await (await elb).describe(current);
+            return live !== undefined && holdsDesiredAttachments({ ...ids.desired }, live);
+          } catch (error) {
+            // A failed read is never evidence that AWS holds the value.
+            ids.log.debug(
+              `${ids.logicalId}: could not read the Classic ELB attachments: ${String(error)}`
+            );
+            return false;
+          }
+        }
+      : undefined;
   const tracked = async (previous?: Record<string, unknown>) => {
     const moved = current !== ids.physicalId;
     const base = previous ?? (moved ? ids.previous : undefined);
@@ -322,10 +366,13 @@ export async function confirmedUpdate(
       sleep: (ms) => provider.sleep(ms),
       debug: (message) => ids.log.debug(message),
       warn: (message) => ids.log.warn(message),
+      ...(attachmentsHeld === undefined ? {} : { attachmentsHeld }),
     });
   } catch (error) {
     if (current === ids.physicalId) throw error;
     markMovedIdentifier(error, ids.logicalId, ids.resourceType, current);
     throw error instanceof Error ? markNonRetryable(error) : error;
+  } finally {
+    if (elb !== undefined) await elb.then((client) => client.destroy()).catch(() => undefined);
   }
 }

@@ -145,6 +145,35 @@ function desiredAttachments(desired: Bag): {
   return { backend, listener };
 }
 
+/** Cloud Control's read model shows every policy's port lists as `[]`, whatever is attached. */
+export function policiesWithoutPorts(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((policy) => {
+    if (!isObject(policy)) return policy;
+    const { InstancePorts: _instance, LoadBalancerPorts: _listener, ...rest } = policy;
+    return rest;
+  });
+}
+
+/**
+ * Whether ELB attaches exactly the template's policies at each port. Names the template never
+ * mentions (an HTTPS listener's default SSL policy) are left out of the comparison.
+ */
+export function holdsDesiredAttachments(desired: Bag, live: ClassicElbAttachments): boolean {
+  const want = desiredAttachments(desired);
+  const managed = new Set<string>([
+    ...managedNames(desired),
+    ...[...want.listener.values()].flatMap((names) => [...names]),
+  ]);
+  const same = (wanted: Map<string, Set<string>>, held: Map<string, string[]>): boolean =>
+    [...new Set([...wanted.keys(), ...held.keys()])].every((port) => {
+      const have = new Set((held.get(port) ?? []).filter((name) => managed.has(name)));
+      const need = wanted.get(port) ?? new Set<string>();
+      return have.size === need.size && [...need].every((name) => have.has(name));
+    });
+  return same(want.backend, live.backend) && same(want.listener, live.listener);
+}
+
 export function touchesPolicies(previous: Bag, desired: Bag): boolean {
   return ['Policies', 'Listeners', 'LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'].some(
     (key) => !sameCanonical(previous[key], desired[key])
