@@ -4,7 +4,10 @@ import {
   DeleteDBInstanceCommand,
   ModifyDBInstanceCommand,
 } from '@aws-sdk/client-neptune';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
@@ -368,6 +371,7 @@ export async function deleteDBInstanceOnce(
       }
     }
 
+    throwIfDeadlineExpired();
     const outcome = await sendDeleteOrJoin(
       () =>
         this.getClient().send(
