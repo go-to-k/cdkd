@@ -275,6 +275,15 @@ describe('removing a connection private endpoint (#8874)', () => {
     expect(patches().flat().map((op) => op.path)).not.toContain('/KmsKeyIdentifier');
   });
 
+  it('still removes a key AWS holds when an earlier attempt removed only the endpoint', async () => {
+    const { [PROPERTY]: _gone, ...rest } = live;
+    live = { ...rest, KmsKeyIdentifier: 'key-1' };
+    state = 'AUTHORIZED';
+    const { error } = await update(base, { ...previous, KmsKeyIdentifier: 'key-1' });
+    expect(error).toBeUndefined();
+    expect(patches().flat()).toContainEqual({ op: 'remove', path: '/KmsKeyIdentifier' });
+  });
+
   it('refuses to guess a region', async () => {
     region = undefined;
     const { error } = await update(base);
