@@ -1188,7 +1188,7 @@ assert_state_keyless "Phase 2e (after the rollback)" "${STATE_KEY}" "${CHILD_STA
 # version readable in the versioned bucket. So every VERSION is checked, not
 # only a current object that may already be gone; at least one must exist.
 JOURNAL_KEY="${STATE_PREFIX}rollback-journal.json"
-assert_journal_keyless() { # usage: assert_journal_keyless <label>
+assert_journal_keyless() { # usage: assert_journal_keyless <label> [none-ok]
   local ids id n=0 copy="${NEEDLE_DIR}/journal.json"
   refresh_needles_strict "$1"
   ids=$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${JOURNAL_KEY}" --output json |
@@ -1208,7 +1208,9 @@ assert_journal_keyless() { # usage: assert_journal_keyless <label>
     rm -f "${copy}"
     n=$((n + 1))
   done <<<"${ids}"
-  [ "${n}" -gt 0 ] ||
+  # A successful deploy deletes the journal with its versions: after the
+  # retry none may remain.
+  [ "${n}" -gt 0 ] || [ "${2:-}" = "none-ok" ] ||
     { echo "FAIL: $1: no version of s3://${STATE_BUCKET}/${JOURNAL_KEY} exists, though a failed deploy wrote one (premise)" >&2; exit 1; }
   echo "    OK: $1: ${n} version(s) of the rollback journal hold no key"
 }
@@ -1221,7 +1223,7 @@ run_guarded "Phase 2e retry deploy" "${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_
 remember_secret "$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" \
   --region "${REGION}" --query 'SecretString' --output text)"
 assert_state_keyless "Phase 2e (after the retry)" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
-assert_journal_keyless "Phase 2e (the rollback journal, after the retry)"
+assert_journal_keyless "Phase 2e (the rollback journal, after the retry)" none-ok
 assert_state_shape "Phase 2e: the key, or a reader of it, is not stored as *** after the retry" "${STATE_KEY}" "${PARENT_MASKED}"
 # Exactly the recorded keys exist, per user: no orphan of the rolled-back half
 # and no recorded key missing. IAM's listing may lag a delete.
