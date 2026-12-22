@@ -23,6 +23,7 @@ type Model = Record<string, unknown>;
 export const CONNECTION_TYPE = 'AWS::Events::Connection';
 const PROPERTY = 'InvocationConnectivityParameters';
 const PATH = `/${PROPERTY}`;
+const KEY_PATH = '/KmsKeyIdentifier';
 const USABLE_STATES: ReadonlySet<string> = new Set(['ACTIVE', 'AUTHORIZED']);
 const FAILED_STATES: ReadonlySet<string> = new Set(['DEAUTHORIZED', 'FAILED_CONNECTIVITY']);
 /** What one UpdateConnection call writes beside the endpoint. */
@@ -70,6 +71,7 @@ export async function clearConnectionConnectivity(input: {
   }
   const { EventBridgeClient, DescribeConnectionCommand, UpdateConnectionCommand } =
     await import('@aws-sdk/client-eventbridge');
+  let cleared = false;
   const client = new EventBridgeClient({ ...ambientClientDefaults(), region });
   try {
     const held = await client.send(new DescribeConnectionCommand({ Name: physicalId }));
@@ -100,6 +102,7 @@ export async function clearConnectionConnectivity(input: {
           },
         })
       );
+      cleared = true;
       live.invalidate();
     }
     // Also after an earlier attempt's call: it may still be settling.
@@ -137,7 +140,11 @@ export async function clearConnectionConnectivity(input: {
     client.destroy();
   }
   throwIfDeadlineExpired();
-  patch.splice(at, 1);
+  // The call also removed the key, and Cloud Control rejects removing what its model lacks.
+  const done = patch.filter(
+    (op) => op.op === 'remove' && (op.path === PATH || (cleared && op.path === KEY_PATH))
+  );
+  for (const op of done) patch.splice(patch.indexOf(op), 1);
   if (patch.length > 0) return undefined;
   const model = await live.readRequired('confirm the connection update', true);
   return { ...(model !== undefined && { model }), sent: true, written: [] };

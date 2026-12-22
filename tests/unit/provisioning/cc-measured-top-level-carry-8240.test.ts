@@ -45,7 +45,7 @@ describe('measured top-level block removals (#8240)', () => {
     }
     expect(unresolved.sort()).toEqual(baseline('cc-read-only-removal-unmeasured-baseline.txt'));
     // Measurements only lower this cap (#8040, #8797, #8874).
-    expect(unresolved.length).toBeLessThanOrEqual(44);
+    expect(unresolved.length).toBeLessThanOrEqual(43);
     // Other measured outcomes (including refusals and omitted removals)
     // belong to their observed shapes. A new descendant needs a fresh A/B.
     expect(measured.sort()).toEqual([
@@ -58,6 +58,7 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::CustomerProfiles::Domain.RuleBasedMatching Status',
       'AWS::DLM::LifecyclePolicy.PolicyDetails CrossRegionCopyConfiguration CrossRegionCopyConfiguration.CopyInterval CrossRegionCopyConfiguration.CopyInterval.Interval CrossRegionCopyConfiguration.CopyInterval.IntervalUnit CrossRegionCopyConfiguration.Destinations CrossRegionCopyConfiguration.Destinations.*.TargetRegion',
       'AWS::DataSync::LocationAzureBlob.CmkSecretConfig SecretArn',
+      'AWS::DataSync::LocationFSxWindows.CmkSecretConfig SecretArn',
       'AWS::DataSync::LocationHDFS.CmkSecretConfig SecretArn',
       'AWS::DataSync::LocationObjectStorage.CmkSecretConfig SecretArn',
       'AWS::DataSync::LocationSMB.CmkSecretConfig SecretArn',

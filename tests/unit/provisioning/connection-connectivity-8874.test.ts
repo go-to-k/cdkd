@@ -118,7 +118,7 @@ beforeEach(() => {
     if (cmd.constructor.name === 'UpdateConnectionCommand') {
       if (cmd.input[PROPERTY]?.ResourceParameters?.ResourceConfigurationArn !== '') throw new Error('not cleared');
       const { [PROPERTY]: _gone, ...rest } = live;
-      live = rest;
+      live = { ...rest, KmsKeyIdentifier: cmd.input.KmsKeyIdentifier || undefined };
       state = settling[0]!;
       return {};
     }
@@ -261,6 +261,8 @@ describe('removing a connection private endpoint (#8874)', () => {
     const { error } = await update(base, { ...previous, KmsKeyIdentifier: 'key-1' });
     expect(error).toBeUndefined();
     expect(calls('UpdateConnectionCommand')[0].input.KmsKeyIdentifier).toBe('');
+    // Cloud Control's model no longer holds it, so a second removal would fail.
+    expect(patches().flat().map((op) => op.path)).not.toContain('/KmsKeyIdentifier');
   });
 
   it('refuses to guess a region', async () => {
