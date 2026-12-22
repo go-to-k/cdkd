@@ -37,6 +37,7 @@ import { S3StateBackend } from '../../state/s3-state-backend.js';
 import {
   listAllStateKeys,
   assetSourceSuffixOf,
+  unsettledDuringScan,
   describeStateKey,
   STATE_KEY_MAX_CODE_POINTS,
   STATE_FILE_SUFFIX,
@@ -94,16 +95,17 @@ export async function promptBootstrapDestroyConfirm(input: {
 
 /** The whole bucket covers custom --state-prefix. */
 export async function scanStateReferences(
-  stateBackend: Pick<S3StateBackend, 'listRawKeys' | 'getRawObject'>,
-  names: string[]
+  stateBackend: Pick<S3StateBackend, 'listRawObjects' | 'getRawObject'>,
+  marker: BootstrapMarker
 ): Promise<string[]> {
   const byStack = new Map<string, { label: string; state: boolean; other: boolean }>();
-  for (const key of await stateBackend.listRawKeys('')) {
+  const before = await stateBackend.listRawObjects('');
+  for (const { key } of before) {
     const suffix = assetSourceSuffixOf(key);
     if (suffix === undefined) continue;
     const body = await stateBackend.getRawObject(key);
     if (body === null) continue;
-    if (!mentionsAssetStorage(body, names)) continue;
+    if (!mentionsAssetStorage(body, marker)) continue;
     const stackKey = key.slice(0, -suffix.length);
     const entry = byStack.get(stackKey) ?? {
       label: describeStateKey(key, suffix, DEFAULT_STATE_PREFIX),
@@ -113,6 +115,16 @@ export async function scanStateReferences(
     if (suffix === STATE_FILE_SUFFIX) entry.state = true;
     else entry.other = true;
     byStack.set(stackKey, entry);
+  }
+  const { changed, locked } = unsettledDuringScan(before, await stateBackend.listRawObjects(''));
+  if (changed.length > 0 || locked.length > 0) {
+    throw new CdkdError(
+      `A deploy or rollback ran while the state bucket was scanned for references to the asset ` +
+        `storage (${locked.length} lock(s), ${changed.length} state file(s) or rollback ` +
+        `journal(s) changed) — refusing to destroy it: the scan may have missed a reference. ` +
+        `Re-run once it finished.`,
+      'ASSET_STORAGE_IN_USE'
+    );
   }
   return [...byStack.values()].map(({ label, state, other }) =>
     !other ? label : state ? `${label} (and its pending rollback)` : `${label} (pending rollback)`
@@ -446,10 +458,7 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
 
     if (marker && !options.force) {
       logger.info('Scanning stack state for references to the asset storage...');
-      const referencing = await scanStateReferences(stateBackend, [
-        marker.assetBucket,
-        marker.containerRepo,
-      ]);
+      const referencing = await scanStateReferences(stateBackend, marker);
       if (referencing.length > 0) {
         throw new CdkdError(
           `Refusing to destroy asset storage for region '${region}': ` +

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { scanReferencedAssets } from '../../../src/cli/commands/gc/scan.js';
 import { scanStateReferences } from '../../../src/cli/commands/bootstrap-destroy.js';
@@ -50,9 +51,21 @@ const journalBody = JSON.stringify({
   ],
 });
 
+const etagOf = (body: string): string => `"${createHash('md5').update(body).digest('hex')}"`;
+
+function listing(objects: Record<string, string>) {
+  return Object.entries(objects).map(([key, body]) => ({
+    key,
+    lastModified: new Date(0),
+    size: body.length,
+    etag: etagOf(body),
+  }));
+}
+
 function backend(objects: Record<string, string>) {
   return {
     listRawKeys: vi.fn(async () => Object.keys(objects)),
+    listRawObjects: vi.fn(async () => listing(objects)),
     getRawObject: vi.fn(async (key: string) => objects[key] ?? null),
   };
 }
@@ -102,44 +115,60 @@ describe('gc reads a pending rollback journal for asset references', () => {
 
   const stateNaming = (key: string) => stateBody.replace(NEW, key);
 
-  it('keeps the asset when a rollback finishes between reading the journal and the state', async () => {
-    const objects: Record<string, string> = {
-      'cdkd/App/us-east-1/state.json': stateNaming(NEW),
-      'cdkd/App/us-east-1/rollback-journal.json': journalBody,
-    };
-    let rolledBack = false;
-    const store = {
+  const STATE = 'cdkd/App/us-east-1/state.json';
+  const JOURNAL = 'cdkd/App/us-east-1/rollback-journal.json';
+  const LOCK = 'cdkd/App/us-east-1/lock.json';
+
+  // A store where `events` run, in order, one per object read: a deploy or rollback landing
+  // between gc's reads.
+  function racingStore(objects: Record<string, string>, events: (() => void)[]) {
+    return {
       listRawKeys: vi.fn(async () => Object.keys(objects)),
+      listRawObjects: vi.fn(async () => listing(objects)),
       getRawObject: vi.fn(async (key: string) => {
         const body = objects[key] ?? null;
-        // The rollback lands right after whichever file gc reads first.
-        if (!rolledBack) {
-          rolledBack = true;
-          objects['cdkd/App/us-east-1/state.json'] = stateNaming(OLD);
-          delete objects['cdkd/App/us-east-1/rollback-journal.json'];
-        }
+        events.shift()?.();
         return body;
       }),
     };
-    const refs = await scanReferencedAssets(store, MARKER, logger, account);
-    expect(refs.s3Keys.has(OLD)).toBe(true);
+  }
+  const rollbackFinishes = (o: Record<string, string>) => () => {
+    o[STATE] = stateNaming(OLD);
+    delete o[JOURNAL];
+  };
+  const deployFails = (o: Record<string, string>) => () => {
+    o[STATE] = stateNaming(NEW);
+    o[JOURNAL] = journalBody;
+  };
+
+  it.each([
+    ['a rollback finishes', (o: Record<string, string>) => [rollbackFinishes(o)], true],
+    ['a deploy fails', (o: Record<string, string>) => [deployFails(o)], false],
+    [
+      'a deploy fails and its rollback finishes',
+      (o: Record<string, string>) => [deployFails(o), rollbackFinishes(o)],
+      false,
+    ],
+  ] as const)('refuses when %s mid-scan', async (_what, events, journalFirst) => {
+    const objects: Record<string, string> = journalFirst
+      ? { [STATE]: stateNaming(NEW), [JOURNAL]: journalBody }
+      : { [STATE]: stateNaming(OLD) };
+    await expect(
+      scanReferencedAssets(racingStore(objects, [...events(objects)]), MARKER, logger, account)
+    ).rejects.toMatchObject({ code: 'GC_STATE_CHANGED' });
   });
 
-  it('keeps the asset when a deploy fails between reading the journal and the state', async () => {
-    const objects: Record<string, string> = {
-      'cdkd/App/us-east-1/state.json': stateNaming(OLD),
-    };
-    const store = {
-      listRawKeys: vi.fn(async () => Object.keys(objects)),
-      getRawObject: vi.fn(async (key: string) => {
-        if (key.endsWith('/state.json') && !('cdkd/App/us-east-1/rollback-journal.json' in objects)) {
-          objects['cdkd/App/us-east-1/state.json'] = stateNaming(NEW);
-          objects['cdkd/App/us-east-1/rollback-journal.json'] = journalBody;
-        }
-        return objects[key] ?? null;
-      }),
-    };
-    const refs = await scanReferencedAssets(store, MARKER, logger, account);
+  it('refuses when a lock is held at the end of the scan', async () => {
+    const objects: Record<string, string> = { [STATE]: stateNaming(OLD) };
+    const store = racingStore(objects, [() => (objects[LOCK] = '{}')]);
+    await expect(scanReferencedAssets(store, MARKER, logger, account)).rejects.toMatchObject({
+      code: 'GC_STATE_CHANGED',
+    });
+  });
+
+  it('accepts a scan nothing wrote during', async () => {
+    const objects: Record<string, string> = { [STATE]: stateNaming(NEW), [JOURNAL]: journalBody };
+    const refs = await scanReferencedAssets(racingStore(objects, []), MARKER, logger, account);
     expect(refs.s3Keys.has(OLD)).toBe(true);
   });
 
@@ -154,7 +183,7 @@ describe('gc reads a pending rollback journal for asset references', () => {
         backend({
           'cdkd/App/us-east-1/state.json': JSON.stringify({ resources: { R: { properties: { V: value } } } }),
         }),
-        [BUCKET, MARKER.containerRepo]
+        MARKER
       );
       expect(referencing).toEqual(['App (us-east-1)']);
     }
@@ -175,7 +204,7 @@ describe('gc reads a pending rollback journal for asset references', () => {
         'cdkd/App/us-east-1/state.json': JSON.stringify({ resources: {} }),
         'cdkd/App/us-east-1/rollback-journal.json': journalBody,
       }),
-      [BUCKET]
+      MARKER
     );
     expect(referencing).toEqual(['App (us-east-1) (pending rollback)']);
   });
@@ -187,11 +216,30 @@ describe('gc reads a pending rollback journal for asset references', () => {
         'cdkd/App/us-east-1/rollback-journal.json': journalBody,
         'team/App/us-east-1/state.json': stateBody,
       }),
-      [BUCKET]
+      MARKER
     );
     expect(referencing).toEqual([
       'App (us-east-1) (and its pending rollback)',
       'App (us-east-1)',
     ]);
+  });
+
+  it('bootstrap --destroy does not read a repository named like an AWS word into an unrelated type', async () => {
+    const referencing = await scanStateReferences(
+      backend({
+        'cdkd/App/us-east-1/state.json': JSON.stringify({
+          resources: { Q: { resourceType: 'AWS::SQS::Queue', properties: {} } },
+        }),
+      }),
+      { ...MARKER, containerRepo: 'aws' }
+    );
+    expect(referencing).toEqual([]);
+  });
+
+  it('bootstrap --destroy refuses when a deploy or rollback ran during its scan', async () => {
+    const objects: Record<string, string> = { [STATE]: stateNaming(OLD) };
+    await expect(
+      scanStateReferences(racingStore(objects, [deployFails(objects)]), MARKER)
+    ).rejects.toMatchObject({ code: 'ASSET_STORAGE_IN_USE' });
   });
 });

@@ -10,6 +10,7 @@ import {
   STATE_FILE_SUFFIX,
   DEFAULT_STATE_PREFIX,
   assetSourceSuffixOf,
+  unsettledDuringScan,
 } from '../state-file-keys.js';
 import { displayIdent, displaySafe, safeMsg, UNRENDERABLE } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
@@ -59,6 +60,22 @@ async function collectOtherSourceReferences(
   }
 }
 
+function sourcesUnsettledRefusal(changed: string[], locked: string[]): CdkdError {
+  const keys = [...locked, ...changed];
+  const listing = keys
+    .slice(0, 10)
+    .map((k) => `  - ${displayIdent(k, { maxCodePoints: STATE_KEY_MAX_CODE_POINTS })}`)
+    .join('\n');
+  return new CdkdError(
+    `A deploy or rollback ran while gc scanned the state bucket (${locked.length} lock(s), ` +
+      `${changed.length} state file(s) or rollback journal(s) changed) — aborting before ` +
+      `deleting anything: it can move an asset between a stack's state.json and its rollback ` +
+      `journal, and a scan that read them at different times can miss it. Re-run gc once it ` +
+      `finished.\n${listing}`,
+    'GC_STATE_CHANGED'
+  );
+}
+
 /** Name the key and container, never a value: the state document is untrusted and may hold secrets. */
 function signalScanRefusal(key: string, reason: string): CdkdError {
   return new CdkdError(
@@ -102,7 +119,7 @@ async function collectRetainedReferences(
  * deleted.
  */
 export async function scanReferencedAssets(
-  stateBackend: Pick<S3StateBackend, 'listRawKeys' | 'getRawObject'>,
+  stateBackend: Pick<S3StateBackend, 'listRawKeys' | 'listRawObjects' | 'getRawObject'>,
   marker: BootstrapMarker | null,
   logger: Logger,
   account: { profile?: string | undefined; stateBucket: string },
@@ -113,7 +130,8 @@ export async function scanReferencedAssets(
     imageTags: new Set(),
     imageDigests: new Set(),
   };
-  const allKeys = await stateBackend.listRawKeys('');
+  const before = await stateBackend.listRawObjects('');
+  const allKeys = before.map((o) => o.key);
   const stateKeys = allKeys.filter((k) => k.endsWith(STATE_FILE_SUFFIX));
   const otherSourceKeys = marker === null ? [] : otherAssetSourceKeys(allKeys);
   const purpose =
@@ -125,10 +143,6 @@ export async function scanReferencedAssets(
   const journals =
     otherSourceKeys.length === 0 ? '' : ` and ${otherSourceKeys.length} rollback journal(s)`;
   logger.info(safeMsg`Scanning ${stateKeys.length} state file(s)${journals} for ${purpose}...`);
-  // Journals before AND after the state files: a rollback finishing mid-scan moves an asset from
-  // its journal into state.json, and a deploy failing mid-scan moves one the other way.
-  if (marker !== null)
-    await collectOtherSourceReferences(stateBackend, otherSourceKeys, marker, refs);
   for (const key of stateKeys) {
     const body = await stateBackend.getRawObject(key);
     if (body === null) {
@@ -200,8 +214,10 @@ export async function scanReferencedAssets(
     }
   }
   if (marker !== null) {
-    const keysAfter = otherAssetSourceKeys(await stateBackend.listRawKeys(''));
-    await collectOtherSourceReferences(stateBackend, keysAfter, marker, refs);
+    await collectOtherSourceReferences(stateBackend, otherSourceKeys, marker, refs);
+    // A deploy or rollback that ran mid-scan rewrote a state.json; any such run can hide an asset.
+    const { changed, locked } = unsettledDuringScan(before, await stateBackend.listRawObjects(''));
+    if (changed.length > 0 || locked.length > 0) throw sourcesUnsettledRefusal(changed, locked);
   }
   if (signals !== undefined) {
     await collectRetainedReferences(stateBackend, account.stateBucket, signals.referenced, logger);

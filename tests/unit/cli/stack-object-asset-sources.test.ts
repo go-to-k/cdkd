@@ -44,7 +44,8 @@ function srcFiles(dir: string): string[] {
 }
 
 // A key built under a stack's prefix by any function, named or not: `${stackName}/[${region}/]<file>`.
-const STACK_PATH_RE = /\$\{stackName\}\/(?:\$\{region\}\/)?(\$\{STACK_INSTANCE_SIBLING_FILE\}|[a-z][a-z0-9-]*(?:\.jsonl?|\/))/g;
+const STACK_PATH_RE =
+  /\$\{stackName\}\/(?:\$\{region\}\/)?(\$\{STACK_INSTANCE_SIBLING_FILE\}|[^`$/{}\s'"]+\/?)/g;
 
 function stackObjectNamesInSource(): Set<string> {
   const names = new Set<string>();

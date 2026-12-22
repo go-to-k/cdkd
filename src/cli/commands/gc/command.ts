@@ -174,7 +174,7 @@ export async function gcCommand(options: GcOptions): Promise<void> {
       );
     }
     const signalCandidates = agedSignals.filter((c) => !referencedSignals.has(c.key));
-    if (signalCandidates.length > 0 || marker !== null) {
+    if (signalCandidates.length > 0) {
       // A record can move between state files mid-scan (always under a lock), so check locks
       // again.
       await refuseWhileLocked(stateBackend);

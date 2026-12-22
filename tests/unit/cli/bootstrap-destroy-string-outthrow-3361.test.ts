@@ -82,6 +82,13 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     ...stateBackendMocks,
     destroyClient: vi.fn(),
+    listRawObjects: async (prefix: string) =>
+      (((await stateBackendMocks.listRawKeys(prefix)) ?? []) as string[]).map((key) => ({
+        key,
+        lastModified: new Date(0),
+        size: 1,
+        etag: '"e"',
+      })),
   })),
 }));
 

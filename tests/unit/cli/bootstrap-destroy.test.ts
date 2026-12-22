@@ -107,6 +107,12 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
       const keys = (await stateBackendMocks.listRawKeys(prefix)) as string[];
       return keys.filter((k) => !deletedKeys.has(k));
     },
+    listRawObjects: async (prefix: string) => {
+      const keys = ((await stateBackendMocks.listRawKeys(prefix)) ?? []) as string[];
+      return keys
+        .filter((k) => !deletedKeys.has(k))
+        .map((key) => ({ key, lastModified: new Date(0), size: 1, etag: '"e"' }));
+    },
     deleteRawObjects: async (keys: string[]): Promise<void> => {
       for (const k of keys) deletedKeys.add(k);
       await stateBackendMocks.deleteRawObjects(keys);

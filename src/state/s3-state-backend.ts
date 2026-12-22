@@ -541,7 +541,7 @@ export class S3StateBackend {
 
   listRawObjects(
     keyPrefix: string
-  ): Promise<Array<{ key: string; lastModified: Date; size: number }>> {
+  ): Promise<Array<{ key: string; lastModified: Date; size: number; etag?: string }>> {
     return listRawObjects.call(this, keyPrefix);
   }
 

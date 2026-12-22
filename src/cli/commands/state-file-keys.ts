@@ -55,6 +55,38 @@ export function assetSourceSuffixOf(key: string): string | undefined {
   return undefined;
 }
 
+export interface ListedStateObject {
+  key: string;
+  etag?: string;
+}
+
+/**
+ * What moved between two whole-bucket listings taken around a scan: asset-reference sources
+ * added, removed or rewritten (ETag; an absent one counts as changed), and every lock held at
+ * either end. A deploy or rollback can move an asset between a stack's state.json and its journal
+ * only while locked, and only by rewriting state.json.
+ */
+export function unsettledDuringScan(
+  before: ListedStateObject[],
+  after: ListedStateObject[]
+): { changed: string[]; locked: string[] } {
+  const tags = (objects: ListedStateObject[]): Map<string, string | undefined> =>
+    new Map(
+      objects.filter((o) => assetSourceSuffixOf(o.key) !== undefined).map((o) => [o.key, o.etag])
+    );
+  const a = tags(before);
+  const b = tags(after);
+  const changed = new Set<string>();
+  for (const [key, etag] of a) {
+    if (!b.has(key) || etag === undefined || b.get(key) !== etag) changed.add(key);
+  }
+  for (const key of b.keys()) if (!a.has(key)) changed.add(key);
+  const locked = new Set(
+    [...before, ...after].map((o) => o.key).filter((k) => k.endsWith(LOCK_FILE_SUFFIX))
+  );
+  return { changed: [...changed], locked: [...locked] };
+}
+
 export async function listAllLockKeys(
   stateBackend: Pick<S3StateBackend, 'listRawKeys'>
 ): Promise<string[]> {
