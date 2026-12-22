@@ -23,12 +23,13 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
   };
 });
 
-import { isCertainReplacement } from '../../../src/analyzer/replacement-certainty.js';
+import { isCertainReplacement, isPlainTemplateDiffRow } from '../../../src/analyzer/replacement-certainty.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { resolvedCreateOnlyMove } from '../../../src/analyzer/diff-calculator/resolved-create-only-move.js';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 import { MEASURED_REMOVAL_REPLACEMENTS } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { findDestructiveChanges } from '../../../src/analyzer/destructive-changes.js';
+import { planReplaceResourceTargets } from '../../../src/deployment/replace-resource-targets.js';
 import { isReplacementCeiling } from '../../../src/deployment/deploy-value-equality.js';
 import { nestedCeilingMoved, raiseResolvedCreateOnlyReplacements } from '../../../src/deployment/deploy-engine/update/create-only-moves.js';
 import { refuseStatefulPropertyReplacement } from '../../../src/deployment/deploy-engine/update-replace/preflight.js';
@@ -83,6 +84,12 @@ async function diff(
   );
   return changes.get('R')!;
 }
+
+const changeOf = (resourceType: string): ResourceChange => ({
+  logicalId: 'R',
+  changeType: 'UPDATE',
+  resourceType,
+});
 
 const replaces = (change: ResourceChange, key: string): boolean =>
   change.propertyChanges?.find((c) => c.path === key)?.requiresReplacement ?? false;
@@ -224,6 +231,7 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
         const walk = (node: unknown): unknown => {
           if (node === null || typeof node !== 'object') return node;
           const { 'Fn::GetAtt': getAtt, 'Fn::If': fnIf, 'Fn::Sub': sub } = node as Bag;
+          if ((node as Bag)['Ref'] === 'Encrypt') return 'false';
           if (getAtt !== undefined || sub !== undefined) return stale;
           if (Array.isArray(fnIf)) return walk(fnIf[1]);
           return Object.fromEntries(Object.entries(node).map(([k, x]) => [k, walk(x)]));
@@ -265,6 +273,12 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
       expect(isCertainReplacement(row), label).toBe(false);
       expect(isReplacementCeiling(row), label).toBe(true);
       expect(impact, label).toBe('MAY_REPLACE');
+      // Without it the deploy compares the whole block, so a moved sibling member would replace.
+      expect(row.nestedCreateOnlyCeiling, label).toBe(true);
+      expect(isPlainTemplateDiffRow(row), label).toBe(false);
+      const forced = new Map([['R', { ...changeOf(type), propertyChanges: [row] }]]);
+      planReplaceResourceTargets(forced, new Set(['R']));
+      expect(isReplacementCeiling(forced.get('R')!.propertyChanges![0]!), label).toBe(false);
     }
     // The deploy confirms the ceiling on the resolved value.
     for (const [resolved, moved] of [
@@ -289,6 +303,7 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
     for (const stated of [
       { [member]: false, Note: read },
       { [member]: { 'Fn::If': ['Yes', 'false', read] } },
+      { [member]: { Ref: 'Encrypt' }, Note: read },
       { 'Fn::If': ['Yes', { [member]: false }, { [member]: read }] },
     ]) {
       const { row, impact } = await run(stated, 'false');

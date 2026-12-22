@@ -18,10 +18,18 @@ export function markProvisionalSwitchOffs(
 ): void {
   for (const pc of rows) {
     if (pc.switchedOffReplacement !== true) continue;
-    const written = takenFnIfArms(templateProperties[pc.path], conditions);
-    if (switchedOffReplacingMember(resourceType, pc.path, pc.oldValue, written) !== undefined) {
+    const block = takenFnIfArms(templateProperties[pc.path], conditions);
+    if (switchedOffReplacingMember(resourceType, pc.path, pc.oldValue, block) !== undefined) {
       continue;
     }
+    const member = switchedOffReplacingMember(resourceType, pc.path, pc.oldValue, pc.newValue)
+      ?.split('.')
+      .at(-1);
+    // Another member's read does not make the flag uncertain.
+    const written =
+      member !== undefined && block !== null && typeof block === 'object' && member in block
+        ? (block as Record<string, unknown>)[member]
+        : block;
     const readsResource =
       hasComputedGetAtt(written) ||
       [...extractGetAttRefs(written).keys()].some((id) => Object.hasOwn(template.Resources, id));
