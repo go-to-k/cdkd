@@ -49,7 +49,7 @@ AWS::AppSync::Resolver DataSourceName PipelineConfig RequestMappingTemplate Resp
 AWS::AppTest::TestCase Description Tags
 AWS::ApplicationAutoScaling::ScalingPolicy PredictiveScalingPolicyConfiguration
 AWS::ApplicationInsights::Application AutoConfigurationEnabled OpsCenterEnabled
-AWS::Assurance::Environment Description EnvironmentScope IdentityStore KmsKeyArn OperatorRole OrganizationalUnitIds Regions Tags
+AWS::Assurance::Environment EnvironmentScope IdentityStore OrganizationalUnitIds
 AWS::Athena::DataCatalog Parameters Status
 AWS::Athena::SystemTables Tags
 AWS::AuditManager::Assessment AssessmentReportsDestination Roles Status Tags

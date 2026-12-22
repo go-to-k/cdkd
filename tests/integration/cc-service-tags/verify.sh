@@ -180,7 +180,13 @@ echo "==> Change one tag and drop another"
 CDKD_TEST_UPDATE=after deploy
 assert_tags "${AFTER}"
 
-echo "==> A failed deploy puts the tags back, also beside the marks an earlier cdkd left"
+PREFIX="$(model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -er '.DomainPrefix')"
+case "${PREFIX}" in
+  [0-9]*) echo "Generated DomainPrefix ${PREFIX}: Cloud Control refuses it, so the environment updates through Assurance" ;;
+  *) echo "NOTICE: generated DomainPrefix ${PREFIX}: this run updates the environment through Cloud Control only" ;;
+esac
+
+echo "==> A failed deploy puts the tags and the environment's description back, also beside the marks an earlier cdkd left"
 MARKED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ce '
   .resources.Endpoint.unsettledProperties = ["CertificateAuthority", "Tags"]
   | .resources.Provider.unsettledProperties = ["ProviderConfigurationInput", "Tags"]')"
@@ -194,31 +200,27 @@ for id in Endpoint Provider Environment; do
   grep -qF "Rollback: ${id} restored successfully" <<<"${out}" || fail "${id} was not rolled back: ${out}"
 done
 assert_tags "${AFTER}"
+assert_held Environment probe after
 
-echo "==> Another change beside the tags is refused or applied as a whole, and the next tag change still deploys"
-PREFIX="$(model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -er '.DomainPrefix')"
-echo "Generated DomainPrefix: ${PREFIX} (a refusal is expected when it starts with a digit)"
+echo "==> Another change beside the tags is applied to the environment, and refused as a whole for the endpoint"
 for id in Environment Endpoint; do
   case "${id}" in
-    Environment) TYPE="${ENVIRONMENT_TYPE}" CAUSE='#/DomainPrefix' OLD=probe NEW=changed ;;
+    Environment) TYPE="${ENVIRONMENT_TYPE}" CAUSE='' OLD=probe NEW=changed ;;
     Endpoint) TYPE="${ENDPOINT_TYPE}" CAUSE='required key [CertificateAuthority] not found' OLD=REQUIRED NEW=NOT_REQUIRED ;;
   esac
   if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback 2>&1)"; then
-    echo "NOTICE: Cloud Control applied the mixed update of ${id}"
-    [ "${id}" != Endpoint ] || echo "NOTICE: review neverUpdates of ${TYPE} in service-tag-types.ts"
+    [ "${id}" != Endpoint ] || echo "NOTICE: Cloud Control applied the update of ${id}; review neverUpdates of ${TYPE} in service-tag-types.ts"
     assert_held "${id}" "${NEW}" "mixed-${id}"
+    state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"
     CDKD_TEST_UPDATE=after deploy
   else
+    [ "${id}" = Endpoint ] || fail "the update of ${id} failed: ${out}"
     echo "Cloud Control refused the mixed update of ${id}"
     out="$(plain <<<"${out}")"
     for text in "${CAUSE}" "Cloud Control refuses every update of this ${TYPE}," \
       'cdkd can change its Tags, in an update that changes nothing else'; do
       grep -qF "${text}" <<<"${out}" || fail "the refusal of ${id} does not say '${text}': ${out}"
     done
-    # The error tells users that such a prefix is the way to an environment that updates.
-    if [ "${id}" = Environment ]; then
-      case "${PREFIX}" in [0-9]*) ;; *) fail "refused with the prefix ${PREFIX}" ;; esac
-    fi
     state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"
   fi
   # Without a rollback, a change applied before a refusal would still show.
@@ -226,9 +228,12 @@ for id in Environment Endpoint; do
   assert_tags "${AFTER}"
 done
 
-echo "==> Remove the tags"
+echo "==> Remove the tags, and the environment's regions, which AWS keeps"
 CDKD_TEST_UPDATE=untagged deploy
 assert_tags '{}'
+model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -e --arg r "${REGION}" '
+  .Regions == [$r] and .Description == "probe" and .EnvironmentScope == "SINGLE_ACCOUNT"' >/dev/null ||
+  fail "the environment does not hold its regions, description and scope"
 for pair in "Endpoint ${ENDPOINT}" "Provider ${PROVIDER}" "Environment ${ENVIRONMENT}"; do
   [ "$(state "${pair%% *}" | jq -er '.physicalId')" = "${pair#* }" ] || fail "${pair%% *} was replaced"
 done
