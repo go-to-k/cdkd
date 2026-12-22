@@ -44,6 +44,16 @@ BARE_GROUP="cdkd-dvr-bare-group"
 MP_NAME="cdkd-dvr-managed-policy"
 KEY_ALIAS="alias/cdkd-dvr-key"
 KEY_ID=""
+REPO="cdkd-dvr-repo"
+BUS="cdkd-dvr-bus"
+LOG_GROUP="cdkd-dvr-logs"
+DEST="cdkd-dvr-dest"
+TABLE="cdkd-dvr-table"
+VPC_NAME="cdkd-dvr-vpc"
+FS_NAME="cdkd-dvr-fs"
+vpc_ids() { aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Values=${VPC_NAME}" --query 'Vpcs[].VpcId' --output text; }
+endpoint_ids() { aws ec2 describe-vpc-endpoints --region "${REGION}" --filters "Name=vpc-id,Values=$1" --query 'VpcEndpoints[?State!=`deleted`].VpcEndpointId' --output text; }
+fs_ids() { aws efs describe-file-systems --region "${REGION}" --query "FileSystems[?Name=='${FS_NAME}' && LifeCycleState!='deleted'].FileSystemId" --output text; }
 
 delete_principal() {
   local kind="$1" name="$2" flag p
@@ -91,6 +101,23 @@ cleanup() {
   q_url=$(aws sqs get-queue-url --queue-name "${QUEUE}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null) &&
     aws sqs delete-queue --queue-url "${q_url}" --region "${REGION}" >/dev/null 2>&1
   aws secretsmanager delete-secret --secret-id "${SECRET}" --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
+  aws ecr delete-repository --repository-name "${REPO}" --force --region "${REGION}" >/dev/null 2>&1 || true
+  aws events delete-event-bus --name "${BUS}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws logs delete-delivery-destination --name "${DEST}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws logs delete-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws dynamodb delete-table --table-name "${TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
+  for f in $(fs_ids 2>/dev/null); do
+    aws efs delete-file-system --file-system-id "${f}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  for v in $(vpc_ids 2>/dev/null); do
+    for e in $(endpoint_ids "${v}" 2>/dev/null); do
+      aws ec2 delete-vpc-endpoints --vpc-endpoint-ids "${e}" --region "${REGION}" >/dev/null 2>&1 || true
+    done
+    for _ in $(seq 1 12); do
+      aws ec2 delete-vpc --vpc-id "${v}" --region "${REGION}" >/dev/null 2>&1 && break
+      sleep 5
+    done
+  done
   # Find the key by alias too: a run can die with no state record, and the alias and state ids can
   # differ.
   alias_key=$(aws kms describe-key --key-id "${KEY_ALIAS}" --region "${REGION}" --query KeyMetadata.KeyId --output text 2>/dev/null)
@@ -171,7 +198,7 @@ missing=$(node -e '
 [ -z "${missing}" ] || { echo "FAIL: no deploy-time readback for: ${missing}" >&2; exit 1; }
 echo "    OK: every resource recorded a deploy-time readback"
 
-# S3, SQS, SNS, KMS, Secrets Manager and IAM role trust documents gain `Version: 2008-10-17` when
+# Resource policies and IAM role trust documents gain `Version: 2008-10-17` when
 # sent without one; IAM inline policies gain none.
 node -e '
   const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).state.resources;
@@ -179,11 +206,14 @@ node -e '
     BareRole: "AssumeRolePolicyDocument", SiblingRole: "AssumeRolePolicyDocument",
     ProbeBucketPolicy: "PolicyDocument", ProbeQueuePolicy: "PolicyDocument",
     ProbeTopicPolicy: "PolicyDocument", ProbeKey: "KeyPolicy", ProbeSecretPolicy: "ResourcePolicy",
+    ProbeRepo: "RepositoryPolicyText", ProbeFileSystem: "FileSystemPolicy",
+    ProbeLogGroup: "ResourcePolicyDocument", ProbeTable: "ResourcePolicy.PolicyDocument",
+    ProbeDestination: "DeliveryDestinationPolicy.DeliveryDestinationPolicy",
   };
   const none = ["ProbeRolePolicy", "ProbeUserPolicy", "ProbeGroupPolicy", "ProbePolicy"];
   const bad = [];
   for (const [id, key] of Object.entries(filled)) {
-    const v = s[id]?.observedProperties?.[key]?.Version;
+    const v = key.split(".").reduce((at, k) => at?.[k], s[id]?.observedProperties)?.Version;
     if (v !== "2008-10-17") bad.push(`${id}.${key}.Version is ${JSON.stringify(v)}, expected "2008-10-17"`);
   }
   for (const id of none) {
@@ -193,7 +223,7 @@ node -e '
   }
   if (bad.length) { console.error("FAIL: Version fill differs from the measured one:\n  " + bad.join("\n  ")); process.exit(1); }
 ' "${ARTIFACT_DIR}/state-show-deploy.json"
-echo "    OK: 7 documents read back with Version 2008-10-17, 4 with none"
+echo "    OK: 12 documents read back with Version 2008-10-17, 4 with none"
 
 drift_paths() { # $1 = drift --json file
   node -e '
@@ -210,7 +240,7 @@ QUEUE_ARN="arn:${PARTITION}:sqs:${REGION}:${ACCOUNT}:${QUEUE}"
 
 # The count is a literal so an emptied or partial snapshot cannot pass.
 . ../revert-identity.sh
-REVERT_IDS=22
+REVERT_IDS=30
 revert_ids_before() { # usage: revert_ids_before <tag>
   local st="${ARTIFACT_DIR}/state-identity.json" lids
   show_state "${st}"
@@ -223,6 +253,9 @@ revert_ids_before() { # usage: revert_ids_before <tag>
 }
 # A Cloud Control patch's `"op":"replace"` is a JSON Patch verb, not a resource replacement.
 revert_ids_after() { # usage: revert_ids_after <tag> <revert log>
+  # These debug lines name every stack in the state bucket, and a rules module.
+  grep -vE 'DEBUG.*\[(S3StateBackend|ReplacementRulesRegistry)\]' "$2" >"$2.kept" || true
+  mv "$2.kept" "$2"
   revert_identity_verify "${ARTIFACT_DIR}/revert-ids-$1-before" "${ARTIFACT_DIR}/revert-ids-$1-after" "${REVERT_IDS}" "$2" \
     'ignore="op":"replace"' || exit 1
 }
@@ -497,6 +530,7 @@ echo "    OK: template-only baseline clean"
 
 COND="{\"StringEquals\":{\"aws:PrincipalAccount\":\"${ACCOUNT}\"}}"
 ROOT="{\"AWS\":\"arn:${PARTITION}:iam::${ACCOUNT}:root\"}"
+ACCT="{\"AWS\":\"${ACCOUNT}\"}"
 stmt() { # $1 = Effect, $2 = Principal JSON or "", $3 = Action, $4 = Resource or ""
   local p="" r=""
   [ -n "$2" ] && p=",\"Principal\":$2"
@@ -526,12 +560,45 @@ aws iam put-group-policy --group-name "${SIB_GROUP}" --policy-name cdkd-dvr-grou
   --policy-document "$(stmt Deny "" s3:PutObjectLegalHold '*')"
 aws iam update-assume-role-policy --role-name "${BARE_ROLE}" \
   --policy-document "$(stmt Allow '{"Service":"lambda.amazonaws.com"}' sts:AssumeRole "")"
+aws ecr set-repository-policy --repository-name "${REPO}" --region "${REGION}" \
+  --policy-text "$(stmt Deny "${ROOT}" ecr:BatchDeleteImage "")" >/dev/null
+FS_ID=$(fs_ids)
+aws efs put-file-system-policy --file-system-id "${FS_ID}" --region "${REGION}" \
+  --policy "$(stmt Deny "${ROOT}" elasticfilesystem:ClientRootAccess "")" >/dev/null
+BUS_ARN="arn:${PARTITION}:events:${REGION}:${ACCOUNT}:event-bus/${BUS}"
+aws events put-permission --event-bus-name "${BUS}" --region "${REGION}" --policy \
+  "$(stmt Deny "${ROOT}" events:PutEvents "${BUS_ARN}" | sed 's/^{"Statement":{/{"Version":"2012-10-17","Statement":{"Sid":"probe",/')"
+VPC_ID=$(vpc_ids)
+ENDPOINT_ID=$(endpoint_ids "${VPC_ID}")
+aws ec2 modify-vpc-endpoint --vpc-endpoint-id "${ENDPOINT_ID}" --region "${REGION}" \
+  --policy-document "$(stmt Allow "${ROOT}" s3:GetObject 'arn:aws:s3:::cdkd-dvr-none/*')" >/dev/null
+LOG_ARN="arn:${PARTITION}:logs:${REGION}:${ACCOUNT}:log-group:${LOG_GROUP}"
+LOG_REV=$(aws logs describe-resource-policies --resource-arn "${LOG_ARN}" --policy-scope RESOURCE --region "${REGION}" --query 'resourcePolicies[0].revisionId' --output text)
+aws logs put-resource-policy --resource-arn "${LOG_ARN}" --region "${REGION}" --expected-revision-id "${LOG_REV}" \
+  --policy-document "$(stmt Deny "${ACCT}" logs:PutLogEvents "${LOG_ARN}:*")" >/dev/null
+DEST_ARN="arn:${PARTITION}:logs:${REGION}:${ACCOUNT}:delivery-destination:${DEST}"
+aws logs put-delivery-destination-policy --delivery-destination-name "${DEST}" --region "${REGION}" \
+  --delivery-destination-policy "$(stmt Deny "${ACCT}" logs:CreateDelivery "${DEST_ARN}")" >/dev/null
+TABLE_ARN="arn:${PARTITION}:dynamodb:${REGION}:${ACCOUNT}:table/${TABLE}"
+aws dynamodb put-resource-policy --resource-arn "${TABLE_ARN}" --region "${REGION}" \
+  --policy "$(stmt Deny "${ROOT}" dynamodb:DeleteItem "${TABLE_ARN}")" >/dev/null
+STREAM_ARN=$(aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" --query Table.LatestStreamArn --output text)
+aws dynamodb put-resource-policy --resource-arn "${STREAM_ARN}" --region "${REGION}" \
+  --policy "$(stmt Deny "${ROOT}" dynamodb:GetRecords '*')" >/dev/null
 # IAM is eventually consistent; let every read see the write.
 sleep 15
 
 EXPECTED_DRIFT=$(printf '%s\n' \
   "BareRole AssumeRolePolicyDocument.Statement" \
   "ProbeBucketPolicy PolicyDocument.Statement" \
+  "ProbeBus Policy.Statement" \
+  "ProbeDestination DeliveryDestinationPolicy.DeliveryDestinationPolicy.Statement" \
+  "ProbeEndpoint PolicyDocument.Statement" \
+  "ProbeFileSystem FileSystemPolicy.Statement" \
+  "ProbeLogGroup ResourcePolicyDocument.Statement" \
+  "ProbeRepo RepositoryPolicyText.Statement" \
+  "ProbeTable ResourcePolicy.PolicyDocument.Statement" \
+  "ProbeTable StreamSpecification.ResourcePolicy.PolicyDocument.Statement" \
   "ProbeGroupPolicy PolicyDocument.Statement.Condition" \
   "ProbeKey KeyPolicy.Statement" \
   "ProbeQueuePolicy PolicyDocument.Statement" \
@@ -548,7 +615,7 @@ if [ "${got}" != "${EXPECTED_DRIFT}" ] || [ "${DRIFT_RC}" != 1 ]; then
   diff <(echo "${EXPECTED_DRIFT}") <(echo "${got}") >&2 || true
   exit 1
 fi
-echo "    OK: all 9 documents report the added Condition"
+echo "    OK: all 17 documents report the added Condition"
 
 revert_ids_before main
 
@@ -577,6 +644,14 @@ live_docs() {
   aws iam get-user-policy --user-name "${SIB_USER}" --policy-name cdkd-dvr-user-policy --output json || return 1
   aws iam get-group-policy --group-name "${SIB_GROUP}" --policy-name cdkd-dvr-group-policy --output json || return 1
   aws iam get-role --role-name "${BARE_ROLE}" --output json || return 1
+  aws ecr get-repository-policy --repository-name "${REPO}" --region "${REGION}" --query policyText --output text || return 1
+  aws efs describe-file-system-policy --file-system-id "${FS_ID}" --region "${REGION}" --query Policy --output text || return 1
+  aws events describe-event-bus --name "${BUS}" --region "${REGION}" --query Policy --output text || return 1
+  aws ec2 describe-vpc-endpoints --vpc-endpoint-ids "${ENDPOINT_ID}" --region "${REGION}" --query 'VpcEndpoints[].PolicyDocument' --output text || return 1
+  aws logs describe-resource-policies --resource-arn "${LOG_ARN}" --policy-scope RESOURCE --region "${REGION}" --query 'resourcePolicies[].policyDocument' --output text || return 1
+  aws logs get-delivery-destination-policy --delivery-destination-name "${DEST}" --region "${REGION}" --query policy.deliveryDestinationPolicy --output text || return 1
+  aws dynamodb get-resource-policy --resource-arn "${TABLE_ARN}" --region "${REGION}" --query Policy --output text || return 1
+  aws dynamodb get-resource-policy --resource-arn "${STREAM_ARN}" --region "${REGION}" --query Policy --output text || return 1
 }
 LIVE=$(live_docs) || { echo "FAIL: could not read a live document back after the revert" >&2; exit 1; }
 if grep -q 'PrincipalAccount' <<<"${LIVE}"; then
@@ -620,6 +695,18 @@ done
 for g in "${SIB_GROUP}" "${BARE_GROUP}"; do
   assert_gone "group ${g} still exists after destroy" aws iam get-group --group-name "${g}"
 done
+assert_gone "repository ${REPO} still exists after destroy" \
+  aws ecr describe-repositories --repository-names "${REPO}" --region "${REGION}"
+assert_gone "event bus ${BUS} still exists after destroy" \
+  aws events describe-event-bus --name "${BUS}" --region "${REGION}"
+assert_gone "table ${TABLE} still exists after destroy" \
+  aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"
+for _ in $(seq 1 12); do
+  left="$(aws logs describe-delivery-destinations --region "${REGION}" --query "deliveryDestinations[?name=='${DEST}'].name" --output text)$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" --query 'logGroups[].logGroupName' --output text)$(vpc_ids)$(fs_ids)"
+  [ -n "${left}" ] || break
+  sleep 10
+done
+[ -z "${left}" ] || { echo "FAIL: left after destroy: ${left}" >&2; exit 1; }
 # SQS and Secrets Manager settle a delete asynchronously.
 for probe in queue secret; do
   GONE=""

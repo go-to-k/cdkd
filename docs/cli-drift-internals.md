@@ -931,10 +931,16 @@ One class is exempt: a property whose readback echoes the template verbatim
 means the policy documents of `AWS::IAM::Policy`, `ManagedPolicy`,
 `RolePolicy`, `UserPolicy` and `GroupPolicy`, the role trust policy, and the
 resource policies of `AWS::S3::BucketPolicy`, `AWS::SQS::QueuePolicy`,
-`AWS::SNS::TopicPolicy`, `AWS::KMS::Key` and
-`AWS::SecretsManager::ResourcePolicy`, each measured on a real readback. The
+`AWS::SNS::TopicPolicy`, `AWS::KMS::Key`,
+`AWS::SecretsManager::ResourcePolicy`, `AWS::ECR::Repository`,
+`AWS::EFS::FileSystem`, `AWS::Events::EventBus`, `AWS::EC2::VPCEndpoint`,
+`AWS::Logs::LogGroup`, `AWS::Logs::DeliveryDestination`,
+`AWS::OpenSearchService::Domain` and
+`AWS::DynamoDB::Table` (the table's and its stream's), each measured on a real readback. `AWS::ApiGateway::RestApi`
+is left out: API Gateway rewrites each `Resource` to a full ARN. The
 service adds no key of its own there (beyond the default of an omitted
-`Version`), so a key only AWS holds was added out of band. Detection walks the
+`Version`, and the file system ARN EFS adds as `Resource` to a statement
+without one, which `withoutEfsAddedResource` folds), so a key only AWS holds was added out of band. Detection walks the
 union of keys under it on this baseline too, and the revert sends the
 template's document whole and does not list it as preserved. S3, SQS, SNS, KMS,
 Secrets Manager and the IAM trust policy return a single-object `Statement` as
@@ -952,8 +958,7 @@ trust policy) write `Version: 2008-10-17`
 into a document that omits it, which is what an omitted `Version` means. On
 this baseline that live value is not compared against a template without one. A
 live `2012-10-17` there (policy variables on) and any change to a declared
-`Version` still are. `AWS::ECR::Repository` is not exempt, because its readback
-carries no `RepositoryPolicyText`.
+`Version` still are.
 
 Run **`cdkd state refresh-observed '<stack>'`**, or redeploy, if you want them
 reverted too. Either populates `observedProperties`, after which the baseline

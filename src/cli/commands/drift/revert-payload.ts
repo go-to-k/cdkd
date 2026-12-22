@@ -10,6 +10,8 @@ import {
 } from '../../../provisioning/cc-read-back-respelled-strings.js';
 import {
   mergeUntemplatedValue,
+  nestedVerbatimPaths,
+  withNestedVerbatim,
   isCfnTagList,
   isTagListKey,
   mergeTagListForRevert,
@@ -45,7 +47,15 @@ export function buildRevertNewProperties(
       // An EMPTY baseline list counts as a tag list too, or AWS-service tags such as
       // AmazonECSManaged get stripped.
       if (preserveUntemplated && !verbatimKeys.includes(topLevelKey)) {
-        defineOwnKey(result, topLevelKey, mergeUntemplatedValue(awsValue, desiredValue));
+        defineOwnKey(
+          result,
+          topLevelKey,
+          withNestedVerbatim(
+            mergeUntemplatedValue(awsValue, desiredValue),
+            desiredValue,
+            nestedVerbatimPaths(verbatimKeys, topLevelKey)
+          )
+        );
       } else {
         const baselineIsTagList =
           isCfnTagList(desiredValue) || (Array.isArray(desiredValue) && desiredValue.length === 0);
