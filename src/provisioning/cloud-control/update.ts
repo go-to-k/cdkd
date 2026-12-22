@@ -81,9 +81,9 @@ import { stringifyJsonProperties, stripNullValues } from './shared.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './elb-classic-policy-detach.js';
-import { applySegmentTags, SEGMENT_TYPE } from './segment-tags.js';
-import { applyTypeTags, explainRefusedUpdate, SERVICE_TAG_TYPES } from './service-tag-types.js';
-import { applyOmicsWorkflowUpdate, OMICS_WORKFLOW_FIELDS, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
+import { serviceStepOf } from './service-steps.js';
+import { explainRefusedUpdate } from './service-tag-types.js';
+import { serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { confirmNatClear } from './nat-clear.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
@@ -808,15 +808,6 @@ export async function applyUpdateInIdLogScope(
       throw wrapped instanceof Error ? markNonRetryable(wrapped) : wrapped; // Non-retryable: a retry would target the old identifier.
     }
   }
-}
-
-/** The service API that writes this type's update in place of Cloud Control, when it applies. */
-function serviceStepOf(resourceType: string) {
-  if (resourceType === SEGMENT_TYPE) return applySegmentTags;
-  if (OMICS_WORKFLOW_FIELDS.has(resourceType)) {
-    return applyOmicsWorkflowUpdate.bind(null, resourceType);
-  }
-  return SERVICE_TAG_TYPES.has(resourceType) ? applyTypeTags.bind(null, resourceType) : undefined;
 }
 
 /**

@@ -7,5 +7,7 @@
   neither sent nor rotated. A rollback restores the tags the same way. An update that changes another property too is still refused, before
   any tag changes, and the error now says that tags can be changed on their own. For `AWS::SageMaker::App` the error says to remove the app
   and add it back. Four AWS SDK clients are new dependencies, loaded only when such a tag changes.
+  Two re-send confirmations no longer wait about three minutes and warn when AWS already holds the change: ELB Proxy and ELBv2 attribute
+  lists, which AWS reads back whole with their defaults, and tag lists such as an Auto Scaling group's, whose `aws:` tags have more than two members.
   Files: `src/provisioning/cloud-control/service-tags.ts` (shared with the Customer Profiles segment tags), `service-tag-types.ts`,
-  `update.ts`, `late-apply-settle.ts`. Integ: `cc-service-tags`.
+  `settled-lists.ts`, `update.ts`, `late-apply-settle.ts`. Integ: `cc-service-tags`.

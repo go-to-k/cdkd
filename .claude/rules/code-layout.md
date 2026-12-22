@@ -18,7 +18,7 @@ Each area loads its index when a file matches the index's `paths:` glob.
 | `src/deployment/**` | [layout-deployment.md](layout-deployment.md) | DeployEngine, WorkGraph, DAG executor, retry, rollback executor |
 | `src/deployment/secret-redaction.ts` and siblings | [layout-deployment-secrets.md](layout-deployment-secrets.md) | dynamic-reference secret redaction, masking retry loggers, the mask-only channel |
 | `src/cli/commands/scrub.ts` + `scrub/**` | [layout-scrub.md](layout-scrub.md) | `cdkd scrub` — the state secret-hygiene command |
-| `src/provisioning/**` | [layout-provisioning.md](layout-provisioning.md) | provider registry, shared helpers, pre-flight refusals, [segment tags](../../src/provisioning/cloud-control/segment-tags.ts) |
+| `src/provisioning/**` | [layout-provisioning.md](layout-provisioning.md) | provider registry, shared helpers, pre-flight refusals, [service tags](../../src/provisioning/cloud-control/service-tags.ts) |
 | `src/local/**` | [layout-local.md](layout-local.md) | `cdkd local invoke` / `start-api` / `run-task` / `start-service` |
 | `src/utils/**` | [layout-utils.md](layout-utils.md) | logger, colors, `displaySafe`, shared helpers |
 | `src/analyzer/**` | [layout-analyzer.md](layout-analyzer.md) | DAG builder, template parser, Outputs diff |
