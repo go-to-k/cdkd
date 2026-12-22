@@ -48,6 +48,7 @@ import {
   deletesThroughSdkProvider,
   type ProtectedEc2Instance,
   ccDeleteMayHaveActed,
+  removeProtectionDelegateComparesIdentity,
 } from './delete-guards.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import {
@@ -237,15 +238,17 @@ export async function deleteInIdLogScope(
     );
   }
 
-  // Must run before any request below, including the RDS hand-off: the SDK provider does not
+  // Must run before any request below, including the RDS hand-off: that SDK provider does not
   // compare the recorded id.
-  await assertRecordedIdentityBeforeCcDelete.call(
-    this,
-    logicalId,
-    resourceType,
-    physicalId,
-    context
-  );
+  if (!removeProtectionDelegateComparesIdentity(resourceType, context)) {
+    await assertRecordedIdentityBeforeCcDelete.call(
+      this,
+      logicalId,
+      resourceType,
+      physicalId,
+      context
+    );
+  }
 
   if (ccDeleteHandsOff('mrsc-global-table', resourceType, context)) {
     const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);

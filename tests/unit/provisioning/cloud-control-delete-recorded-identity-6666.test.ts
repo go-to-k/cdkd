@@ -280,13 +280,22 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
     expect(mockRdsDelete).not.toHaveBeenCalled();
   });
 
-  it.each<DeleteContext>([{}, { removeProtection: true }])(
-    'a global table with another holder is refused before any hand-off to the SDK provider (%o)',
-    async (extra) => {
+  it('a global table goes to the SDK provider with --remove-protection, which compares the id', async () => {
+    mockGlobalTableDelete.mockReset().mockResolvedValue(undefined);
+    wire({ TableName: 'orders', TableId: 'id-of-another' });
+    const recordedAttributes = { TableId: 'id-recorded' };
+    await del('AWS::DynamoDB::GlobalTable', 'orders', { removeProtection: true, recordedAttributes });
+    expect(mockGlobalTableDelete).toHaveBeenCalledTimes(1);
+    expect(mockGlobalTableDelete.mock.calls[0]![4]).toMatchObject({ recordedAttributes });
+    expect(sent()).toEqual([]);
+  });
+
+  it(
+    'a global table with another holder is refused before the hand-off to the SDK provider',
+    async () => {
       mockGlobalTableDelete.mockReset().mockResolvedValue(undefined);
       wire({ TableName: 'orders', TableId: 'id-of-another' });
       const outcome = await del('AWS::DynamoDB::GlobalTable', 'orders', {
-        ...extra,
         recordedAttributes: { TableId: 'id-recorded' },
       });
       expect(outcome).toBeInstanceOf(RecordedIdentityError);
