@@ -5,7 +5,6 @@ import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-conve
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
-import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { retryHandlerToken } from '../../../src/provisioning/cloud-control/handler-token-retry.js';
 import { fakeAttempts } from './fake-attempts.js';
 

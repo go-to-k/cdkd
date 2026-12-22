@@ -27,17 +27,17 @@ export async function retryHandlerToken<T>(
   options: { sleep: (ms: number) => Promise<void>; debug: (message: string) => void }
 ): Promise<T> {
   if (!TYPES.has(resourceType)) return send();
-  for (const delay of DELAYS_MS) {
+  for (let attempt = 0; ; attempt++) {
+    throwIfDeadlineExpired();
     try {
       return await send();
     } catch (error) {
-      if (!handlerTokenRefused(error)) throw error;
+      const delay = DELAYS_MS[attempt];
+      if (delay === undefined || !handlerTokenRefused(error)) throw error;
       options.debug(
         `${resourceType}: the update handler refused its own credentials; sending the update again in ${delay / 1000}s (go-to-k/cdkd#8876)`
       );
       if (!(await waitUnlessInterrupted(options.sleep, delay, 'the update retry'))) throw error;
-      throwIfDeadlineExpired();
     }
   }
-  return send();
 }
