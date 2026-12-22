@@ -99,7 +99,7 @@ const KINDS = [
   {
     kind: 'group',
     getPolicy: 'GetGroupPolicyCommand',
-    firstWrite: 'DetachGroupPolicyCommand',
+    firstWrite: 'UpdateGroupCommand',
     run: () =>
       new IAMUserGroupProvider().update(
         'Group',
