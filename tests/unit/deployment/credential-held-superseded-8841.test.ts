@@ -1,14 +1,14 @@
 /**
  * go-to-k/cdkd#8841: a rotated access key a reader may hold is kept in `supersededResources` marked
- * `heldForCredentialReaders`. cdkd never deletes it; a later deploy drops the record, unsent, only
- * once IAM reports the key itself gone, warns from state on every deploy, and keeps an old copy of
- * the IAM user owning it. A deploy carrying no such entry makes no new call.
+ * `heldForCredentialReaders`. cdkd never deletes it. Each deploy reads IAM once at its start: a key
+ * reported gone is dropped, unsent, by the cleanup; every other one is warned about. An old copy of
+ * the IAM user owning it is kept. A deploy carrying no such entry makes no new call.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { carriedNotHeldByConsumers } from '../../../src/deployment/deploy-engine/consumer-held-superseded.js';
 import {
   heldKeyUserNames,
-  warnHeldCredentialCopies,
+  settleHeldCredentialCopies,
 } from '../../../src/deployment/deploy-engine/credential-held-superseded.js';
 import { holdRemovalsOfKeptRows } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
 import { setGoneRereadDelayMs } from '../../../src/deployment/held-copy-gone.js';
@@ -31,6 +31,7 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
   let listStacks: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    shared = undefined;
     setGoneRereadDelayMs(0);
     keyGone = false;
     keyReads = vi.fn(async () => (keyGone ? RESOURCE_NOT_FOUND : { UserName: 'u' }));
@@ -40,8 +41,9 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
     listStacks = vi.fn(async () => []);
   });
 
+  let shared: unknown;
   const engine = () =>
-    ({
+    (shared ??= {
       stackRegion: 'us-east-1',
       logger: { debug: vi.fn(), info, warn, error: vi.fn() },
       stateBackend: { listStacks, getState: vi.fn() },
@@ -52,6 +54,14 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
         }),
       },
     }) as never;
+  /** One deploy: the start read over `host` (else the carried rows), then the cleanup's check. */
+  const carried = async (
+    rows: SupersededResourceRecord[],
+    host?: { supersededResources: SupersededResourceRecord[] }
+  ) => {
+    await settleHeldCredentialCopies(engine(), 'S', host ?? { supersededResources: rows });
+    return carriedNotHeldByConsumers(engine(), 'S', rows, {}, host);
+  };
 
   const entry = (
     holders: HeldCredentialReaders['holders'] = [{ logicalId: 'Param', resourceType: 'AWS::SSM::Parameter', physicalId: '/app/k' }],
@@ -81,7 +91,7 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
   });
 
   it('a deploy carrying no held entry makes no read and no state listing', async () => {
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [plain], {})).toEqual([plain]);
+    expect(await carried([plain])).toEqual([plain]);
     expect(keyReads).not.toHaveBeenCalled();
     expect(otherReads).not.toHaveBeenCalled();
     expect(listStacks).not.toHaveBeenCalled();
@@ -90,14 +100,14 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
   it('a live key is kept beside an importer-held entry the consumer check releases', async () => {
     const held = entry();
     const importerHeld = { ...plain, heldForConsumers: true as const };
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [held, importerHeld], {})).toEqual([importerHeld]);
+    expect(await carried([held, importerHeld])).toEqual([importerHeld]);
     expect(listStacks).toHaveBeenCalled();
   });
 
   it('a reader AWS reports gone never releases the key: no reader is read at all', async () => {
     const held = entry();
     const host = { supersededResources: [held] };
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [held, plain], {}, host)).toEqual([plain]);
+    expect(await carried([held, plain], host)).toEqual([plain]);
     expect(otherReads).not.toHaveBeenCalled();
     expect(host.supersededResources).toEqual([held]);
   });
@@ -106,7 +116,7 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
     keyGone = true;
     const held = entry();
     const host = { supersededResources: [held, plain] };
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [held, plain], {}, host)).toEqual([plain]);
+    expect(await carried([held, plain], host)).toEqual([plain]);
     expect(host.supersededResources).toEqual([plain]);
     expect(keyReads).toHaveBeenCalledTimes(2);
     expect(String(info.mock.calls[0]?.[0])).toContain('is gone from IAM; cdkd dropped its record');
@@ -119,7 +129,7 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
     arrange();
     const held = entry();
     const host = { supersededResources: [held] };
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [held], {}, host)).toEqual([]);
+    expect(await carried([held], host)).toEqual([]);
     expect(host.supersededResources).toEqual([held]);
   });
 
@@ -130,21 +140,21 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
     keyGone = true;
     const held = entry(undefined, over);
     const host = { supersededResources: [held] };
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [held], {}, host)).toEqual([]);
+    expect(await carried([held], host)).toEqual([]);
     expect(host.supersededResources).toEqual([held]);
   });
 
   it("an old copy of the key's IAM user (any case) is kept while the key is, and the deploy after it drops", async () => {
     const held = entry();
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [held, oldUser('U'), oldUser('v')], {})).toEqual([
+    expect(await carried([held, oldUser('U'), oldUser('v')])).toEqual([
       oldUser('v'),
     ]);
     keyGone = true;
     const user = oldUser('u');
     const host = { supersededResources: [entry(), user] };
     // The run that drops the key keeps its user, which `cdkd diff` hid as held.
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [...host.supersededResources], {}, host)).toEqual([]);
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [...host.supersededResources], {}, host)).toEqual([user]);
+    expect(await carried([...host.supersededResources], host)).toEqual([]);
+    expect(await carried([...host.supersededResources], host)).toEqual([user]);
   });
 
   it('a removed IAM user owning a kept key is held, by its name though no dependency names it', () => {
@@ -161,9 +171,9 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
     expect(heldKeyUserNames([entry(), plain])).toEqual(new Set(['u']));
   });
 
-  describe('the warning, from state alone', () => {
-    it('names the stack, key, key id, readers, IAM delete command and the two-key limit', () => {
-      warnHeldCredentialCopies({ warn: warn as never }, 'MyStack', { supersededResources: [entry(), plain] });
+  describe('the warning, at the deploy start', () => {
+    it('names the stack, key, key id, readers, IAM delete command and the two-key limit', async () => {
+      await settleHeldCredentialCopies(engine(), 'MyStack', { supersededResources: [entry(), plain] });
       expect(warn).toHaveBeenCalledTimes(1);
       const line = String(warn.mock.calls[0]?.[0]);
       expect(line).toContain('MyStack');
@@ -172,28 +182,57 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
       expect(line).toContain('aws iam delete-access-key --user-name u --access-key-id AKIAHELDEXAMPLE');
       expect(line).toContain('IAM allows two access keys per user');
       expect(line).not.toContain('/app/k');
+      expect(keyReads).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips a key IAM reports gone, and the cleanup reads IAM no more', async () => {
+      keyGone = true;
+      const held = entry();
+      const host = { supersededResources: [held] };
+      await settleHeldCredentialCopies(engine(), 'S', host);
+      expect(warn).not.toHaveBeenCalled();
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [held], {}, host)).toEqual([]);
+      expect(host.supersededResources ?? []).toEqual([]);
+      expect(keyReads).toHaveBeenCalledTimes(2);
+    });
+
+    it('warns for a key whose read fails, and keeps it', async () => {
+      keyReads.mockRejectedValue(new Error('throttled'));
+      const host = { supersededResources: [entry()] };
+      await settleHeldCredentialCopies(engine(), 'S', host);
+      expect(warn).toHaveBeenCalledTimes(1);
+      await carriedNotHeldByConsumers(engine(), 'S', [...host.supersededResources], {}, host);
+      expect(host.supersededResources).toHaveLength(1);
+    });
+
+    it('a cleanup with no start read keeps every held key', async () => {
+      keyGone = true;
+      const host = { supersededResources: [entry()] };
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [...host.supersededResources], {}, host)).toEqual([]);
+      expect(host.supersededResources).toHaveLength(1);
       expect(keyReads).not.toHaveBeenCalled();
     });
 
-    it('names the kept IAM user', () => {
+    it('names the kept IAM user', async () => {
       const held = entry();
       held.heldForCredentialReaders!.user = { logicalId: 'User2', userName: 'u' };
-      warnHeldCredentialCopies({ warn: warn as never }, 'S', { supersededResources: [held] });
+      await settleHeldCredentialCopies(engine(), 'S', { supersededResources: [held] });
       expect(String(warn.mock.calls[0]?.[0])).toContain('then deletes User2');
     });
 
     it.each([
       ['a null holder', [null]],
       ['holders not a list', 'x'],
-    ])('%s is named as unknown, never throwing', (_l, holders) => {
-      warnHeldCredentialCopies({ warn: warn as never }, 'S', { supersededResources: [entry(holders as never)] });
+    ])('%s is named as unknown, never throwing', async (_l, holders) => {
+      await settleHeldCredentialCopies(engine(), 'S', { supersededResources: [entry(holders as never)] });
       expect(String(warn.mock.calls[0]?.[0])).toContain('a reader cdkd could not name');
     });
 
-    it('warns nothing without a held entry', () => {
-      warnHeldCredentialCopies({ warn: warn as never }, 'S', { supersededResources: [plain] });
-      warnHeldCredentialCopies({ warn: warn as never }, 'S', {});
+    it('warns nothing without a held entry', async () => {
+      await settleHeldCredentialCopies(engine(), 'S', { supersededResources: [plain] });
+      await settleHeldCredentialCopies(engine(), 'S', {});
       expect(warn).not.toHaveBeenCalled();
+      expect(keyReads).not.toHaveBeenCalled();
     });
   });
 

@@ -461,6 +461,14 @@ describe('findMaskedCrossStackReads (go-to-k/cdkd#8832)', () => {
     expect(await crossStack({ ...importNode, Extra: 'x' })).toBe(1);
     expect(await crossStack({ 'Fn::If': ['C', importNode, 'x'], Extra: 'x' }, { conditions: { C: true } })).toBe(1);
   });
+  it.each([
+    ['Other', 'text'],
+    ['Ref', 'text'],
+    ['Fn::Join', 'text'],
+    ['Fn::ImportValue', 'text'],
+  ])('reads each value of an Fn::Sub variable map beside a variable named %s', async (name, text) => {
+    expect(await crossStack({ 'Fn::Sub': ['${X}', { [name]: text, X: importNode }] })).toBe(1);
+  });
   it('checks a --recreate-via target the diff calls NO_CHANGE', async () => {
     expect(await crossStack(importNode, { changeType: 'NO_CHANGE' })).toBe(0);
     expect(

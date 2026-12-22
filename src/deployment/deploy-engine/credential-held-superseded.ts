@@ -16,65 +16,97 @@ import type { Logger } from '../../types/config.js';
 const isHeld = (entry: SupersededResourceRecord): boolean =>
   entry.heldForCredentialReaders !== undefined;
 
-/** Warns once per kept rotated key from state alone, before anything can fail the deploy. */
-export function warnHeldCredentialCopies(
-  logger: Pick<Logger, 'warn'>,
-  stackName: string,
-  state: Pick<StackState, 'supersededResources'>
-): void {
-  for (const entry of supersededResourcesOf(state)) {
-    if (!isHeld(entry)) continue;
-    const held = entry.heldForCredentialReaders as { holders?: unknown };
-    logger.warn(
-      safeMsg`⚠ ${displayStackName(stackName)}: the replaced copy of ${shownLogicalId(entry.logicalId)} ` +
-        safeMsg`(access key id ${displayPhysicalId(entry.state?.resourceType, entry.state?.physicalId)}) is kept: ` +
-        safeMsg`${heldCopyReaderNames(held?.holders)} may still read its secret. ` +
-        safeMsg`${heldCopyRemedy(entry.state ?? { physicalId: undefined }, entry.heldForCredentialReaders)}.`
-    );
+/** Per deploy: the held rows IAM reported gone at its start, by logical and physical id. */
+const goneAtStart = new WeakMap<object, Promise<Set<string>>>();
+
+const rowKey = (entry: SupersededResourceRecord): string =>
+  JSON.stringify([entry.logicalId, entry.state?.physicalId ?? null]);
+
+function readGone(
+  engine: Pick<DeployEngine, 'providerRegistry'>,
+  entry: SupersededResourceRecord
+): Promise<boolean> {
+  if (typeof entry.state?.physicalId !== 'string' || typeof entry.state.resourceType !== 'string') {
+    return Promise.resolve(false);
   }
+  return resourceGone(
+    {
+      logicalId: entry.logicalId,
+      resourceType: entry.state.resourceType,
+      physicalId: entry.state.physicalId,
+      provisionedBy: entry.state.provisionedBy,
+      properties: entry.state.properties,
+    },
+    engine
+  );
 }
 
 /**
- * The carried rows to send no delete: every kept rotated key (one IAM reports gone twice also
- * leaves `host`), and each old copy of an IAM user owning a key still kept. Reads run only when
- * such an entry exists.
+ * Starts, at a deploy's start and beside its work, one IAM read of each kept rotated key (only
+ * when one exists), warning for every key not reported gone; the cleanup drops the gone ones.
+ * The deploy awaits it on every path, so the warning prints even when the deploy fails.
+ */
+export function settleHeldCredentialCopies(
+  engine: Pick<DeployEngine, 'providerRegistry' | 'logger'>,
+  stackName: string,
+  state: Pick<StackState, 'supersededResources'>
+): Promise<unknown> {
+  const held = supersededResourcesOf(state).filter(isHeld);
+  const read =
+    held.length === 0
+      ? Promise.resolve(new Set<string>())
+      : readHeld(engine, stackName, held).catch(() => new Set<string>());
+  goneAtStart.set(engine, read);
+  return read;
+}
+
+async function readHeld(
+  engine: Pick<DeployEngine, 'providerRegistry' | 'logger'>,
+  stackName: string,
+  held: readonly SupersededResourceRecord[]
+): Promise<Set<string>> {
+  const gone = new Set<string>();
+  const verdicts = await Promise.all(held.map((entry) => readGone(engine, entry)));
+  held.forEach((entry, index) => {
+    if (verdicts[index] === true) {
+      gone.add(rowKey(entry));
+      return;
+    }
+    const readers = entry.heldForCredentialReaders as { holders?: unknown };
+    engine.logger.warn(
+      safeMsg`⚠ ${displayStackName(stackName)}: the replaced copy of ${shownLogicalId(entry.logicalId)} ` +
+        safeMsg`(access key id ${displayPhysicalId(entry.state?.resourceType, entry.state?.physicalId)}) is kept: ` +
+        safeMsg`${heldCopyReaderNames(readers?.holders)} may still read its secret. ` +
+        safeMsg`${heldCopyRemedy(entry.state ?? { physicalId: undefined }, entry.heldForCredentialReaders)}.`
+    );
+  });
+  return gone;
+}
+
+/**
+ * The carried rows to send no delete: every kept rotated key (one IAM reported gone at the
+ * deploy's start also leaves `host`), and each old copy of an IAM user owning a key still kept.
+ * Reads nothing: the deploy's start read IAM once.
  */
 export async function credentialHeldCopies(
-  engine: Pick<DeployEngine, 'providerRegistry' | 'logger'>,
+  engine: object,
   carried: readonly SupersededResourceRecord[],
   host?: Pick<StackState, 'supersededResources'>,
-  dropped?: Set<SupersededResourceRecord>
+  dropped?: Set<SupersededResourceRecord>,
+  logger?: Pick<Logger, 'info'>
 ): Promise<Set<SupersededResourceRecord>> {
-  const kept = new Set<SupersededResourceRecord>();
   const held = carried.filter(isHeld);
-  if (held.length === 0) return kept;
   const unsent = new Set(held);
-  await Promise.all(
-    held.map(async (entry) => {
-      const gone =
-        typeof entry.state?.physicalId === 'string' &&
-        typeof entry.state.resourceType === 'string' &&
-        (await resourceGone(
-          {
-            logicalId: entry.logicalId,
-            resourceType: entry.state.resourceType,
-            physicalId: entry.state.physicalId,
-            provisionedBy: entry.state.provisionedBy,
-            properties: entry.state.properties,
-          },
-          engine
-        ));
-      if (!gone) {
-        kept.add(entry);
-        return;
-      }
-      if (host !== undefined) removeSuperseded(host, entry);
-      dropped?.add(entry);
-      engine.logger.info(
-        safeMsg`  The kept copy of ${shownLogicalId(entry.logicalId)} is gone from IAM; cdkd dropped its record`
-      );
-    })
-  );
+  if (held.length === 0) return unsent;
+  const gone = await goneAtStart.get(engine);
+  for (const entry of held) {
+    if (gone?.has(rowKey(entry)) !== true) continue;
+    if (host !== undefined) removeSuperseded(host, entry);
+    dropped?.add(entry);
+    logger?.info(
+      safeMsg`  The kept copy of ${shownLogicalId(entry.logicalId)} is gone from IAM; cdkd dropped its record`
+    );
+  }
   for (const entry of carried) {
     if (entry.state?.resourceType !== 'AWS::IAM::User') continue;
     // Also a key dropped this run: its user goes at the next deploy, which `cdkd diff` previews.

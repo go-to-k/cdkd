@@ -20,7 +20,7 @@
 #      key and that user; the key deleted in IAM, the next deploy drops the record
 #      and deletes the user.
 #   6c --no-rollback, then cdkd rollback in a fresh process keeps the key; the
-#      journal marks the rotation with the readers that started.
+#      journal marks the rotation with the readers that started; --orphan Key refuses.
 #   6d removing the user owning the kept key refuses its delete (exit 2, user,
 #      key and record kept), as CloudFormation's DeleteConflict; once the key is
 #      deleted in IAM, the next deploy drops the record and deletes the user.
@@ -517,6 +517,9 @@ assert_eq "journal: the rotation names the completed secret and the failed funct
 KEY_5="$(jq -r '[.segments[].operations[] | select(.logicalId == "Key") | .physicalId][0] // ""' "${JOURNAL_FILE}")"
 [ -n "${KEY_5}" ] && [ "${KEY_5}" != "${KEY_4}" ] || fail "the journal names no new key"
 pass "journal: the rotation names a new key"
+run_cdkd fail "local cdkd rollback --orphan Key" "${LOCAL_DIST}" rollback "${STACK}" --orphan Key \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_line "local cdkd rollback --orphan Key: refused" "cdkd will not orphan Key" "Nothing was changed"
 # The secret's revert cannot restore the discarded old secret: the rollback reports a failure.
 run_cdkd fail "local cdkd rollback" "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -539,13 +542,13 @@ deploy_env CDKD_TEST_SERIAL=4 CDKD_TEST_SECRET_PLAIN=true
 run_cdkd ok "local deploy (readers off the kept key)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 echo "==> Phase 6d: removing the user owning the kept key refuses, as CloudFormation does"
-# A user with a key its stack does not strip (the kept one) refuses to delete, as CFn does.
+# A user with any access key (here the kept one) refuses to delete, as CFn does.
 deploy_env CDKD_TEST_NO_USER=true
 run_cdkd fail "local deploy removing the user owning the kept key" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_eq "local deploy removing the user owning the kept key: exits 2" "${LAST_RC}" "2"
 assert_line "local deploy removing the user owning the kept key: the refusal" \
-  "Not deleting the IAM user ${USER_NAME}: it has access keys this stack does not own" \
+  "Not deleting the IAM user ${USER_NAME}: it still has access keys" \
   "--access-key-id ${KEY_5}"
 aws iam get-user --user-name "${USER_NAME}" >/dev/null || fail "the user owning the kept key was deleted"
 pass "the user owning the kept key still exists"

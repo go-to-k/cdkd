@@ -1,5 +1,4 @@
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
-import { noteOwnAccessKey } from '../../stack-access-keys.js';
 import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
 import { awaitCreationSignals, refuseUnservedSignalWait } from '../signal-receiver-run.js';
 import { replaceDeadIdentity } from '../../recorded-identity-attributes.js';
@@ -436,14 +435,6 @@ export async function provisionCreateUpdateNode(
       }),
   };
   completedOperations.push(completedOp);
-  // Any route's new key (Cloud Control's included) is one this attempt created; an update keeping
-  // its id created nothing, so RetainExceptOnCreate still keeps it.
-  if (
-    change.resourceType === 'AWS::IAM::AccessKey' &&
-    typeof completedOp.physicalId === 'string' &&
-    completedOp.physicalId !== previousState?.physicalId
-  )
-    noteOwnAccessKey(completedOp.physicalId);
   // A rotation's rollback keeps the new copy when any later op of a reader started.
   const evaluation = { conditions, parameters: parameterValues };
   if (

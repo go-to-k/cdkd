@@ -96,7 +96,6 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['deleteUser', 'user-delete', 'deleteUser', 4],
   ['readLiveGroups', 'user-delete', 'readLiveGroups', 1],
   ['removeUserFromAllGroups', 'user-delete', 'removeUserFromAllGroups', 3],
-  ['deleteAllAccessKeys', 'user-delete', 'deleteAllAccessKeys', 4],
   ['detachAllUserPolicies', 'user-delete', 'detachAllUserPolicies', 3],
   ['deleteAllUserInlinePolicies', 'user-delete', 'deleteAllUserInlinePolicies', 3],
   ['applyUserTagDiff', 'user-update', 'applyUserTagDiff', 6],

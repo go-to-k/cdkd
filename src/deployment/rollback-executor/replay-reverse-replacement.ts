@@ -3,7 +3,7 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { assertNoUnmeasuredProtection } from '../../provisioning/unmeasured-protection.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
-import { namesSameResource } from '../superseded-resources.js';
+import { canRecordSuperseded, namesSameResource } from '../superseded-resources.js';
 import { nameGenerationOf } from '../../state/name-generation.js';
 import { cdkdRemedy, deployReplaceCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import type { ResourceProvider } from '../../types/resource.js';
@@ -343,10 +343,17 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
       )
     );
   }
+  // A new key a started reader may hold is kept, so the old one is re-created beside it.
+  const keepsHeldNewKey =
+    op.oldDeletedBeforeCreate === true &&
+    !rollbackRetainsNewResource(current) &&
+    deleteFirstBlocked === undefined &&
+    newKeyKeptForStartedReaders(s, current);
   const reverseDeleteFirst =
     op.oldDeletedBeforeCreate === true &&
     !rollbackRetainsNewResource(current) &&
-    deleteFirstBlocked === undefined;
+    deleteFirstBlocked === undefined &&
+    !keepsHeldNewKey;
   if (!rollbackRetainsNewResource(current)) {
     refuseRemovingOrphanReadersCopy(s, current, reverseDeleteFirst);
   }
@@ -691,5 +698,14 @@ export function deferredDeleteStillPending(
   if (superseded === undefined) return true;
   return superseded.some((entry) =>
     namesSameResource({ ...prev, resourceType: oldType }, entry.state)
+  );
+}
+
+function newKeyKeptForStartedReaders(s: ReplayOpScope, current: ResourceState): boolean {
+  const readers = s.readersOnNewCopy?.(true);
+  return (
+    (readers?.settledStarted?.length ?? 0) > 0 &&
+    readers?.recordSuperseded !== undefined &&
+    canRecordSuperseded(current, {})
   );
 }

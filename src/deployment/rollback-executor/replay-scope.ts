@@ -1,3 +1,4 @@
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type {
   HeldCredentialReaders,
   ResourceState,
@@ -184,7 +185,10 @@ export function refuseRemovingOrphanReadersCopy(
         safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...readers, settled: holders })}, ` +
         safeMsg`still ${one ? 'uses' : 'use'} its new resource (${s.mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), ` +
         `which this reversal cannot keep. State and the rollback journal keep the new resource: ` +
-        safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`,
+        ((readers.settledStarted?.length ?? 0) > 0
+          ? // `--orphan` of such a rotation is refused: deploying again keeps the new key.
+            safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} to go forward with it.`
+          : safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`),
       'ROLLBACK_NEW_COPY_IN_USE'
     )
   );

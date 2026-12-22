@@ -1,4 +1,3 @@
-import { noteAccessKeyLetGo, noteProvenAccessKeyCreate } from '../stack-access-keys.js';
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -241,7 +240,6 @@ export async function replayFailedOperationsUnbound(
             noteRolledBackCreate(rolledBack, op, failedCreateRecord);
           }
           await noteRetainedResource(op.resourceType, op.logicalId);
-          noteAccessKeyLetGo(op.resourceType, op.physicalId);
           logger.info(
             `  Rollback: leaving partially-created ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
               `(DeletionPolicy: Retain)${op.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}` : ''}` +
@@ -338,15 +336,6 @@ export async function replayFailedOperationsUnbound(
             }
           }
           createRollbackRoute = deleteProvisionedBy;
-          // A proven orphan is the failed attempt's own key: an earlier run's after the identity
-          // check, the automatic rollback's from its provider's own report.
-          if (
-            orphanDeleteChecked ||
-            ctx.orphanDeleteProven?.has(op) === true ||
-            (op.physicalIdRecoveredFromError === true && ctx.liveRecordsInMemory === true)
-          ) {
-            noteProvenAccessKeyCreate(op.resourceType, op.physicalId);
-          }
           // An unsnapshottable shape is refused, never plain-deleted: a half-created resource may
           // become snapshot-able for a re-run.
           const snapshotPolicy = action === 'delete-failed-create-with-final-snapshot';

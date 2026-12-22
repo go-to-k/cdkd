@@ -1,4 +1,3 @@
-import { noteAccessKeyLetGo } from '../../stack-access-keys.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from '../replay-scope.js';
@@ -30,6 +29,7 @@ import {
   retainedSurvivorId,
 } from '../messages.js';
 import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from '../replaced-survivor.js';
+import { holdRetainedNewKey } from '../readopt-keep.js';
 import { heldCopyRemedy, mergeHolds } from '../credential-hold.js';
 import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
@@ -277,9 +277,13 @@ export async function finishReverseReplacement(
   const finish = async (): Promise<boolean> => {
     let survivorReason: string | undefined;
     const survivorId = retainedSurvivorId(current, op);
-    if (retained) {
-      // Registers a retained new key a started reader may hold, so no user delete takes it.
-      s.readersOnNewCopy?.(true);
+    const heldLine = retained
+      ? await holdRetainedNewKey(ctx, s.readersOnNewCopy?.(true), op.logicalId, current)
+      : undefined;
+    if (heldLine !== undefined) {
+      logger.warn(mask(heldLine));
+      result.warnings++;
+    } else if (retained) {
       const survivorMessages = retainedSurvivorMessages(
         op.logicalId,
         op.resourceType,
@@ -294,7 +298,6 @@ export async function finishReverseReplacement(
       survivorReason = survivorMessages.reason;
       result.warnings++;
       await noteRetainedResource(op.resourceType, op.logicalId);
-      noteAccessKeyLetGo(op.resourceType, survivorId);
     } else if (!deletedNewFirst && !adoptedLiveNewResource) {
       try {
         const finalSnapshotIdentifier = rollbackFinalSnapshotId(

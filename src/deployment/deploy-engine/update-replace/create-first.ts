@@ -1,4 +1,3 @@
-import { noteAccessKeyLetGo } from '../../stack-access-keys.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
   ccRoutedFinalSnapshotError,
@@ -456,7 +455,6 @@ export async function replaceCreateFirst(
   } else if (updateReplacePolicy === 'Retain') {
     engine.replacementRun.retainedOldOnReplacement.add(logicalId);
     await noteRetainedResource(oldResourceType, logicalId);
-    noteAccessKeyLetGo(oldResourceType, currentResource.physicalId);
     engine.logger.info(
       safeMsg`  Retaining old ${logicalId} (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}) - UpdateReplacePolicy: Retain`
     );

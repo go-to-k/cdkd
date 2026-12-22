@@ -48,11 +48,14 @@ import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { replayFollowedAmbiguousAttempt } from './ambiguous-create.js';
 import { createOnlyCredentialAttributesOf } from '../create-only-credential-attributes.js';
 import { heldAccessKeyDeleteSkip } from '../held-key-delete-guard.js';
-import { noteOwnAccessKey, stackRecordsAccessKey } from '../../deployment/stack-access-keys.js';
+import { stackRecordsAccessKey } from '../../deployment/stack-access-keys.js';
 import {
   continueAfterDeadline,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
+
+/** The listed user does not exist: the key may live on under a renamed user. */
+const USER_GONE = Symbol('user gone');
 
 /** A temporary (`ASIA`) key id is never a physical id here. */
 const ACCESS_KEY_ID_PATTERN = /^AKIA[A-Z0-9]{16}$/;
@@ -251,7 +254,6 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         }
       }
 
-      noteOwnAccessKey(accessKeyId);
       return {
         physicalId: accessKeyId,
         attributes: {
@@ -623,17 +625,23 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     accessKeyId: string,
     recordedUserName?: string
   ): Promise<{ userName: string; status: string | undefined } | ResourceNotFound | undefined> {
+    let listedAbsent = false;
     if (recordedUserName !== undefined) {
       const listed = await this.listUserForKey(recordedUserName, accessKeyId);
-      if (listed !== RESOURCE_NOT_FOUND) return listed;
+      if (listed !== RESOURCE_NOT_FOUND && listed !== USER_GONE) return listed;
+      // Only a full, successful ListAccessKeys without the key backs AccessDenied below.
+      listedAbsent = listed === RESOURCE_NOT_FOUND;
     }
-    const owner = await this.ownerById(accessKeyId, recordedUserName !== undefined);
+    const owner = await this.ownerById(accessKeyId, listedAbsent);
     if (owner === RESOURCE_NOT_FOUND || owner === undefined) return owner;
-    if (recordedUserName === undefined) return this.listUserForKey(owner, accessKeyId);
+    if (recordedUserName === undefined) {
+      const listed = await this.listUserForKey(owner, accessKeyId);
+      return listed === USER_GONE ? RESOURCE_NOT_FOUND : listed;
+    }
     // Two reads disagree (the recorded user lacks it, the id names an owner): unknown, never gone.
     if (owner.toLowerCase() === recordedUserName.toLowerCase()) return undefined;
     const listed = await this.listUserForKey(owner, accessKeyId);
-    return listed === RESOURCE_NOT_FOUND ? undefined : listed;
+    return listed === RESOURCE_NOT_FOUND || listed === USER_GONE ? undefined : listed;
   }
 
   /**
@@ -662,7 +670,12 @@ export class IAMAccessKeyProvider implements ResourceProvider {
   private async listUserForKey(
     userName: string,
     accessKeyId: string
-  ): Promise<{ userName: string; status: string | undefined } | ResourceNotFound | undefined> {
+  ): Promise<
+    | { userName: string; status: string | undefined }
+    | ResourceNotFound
+    | typeof USER_GONE
+    | undefined
+  > {
     let marker: string | undefined;
     let firstPage = true;
     do {
@@ -673,7 +686,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         );
       } catch (err) {
         // A user gone after the first page leaves the listing incomplete.
-        if (firstPage && err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
+        if (firstPage && err instanceof NoSuchEntityException) return USER_GONE;
         throw err;
       }
       firstPage = false;

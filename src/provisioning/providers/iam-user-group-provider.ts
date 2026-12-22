@@ -45,7 +45,6 @@ import {
   deleteUser,
   readLiveGroups,
   removeUserFromAllGroups,
-  deleteAllAccessKeys,
   detachAllUserPolicies,
   deleteAllUserInlinePolicies,
 } from './iam-user-group/user-delete.js';
@@ -245,15 +244,6 @@ export class IAMUserGroupProvider implements ResourceProvider {
     progress?: DeleteProgress
   ): Promise<void> {
     return removeUserFromAllGroups.call(this, userName, log, progress);
-  }
-
-  deleteAllAccessKeys(
-    userName: string,
-    keyIds: readonly string[],
-    log: MaskedLogSinks,
-    progress?: DeleteProgress
-  ): Promise<void> {
-    return deleteAllAccessKeys.call(this, userName, keyIds, log, progress);
   }
 
   detachAllUserPolicies(

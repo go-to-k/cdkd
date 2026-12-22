@@ -14,6 +14,7 @@ vi.mock('../../../src/deployment/deploy-engine/replacement.js', async (importOri
 
 import { runCleanupPhase } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
 import { setGoneRereadDelayMs } from '../../../src/deployment/held-copy-gone.js';
+import { settleHeldCredentialCopies } from '../../../src/deployment/deploy-engine/credential-held-superseded.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource/read-state.js';
 import type { SupersededResourceRecord } from '../../../src/types/state.js';
 
@@ -56,11 +57,14 @@ describe('the cleanup over a kept key', () => {
       removals: [{ logicalId: 'User', resourceType: 'AWS::IAM::User', physicalId: 'U' }],
       held: new Map<string, string>(),
     };
-    await runCleanupPhase(engine(gone), {
+    const deploy = engine(gone);
+    const host = { supersededResources: [row] };
+    await settleHeldCredentialCopies(deploy, 'S', host);
+    await runCleanupPhase(deploy, {
       stackName: 'S',
       counts: { updated: 0, updatePartial: 0 },
       completedOperations: [],
-      host: { supersededResources: [row] },
+      host,
       carried: [row],
       resources: {},
       releasedSomething: false,

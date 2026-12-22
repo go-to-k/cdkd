@@ -699,6 +699,10 @@ function crossStackReadNodes(
         out.push({ node: value, path });
         return;
       }
+      if (name === 'Fn::Sub') {
+        if (Array.isArray(operand)) walkSubVariables(operand[1], (v) => walk(v, path, true));
+        return;
+      }
       if (name.startsWith('Fn::')) {
         walk(operand, path, true);
         return;

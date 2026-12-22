@@ -1,9 +1,7 @@
 import { CdkdError } from '../../utils/error-handler.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../retryable-errors.js';
-import { noteAccessKeyLetGo } from '../stack-access-keys.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
-import type { ResourceState } from '../../types/state.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
 export const ORPHAN_HELD_ROTATION = 'ORPHAN_HELD_ROTATION';
@@ -41,21 +39,4 @@ export function refuseOrphanedHeldRotations(
       ORPHAN_HELD_ROTATION
     )
   );
-}
-
-/** Lets every `--orphan` target's key go before the first replay step can reach its user. */
-export function letGoOrphanTargets(
-  segments: readonly Segment[],
-  orphanLogicalIds: ReadonlySet<string>,
-  stateResources: Readonly<Record<string, ResourceState>>
-): void {
-  for (const logicalId of orphanLogicalIds) {
-    const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
-    noteAccessKeyLetGo(record?.resourceType, record?.physicalId);
-  }
-  for (const segment of segments) {
-    for (const op of [...(segment.operations ?? []), ...(segment.failedOperations ?? [])]) {
-      if (orphanLogicalIds.has(op.logicalId)) noteAccessKeyLetGo(op.resourceType, op.physicalId);
-    }
-  }
 }

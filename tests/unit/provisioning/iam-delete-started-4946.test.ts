@@ -10,7 +10,7 @@
  * client and reads the thrown error through both `isDeleteStarted` and the
  * consumer, `replacedDeleteFailureVerdict`.
  */
-import { noteOwnAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
+import { withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { NoSuchEntityException } from '@aws-sdk/client-iam';
 
@@ -286,10 +286,8 @@ describe('AWS::IAM::ManagedPolicy delete (go-to-k/cdkd#4946)', () => {
 });
 
 describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
-  // The stack owns the listed key, so the user delete may strip it.
   const del = () =>
     withStackAccessKeys(false, () => {
-      noteOwnAccessKey('AKIAEXAMPLE');
       return new IAMUserGroupProvider().delete('U', 'alice', 'AWS::IAM::User');
     });
   const empty: Record<string, Handler> = {
@@ -325,11 +323,6 @@ describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
     ],
     ['the login profile deleted', { DeleteLoginProfileCommand: () => ({}) }, 'DeleteLoginProfileCommand'],
     [
-      'an access key deleted',
-      { ListAccessKeysCommand: () => ({ AccessKeyMetadata: [{ AccessKeyId: 'AKIAEXAMPLE' }] }) },
-      'DeleteAccessKeyCommand',
-    ],
-    [
       'the permissions boundary deleted',
       {
         GetUserCommand: () => ({
@@ -356,15 +349,14 @@ describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
     expect(sent.at(-1)).toBe('DeleteUserCommand');
   });
 
-  it('the login profile deleted, then the access-key delete refused: unconfirmed', async () => {
+  it('a user with an access key is refused before anything is stripped, as DeleteConflict', async () => {
     drive({
       ...empty,
       DeleteLoginProfileCommand: () => ({}),
       ListAccessKeysCommand: () => ({ AccessKeyMetadata: [{ AccessKeyId: 'AKIAEXAMPLE' }] }),
-      DeleteAccessKeyCommand: refuse,
     });
-    await expectStripped(del());
-    expect(sent).not.toContain('DeleteUserCommand');
+    await expect(del()).resolves.toMatchObject({ outcome: 'skipped' });
+    expect(sent).toEqual(['GetUserCommand', 'ListAccessKeysCommand']);
   });
 
   it('nothing to strip, DeleteUser refused: kept', async () => {

@@ -12,9 +12,9 @@
  * released on every path).
  */
 import {
-  noteOwnAccessKey,
+  recordStackAccessKeys,
   stackRecordsAccessKey,
-  strippableAccessKey,
+  accessKeyDeleteRefusal,
   withStackAccessKeys,
 } from '../../../src/deployment/stack-access-keys.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
@@ -391,7 +391,9 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     };
     try {
       await withStackAccessKeys(false, () => {
-        noteOwnAccessKey('AKIAPARENTEXAMPLE');
+        recordStackAccessKeys({
+          resources: { Key: { physicalId: 'AKIAPARENTEXAMPLE', resourceType: 'AWS::IAM::AccessKey' } },
+        });
         return h.run('run-1');
       });
     } finally {
@@ -420,7 +422,7 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     });
     const seen: boolean[] = [];
     replay.duringReplay = () => {
-      seen.push(strippableAccessKey('AKIANEWEXAMPLE'));
+      seen.push(accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u') === undefined);
     };
     try {
       await h.run('run-1');
@@ -428,36 +430,6 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       replay.duringReplay = undefined;
     }
     expect(seen).toEqual([false, false]);
-  });
-
-  it('owns a key a journaled CREATE made, even under RetainExceptOnCreate', async () => {
-    const create = {
-      logicalId: 'Key',
-      changeType: 'CREATE',
-      resourceType: 'AWS::IAM::AccessKey',
-      physicalId: 'AKIANEWEXAMPLE',
-    };
-    const h = harness({
-      segments: [seg('run-1', [], { operations: [create] as never })],
-      state: childState({
-        Key: {
-          physicalId: 'AKIANEWEXAMPLE',
-          resourceType: 'AWS::IAM::AccessKey',
-          properties: { UserName: 'u' },
-          deletionPolicy: 'RetainExceptOnCreate',
-        },
-      }),
-    });
-    const seen: boolean[] = [];
-    replay.duringReplay = () => {
-      seen.push(strippableAccessKey('AKIANEWEXAMPLE'));
-    };
-    try {
-      await h.run('run-1');
-    } finally {
-      replay.duringReplay = undefined;
-    }
-    expect(seen).toEqual([true]);
   });
 
   it('runs each replay as the child: its name, no templates, the same run', async () => {

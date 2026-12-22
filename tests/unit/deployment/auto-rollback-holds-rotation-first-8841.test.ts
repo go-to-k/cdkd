@@ -3,14 +3,14 @@
  * its first replay pass, the failed-op pass included, which may reach the key's user first.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
-import { strippableAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
+import { accessKeyDeleteRefusal, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 
 const seen = vi.hoisted(() => ({ first: [] as Array<{ pass: string; strippable: boolean }> }));
 
 vi.mock('../../../src/deployment/rollback-executor.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/rollback-executor.js')>();
   const stop = (pass: string) => async () => {
-    seen.first.push({ pass, strippable: strippableAccessKey('AKIANEWEXAMPLE') });
+    seen.first.push({ pass, strippable: accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u') === undefined });
     throw new Error('stop at the first pass');
   };
   return { ...actual, replayFailedOperations: vi.fn(stop('failed')), replayRollback: vi.fn(stop('completed')) };

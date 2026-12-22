@@ -265,6 +265,8 @@ export function dropHeldSuperseded(
   resources: Record<string, ResourceState>
 ): void {
   for (const entry of supersededResourcesOf(host)) {
+    // A key kept for readers goes only when IAM reports it gone or its stack is destroyed.
+    if (entry.heldForCredentialReaders !== undefined) continue;
     if (isSupersededHeldBySameType(entry, resources)) removeSuperseded(host, entry);
   }
 }

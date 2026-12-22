@@ -158,21 +158,29 @@ things are outside its reach:
   which resources read the key (never a value). A journal without that record,
   from an older cdkd, cannot tell, so the rollback keeps the new key.
   The rollback also keeps an IAM user the failed deploy created or replaced
-  that owns the kept key, since deleting the user deletes its keys.
+  that owns the kept key: IAM refuses to delete a user that has keys.
+  `UpdateReplacePolicy: Retain` on the key does not let it go either: the
+  kept key is recorded and warned about like any other.
 
   A kept key stays in state with the names of the readers that may hold it.
   cdkd never deletes it: a reader moved off it or deleted does not release it,
   because cdkd cannot see a copy of the secret made elsewhere. Every
-  `cdkd deploy` of the stack warns, from state and before anything else runs,
+  `cdkd deploy` of the stack reads each kept key in IAM once, beside its other
+  work, and warns for every key IAM still has (or that it could not read),
   naming the stack, the kept key's logical id and access key ID, and each
-  reader. To retire the key:
+  reader; the warning prints even when the deploy then fails. To retire the
+  key:
 
   1. Change each named reader so it no longer reads the kept key, or remove it.
   2. Delete the kept key:
      `aws iam delete-access-key --user-name <user> --access-key-id <id>`
      (the warning prints the command with both values filled in).
   3. Run `cdkd deploy`. It finds the key gone in IAM (two reads) and drops the
-     record, sending no delete. The IAM user it kept for the key is deleted
+     record, sending no delete. A key missing from its user's complete
+     `iam:ListAccessKeys` listing counts as gone, and so does one IAM then
+     answers `AccessDenied` for. The cost of a wrong answer is only the lost
+     record, since nothing deletes the key; a failed or partial listing never
+     counts as gone. The IAM user it kept for the key is deleted
      by the deploy after that, unless the template still declares it.
   4. Rotate the key again only then: IAM allows two access keys per user, so a
      rotation fails while the kept key exists.
@@ -189,34 +197,25 @@ things are outside its reach:
   state schema version 19, which an older cdkd refuses (`Upgrade cdkd`) until
   the key is gone.
 
-  Deleting an `AWS::IAM::User` deletes only the access keys the stack being
-  deployed, rolled back or destroyed records as its own `AWS::IAM::AccessKey`
-  resources. A user that has any other key (a kept key outside its stack's
-  destroy, another stack's key, or one created outside cdkd) is not deleted:
-  cdkd warns with each key's `aws iam delete-access-key` command, keeps the
-  record and exits 2, as CloudFormation fails such a delete with
-  `DeleteConflict`. Delete or move those keys, then run the command again.
-  A key the stack keeps (a `Retain` or `RetainExceptOnCreate` policy on an
-  earlier key, or a resource left with `--orphan`) is not its own to delete,
-  and no delete outside a stack's deploy, rollback or destroy removes a key.
-  A rollback holds every rotation a reader started before it replays
-  anything, so an earlier step reaching the key's user cannot remove the key.
-  Every resource named by `--orphan` is let go before the first step too.
+  cdkd never deletes an access key when it deletes an `AWS::IAM::User`. It
+  lists the user's keys in full first; a user that still has any key is not
+  deleted, as CloudFormation fails such a delete with `DeleteConflict`: cdkd
+  warns with each key's `aws iam delete-access-key` command, keeps the record
+  and exits 2. A stack's own key that names its user by a literal `UserName`
+  is ordered like a `Ref`, so a deploy, rollback or destroy deletes the key
+  before the user. A key kept for readers is refused by every delete but that
+  stack's explicit destroy, and no delete outside a stack's deploy, rollback
+  or destroy removes a key.
 
   `cdkd rollback --orphan <Key>` refuses, before it changes anything, when
   `<Key>` is such a rotation (or the journal cannot tell): orphaning would
   leave the new key recorded as the current one, where a later deploy could
   delete it. Run the rollback without `--orphan` for the key: it restores the
-  old key and keeps the new one as the kept copy above.
-
-  Which policy keeps a key depends on the step. Deleting a key the template
-  removed follows its `DeletionPolicy`; the old key of a rotation follows its
-  `UpdateReplacePolicy` alone, so `DeletionPolicy: Retain` with
-  `UpdateReplacePolicy: Delete` still deletes the old key. A key the failed
-  deploy created is deleted under `RetainExceptOnCreate`, as CloudFormation's
-  rollback does, and a failed create's key whose id cdkd proved (from the
-  provider's own report, or by its identity check on a re-run) is deleted by
-  that id.
+  old key and keeps the new one as the kept copy above, re-creating the old
+  key beside the new one even when the deploy deleted the old key first.
+  `cdkd rollback` of a nested stack (`Parent~Child`) refuses the same way.
+  A rollback that saves a new kept key fails, keeping its journal step, when
+  that save does not land.
 
 ### Resources with a `DeletionPolicy`
 

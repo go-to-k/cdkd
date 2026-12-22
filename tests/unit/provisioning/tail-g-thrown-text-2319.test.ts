@@ -91,7 +91,7 @@ const { IAMManagedPolicyProvider } = await import(
 const { IAMInstanceProfileProvider } = await import(
   '../../../src/provisioning/providers/iam-instance-profile-provider.js'
 );
-const { noteOwnAccessKey, withStackAccessKeys } = await import(
+const { withStackAccessKeys } = await import(
   '../../../src/deployment/stack-access-keys.js'
 );
 const { IAMAccessKeyProvider } = await import(
@@ -305,7 +305,6 @@ const DELETES: DeleteCase[] = [
     command: 'DeleteAccessKeyCommand',
     run: () =>
       withStackAccessKeys(false, () => {
-        noteOwnAccessKey('AKIA1');
         return new IAMAccessKeyProvider().delete('Res', 'AKIA1', 'AWS::IAM::AccessKey', { UserName: 'u' }, ctx);
       }),
   },

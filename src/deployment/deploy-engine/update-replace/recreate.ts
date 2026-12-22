@@ -1,4 +1,3 @@
-import { noteAccessKeyLetGo } from '../../stack-access-keys.js';
 import {
   refuseCreateAfterReadsBeforeDelete,
   refuseCreateBeforeDelete,
@@ -107,7 +106,6 @@ export async function recreateDestroyThenCreate(
   if (updateReplacePolicy === 'Retain') {
     engine.replacementRun.retainedOldOnReplacement.add(logicalId);
     await noteRetainedResource(oldResourceType, logicalId);
-    noteAccessKeyLetGo(oldResourceType, currentResource.physicalId);
     engine.logger.warn(
       safeMsg`  ⚠ ${logicalId} has UpdateReplacePolicy: Retain — ${recreateFlagName} will ` +
         safeMsg`leak the old physical resource (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}). The new ` +

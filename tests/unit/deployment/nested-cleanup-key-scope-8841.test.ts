@@ -14,7 +14,7 @@ import { NestedCleanupQueue, withNestedCleanupQueue } from '../../../src/deploym
 import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import {
   recordStackAccessKeys,
-  strippableAccessKey,
+  stackRecordsAccessKey,
   withStackAccessKeys,
 } from '../../../src/deployment/stack-access-keys.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -42,7 +42,7 @@ describe('a queued nested cleanup', () => {
       recordStackAccessKeys(parent);
       const queued = withNestedCleanupQueue(queue, () =>
         queueNestedCleanup(engine as never, 'P~Child', { supersededResources: [row] } as never, async () => {
-          seen.push([strippableAccessKey('AKIAPARENTEXAMPLE'), strippableAccessKey('AKIACHILDEXAMPLE')]);
+          seen.push([stackRecordsAccessKey('AKIAPARENTEXAMPLE'), stackRecordsAccessKey('AKIACHILDEXAMPLE')]);
         })
       );
       expect(queued).toBe(true);

@@ -31,7 +31,7 @@ export async function carriedNotHeldByConsumers(
 ): Promise<SupersededResourceRecord[]> {
   const checked = carried.filter((entry) => entry.heldForConsumers === true);
   const [credentialHeld, consumers] = await Promise.all([
-    credentialHeldCopies(engine, carried, host, dropped),
+    credentialHeldCopies(engine, carried, host, dropped, engine.logger),
     checked.length === 0 ? undefined : consumersNaming(engine, stackName, checked, live),
   ]);
   if (consumers === undefined) return carried.filter((entry) => !credentialHeld.has(entry));

@@ -48,7 +48,7 @@ import {
   ACCESS_KEY_HELD_SKIP_REASON,
   ACCESS_KEY_REFUSED_SKIP_REASON,
   stackRecordsAccessKey,
-  strippableAccessKey,
+  accessKeyDeleteRefusal,
 } from '../../../src/deployment/stack-access-keys.js';
 
 const REGION = 'us-east-1';
@@ -105,10 +105,10 @@ describe('a destroy over a superseded user owning a kept key', () => {
   it.each([
     ['an explicit destroy', true, true],
     ['a destroy without stackDestroy', false, false],
-  ])("%s's user delete sees the stack's kept key as its own, strippable only on the explicit destroy", async (_l, stackDestroy, strip) => {
+  ])("%s's operation sees the stack's kept key, deletable only on the explicit destroy", async (_l, stackDestroy, strip) => {
     const seen: boolean[][] = [];
     providerDelete.mockImplementation(() => {
-      seen.push([stackRecordsAccessKey('AKIAHELDEXAMPLE'), strippableAccessKey('AKIAHELDEXAMPLE')]);
+      seen.push([stackRecordsAccessKey('AKIAHELDEXAMPLE'), accessKeyDeleteRefusal('AKIAHELDEXAMPLE', 'u') === undefined]);
       return Promise.resolve(undefined);
     });
     const { result } = run('Owner', stackDestroy, [

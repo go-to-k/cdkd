@@ -559,11 +559,10 @@ describe('sites with a second source fall back to it instead of skipping', () =>
 
   it('AWS::IAM::AccessKey looks the owning user up instead of sending the mask', async () => {
     send.mockResolvedValueOnce({ UserName: 'real-user' }).mockResolvedValueOnce({});
-    const { noteOwnAccessKey, withStackAccessKeys } = await import(
+    const { withStackAccessKeys } = await import(
       '../../../src/deployment/stack-access-keys.js'
     );
     await withStackAccessKeys(false, () => {
-      noteOwnAccessKey('AKIAEXAMPLE');
       return new IAMAccessKeyProvider().delete('R', 'AKIAEXAMPLE', 'AWS::IAM::AccessKey', {
         UserName: SECRET_MASK,
       });

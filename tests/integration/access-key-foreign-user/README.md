@@ -3,7 +3,8 @@
 Stack `CdkdForeignKeyUserOwner` owns an IAM user named per run (`cdkd-akfu-<time>-<n>`, from
 `CDKD_FOREIGN_KEY_USER_NAME`);
 stack `CdkdForeignKeyHolder` owns an access key on that user, by name. Removing the
-user from its stack must not strip the other stack's key: CloudFormation's
+user from its stack must not delete the other stack's key (cdkd never deletes a
+key with its user): CloudFormation's
 `DeleteUser` fails with `DeleteConflict` while the user has keys, and cdkd
 refuses the same way ([#8902](https://github.com/go-to-k/cdkd/issues/8902)).
 

@@ -55,7 +55,7 @@ import { IAMPolicyProvider } from '../../../src/provisioning/providers/iam-polic
 import { IAMManagedPolicyProvider } from '../../../src/provisioning/providers/iam-managed-policy-provider.js';
 import { IAMInstanceProfileProvider } from '../../../src/provisioning/providers/iam-instance-profile-provider.js';
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
-import { noteOwnAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
+import { withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import {
   createMaskedLogSinks,
   withDerivedNameMasks,
@@ -334,7 +334,7 @@ describe('IAMRoleProvider (issue #2177)', () => {
 
 describe('the IAM deletes mask with DeleteContext.maskSecrets (go-to-k/cdkd#2007)', () => {
   /** Every cleanup step answers with something to log about. */
-  function answerDelete(): void {
+  function answerDelete(extra: Record<string, unknown> = {}): void {
     answerIam(
       {},
       {
@@ -348,6 +348,7 @@ describe('the IAM deletes mask with DeleteContext.maskSecrets (go-to-k/cdkd#2007
         ListAttachedGroupPoliciesCommand: { AttachedPolicies: [{ PolicyArn: SECRET_ARN }] },
         ListGroupPoliciesCommand: { PolicyNames: [SHORT] },
         GetGroupCommand: { Group: {}, Users: [{ UserName: SECRET }] },
+        ...extra,
       }
     );
   }
@@ -357,9 +358,8 @@ describe('the IAM deletes mask with DeleteContext.maskSecrets (go-to-k/cdkd#2007
     ['AWS::IAM::User', () => new IAMUserGroupProvider()],
     ['AWS::IAM::Group', () => new IAMUserGroupProvider()],
   ])('%s: every delete() line, the cleanup helpers included', async (type, make) => {
-    answerDelete();
+    answerDelete({ ListAccessKeysCommand: { AccessKeyMetadata: [] } });
     await withStackAccessKeys(false, () => {
-      noteOwnAccessKey('AKIAEXAMPLEKEY');
       return make().delete('Res', SECRET, type, undefined, { maskSecrets });
     });
     expect(debugSpy.mock.calls.length).toBeGreaterThan(3);

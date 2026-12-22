@@ -8,16 +8,12 @@ interface StateSource {
   supersededResources?: unknown;
 }
 
-/** One stack operation's view of the access keys it may delete. */
+/** One stack operation's view of the access keys it keeps for readers. */
 interface StackAccessKeys {
   readonly explicitDestroy: boolean;
   readonly sources: StateSource[];
-  /** Keys this attempt created. */
-  readonly created: Set<string>;
-  /** Keys this operation keeps for readers. */
+  /** Keys this operation keeps for readers before any state records the hold. */
   readonly held: Set<string>;
-  /** Keys this operation let go (Retain, `--orphan`): no longer the stack's. */
-  readonly letGo: Set<string>;
 }
 
 const scope = new AsyncLocalStorage<StackAccessKeys>();
@@ -25,53 +21,16 @@ const scope = new AsyncLocalStorage<StackAccessKeys>();
 const ACCESS_KEY = 'AWS::IAM::AccessKey';
 
 /**
- * Runs one stack's deploy, destroy or rollback. A key or IAM user delete inside deletes only keys
- * this stack may delete; with no scope, none. `explicitDestroy`: its kept keys go with the stack.
+ * Runs one stack's deploy, destroy or rollback. An access key delete inside skips a key the stack
+ * holds for readers, except on `explicitDestroy`; with no scope it deletes none.
  */
 export function withStackAccessKeys<T>(explicitDestroy: boolean, fn: () => T): T {
-  return scope.run(
-    {
-      explicitDestroy,
-      sources: [],
-      created: new Set(),
-      held: new Set(),
-      letGo: new Set(),
-    },
-    fn
-  );
+  return scope.run({ explicitDestroy, sources: [], held: new Set() }, fn);
 }
 
-/** Adds a state the operating stack loaded or writes; read only when a key or user delete asks. */
+/** Adds a state the operating stack loaded or writes; read only when a key delete asks. */
 export function recordStackAccessKeys(state: StateSource | undefined): void {
   if (state !== undefined && state !== null) scope.getStore()?.sources.push(state);
-}
-
-/** A key this attempt created is the stack's own. */
-export function noteOwnAccessKey(keyId: string): void {
-  scope.getStore()?.created.add(keyId);
-}
-
-/** A failed CREATE's orphan whose identity the rollback proved is that attempt's own key. */
-export function noteProvenAccessKeyCreate(resourceType: unknown, keyId: unknown): void {
-  if (resourceType === ACCESS_KEY && typeof keyId === 'string' && keyId !== '') {
-    noteOwnAccessKey(keyId);
-  }
-}
-
-/** A journaled completed CREATE proves its key was the failed attempt's own creation. */
-export function noteJournaledAccessKeyCreates(
-  ops: Iterable<{ changeType?: unknown; resourceType?: unknown; physicalId?: unknown }>
-): void {
-  for (const op of ops) {
-    if (
-      op.changeType === 'CREATE' &&
-      op.resourceType === ACCESS_KEY &&
-      typeof op.physicalId === 'string' &&
-      op.physicalId !== ''
-    ) {
-      noteOwnAccessKey(op.physicalId);
-    }
-  }
 }
 
 /** A key the operation keeps for readers: no delete but the stack's explicit destroy takes it. */
@@ -79,110 +38,38 @@ export function noteHeldAccessKey(keyId: string): void {
   scope.getStore()?.held.add(keyId);
 }
 
-/** The operation let a resource go (Retain, `--orphan`): a key among them is no longer its own. */
-export function noteAccessKeyLetGo(resourceType: unknown, keyId: unknown): void {
-  if (resourceType === ACCESS_KEY && typeof keyId === 'string' && keyId !== '') {
-    scope.getStore()?.letGo.add(keyId);
-  }
-}
-
-type Verdict = 'own' | 'held' | 'kept' | 'foreign';
-
-interface KeyRecord {
-  id: string;
-  deletionPolicy: unknown;
-  updateReplacePolicy: unknown;
-}
-
-function keyRecord(record: unknown): KeyRecord | undefined {
-  const r = record as
-    | {
-        resourceType?: unknown;
-        physicalId?: unknown;
-        deletionPolicy?: unknown;
-        updateReplacePolicy?: unknown;
-      }
-    | null
-    | undefined;
-  if (r?.resourceType !== ACCESS_KEY || typeof r.physicalId !== 'string' || r.physicalId === '') {
-    return undefined;
-  }
-  return {
-    id: r.physicalId,
-    deletionPolicy: r.deletionPolicy,
-    updateReplacePolicy: r.updateReplacePolicy,
-  };
-}
-
-// Per operation: a current key's delete follows DeletionPolicy (RetainExceptOnCreate deletes only
-// the key this attempt created); an old copy's follows UpdateReplacePolicy alone.
-function kept(policy: unknown, created: boolean): boolean {
-  return policy === 'Retain' || (policy === 'RetainExceptOnCreate' && !created);
-}
-
-function bagOf(source: StateSource): Record<string, unknown> | undefined {
-  const resources = source.resources;
-  return resources !== null && typeof resources === 'object'
-    ? (resources as Record<string, unknown>)
+function keyIdOf(record: unknown): string | undefined {
+  const r = record as { resourceType?: unknown; physicalId?: unknown } | null | undefined;
+  return r?.resourceType === ACCESS_KEY && typeof r.physicalId === 'string' && r.physicalId !== ''
+    ? r.physicalId
     : undefined;
 }
 
-/** Whether a later source records `logicalId` under another id: this record is then an old copy. */
-function movedOn(keys: StackAccessKeys, from: number, logicalId: string, keyId: string): boolean {
-  for (let i = keys.sources.length - 1; i > from; i--) {
-    const bag = bagOf(keys.sources[i]!);
-    if (bag === undefined || !Object.hasOwn(bag, logicalId)) continue;
-    return keyRecord(bag[logicalId])?.id !== keyId;
-  }
-  return false;
-}
+type Rows = Array<{ state?: unknown; heldForCredentialReaders?: unknown } | null>;
 
-/** Reads the operating stack's records of `keyId` now, so a record dropped since counts as gone. */
-function verdictOf(keys: StackAccessKeys, keyId: string): Verdict {
-  if (keys.letGo.has(keyId)) return 'kept';
-  const created = keys.created.has(keyId);
-  let own = created;
+/** Whether the stack records `keyId`, and whether it holds it for readers; read live. */
+function standingOf(keys: StackAccessKeys, keyId: string): { recorded: boolean; held: boolean } {
+  let recorded = false;
   let held = keys.held.has(keyId);
-  let retained = false;
-  keys.sources.forEach((source, index) => {
-    for (const [logicalId, record] of Object.entries(bagOf(source) ?? {})) {
-      const key = keyRecord(record);
-      if (key?.id !== keyId) continue;
-      const oldCopy = movedOn(keys, index, logicalId, keyId);
-      if (kept(oldCopy ? key.updateReplacePolicy : key.deletionPolicy, created)) retained = true;
-      own = true;
+  for (const source of keys.sources) {
+    const bag = source.resources;
+    if (bag !== null && typeof bag === 'object') {
+      for (const record of Object.values(bag)) if (keyIdOf(record) === keyId) recorded = true;
     }
-    const rows = source.supersededResources;
-    if (!Array.isArray(rows)) return;
-    for (const row of rows as Array<{
-      state?: unknown;
-      updateReplacePolicy?: unknown;
-      heldForCredentialReaders?: unknown;
-    } | null>) {
-      const key = keyRecord(row?.state);
-      if (key?.id !== keyId) continue;
-      if (kept(row?.updateReplacePolicy ?? key.updateReplacePolicy, created)) retained = true;
+    if (!Array.isArray(source.supersededResources)) continue;
+    for (const row of source.supersededResources as Rows) {
+      if (keyIdOf(row?.state) !== keyId) continue;
+      recorded = true;
       if (row?.heldForCredentialReaders !== undefined) held = true;
-      own = true;
     }
-  });
-  if (retained) return 'kept';
-  if (!own) return 'foreign';
-  return held ? 'held' : 'own';
+  }
+  return { recorded: recorded || held, held };
 }
 
 /** Whether the operating stack records `keyId` at all: never an orphan of a failed create. */
 export function stackRecordsAccessKey(keyId: string): boolean {
   const keys = scope.getStore();
-  return keys !== undefined && verdictOf(keys, keyId) !== 'foreign';
-}
-
-/** Whether an IAM user delete may delete `keyId` with the user. */
-export function strippableAccessKey(keyId: string): boolean {
-  const keys = scope.getStore();
-  if (keys === undefined) return false;
-  const verdict = verdictOf(keys, keyId);
-  return verdict === 'own' || (verdict === 'held' && keys.explicitDestroy);
+  return keys !== undefined && standingOf(keys, keyId).recorded;
 }
 
 /** Whether a delete of `keyId` itself is refused, and why; `undefined` lets it go ahead. */
@@ -191,61 +78,51 @@ export function accessKeyDeleteRefusal(
   userName: unknown
 ): { reason: string; message: string } | undefined {
   const keys = scope.getStore();
-  if (keys !== undefined) {
-    const verdict = verdictOf(keys, keyId);
-    if (verdict === 'own' || (verdict === 'held' && keys.explicitDestroy)) return undefined;
-    if (verdict === 'held') {
-      return {
-        reason: ACCESS_KEY_HELD_SKIP_REASON,
-        message:
-          safeMsg`Not deleting the access key ${keyId}: cdkd keeps it for resources that may ` +
-          safeMsg`still use it. Change them so they no longer read it, delete it with ` +
-          `${deleteKeptKeyCommand({ physicalId: keyId, properties: { UserName: userName } })}, ` +
-          `then run ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')}.`,
-      };
-    }
+  const command = deleteKeptKeyCommand({ physicalId: keyId, properties: { UserName: userName } });
+  if (keys === undefined) {
+    return {
+      reason: ACCESS_KEY_REFUSED_SKIP_REASON,
+      message:
+        safeMsg`Not deleting the access key ${keyId}: no stack operation that may delete it is ` +
+        `running. Delete it with ${command} if nothing uses it.`,
+    };
   }
+  if (keys.explicitDestroy || !standingOf(keys, keyId).held) return undefined;
   return {
-    reason: ACCESS_KEY_REFUSED_SKIP_REASON,
+    reason: ACCESS_KEY_HELD_SKIP_REASON,
     message:
-      safeMsg`Not deleting the access key ${keyId}: no stack operation that may delete it is ` +
-      `running. Delete it with ` +
-      `${deleteKeptKeyCommand({ physicalId: keyId, properties: { UserName: userName } })} ` +
-      `if nothing uses it.`,
+      safeMsg`Not deleting the access key ${keyId}: cdkd keeps it for resources that may ` +
+      safeMsg`still use it. Change them so they no longer read it, delete it with ${command}, ` +
+      `then run ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')}.`,
   };
 }
 
 /**
- * The refusal for deleting `userName` while it has keys this operation may not delete, with the
- * skip reason: held when every such key is one this stack keeps for its readers.
+ * The refusal for deleting `userName` while it has any access key, as IAM's DeleteConflict: cdkd
+ * never deletes a key with its user. Held when every key is one this stack keeps for readers.
  */
 export function userAccessKeysRefusal(
   userName: string,
   keyIds: readonly string[]
 ): { reason: string; message: string } | undefined {
+  if (keyIds.length === 0) return undefined;
   const keys = scope.getStore();
-  const verdicts = keyIds.map((id) => [id, keys === undefined ? 'foreign' : verdictOf(keys, id)]);
-  const blocking = verdicts.filter(
-    ([, v]) => v !== 'own' && !(v === 'held' && keys?.explicitDestroy === true)
-  );
-  if (blocking.length === 0) return undefined;
-  const ids = blocking.map(([id]) => id!);
-  const kept = blocking.filter(([, v]) => v === 'held').map(([id]) => id!);
-  const commands = ids
+  const held = keyIds.filter((id) => keys !== undefined && standingOf(keys, id).held);
+  const commands = keyIds
     .map((id) => deleteKeptKeyCommand({ physicalId: id, properties: { UserName: userName } }))
     .join('; ');
   return {
     reason:
-      kept.length === ids.length ? ACCESS_KEY_HELD_SKIP_REASON : ACCESS_KEY_REFUSED_SKIP_REASON,
+      held.length === keyIds.length ? ACCESS_KEY_HELD_SKIP_REASON : ACCESS_KEY_REFUSED_SKIP_REASON,
     message:
-      safeMsg`Not deleting the IAM user ${userName}: it has access keys this stack does not own ` +
-      safeMsg`or may not delete (${ids.join(', ')}), and IAM refuses to delete a user that has ` +
-      `access keys (DeleteConflict). ` +
-      (kept.length > 0
-        ? safeMsg`cdkd keeps ${kept.join(', ')} for resources that may still use it: ` +
+      safeMsg`Not deleting the IAM user ${userName}: it still has access keys ` +
+      safeMsg`(${keyIds.join(', ')}), and IAM refuses to delete a user that has access keys ` +
+      `(DeleteConflict). ` +
+      (held.length > 0
+        ? safeMsg`cdkd keeps ${held.join(', ')} for resources that may still use it: ` +
           'change them first. '
         : '') +
-      `Delete each key (or remove it from the user's other stack) with ${commands}, then re-run.`,
+      `If nothing uses them, delete each key with ${commands}, then re-run.`,
   };
 }
 
@@ -271,9 +148,9 @@ export function deleteKeptKeyCommand(key: { physicalId: unknown; properties?: un
 /** The intended hold: a key this stack keeps for its readers, or a user owning only such keys. */
 export const ACCESS_KEY_HELD_SKIP_REASON =
   'it is, or owns, an access key cdkd keeps for resources that may use it';
-/** A refusal: the user owns a key this operation may not delete. */
+/** A refusal: the user still has an access key, or no stack operation may delete the key. */
 export const ACCESS_KEY_REFUSED_SKIP_REASON =
-  'it owns an access key this stack does not own or may not delete';
+  'it is, or owns, an access key this operation may not delete';
 
 /** Whether a skip reason is one of this module's. */
 export function isAccessKeySkipReason(reason: string | undefined): boolean {

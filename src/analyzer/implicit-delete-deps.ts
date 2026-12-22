@@ -3,6 +3,7 @@ import { anomalyBandDeleteEdges } from './anomaly-band-delete-edges.js';
 import { apiGatewayTargetId, retainedApiGatewayChild } from './api-gateway-retained-references.js';
 import { connectCampaignDeleteEdges } from './connect-campaign-delete-edges.js';
 import { lambdaVpcNames, namesVpcTarget } from './lambda-vpc-deps.js';
+import { literalUsersOfAccessKeyRecord } from './access-key-user-edge.js';
 
 /**
  * Type pairs are advisory: one closing a cycle is dropped. Never add a pair over a type any
@@ -133,6 +134,7 @@ export interface ImplicitDeleteEdgeKind {
 
 export const IMPLICIT_DELETE_EDGE_KINDS: readonly ImplicitDeleteEdgeKind[] = [
   { name: 'composite-alarm-rule', compute: (r, c, e) => computeAlarmRuleEdges(r, c, e) },
+  { name: 'access-key-literal-user', compute: (r, c, e) => computeAccessKeyUserEdges(r, c, e) },
   {
     name: 'custom-resource-runtime',
     compute: (r, c, e) => computeCustomResourceRuntimeEdges(r, c, e),
@@ -752,6 +754,21 @@ function computeAlarmRuleEdges(
     }
   }
 
+  return adder.edges;
+}
+
+/** A key naming a same-stack user by a literal `UserName` is deleted before that user. */
+function computeAccessKeyUserEdges(
+  resources: Record<string, DeleteOrderingResource>,
+  context: Record<string, DeleteOrderingResource>,
+  existing: readonly ImplicitDeleteEdge[]
+): ImplicitDeleteEdge[] {
+  const adder = cycleSafeEdgeAdder(context, existing);
+  for (const logicalId of Object.keys(resources)) {
+    for (const userId of literalUsersOfAccessKeyRecord(resources, logicalId)) {
+      adder.add(logicalId, userId);
+    }
+  }
   return adder.edges;
 }
 

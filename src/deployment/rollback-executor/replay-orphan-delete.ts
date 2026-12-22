@@ -1,4 +1,3 @@
-import { noteAccessKeyLetGo } from '../stack-access-keys.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import {
   noteRolledBackCreate,
@@ -43,7 +42,6 @@ export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {
     delete stateResources[op.logicalId];
     if (record) noteRolledBackCreate(s, op, record);
     await noteRetainedResource(op.resourceType, op.logicalId);
-    noteAccessKeyLetGo(op.resourceType, record?.physicalId);
     logger.info(`  Rollback: Orphaning created resource ${safe(op.logicalId)} (--orphan)`);
     await afterOp?.(op.logicalId);
     ctx.recordEvent?.({
@@ -86,7 +84,6 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
   delete stateResources[op.logicalId];
   noteRolledBackCreate(s, op, record);
   await noteRetainedResource(op.resourceType, op.logicalId);
-  noteAccessKeyLetGo(op.resourceType, record?.physicalId);
   logger.info(
     `  Rollback: Leaving ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
       `(DeletionPolicy: Retain)${record?.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(record.resourceType, record.physicalId)))}` : ''} — removed from state`

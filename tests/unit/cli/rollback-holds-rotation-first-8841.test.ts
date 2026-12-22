@@ -68,7 +68,7 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
 });
 
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
-import { strippableAccessKey } from '../../../src/deployment/stack-access-keys.js';
+import { accessKeyDeleteRefusal } from '../../../src/deployment/stack-access-keys.js';
 
 const REGION = 'us-east-1';
 const STACK = 'S';
@@ -169,18 +169,15 @@ function install(
 
 describe('cdkd rollback holds a started rotation before its first destructive step (go-to-k/cdkd#8841)', () => {
   let strippableAtUserDelete: boolean[];
-  let failedKeyStrippable: boolean[];
 
   beforeEach(() => {
     vi.clearAllMocks();
     strippableAtUserDelete = [];
-    failedKeyStrippable = [];
     provider.update.mockResolvedValue({ physicalId: 'x', wasReplaced: false });
     provider.create.mockResolvedValue({ physicalId: 'x' });
     provider.delete.mockImplementation(async (_l: string, _id: string, type: string) => {
       if (type === USER) {
-        strippableAtUserDelete.push(strippableAccessKey('AKIANEWEXAMPLE'));
-        failedKeyStrippable.push(strippableAccessKey('AKIAFAILEDEXAMPLE'));
+        strippableAtUserDelete.push(accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u') === undefined);
       }
       return undefined;
     });
@@ -198,50 +195,34 @@ describe('cdkd rollback holds a started rotation before its first destructive st
   });
 
   it.each([
-    ['user first, one segment', [{ operations: [userCreate, keyCreate] }]],
-    ['key first, one segment', [{ operations: [keyCreate, userCreate] }]],
-    ['user in the newer segment', [{ operations: [keyCreate] }, { operations: [userCreate] }]],
-    ['user in the older segment', [{ operations: [userCreate] }, { operations: [keyCreate] }]],
-  ])('an --orphan created key is let go before any step reaches its user: %s', async (_l, segments) => {
+    ['user first', [{ operations: [userCreate, keyCreate] }]],
+    ['key first', [{ operations: [keyCreate, userCreate] }]],
+  ])('a created key naming its user by a literal name is deleted before the user: %s', async (_l, segments) => {
     install(segments as Record<string, unknown>[], false);
-    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION, orphan: ['Key'] } as never).catch(
-      () => undefined
-    );
-    expect(strippableAtUserDelete.length).toBeGreaterThan(0);
-    expect(strippableAtUserDelete.every((strippable) => !strippable)).toBe(true);
-    expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIANEWEXAMPLE')).toBe(false);
-  });
-
-  it('an --orphan key only its state record names is let go too', async () => {
-    install([{ operations: [userCreate] }], false);
-    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION, orphan: ['Key'] } as never).catch(
-      () => undefined
-    );
-    expect(strippableAtUserDelete).toEqual([false]);
-  });
-
-  it.each([
-    ['a completed CREATE whose record no save reached', 'operations'],
-    ['a failed CREATE', 'failedOperations'],
-  ])('an --orphan key the journal alone names is let go: %s', async (_l, list) => {
-    const unsaved = { ...keyCreate, physicalId: 'AKIAFAILEDEXAMPLE' };
-    install(
-      [list === 'operations' ? { operations: [userCreate, unsaved] } : { operations: [userCreate], failedOperations: [unsaved] }],
-      false
-    );
-    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION, orphan: ['Key'] } as never).catch(
-      () => undefined
-    );
-    expect(failedKeyStrippable.length).toBeGreaterThan(0);
-    expect(failedKeyStrippable.every((strippable) => !strippable)).toBe(true);
-  });
-
-  it('a journaled key CREATE under RetainExceptOnCreate is the rollback own to strip', async () => {
-    install([{ operations: [userCreate, keyCreate] }], false, 'RetainExceptOnCreate');
     await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(
       () => undefined
     );
-    expect(strippableAtUserDelete).toEqual([true]);
+    const deleted = provider.delete.mock.calls.map((c) => c[1]);
+    expect(deleted).toEqual(['AKIANEWEXAMPLE', 'u']);
+  });
+
+  it.each([
+    ['saved', true],
+    ['not saved', false],
+  ])('the journal step of a rollback that keeps a new key is dropped only when the hold is %s', async (_l, saves) => {
+    const backend = install([{ operations: [rotation] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    if (!saves) {
+      backend['saveState']!.mockRejectedValue(new Error('S3 unavailable'));
+      backend['readOwnStateWrite'] = vi.fn().mockRejectedValue(new Error('S3 unavailable'));
+    }
+    const outcome = await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).then(
+      () => 'ok',
+      () => 'failed'
+    );
+    const saved = backend['saveState']!.mock.calls.map((c) => c[2] as StackState);
+    expect(saved.some((s) => s.supersededResources?.some((r) => r.heldForCredentialReaders !== undefined))).toBe(true);
+    expect(backend['popRollbackJournalSegment']!.mock.calls.length > 0).toBe(saves);
+    if (!saves) expect(outcome).toBe('failed');
   });
 
   it('--orphan of a rotation a reader may hold refuses before any write or AWS call', async () => {

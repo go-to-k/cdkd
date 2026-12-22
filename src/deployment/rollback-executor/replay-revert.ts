@@ -1,6 +1,5 @@
-import { keepRemedy, recordKeep } from './readopt-keep.js';
+import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { getStackRecords } from '../stack-records-scope.js';
-import { noteAccessKeyLetGo } from '../stack-access-keys.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { markRethrownDeleteFailure } from '../../provisioning/protection-refusal.js';
@@ -181,8 +180,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
   );
   let survivorReason: string | undefined;
   const survivorId = retainedSurvivorId(current, op);
-  // Registers a retained new key a started reader may hold, so no user delete takes it.
-  if (rollbackRetainsNewResource(current)) s.readersOnNewCopy?.(true);
+  const retainedReaders = rollbackRetainsNewResource(current)
+    ? s.readersOnNewCopy?.(true)
+    : undefined;
   const readers = rollbackRetainsNewResource(current) ? undefined : s.readersOnNewCopy?.();
   const settled = readers?.settled ?? [];
   const keepAsSuperseded =
@@ -246,21 +246,26 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
-    noteAccessKeyLetGo(op.resourceType, survivorId);
-    // `UpdateReplacePolicy: Retain` on the NEW copy governs this delete: CloudFormation reports
-    // DELETE_SKIPPED and orphans it.
-    const survivorMessages = retainedSurvivorMessages(
-      op.logicalId,
-      op.resourceType,
-      survivorId === undefined
-        ? 'no recorded id'
-        : String(displayPhysicalId(current.resourceType, survivorId)),
-      `State is restored to the old resource (${displayPhysicalId(prev.resourceType, prev.physicalId)}).`,
-      mask
-    );
-    logger.warn(survivorMessages.warn);
-    survivorReason = survivorMessages.reason;
-    result.warnings++;
+    const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);
+    if (heldLine !== undefined) {
+      logger.warn(mask(heldLine));
+      result.warnings++;
+    } else {
+      // `UpdateReplacePolicy: Retain` on the NEW copy governs this delete: CloudFormation reports
+      // DELETE_SKIPPED and orphans it.
+      const survivorMessages = retainedSurvivorMessages(
+        op.logicalId,
+        op.resourceType,
+        survivorId === undefined
+          ? 'no recorded id'
+          : String(displayPhysicalId(current.resourceType, survivorId)),
+        `State is restored to the old resource (${displayPhysicalId(prev.resourceType, prev.physicalId)}).`,
+        mask
+      );
+      logger.warn(survivorMessages.warn);
+      survivorReason = survivorMessages.reason;
+      result.warnings++;
+    }
   } else {
     // Resolve inside this arm: `getProviderFor` throws for unroutable types, and the retain arm
     // needs no provider.

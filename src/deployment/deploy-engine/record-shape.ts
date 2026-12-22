@@ -1,3 +1,4 @@
+import { literalUsersOfAccessKey } from '../../analyzer/access-key-user-edge.js';
 import { TemplateParser } from '../../analyzer/template-parser.js';
 import { findUnrewrittenAssetReferences } from '../../assets/asset-redirect.js';
 import {
@@ -52,6 +53,9 @@ export function extractAllDependencies(
   const resource = parser.getResource(template, logicalId);
   if (!resource) return undefined;
   const deps = parser.resourceDependencies(template, resource);
+  for (const userId of literalUsersOfAccessKey(template, logicalId)) {
+    if (!deps.includes(userId)) deps.push(userId);
+  }
   return deps.length > 0 ? deps : undefined;
 }
 

@@ -37,7 +37,6 @@ vi.mock('../../../../src/utils/logger.js', () => {
 
 import { IAMAccessKeyProvider } from '../../../../src/provisioning/providers/iam-access-key-provider.js';
 import {
-  noteOwnAccessKey,
   withStackAccessKeys,
 } from '../../../../src/deployment/stack-access-keys.js';
 import { findSdkUnwiredProperties } from '../../../../src/provisioning/property-coverage.js';
@@ -254,12 +253,9 @@ describe('IAMAccessKeyProvider', () => {
   });
 
   describe('delete', () => {
-    // A delete needs the operating stack's scope owning the key (go-to-k/cdkd#8902).
+    // A delete runs inside a stack operation's scope (go-to-k/cdkd#8902).
     const del = (...args: Parameters<IAMAccessKeyProvider['delete']>) =>
-      withStackAccessKeys(false, () => {
-        noteOwnAccessKey(args[1]);
-        return provider.delete(...args);
-      });
+      withStackAccessKeys(false, () => provider.delete(...args));
     it('deletes with the state-recorded UserName', async () => {
       mockSend.mockResolvedValueOnce({});
 
@@ -470,11 +466,18 @@ describe('IAMAccessKeyProvider', () => {
       ).resolves.toEqual({ UserName: 'ci-user', Status: 'Active' });
     });
 
-    it('treats the recorded user missing on the first page as gone', async () => {
-      mockSend.mockRejectedValueOnce(notFound()).mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+    it('treats the recorded user gone as gone only when IAM names no owner for the id', async () => {
+      mockSend.mockRejectedValueOnce(notFound()).mockRejectedValueOnce(notFound());
       await expect(
         provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
       ).resolves.toBe(RESOURCE_NOT_FOUND);
+      // AccessDenied backs "gone" only beside a successful full listing: the user may be renamed.
+      mockSend
+        .mockRejectedValueOnce(notFound())
+        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
+      ).rejects.toThrow('denied');
     });
 
     it('never reads NoSuchEntity on a later page as gone (the listing is incomplete)', async () => {

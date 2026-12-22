@@ -1,4 +1,3 @@
-import { noteAccessKeyLetGo } from '../../stack-access-keys.js';
 import {
   refuseCreateAfterReadsBeforeDelete,
   refuseCreateBeforeDelete,
@@ -215,7 +214,6 @@ export async function replaceFallbackFor(
   );
   if (retainOldOnReplace) {
     await noteRetainedResource(resourceType, logicalId);
-    noteAccessKeyLetGo(resourceType, currentResource.physicalId);
   }
   if (!retainOldOnReplace && !createFirst) {
     refuseRestoreFromItself(resourceType, replProps, currentResource.physicalId, logicalId, {

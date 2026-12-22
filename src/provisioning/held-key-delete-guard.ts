@@ -17,12 +17,13 @@ export function heldAccessKeyDeleteSkip(
   const refusal = accessKeyDeleteRefusal(physicalId, properties?.['UserName']);
   if (refusal === undefined) return undefined;
   logger.warn(refusal.message);
+  // Spelled per reason: the skip-reason fence accepts only a literal `*_SKIP_REASON` identifier.
   return refusal.reason === ACCESS_KEY_HELD_SKIP_REASON
     ? { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON }
     : { outcome: 'skipped', reason: ACCESS_KEY_REFUSED_SKIP_REASON };
 }
 
-/** Skips deleting `userName` while it has a key the operating stack may not delete. */
+/** Skips deleting `userName` while it has any access key, as IAM's DeleteConflict. */
 export function userAccessKeysDeleteSkip(
   userName: string,
   keyIds: readonly string[],

@@ -112,7 +112,7 @@ set -e
 cat "${LOG}"
 [ "${RC}" = "2" ] || fail "the deploy removing the user exited ${RC}, expected 2"
 pass "the deploy removing the user exits 2"
-grep -qF "Not deleting the IAM user ${USER_NAME}: it has access keys this stack does not own" "${LOG}" \
+grep -qF "Not deleting the IAM user ${USER_NAME}: it still has access keys" "${LOG}" \
   || fail "no refusal naming the user"
 grep -qF -- "--access-key-id ${KEY_ID}" "${LOG}" || fail "the refusal does not name ${KEY_ID}"
 pass "the refusal names the user and ${HOLDER}'s key"

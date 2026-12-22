@@ -1879,11 +1879,13 @@ when the rollback also kept the IAM user owning the key, that user (`user`:
 logical id and user name). It never holds a value or a hash. The holders are
 informational: they name the readers in the warning and release nothing.
 
-No deploy deletes such an entry. Each later deploy warns from state before
-anything else runs, and its cleanup reads the key through its recorded route
-(SDK or Cloud Control, concurrently, only when such an entry exists): only two
-reads reporting it gone drop the entry, with no delete sent; any other answer
-keeps it. An old copy of the IAM user owning a kept key is not deleted, and a
+No deploy deletes such an entry. Each later deploy reads the key once, at its
+start and beside its other work, through its recorded route (SDK or Cloud
+Control, concurrently, only when such an entry exists), and warns for every key
+not reported gone, even when the deploy then fails. Only two reads reporting it
+gone let the cleanup drop the entry, with no delete sent and no further read;
+any other answer keeps it. No other writer drops it: a rename, re-import or
+rollback keeps it, and `cdkd import` refuses its key id. An old copy of the IAM user owning a kept key is not deleted, and a
 removed user owning one is held, until the key is gone. `cdkd diff` does not
 list the entry as a pending delete. `cdkd destroy` deletes it like any
 superseded entry.

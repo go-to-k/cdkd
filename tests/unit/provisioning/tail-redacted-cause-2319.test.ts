@@ -65,7 +65,7 @@ import { ElastiCacheProvider } from '../../../src/provisioning/providers/elastic
 import { CloudTrailProvider } from '../../../src/provisioning/providers/cloudtrail-provider.js';
 import { CloudFrontDistributionProvider } from '../../../src/provisioning/providers/cloudfront-distribution-provider.js';
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
-import { noteOwnAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
+import { withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import { resetIdempotencyTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import {
@@ -391,7 +391,6 @@ describe('IAMAccessKeyProvider (go-to-k/cdkd#2319)', () => {
       op: 'delete',
       run: (p: IAMAccessKeyProvider) =>
         withStackAccessKeys(false, () => {
-          noteOwnAccessKey('AKIAKEY');
           return p.delete('Key', 'AKIAKEY', 'AWS::IAM::AccessKey', { UserName: 'u' }, {
             maskSecrets,
           });
@@ -460,7 +459,6 @@ describe('IAMAccessKeyProvider (go-to-k/cdkd#2319)', () => {
     mockSend.mockImplementation(() => Promise.resolve({}));
     const error = await thrown(
       withStackAccessKeys(false, () => {
-        noteOwnAccessKey('AKIAKEY');
         return new IAMAccessKeyProvider().delete('Key', 'AKIAKEY', 'AWS::IAM::AccessKey', {});
       })
     );

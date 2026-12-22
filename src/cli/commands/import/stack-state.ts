@@ -37,9 +37,17 @@ import {
   type StackState,
 } from '../../../types/state.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { dropHeldSuperseded } from '../../../deployment/superseded-resources.js';
+import {
+  dropHeldSuperseded,
+  supersededResourcesOf,
+} from '../../../deployment/superseded-resources.js';
+import { deleteKeptKeyCommand } from '../../../deployment/stack-access-keys.js';
 import { stackShown } from './overrides.js';
 import type { ImportRow } from './types.js';
+import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import type { SupersededResourceRecord } from '../../../types/state.js';
+import { CdkdError } from '../../../utils/error-handler.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import {
   customResourceStackIdField,
@@ -338,6 +346,37 @@ export function withPriorSecretPositions(
   return known ? withOffTemplateEchoesMasked(resource, {}, undefined, [known], true) : resource;
 }
 
+/** A key kept for readers stays a held old copy: importing it would make it deletable. */
+function refuseImportOfHeldKeys(
+  rows: readonly ImportRow[],
+  existingState: StackState | null
+): void {
+  if (existingState === null) return;
+  const held = new Map<string, SupersededResourceRecord>();
+  for (const entry of supersededResourcesOf(existingState)) {
+    if (
+      entry.heldForCredentialReaders !== undefined &&
+      typeof entry.state?.physicalId === 'string'
+    ) {
+      held.set(entry.state.physicalId, entry);
+    }
+  }
+  if (held.size === 0) return;
+  for (const row of rows) {
+    const entry = row.physicalId === undefined ? undefined : held.get(row.physicalId);
+    if (row.outcome !== 'imported' || entry === undefined) continue;
+    throw markNonRetryable(
+      new CdkdError(
+        safeMsg`Not importing ${row.logicalId}: its access key ${displayPhysicalId(row.resourceType, row.physicalId)} is the old key cdkd ` +
+          safeMsg`keeps for resources that may still read it (the replaced copy of ${entry.logicalId}). ` +
+          `Nothing was imported. Leave it kept, or change those resources and delete it with ` +
+          `${deleteKeptKeyCommand(entry.state)}; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} then drops its record.`,
+        'IMPORT_HELD_ACCESS_KEY'
+      )
+    );
+  }
+}
+
 export function buildStackState(
   stackName: string,
   region: string,
@@ -347,6 +386,7 @@ export function buildStackState(
   existingState: StackState | null,
   selectiveMode: boolean
 ): StackState {
+  refuseImportOfHeldKeys(rows, existingState);
   const resources: Record<string, ResourceState> =
     selectiveMode && existingState ? { ...existingState.resources } : {};
   let namesParameter: ParameterNamingVerdict | undefined;
