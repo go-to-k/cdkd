@@ -654,14 +654,7 @@ export async function updateInScope(
     const replicated =
       p0.liveHasCrossRegionReplica ||
       [...p2.addedReplicaRegions].some((region) => region !== currentRegion);
-    const removedRegions = declaredCrossRegions(previousProperties, currentRegion).filter(
-      (region) => !declaredCrossRegions(properties, currentRegion).includes(region)
-    );
-    const liveRegions = new Set(
-      [...listed, ...p2.addedReplicaRegions].filter(
-        (region) => !removedRegions.includes(region as string)
-      )
-    );
+    const liveRegions = new Set([...listed, ...p2.addedReplicaRegions]);
     const leftUnsettled =
       (replicated || retry) && targetMode
         ? await settleRegionalTargets(this, targetMode, {

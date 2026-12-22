@@ -62,6 +62,7 @@ import { autoScalingRetryDelays } from '../../../src/provisioning/providers/dyna
 import {
   interruptWatchTestSeam,
   resetInterruptWatchLatch,
+  startInterruptWatch,
 } from '../../../src/provisioning/interrupt-watch.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { recordAfterRollbackUpdate } from '../../../src/deployment/rollback-executor/replay-retry.js';
@@ -467,6 +468,18 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     expect(sent.filter((call) => call.startsWith('Deregister'))).toEqual([]);
   });
 
+  it('a recorded target in a region without a replica is left alone', async () => {
+    aws.targets.set(`${WEST} gsi Write`, '3-6');
+    const desired = template();
+    await update(desired, desired, {
+      unsettledProperties: new Set(['GlobalSecondaryIndexes']),
+      unsettledItems: new Map([
+        ['GlobalSecondaryIndexes.ScalableTargets.us-west-2.Write', new Set(['gsi'])],
+      ]),
+    });
+    expect(sent.filter((call) => call.includes(WEST))).toEqual([]);
+  });
+
   it('a secret index name is recorded masked', async () => {
     twoRegions(GSI);
     refuse = (call) => (call.startsWith('Deregister') ? denied() : undefined);
@@ -567,6 +580,49 @@ describe('a stop between the two writes of one target', () => {
     await expect(update(desired, previous)).rejects.toThrow();
     expect(sent).toContain(`${first} ${WEST} table Read`);
     expect(sent).not.toContain(`${second} ${WEST} table Read`);
+  });
+
+  it('a Ctrl-C from before the target keeps its two writes together', async () => {
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    process.on('SIGINT', keep);
+    startInterruptWatch('an earlier wait').dispose();
+    process.emit('SIGINT');
+    await new DynamoDBGlobalTableProvider().applyAutoScalingDiff(
+      TABLE,
+      'dynamodb:table:WriteCapacityUnits',
+      {},
+      undefined
+    );
+    expect(sent.map((call) => call.split(' ')[0])).toEqual([
+      'DeleteScalingPolicy',
+      'DeregisterScalableTarget',
+    ]);
+  });
+
+  it.each(['Ctrl-C', '--resource-timeout'])('%s between two listing pages ends the switch', async (stop) => {
+    twoRegions();
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    process.on('SIGINT', keep);
+    const answer = mockAutoScalingSend.getMockImplementation()!;
+    let pages = 0;
+    mockAutoScalingSend.mockImplementation(async (command: { input: Rec }, region: string) => {
+      const result = await answer(command, region);
+      if (command.constructor.name !== 'DescribeScalableTargetsCommand') return result;
+      pages += 1;
+      if (stop === 'Ctrl-C') process.emit('SIGINT');
+      else await new Promise((resolve) => setTimeout(resolve, 400));
+      return { ...result, NextToken: 'more' };
+    });
+    const provisioned = template(fixed(9));
+    let work: Promise<unknown> | undefined;
+    await expect(
+      withResourceDeadline(
+        () => (work = update({ ...provisioned, BillingMode: 'PAY_PER_REQUEST' }, provisioned)),
+        { warnAfterMs: 100, timeoutMs: 300, onTimeout: () => new Error('timed out') }
+      )
+    ).rejects.toThrow();
+    await expect(work).rejects.toThrow();
+    expect(pages).toBe(1);
   });
 
   it.each(pairs)('--resource-timeout during the %s ends it', async (_l, first, desired, previous, second) => {
