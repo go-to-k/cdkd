@@ -97,16 +97,40 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
     state: { physicalId: name, resourceType: 'AWS::IAM::User', properties: {} } as ResourceState,
   });
 
-  it("reads a held key by its recorded owner's UserId, and by none when the record has none or a malformed one", async () => {
+  it("reads a held key with its recorded owner's UserId and hold time; none for a missing or malformed id", async () => {
     const withOwner = { ...entry(), heldForCredentialReaders: { holders: [], ownerUserId: 'AIDAOWNER' } };
     const malformed = { ...entry(), heldForCredentialReaders: { holders: [], ownerUserId: 7 } } as unknown as SupersededResourceRecord;
     await carried([withOwner]);
-    expect(heldOwners).toEqual(['AIDAOWNER']);
+    expect(heldOwners).toEqual([{ ownerUserId: 'AIDAOWNER', heldSinceMs: 1 }]);
     heldOwners.length = 0;
     shared = undefined;
     await carried([entry(), malformed]);
-    expect(heldOwners).toEqual([undefined, undefined]);
-    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).toContain('recorded no IAM UserId for its owner');
+    expect(heldOwners).toEqual([{ heldSinceMs: 1 }, { heldSinceMs: 1 }]);
+  });
+
+  it("records the owner's UserId a read reports on the row, and warns with the IAM check only while none is known", async () => {
+    const row = entry();
+    keyReads.mockImplementation(async () => ({ UserName: 'u', ownerUserId: 'AIDASEEN' }));
+    await carried([row]);
+    expect(row.heldForCredentialReaders?.ownerUserId).toBe('AIDASEEN');
+    const captured = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(captured).not.toContain('could not confirm which IAM user owns it');
+    // A recorded id is never replaced by a later read.
+    shared = undefined;
+    keyReads.mockImplementation(async () => ({ UserName: 'u', ownerUserId: 'AIDAOTHER' }));
+    await carried([row]);
+    expect(row.heldForCredentialReaders?.ownerUserId).toBe('AIDASEEN');
+    // Nothing reported: the warning names the exact check and no other command.
+    shared = undefined;
+    warn.mockClear();
+    keyReads.mockImplementation(async () => undefined);
+    const unread = entry();
+    await carried([unread]);
+    expect(unread.heldForCredentialReaders?.ownerUserId).toBeUndefined();
+    const text = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toContain('could not confirm which IAM user owns it');
+    expect(text).toContain('aws iam get-user --user-name u');
+    expect(text).toContain('aws iam list-access-keys --user-name u');
   });
 
   it('a deploy carrying no held entry makes no read and no state listing', async () => {

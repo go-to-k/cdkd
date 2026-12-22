@@ -10,6 +10,7 @@ import {
   heldKeysOfUser,
 } from '../rollback-executor/credential-hold.js';
 import { removeSuperseded, supersededResourcesOf } from '../superseded-resources.js';
+import { keptKeyOwnerCheckCommands } from '../stack-access-keys.js';
 import { resourceGone } from '../held-copy-gone.js';
 import type { Logger } from '../../types/config.js';
 
@@ -44,7 +45,17 @@ function readGone(
       properties: entry.state.properties,
     },
     engine,
-    ownerUserIdOf(entry)
+    {
+      ownerUserId: ownerUserIdOf(entry),
+      heldSinceMs: Number.isFinite(entry.supersededAt) ? entry.supersededAt : undefined,
+      // Recorded on the row in place: the deploy's next save persists it.
+      onOwnerSeen: (userId) => {
+        const held = entry.heldForCredentialReaders;
+        if (held !== null && typeof held === 'object' && ownerUserIdOf(entry) === undefined) {
+          held.ownerUserId = userId;
+        }
+      },
+    }
   );
 }
 
@@ -86,7 +97,7 @@ async function readHeld(
         safeMsg`${heldCopyReaderNames(readers?.holders)} may still read its secret. ` +
         safeMsg`${heldCopyRemedy(entry.state ?? { physicalId: undefined }, entry.heldForCredentialReaders)}.` +
         (entry.state?.resourceType === 'AWS::IAM::AccessKey' && ownerUserIdOf(entry) === undefined
-          ? ' cdkd recorded no IAM UserId for its owner, so it drops the record only when IAM reports the key id unknown.'
+          ? ` cdkd could not confirm which IAM user owns it, so it keeps the record even if the key is gone. Check the user now holding that name and its keys: ${keptKeyOwnerCheckCommands(entry.state).join(' and ')}.`
           : '')
     );
   });

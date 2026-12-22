@@ -327,6 +327,7 @@ gates:
       - "src/deployment/rollback-executor/readopt-keep.ts"
       - "src/deployment/stack-access-keys.ts"
       - "src/provisioning/providers/iam-user-group/user-delete.ts"
+      - "src/provisioning/providers/iam-access-key-provider.ts"
       - "src/provisioning/held-key-delete-guard.ts"
       - "src/deployment/rollback-executor/replay-failed.ts"
       - "src/deployment/rollback-executor/replay-failed-replaced-deleted.ts"

@@ -40,18 +40,21 @@ export async function resourceGone(
     properties?: Record<string, unknown> | undefined;
   },
   scope: { providerRegistry: ProviderRegistry },
-  ownerUserId?: string
+  owner: HeldKeyOwner = {}
 ): Promise<boolean> {
   // Another route's reader can answer NotFound for an id it does not own.
   if (resource.provisionedBy !== 'sdk' && resource.provisionedBy !== 'cc-api') return false;
   try {
-    const reader = heldReader(resource, scope, ownerUserId);
+    const reader = heldReader(resource, scope, owner);
     if (reader === undefined) return false;
     const read = (): Promise<unknown> =>
       withTimeout((signal) =>
         withGuardReadRetry(reader, resource.logicalId, { signal, silent: true })
       );
-    if ((await read()) !== RESOURCE_NOT_FOUND) return false;
+    const first = await read();
+    const seenOwner = (first as { ownerUserId?: unknown } | null | undefined)?.ownerUserId;
+    if (typeof seenOwner === 'string' && seenOwner !== '') owner.onOwnerSeen?.(seenOwner);
+    if (first !== RESOURCE_NOT_FOUND) return false;
     await new Promise((resolve) => setTimeout(resolve, rereadDelayMs));
     return (await read()) === RESOURCE_NOT_FOUND;
   } catch {
@@ -63,7 +66,7 @@ export async function resourceGone(
 function heldReader(
   resource: Parameters<typeof resourceGone>[0],
   scope: { providerRegistry: ProviderRegistry },
-  ownerUserId: string | undefined
+  owner: HeldKeyOwner
 ): (() => Promise<unknown>) | undefined {
   if (resource.resourceType === 'AWS::IAM::AccessKey') {
     const { provider } = scope.providerRegistry.getProviderFor({
@@ -72,7 +75,11 @@ function heldReader(
     });
     const readHeldKey = (provider as { readHeldKey?: HeldKeyRead }).readHeldKey?.bind(provider);
     if (readHeldKey === undefined) return undefined;
-    return () => readHeldKey(resource.physicalId, resource.properties, ownerUserId);
+    const known = {
+      ...(owner.ownerUserId !== undefined && { ownerUserId: owner.ownerUserId }),
+      ...(owner.heldSinceMs !== undefined && { heldSinceMs: owner.heldSinceMs }),
+    };
+    return () => readHeldKey(resource.physicalId, resource.properties, known);
   }
   const { provider } = scope.providerRegistry.getProviderFor({
     resourceType: resource.resourceType,
@@ -92,5 +99,12 @@ function heldReader(
 type HeldKeyRead = (
   accessKeyId: string,
   properties: Record<string, unknown> | undefined,
-  ownerUserId: string | undefined
+  owner: { ownerUserId?: string; heldSinceMs?: number }
 ) => Promise<unknown>;
+
+/** A held key's owner evidence, and where a read that sees the key reports its user's UserId. */
+export interface HeldKeyOwner {
+  ownerUserId?: string | undefined;
+  heldSinceMs?: number | undefined;
+  onOwnerSeen?: (userId: string) => void;
+}

@@ -155,6 +155,24 @@ export function deleteKeptKeyCommand(key: { physicalId: unknown; properties?: un
   ]).command;
 }
 
+/** The IAM read checking which user now holds a kept key's recorded user name, and its keys. */
+export function keptKeyOwnerCheckCommands(key: { properties?: unknown }): string[] {
+  const bag = key.properties;
+  const userName =
+    bag !== null && typeof bag === 'object'
+      ? (bag as Record<string, unknown>)['UserName']
+      : undefined;
+  const opts = { plainIdent: true };
+  const user =
+    typeof userName === 'string'
+      ? { flag: '--user-name', value: userName, hole: 'user-name', opts }
+      : { flag: '--user-name', hole: 'user-name' };
+  return [
+    pasteableCommand('aws iam get-user', [user]).command,
+    pasteableCommand('aws iam list-access-keys', [user]).command,
+  ];
+}
+
 // Fixed: a skip reason is substring-classified, so it carries no AWS text or not-found phrase.
 /** The intended hold: a key this stack keeps for its readers, or a user owning only such keys. */
 export const ACCESS_KEY_HELD_SKIP_REASON =

@@ -195,8 +195,9 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     throw markNonRetryable(
       new ProvisioningError(
         `Refusing to re-create IAM access key ${logicalId}: user ${v(userName)} holds ${leftovers.length === 1 ? 'a key' : 'keys'} created since the deploy this rollback reverts that no state records. ` +
-          `An earlier attempt of this rollback most likely created it and then failed to save state, so cdkd cannot recover its secret, and a reader that attempt reverted may use it. ` +
-          `Move every reader off it, delete it, then re-run the rollback: ${steps}`,
+          `An earlier attempt of this rollback may have created it and then failed to save state (cdkd cannot recover its secret, and a reader that attempt reverted may use it), or another process may have created it. ` +
+          `List the user's keys and confirm the key is not in use elsewhere: ${aws`aws iam list-access-keys --user-name ${userName}`.render()}. ` +
+          `Then move every reader off it, delete it, and re-run the rollback: ${steps}`,
         'AWS::IAM::AccessKey',
         logicalId
       )
@@ -666,57 +667,84 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     _resourceType: string,
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    const found = await this.findAccessKey(physicalId, recordedOwner(properties));
+    const found = await this.findAccessKey(physicalId, recordedOwner(properties), true);
     if (found === undefined || found === RESOURCE_NOT_FOUND) return found;
     const result: Record<string, unknown> = { UserName: found.userName };
     if (found.status !== undefined) result['Status'] = found.status;
     return result;
   }
 
-  /** A held key's read: gone only beside a full listing of the user proven to be its owner. */
+  /**
+   * A held key outlives deploys while its user's name can be reused: a listing miss proves it gone
+   * only on the owner (its recorded UserId, else a user created no later than the hold). A present
+   * key on the recorded user returns that user's UserId when none is recorded yet.
+   */
   async readHeldKey(
     accessKeyId: string,
     properties: Record<string, unknown> | undefined,
-    ownerUserId: string | undefined
+    owner: { ownerUserId?: string; heldSinceMs?: number }
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    const found = await this.findAccessKey(accessKeyId, recordedOwner(properties), ownerUserId);
-    if (found === undefined || found === RESOURCE_NOT_FOUND) return found;
-    return { UserName: found.userName };
+    const recordedUserName = recordedOwner(properties);
+    if (recordedUserName === undefined) {
+      return heldReadOf(await this.findAccessKey(accessKeyId, undefined, false));
+    }
+    const listed = await this.listUserForKey(recordedUserName, accessKeyId);
+    if (listed !== RESOURCE_NOT_FOUND && listed !== USER_GONE && listed !== undefined) {
+      if (owner.ownerUserId !== undefined) return { UserName: listed.userName };
+      const user = await this.readUser(recordedUserName);
+      return { UserName: listed.userName, ...(user && { ownerUserId: user.userId }) };
+    }
+    if (listed !== RESOURCE_NOT_FOUND) {
+      return heldReadOf(await this.findAccessKey(accessKeyId, recordedUserName, false));
+    }
+    const user = await this.readUser(recordedUserName);
+    if (user === undefined) return undefined;
+    if (owner.ownerUserId !== undefined) {
+      return user.userId === owner.ownerUserId ? RESOURCE_NOT_FOUND : undefined;
+    }
+    if (
+      owner.heldSinceMs === undefined ||
+      user.createDateMs === undefined ||
+      user.createDateMs > owner.heldSinceMs
+    ) {
+      return undefined;
+    }
+    return heldReadOf(await this.findAccessKey(accessKeyId, recordedUserName, true));
   }
 
-  /** The IAM UserId of `userName`, the identity a reused name does not share. */
-  async readUserId(userName: string): Promise<string | undefined> {
+  /** The user's IAM UserId and creation time, the identity a reused name does not share. */
+  private async readUser(
+    userName: string
+  ): Promise<{ userId: string; createDateMs: number | undefined } | undefined> {
     try {
-      const user = await this.iamClient.send(new GetUserCommand({ UserName: userName }));
-      return user.User?.UserId || undefined;
+      const { User: user } = await this.iamClient.send(new GetUserCommand({ UserName: userName }));
+      if (!user?.UserId) return undefined;
+      return { userId: user.UserId, createDateMs: user.CreateDate?.getTime() };
     } catch {
       return undefined;
     }
   }
 
+  /** The IAM UserId of `userName`. */
+  async readUserId(userName: string): Promise<string | undefined> {
+    return (await this.readUser(userName))?.userId;
+  }
+
   /**
-   * Present only where a full listing of its user holds it. Absent from the recorded user's listing
-   * is gone when that user is the recorded owner (same UserId), or IAM names no owner for the id.
+   * Present only where a full listing of its user holds it. Absent from the existing recorded
+   * user's full listing is gone unless the id names another owner; `deniedIdIsAbsent` lets IAM's
+   * AccessDenied for the id (its answer for a deleted one) confirm that.
    */
   private async findAccessKey(
     accessKeyId: string,
-    recordedUserName?: string,
-    ownerUserId?: string,
-    deniedIdIsAbsent = false
+    recordedUserName: string | undefined,
+    deniedIdIsAbsent: boolean
   ): Promise<{ userName: string; status: string | undefined } | ResourceNotFound | undefined> {
     let listedAbsent = false;
     if (recordedUserName !== undefined) {
       const listed = await this.listUserForKey(recordedUserName, accessKeyId);
       listedAbsent = listed === RESOURCE_NOT_FOUND;
       if (listed !== RESOURCE_NOT_FOUND && listed !== USER_GONE) return listed;
-      // A reused name lists another user: only the owner's own full listing proves the delete.
-      if (
-        listed === RESOURCE_NOT_FOUND &&
-        ownerUserId !== undefined &&
-        (await this.readUserId(recordedUserName)) === ownerUserId
-      ) {
-        return RESOURCE_NOT_FOUND;
-      }
     }
     const owner = await this.ownerById(accessKeyId, deniedIdIsAbsent && listedAbsent);
     if (owner === RESOURCE_NOT_FOUND || owner === undefined) return owner;
@@ -730,13 +758,10 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     return listed === RESOURCE_NOT_FOUND || listed === USER_GONE ? undefined : listed;
   }
 
-  /**
-   * GetAccessKeyLastUsed answers AccessDenied for a deleted key id as for a denied read: gone only
-   * for `deniedIsAbsent`, an import whose miss records nothing.
-   */
+  /** GetAccessKeyLastUsed answers AccessDenied for a deleted key id as for a denied read. */
   private async ownerById(
     accessKeyId: string,
-    deniedIsAbsent = false
+    deniedIsAbsent: boolean
   ): Promise<string | ResourceNotFound | undefined> {
     try {
       const lastUsed = await this.iamClient.send(
@@ -804,9 +829,9 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     if (journaledPhysicalId === record.physicalId) return 'same';
     const clientRegion = await this.iamClient.config.region();
     if (clientRegion !== context.expectedRegion) return 'unknown';
-    const recordKey = await this.findAccessKey(record.physicalId);
+    const recordKey = await this.findAccessKey(record.physicalId, undefined, false);
     if (recordKey === undefined || recordKey === RESOURCE_NOT_FOUND) return 'unknown';
-    const journaledKey = await this.findAccessKey(journaledPhysicalId);
+    const journaledKey = await this.findAccessKey(journaledPhysicalId, undefined, false);
     return journaledKey === undefined ? 'unknown' : 'different';
   }
 
@@ -821,7 +846,6 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     const found = await this.findAccessKey(
       input.knownPhysicalId,
       recordedOwner(input.properties),
-      undefined,
       true
     );
     if (found === RESOURCE_NOT_FOUND || found === undefined) return null;
@@ -839,3 +863,9 @@ function recordedOwner(properties: Record<string, unknown> | undefined): string 
 }
 
 const ACCESS_KEY_READBACK_KEYS = ['Status', 'UserName'] as const;
+
+function heldReadOf(
+  found: { userName: string } | ResourceNotFound | undefined
+): Record<string, unknown> | ResourceNotFound | undefined {
+  return found === undefined || found === RESOURCE_NOT_FOUND ? found : { UserName: found.userName };
+}
