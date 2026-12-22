@@ -2219,6 +2219,7 @@
         "remove-protection",
         "remove-protection-compensation",
         "sgw-file-share-encryption-removal",
+        "ssm-document-replace",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -2274,6 +2275,9 @@
         ],
         "sgw-file-share-encryption-removal": [
           "l2"
+        ],
+        "ssm-document-replace": [
+          "literal"
         ],
         "wait-condition-ec2-signal": [
           "l2"
@@ -15411,6 +15415,7 @@
     "AWS::CredentialBroker::CredentialProvider",
     "AWS::CredentialBroker::CredentialProviderPool",
     "AWS::CustomerProfiles::Domain",
+    "AWS::CustomerProfiles::ObjectType",
     "AWS::CustomerProfiles::SegmentDefinition",
     "AWS::DAX::ParameterGroup",
     "AWS::DAX::SubnetGroup",

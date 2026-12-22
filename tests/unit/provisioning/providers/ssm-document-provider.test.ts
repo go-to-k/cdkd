@@ -492,6 +492,79 @@ describe('SSMDocumentProvider', () => {
       expect(sentOf(UpdateDocumentDefaultVersionCommand)).toHaveLength(0);
     });
 
+    describe('a removal alone (#8952, CloudFormation completes it with the values kept)', () => {
+      const all = {
+        ...previous,
+        VersionName: 'vn1',
+        TargetType: '/AWS::EC2::Instance',
+        DocumentFormat: 'JSON',
+      };
+      const live = { ...SENT, DocumentVersion: '1', TargetType: '/AWS::EC2::Instance' };
+      const refuse = (document: object = live): void => {
+        mockSend.mockRejectedValueOnce(duplicate()).mockResolvedValueOnce({ Document: document });
+      };
+      const without = (...keys: string[]): Record<string, unknown> =>
+        Object.fromEntries(Object.entries(all).filter(([k]) => !keys.includes(k)));
+
+      it.each([
+        [['VersionName']],
+        [['TargetType']],
+        [['DocumentFormat']],
+        [['VersionName', 'TargetType', 'DocumentFormat']],
+      ])('completes the removal of %s and says the live document keeps it', async (keys) => {
+        refuse();
+        const result = await provider.update('Doc', 'my-doc', TYPE, without(...keys), all);
+        expect(result).toEqual({ physicalId: 'my-doc', wasReplaced: false });
+        expect(sentOf(UpdateDocumentDefaultVersionCommand)).toHaveLength(0);
+        const said = warn.mock.calls.flat().join('\n');
+        expect(said).toMatch(/the removal of .* changed nothing/);
+        for (const key of keys) expect(said).toContain(key);
+      });
+
+      it('takes the new version when AWS makes one', async () => {
+        mockSend.mockResolvedValueOnce({
+          DocumentDescription: { Status: 'Active', DocumentVersion: '2', DefaultVersion: '1' },
+        });
+        await provider.update('Doc', 'my-doc', TYPE, without('DocumentFormat'), all);
+        expect(sentOf(UpdateDocumentDefaultVersionCommand)[0]!.input.DocumentVersion).toBe('2');
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it('still applies the tags of the same update', async () => {
+        mockSend.mockResolvedValueOnce({});
+        refuse();
+        await provider.update(
+          'Doc',
+          'my-doc',
+          TYPE,
+          { ...without('VersionName'), Tags: [...REQUIRING.Tags, { Key: 'k9', Value: 'v9' }] },
+          all
+        );
+        expect(sentOf(AddTagsToResourceCommand)[0]!.input.Tags).toEqual([{ Key: 'k9', Value: 'v9' }]);
+      });
+
+      it('completes the rollback of such a removal: the live document already holds the value', async () => {
+        refuse();
+        await provider.update('Doc', 'my-doc', TYPE, all, without('VersionName', 'TargetType'));
+        expect(sentOf(UpdateDocumentDefaultVersionCommand)).toHaveLength(0);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      const attachments = [{ Key: 'SourceUrl', Values: ['s3://b/k'] }];
+      it.each<[string, Record<string, unknown>, Record<string, unknown>, object]>([
+        ['a changed value sits beside the removal', { ...without('TargetType'), VersionName: 'vn2' }, all, live],
+        ['Attachments is what was removed', all, { ...all, Attachments: attachments }, live],
+        ['the format sent is not the live one', { ...all, DocumentFormat: 'YAML', Content: JSON.stringify(CONTENT, null, 2) }, { ...all, Content: JSON.stringify(CONTENT, null, 2) }, { ...live, DocumentFormat: 'JSON' }],
+        ['$LATEST is not the default', without('VersionName'), all, { ...live, DocumentVersion: '2' }],
+      ])('keeps the refusal when %s', async (_label, desired, before, document) => {
+        refuse(document);
+        await expect(provider.update('Doc', 'my-doc', TYPE, desired, before)).rejects.toThrow(
+          /Failed to update SSM document Doc/
+        );
+        expect(sentOf(UpdateDocumentDefaultVersionCommand)).toHaveLength(0);
+      });
+    });
+
     it('keeps the refusal when $LATEST is already the default (CloudFormation fails it too)', async () => {
       mockSend
         .mockRejectedValueOnce(duplicate())

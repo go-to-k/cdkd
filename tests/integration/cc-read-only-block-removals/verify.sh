@@ -280,7 +280,11 @@ state_json | jq -e '(.resources.RollbackHarness | .provisionedBy == "cc-api" and
 echo "    OK: harness restored, managed memory ${RB_MEMORY_ID} left in AWS as CloudFormation leaves it"
 
 echo "==> Destroy"
-RORB_PHASE=2 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+[ "$(state_json | jq -r '.resources.BuiltInObjectType.physicalId')" = "${DOMAIN}|_order" ] ||
+  { echo "FAIL: the built-in object type is not recorded as ${DOMAIN}|_order" >&2; exit 1; }
+RORB_PHASE=2 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${LOG}" | mask
+grep -qF "_order is built in to Amazon Connect Customer Profiles" "${LOG}" ||
+  { echo "FAIL: destroy did not report the built-in object type (go-to-k/cdkd#8953)" >&2; exit 1; }
 
 GONE=""
 for _ in $(seq 1 24); do

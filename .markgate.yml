@@ -378,6 +378,7 @@ gates:
       - "src/deployment/optional-resource-deadline.ts"
       - "src/provisioning/cloud-control/handler-settle.ts"
       - "src/provisioning/cloud-control/delete-false-not-found.ts"
+      - "src/provisioning/cloud-control/customer-profiles-built-in-object-type.ts"
       - "src/provisioning/cloud-control/ec2-instance-restart.ts"
       - "src/provisioning/cloud-control/sdk-pre-delete-steps.ts"
       - "src/provisioning/dynamodb-tag-conflict.ts"

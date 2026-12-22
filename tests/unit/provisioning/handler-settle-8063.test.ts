@@ -288,7 +288,7 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
     expect(afterPress).toBe(0);
   });
 
-  // Property twin of specs/tla/cc-delete-settle/CdkdCcDeleteSettle.tla:97
+  // Property twin of specs/tla/cc-delete-settle/CdkdCcDeleteSettle.tla:149
   // (NoFailedAcceptedDelete): a delete the service completes within the
   // re-sends is never reported failed; past them, the last verdict surfaces.
   it('property: a delete that settles within the re-sends always succeeds', async () => {

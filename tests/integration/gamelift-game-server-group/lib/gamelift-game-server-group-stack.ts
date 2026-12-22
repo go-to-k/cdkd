@@ -54,6 +54,8 @@ export class GameLiftGameServerGroupStack extends cdk.Stack {
       ...((updating || removing) && { deleteOption: 'RETAIN' }),
     });
 
+    if (process.env.CDKD_TEST_NO_ROLE === 'true') group.addPropertyDeletionOverride('RoleArn');
+
     new cdk.CfnOutput(this, 'GameServerGroupArn', { value: group.attrGameServerGroupArn });
     new cdk.CfnOutput(this, 'AutoScalingGroupArn', { value: group.attrAutoScalingGroupArn });
   }
