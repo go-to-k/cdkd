@@ -396,6 +396,14 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-top-level-required.ts',
         cache: false,
       },
+      'gen:handler-timeouts': {
+        command: 'node --experimental-strip-types scripts/gen-handler-timeouts.ts',
+        cache: false,
+      },
+      'gen:handler-timeouts:check': {
+        command: 'node --experimental-strip-types scripts/gen-handler-timeouts.ts --check',
+        cache: false,
+      },
       'gen:property-shape': {
         command: 'node --experimental-strip-types scripts/gen-property-shape.ts',
         cache: false,
@@ -644,6 +652,7 @@ export default defineConfig({
           'vp run gen:property-coverage',
           'vp run gen:nested-required',
           'vp run gen:top-level-required',
+          'vp run gen:handler-timeouts',
           'vp run gen:property-shape',
           'vp run gen:closed-object-members',
           'vp run gen:property-scalar-types',

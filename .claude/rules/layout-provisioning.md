@@ -144,7 +144,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **cc-autoroute-update-remedy.ts** - The note appended to an UPDATE this deploy moved from the SDK provider to CC (#4904). It names the cause CONDITIONALLY and must carry no phrase `isNotFoundMessage` or the retryable table matches.
 
-- **slow-cc-operation-timeouts.ts** - Per-(type, operation) timeout FLOORS; the ONE source for the CC poll cap and both outer deadlines.
+- **slow-cc-operation-timeouts.ts** - Per-(type, operation) budget: schema value (`handler-timeouts.generated.ts`) or 120m, plus FLOORS; the ONE source for the CC poll cap and both outer deadlines.
 
 - **resource-timeout-registry.ts** - The resolved `--resource-timeout`: per-type override > explicit global > `undefined`. The compile-time 30m default never leaks in; only an explicit user value lifts an inner waiter's floor.
 

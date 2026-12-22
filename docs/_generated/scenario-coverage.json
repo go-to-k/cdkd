@@ -867,6 +867,7 @@
     },
     {
       "name": "cc-service-tags",
+      "name": "cc-slow-create-default-timeout",
       "annotated": false,
       "scenarios": []
     },
@@ -5209,6 +5210,7 @@
     "cc-required-write-only-create-only",
     "cc-scheduled-action-rhp-revert",
     "cc-service-tags",
+    "cc-slow-create-default-timeout",
     "cc-to-sdk-reroute",
     "cc-to-sdk-reroute-cloudfront-distribution",
     "cc-to-sdk-reroute-common-types",

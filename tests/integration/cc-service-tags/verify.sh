@@ -147,6 +147,7 @@ for id in Endpoint Provider Environment; do
 done
 ENDPOINT="$(state Endpoint | jq -er '.physicalId')"
 PROVIDER="$(state Provider | jq -er '.physicalId')"
+POOL="$(state Pool | jq -er '.physicalId')"
 ENVIRONMENT="$(state Environment | jq -er '.physicalId')"
 assert_tags "{\"Probe\":\"before\",\"Dropped\":\"x\",\"Run\":\"${CDKD_TEST_RUN_ID}\"}"
 
@@ -189,7 +190,7 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
 assert_gone "ACME endpoint still exists" aws cloudcontrol get-resource --type-name "${ENDPOINT_TYPE}" --identifier "${ENDPOINT}" --region "${REGION}"
 assert_gone "credential provider still exists" aws cloudcontrol get-resource --type-name "${PROVIDER_TYPE}" --identifier "${PROVIDER}" --region "${REGION}"
 assert_gone "Assurance environment still exists" aws cloudcontrol get-resource --type-name "${ENVIRONMENT_TYPE}" --identifier "${ENVIRONMENT}" --region "${REGION}"
-[ -z "$(pool_ids)" ] || fail "credential provider pool still exists"
+assert_gone "credential provider pool still exists" aws cloudcontrol get-resource --type-name "${POOL_TYPE}" --identifier "${POOL}" --region "${REGION}"
 assert_no_state
 trap - EXIT INT TERM
 echo "[verify] PASS — tag changes, a rollback, refused mixed updates and a tag removal of three types Cloud Control cannot update, and clean destroy"

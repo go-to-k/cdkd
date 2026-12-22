@@ -209,6 +209,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`cc-required-write-only-create-only`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-required-write-only-create-only/)
 - [`cc-scheduled-action-rhp-revert`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-scheduled-action-rhp-revert/)
 - [`cc-service-tags`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-service-tags/)
+- [`cc-slow-create-default-timeout`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-slow-create-default-timeout/)
 - [`cc-to-sdk-reroute`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-to-sdk-reroute/)
 - [`cc-to-sdk-reroute-cloudfront-distribution`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-to-sdk-reroute-cloudfront-distribution/)
 - [`cc-to-sdk-reroute-common-types`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-to-sdk-reroute-common-types/)

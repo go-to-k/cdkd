@@ -153,8 +153,8 @@ export interface TypeTagsInput {
 }
 
 /**
- * The patch re-sends unchanged write-only values too. A secret reference resolved to its value is no change unless the engine names the key changed, as for a move to another secret: sending it only to reach a tag could
- * rotate the secret.
+ * The patch re-sends unchanged write-only values too, and sending a secret only to reach a tag could
+ * rotate it. A reference resolved to its value is no change, unless the engine names the key changed.
  */
 function changesOnlyTags(input: Omit<TypeTagsInput, 'live'>): boolean {
   const { patch, previous, desired, context } = input;
