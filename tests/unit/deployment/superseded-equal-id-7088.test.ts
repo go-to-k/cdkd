@@ -295,10 +295,13 @@ describe('namesSameResource and the holder checks (#7088)', () => {
 
   it('a rollback save drops an own entry the restored record holds, not one it does not', () => {
     const base = { supersededResources: [kept('Stage', stageOn('api-a'))] };
-    expect(supersededAfterRollback(base, {}, { Stage: stageOn('api-a') }).supersededResources).toBeUndefined();
     expect(
       supersededResourcesOf(supersededAfterRollback(base, {}, { Stage: stageOn('api-b') }))
     ).toHaveLength(1);
+    expect(supersededAfterRollback(base, {}, { Stage: stageOn('api-a') }).supersededResources).toBeUndefined();
+    // go-to-k/cdkd#8842: for good. A later save of the same run, after the
+    // record moved on, must not list it again.
+    expect(supersededAfterRollback(base, {}, { Stage: stageOn('api-b') }).supersededResources).toBeUndefined();
   });
 
   it('two entries of one logical id on different APIs are two entries', () => {

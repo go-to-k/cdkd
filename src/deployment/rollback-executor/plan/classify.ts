@@ -128,6 +128,23 @@ function recreatedNewCopy(
 }
 
 /**
+ * The record's properties too: a delete addressed through its parent (`RestApiId`) must name the
+ * re-created parent.
+ */
+export function withRecreatedId(
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>,
+  moves: ReplayMoves
+): CompletedOperation {
+  const current = Object.hasOwn(stateResources, op.logicalId)
+    ? stateResources[op.logicalId]
+    : undefined;
+  return op.changeType === 'CREATE' && current && recreatedNewCopy(op, current, moves)
+    ? { ...op, physicalId: current.physicalId, properties: current.properties }
+    : op;
+}
+
+/**
  * A Type change can keep the physical id (e.g. log group and Lambda names), so it still counts as
  * a replacement.
  */

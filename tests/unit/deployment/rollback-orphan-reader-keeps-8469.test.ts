@@ -88,7 +88,7 @@ function harness() {
     region: 'us-east-1',
     logger,
     recordEvent,
-    providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+    providerRegistry: { getProvider: () => provider, getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
   } as unknown as RollbackExecutorContext;
   const recording = { onSuperseded: vi.fn(), onSupersededSettled: vi.fn() };
   return { calls, warns, provider, ctx, recordEvent, recording };
@@ -278,6 +278,60 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(result.failures).toBe(0);
     expect(h.warns.join('\n')).toMatch(/keeping its new resource .*Managed, left at the failed deploy's configuration by --orphan/);
   });
+
+  // go-to-k/cdkd#8842: a later run deletes a recorded bucket by its name, so
+  // it is recorded only with the generation that tells it from another owner's.
+  for (const [route, retained, split] of [
+    ['one-step', false, false],
+    ['split', false, true],
+    ['re-adopt', true, false],
+  ] as const) {
+    for (const readable of [true, false]) {
+      it(`${route}: a kept bucket is ${readable ? 'recorded with its generation' : 'left to the user when its generation is unreadable'}`, async () => {
+        const h = harness();
+        const BUCKET = 'AWS::S3::Bucket';
+        Object.assign(h.provider, {
+          replacedSurvivorIdentity: async (id: string) =>
+            id === NEW_ROLE && !readable ? { kind: 'unknown' } : { kind: 'owned', identity: `gen-${id}` },
+        });
+        const shape = roleShape(retained);
+        if (split) {
+          const id = `${MANAGED_ARN}2`;
+          shape.ops.push({
+            ...shape.ops.find((op) => op.logicalId === 'Managed')!,
+            logicalId: 'Managed2',
+            physicalId: id,
+            previousState: rec(id, MANAGED, { PolicyDocument: DOC, Roles: [OLD_ROLE] }, ['Role']),
+          });
+          shape.state['Managed2'] = rec(id, MANAGED, { PolicyDocument: DOC, Roles: [NEW_ROLE] }, ['Role']);
+        }
+        const { ops, state } = JSON.parse(JSON.stringify(shape).replaceAll(`"${ROLE}"`, `"${BUCKET}"`)) as typeof shape;
+        const result = await replayRollback(ops, state, 'S', h.ctx, {
+          orphanLogicalIds: new Set(['Managed']),
+          ...h.recording,
+        });
+        expect(h.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+        expect(state['Role']?.physicalId).toBe(OLD_ROLE);
+        expect(result.failures).toBe(0);
+        expect(
+          h.recording.onSuperseded.mock.calls.map(([e]) => [e.state.physicalId, e.identity])
+        ).toEqual(expect.arrayContaining(readable ? [[NEW_ROLE, `gen-${NEW_ROLE}`]] : []));
+        if (!readable) expect(h.recording.onSuperseded).not.toHaveBeenCalled();
+        const manual = /state does not track it: delete it manually once nothing uses it/;
+        if (readable) expect(h.warns.join('\n')).not.toMatch(manual);
+        else {
+          expect(h.warns.join('\n')).toMatch(manual);
+          expect(h.recordEvent).toHaveBeenCalledWith(
+            expect.objectContaining({
+              logicalId: 'Role',
+              physicalId: NEW_ROLE,
+              reason: expect.stringMatching(manual),
+            })
+          );
+        }
+      });
+    }
+  }
 
   it('re-adopt with no superseded writer refuses, naming the flags rather than a re-run that reverts', async () => {
     const h = harness();

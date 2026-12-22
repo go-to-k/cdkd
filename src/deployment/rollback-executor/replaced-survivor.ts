@@ -89,6 +89,21 @@ export async function readDeferralIdentity(
   }
 }
 
+/** Not `verifiable`: never recorded, since a later delete by name could hit another owner's copy. */
+export async function keptCopyIdentity(
+  ctx: Pick<RollbackExecutorContext, 'providerRegistry' | 'region'>,
+  type: string,
+  physicalId: string
+): Promise<{ verifiable: boolean; recorded: { identity?: string } }> {
+  const identity = await readDeferralIdentity(ctx.providerRegistry, type, physicalId, ctx.region);
+  if (identity !== undefined) return { verifiable: true, recorded: { identity } };
+  return { verifiable: SURVIVOR_LIVE_READ_TYPES[type] === undefined, recorded: {} };
+}
+
+export const UNVERIFIED_COPY_REMEDY =
+  'cdkd could not read which resource holds that name, so state does not track it: ' +
+  'delete it manually once nothing uses it';
+
 export function survivorKey(oldType: string, physicalId: string): string {
   return JSON.stringify([oldType, physicalId]);
 }
