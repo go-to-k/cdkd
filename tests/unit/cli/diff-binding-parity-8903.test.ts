@@ -522,6 +522,36 @@ describe('an SSM parameter this run may write before the stack binds is no refus
       },
       true,
     ],
+    'a custom resource putting a computed name': [
+      { Type: 'Custom::AWS', Properties: { Create: { 'Fn::Join': ['', ['{"service":"SSM","action":"putParameter","parameters":{"Name":"/', { Ref: 'AWS::Region' }, '","Type":"String","Value":"', { Ref: 'V' }, '"}}']] } } },
+      true,
+    ],
+    'a custom resource putting a name of another prefix': [
+      { Type: 'Custom::AWS', Properties: { Create: { 'Fn::Join': ['', ['{"service":"SSM","action":"putParameter","parameters":{"Name":"/other/', { Ref: 'AWS::Region' }, '","Type":"String","Value":"', { Ref: 'V' }, '"}}']] } } },
+      false,
+    ],
+    'a custom resource putting another name and a computed value': [
+      { Type: 'Custom::AWS', Properties: { Create: { 'Fn::Join': ['', ['{"service":"SSM","action":"putParameter","parameters":{"Name":"/other","Type":"String","Value":"', { Ref: 'V' }, '"}}']] } } },
+      false,
+    ],
+    'a custom resource putting a substituted name': [
+      {
+        Type: 'Custom::AWS',
+        Properties: {
+          Create: { 'Fn::Sub': '{"action":"PutParameter","parameters":{"Name":"g${X}"}}' },
+        },
+      },
+      true,
+    ],
+    'a custom resource calling something else with a computed name': [
+      {
+        Type: 'Custom::AWS',
+        Properties: {
+          Create: { 'Fn::Join': ['', ['{"action":"getParameter","parameters":{"Name":"', { Ref: 'X' }, '"}}']] },
+        },
+      },
+      false,
+    ],
     'a longer name': [parameter({ Name: '/gone-away' }), false],
     'another name': [parameter({ Name: '/other' }), false],
     'a generated name': [parameter({}), false],
@@ -547,6 +577,72 @@ describe('an SSM parameter this run may write before the stack binds is no refus
     });
     expect((await diff(template)).blocking).toHaveLength(1);
     expect((await diff(template, { mayWriteSsm: () => true })).blocking).toEqual([]);
+  });
+
+  const putting = (Name: unknown, action = 'putParameter', on = 'Create') => ({
+    Type: 'Custom::AWS',
+    Properties: {
+      [on]: { 'Fn::Join': ['', [`{"action":"${action}","parameters":{"Name":"`, Name, '"}}']] },
+    },
+  });
+  const sub = (Base: string) => ({
+    'Fn::Sub': ['${Base}/${Last}', { Base, Last: { Ref: 'Last' } }],
+  });
+  const joined = (...parts: unknown[]) => ({ 'Fn::Join': ['', parts] });
+  const X = { Ref: 'X' };
+  const hyphens = (n: number, end: string) => joined('/team/', ...Array(n).fill([X, '-']).flat(), end);
+
+  it.each<[string, Record<string, unknown>, boolean]>([
+    ['the SDK v3 command name', putting(joined('/team/', X), 'PutParameterCommand'), true],
+    ['a bound prefix that fits', putting(sub('/team')), true],
+    ['a bound prefix that does not', putting(sub('/other')), false],
+    ['an update call', putting(joined('/team/', X), 'putParameter', 'Update'), true],
+    ['a delete call', putting(joined('/team/', X), 'putParameter', 'Delete'), false],
+    ['a computed middle', putting(joined('/te', X, 'a', X, 'pp')), true],
+    ['parts that would overlap', putting(joined('/team/ap', X, 'pp')), false],
+    ['parts in another order', putting(joined('/', X, 'pp', X, 'team', X)), false],
+    ['a middle part that would overlap the last', putting(joined('/team/', X, 'pp', X, 'p')), false],
+    ['a dynamic reference in the name', putting('/team/{{resolve:ssm:/config/last:1}}'), true],
+    ['a name bound to literals', putting({ 'Fn::Sub': ['/team/${Last}', { Last: 'app' }] }), true],
+    ['another name bound to literals', putting({ 'Fn::Sub': ['/team/${Last}', { Last: 'x' }] }), false],
+    ['the physical id as the name', putting('PHYSICAL:RESOURCEID:', 'putParameter', 'Update'), true],
+    ['a wholly computed name', putting(X), true],
+    [
+      'a read whose other text says putParameter',
+      {
+        Type: 'Custom::AWS',
+        Properties: {
+          Create: joined(
+            '{"action":"getParameter","physicalResourceId":{"id":"putParameter"},"parameters":{"Name":"/team/',
+            X,
+            '"}}'
+          ),
+        },
+      },
+      false,
+    ],
+    [
+      'a read under a computed name beside a put of another',
+      {
+        Type: 'Custom::AWS',
+        Properties: {
+          Create: '{"action":"putParameter","parameters":{"Name":"/other"}}',
+          Update: joined('{"action":"getParameter","parameters":{"Name":"', X, '"}}'),
+        },
+      },
+      false,
+    ],
+    ['a prefix longer than a pattern may be', putting(joined('/', 'x'.repeat(40000), X)), false],
+  ])('a custom resource putting a computed name: %s', (_name, W, writes) => {
+    const load = () => [as({ Resources: { W } })];
+    expect(templatesMayWriteSsm(load)('/team/app')).toBe(writes);
+  });
+
+  it('matches a many-part name without backtracking', () => {
+    const load = () => [as({ Resources: { W: putting(hyphens(200, 'x')) } })];
+    const started = performance.now();
+    expect(templatesMayWriteSsm(load)(`/team/${'-'.repeat(1000)}y`)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it('still judges the path of one by its constraint', async () => {
