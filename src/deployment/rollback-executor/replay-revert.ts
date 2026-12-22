@@ -66,6 +66,7 @@ import {
   refuseKeptPlaintextSecrets,
 } from './replay-cc-removal-keep.js';
 import type { ReplayOpScope } from './replay-scope.js';
+import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from './replaced-survivor.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { recordedUnsettledValues, unsettledContextOf } from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
@@ -302,16 +303,26 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     );
   }
   if (keepAsSuperseded) {
-    readers.recordSuperseded!({
-      logicalId: op.logicalId,
-      supersededAt: Date.now(),
-      state: current,
-    });
+    const { verifiable, recorded } = await keptCopyIdentity(
+      ctx,
+      current.resourceType ?? op.resourceType,
+      current.physicalId
+    );
+    if (verifiable) {
+      readers.recordSuperseded!({
+        logicalId: op.logicalId,
+        supersededAt: Date.now(),
+        state: current,
+        ...recorded,
+      });
+    }
     logger.warn(
       safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
         safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
         safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
-        safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
+        (verifiable
+          ? safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
+          : `${UNVERIFIED_COPY_REMEDY}.`)
     );
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {

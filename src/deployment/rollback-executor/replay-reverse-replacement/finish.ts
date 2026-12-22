@@ -28,7 +28,7 @@ import {
   maskedRollbackEventError,
   retainedSurvivorId,
 } from '../messages.js';
-import { readDeferralIdentity, SURVIVOR_LIVE_READ_TYPES } from '../replaced-survivor.js';
+import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from '../replaced-survivor.js';
 import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
@@ -355,19 +355,14 @@ export async function finishReverseReplacement(
   const deletesNew = !retained && !deletedNewFirst && !adoptedLiveNewResource;
   // go-to-k/cdkd#8842: the generation of a name another owner could take
   // later (an S3 bucket's), as the deploy's deferral records it (#6668).
-  const identity = deletesNew
-    ? await readDeferralIdentity(
-        ctx.providerRegistry,
-        op.resourceType,
-        current.physicalId,
-        ctx.region
-      )
-    : undefined;
+  const { verifiable, recorded } = deletesNew
+    ? await keptCopyIdentity(ctx, op.resourceType, current.physicalId)
+    : { verifiable: false, recorded: {} };
   const superseded: SupersededResourceRecord = {
     logicalId: op.logicalId,
     supersededAt: Date.now(),
     state: current,
-    ...(identity !== undefined && { identity }),
+    ...recorded,
     ...((supersededPolicy === 'Delete' ||
       supersededPolicy === 'Snapshot' ||
       supersededPolicy === 'RetainExceptOnCreate') && { updateReplacePolicy: supersededPolicy }),
@@ -381,15 +376,12 @@ export async function finishReverseReplacement(
   // A delete sent right away is recorded too (go-to-k/cdkd#8842): one that
   // fails, or a run killed before it, leaves the copy for the next deploy.
   const hooks = deferral ?? s.movedIdCleanups;
-  // A bucket whose generation could not be read is not: a later delete by its
-  // name could not tell it from another owner's.
-  const verifiable =
-    identity !== undefined || SURVIVOR_LIVE_READ_TYPES[op.resourceType] === undefined;
-  const recordSuperseded =
-    deletesNew &&
-    verifiable &&
-    hooks?.onSuperseded !== undefined &&
-    canRecordSuperseded(current, {});
+  const canKeep =
+    deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
+  // A bucket whose generation could not be read is kept in AWS where one that
+  // could is, but never recorded: a later delete by its name could not tell it
+  // from another owner's.
+  const recordSuperseded = canKeep && verifiable;
   if (recordSuperseded) hooks?.onSuperseded?.(superseded);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);
@@ -604,12 +596,13 @@ export async function finishReverseReplacement(
    * The new resource stays: it is recorded as superseded, so the next deploy
    * deletes it (`ReplayDeferral.keep`). A survivor event names it.
    */
+  const keptRemedy = recordSuperseded ? supersededKeptRemedy('not-sent') : UNVERIFIED_COPY_REMEDY;
   const keep = (reason: string): void => {
     logger.warn(
       mask(
         `  Rollback: old ${safe(op.logicalId)} re-created, but the new resource ` +
           `(${displaySafe(mask(String(displayPhysicalId(current.resourceType, current.physicalId))))}) was not deleted: ${reason}. ` +
-          `${supersededKeptRemedy('not-sent')}.`
+          `${keptRemedy}.`
       )
     );
     result.warnings++;
@@ -624,7 +617,7 @@ export async function finishReverseReplacement(
       physicalId: current.physicalId,
       reason: mask(
         `The old resource was re-created; the new one (${displayPhysicalId(current.resourceType, current.physicalId)}) was not deleted: ` +
-          `${reason}. ${supersededKeptRemedy('not-sent')}.`
+          `${reason}. ${keptRemedy}.`
       ),
     });
   };
@@ -697,7 +690,7 @@ export async function finishReverseReplacement(
         // failed keeps it, so the next deploy retries it (#5111).
         if (gone) await settle();
       },
-      recordSuperseded ? keep : undefined
+      canKeep ? keep : undefined
     );
     return;
   }
@@ -714,7 +707,7 @@ export async function finishReverseReplacement(
     (leftByOrphan.settledOrphaned?.length ?? 0) > 0 &&
     canRecordSuperseded(current, {})
   ) {
-    leftByOrphan.recordSuperseded(superseded);
+    if (verifiable) leftByOrphan.recordSuperseded(superseded);
     // Saved before anything else runs: a kill here leaves it recorded.
     await afterOp?.(op.logicalId);
     keep(

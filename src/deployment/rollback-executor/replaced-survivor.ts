@@ -166,6 +166,27 @@ export async function readDeferralIdentity(
   }
 }
 
+/**
+ * go-to-k/cdkd#8842: what a rollback records of a new copy it leaves live, so
+ * a later run's delete can tell it from another owner's of the same name:
+ * `verifiable: false` when a {@link SURVIVOR_LIVE_READ_TYPES} copy's
+ * generation could not be read, and no later run may delete it by name.
+ */
+export async function keptCopyIdentity(
+  ctx: Pick<RollbackExecutorContext, 'providerRegistry' | 'region'>,
+  type: string,
+  physicalId: string
+): Promise<{ verifiable: boolean; recorded: { identity?: string } }> {
+  const identity = await readDeferralIdentity(ctx.providerRegistry, type, physicalId, ctx.region);
+  if (identity !== undefined) return { verifiable: true, recorded: { identity } };
+  return { verifiable: SURVIVOR_LIVE_READ_TYPES[type] === undefined, recorded: {} };
+}
+
+/** The way out for a copy {@link keptCopyIdentity} could not verify. */
+export const UNVERIFIED_COPY_REMEDY =
+  'cdkd could not read which resource holds that name, so state does not track it: ' +
+  'delete it manually once nothing uses it';
+
 /** Key of a survivor in `RollbackExecutorContext.survivorIdentities`. */
 export function survivorKey(oldType: string, physicalId: string): string {
   return JSON.stringify([oldType, physicalId]);
