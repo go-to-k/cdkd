@@ -39,6 +39,7 @@ import {
   isSameIdentityValue,
   replaceDeadIdentity,
 } from '../../../src/deployment/recorded-identity-attributes.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { SDK_PHYSICAL_ID_CLASSES } from '../../../src/deployment/physical-id-classes.js';
 import {
   RecordedIdentityError,
@@ -360,6 +361,95 @@ it.each([
   }
 );
 
+/** Commands other than the read and the delete of `c`. */
+function answerOthers(c: Case, others: (name: string) => unknown): void {
+  const send = vi.mocked(c.client.prototype.send as (command: object) => Promise<unknown>);
+  const respond = send.getMockImplementation()!;
+  send.mockImplementation(async (command: object) => {
+    const name = command.constructor.name;
+    if (name === c.read || name === c.del) return respond.call(undefined as never, command);
+    sent.push(name);
+    return others(name) ?? {};
+  });
+}
+
+it.each([
+  ['ClusterResourceId', { ...CASES.find((c) => c.type === 'AWS::DocDB::DBCluster')!, answer: clusters }],
+  ['ClusterResourceId', { ...CASES.find((c) => c.type === 'AWS::Neptune::DBCluster')!, answer: clusters }],
+  ['DBClusterResourceId', { ...RDS_CLUSTER, answer: clusters }],
+  ['DbiResourceId', RDS_INSTANCE],
+] as Array<[string, Case]>)(
+  'another one that takes the name while a protection flip fails is not deleted (%s, $type)',
+  async (key, c) => {
+    answer(c, [c.mine, c.other]);
+    answerOthers(c, () => {
+      throw Object.assign(new Error('boom'), { name: 'InternalFailure' });
+    });
+    const error = await run(c, { [key]: c.mine }, { removeProtection: true });
+    expect(error).toBeInstanceOf(RecordedIdentityMismatchError);
+    expect(sent).not.toContain(c.del);
+  }
+);
+
+describe.each([
+  ['ClusterResourceId', CASES.find((c) => c.type === 'AWS::DocDB::DBCluster')!],
+  ['DBClusterResourceId', RDS_CLUSTER],
+] as Array<[string, Case]>)('a global cluster member (%s)', (key, base) => {
+  const arn = `arn:aws:rds:${ACCT}:cluster:c1`;
+  const c: Case = {
+    ...base,
+    properties: { GlobalClusterIdentifier: 'g1' },
+    answer: (id) => ({
+      DBClusters: [{ DBClusterIdentifier: 'c1', DBClusterArn: arn, DbClusterResourceId: id, Status: 'available' }],
+    }),
+  };
+
+  it('is compared again after the check for its membership', async () => {
+    answer(c, [c.mine, c.mine, c.other]);
+    expect(await run(c, { [key]: c.mine })).toBeInstanceOf(RecordedIdentityMismatchError);
+    expect(sent).not.toContain(c.del);
+    expect(log.warn.mock.calls.flat().join()).not.toContain('detached');
+  });
+
+  it('says that it was detached when the delete is refused after it', async () => {
+    let member = true;
+    answer(c, [c.mine, c.mine, c.mine, c.other]);
+    answerOthers(c, (name) => {
+      if (name === 'RemoveFromGlobalClusterCommand') member = false;
+      return { GlobalClusters: [{ GlobalClusterMembers: member ? [{ DBClusterArn: arn, IsWriter: true }] : [] }] };
+    });
+    expect(await run(c, { [key]: c.mine })).toBeInstanceOf(RecordedIdentityMismatchError);
+    expect(sent).not.toContain(c.del);
+    expect(log.warn.mock.calls.flat().join()).toContain('already detached it from its global cluster');
+  });
+});
+
+it('a timeout between the two reads of another cluster turns no protection on by name', async () => {
+  const c = { ...CASES.find(({ type }) => type === 'AWS::DocDB::DBCluster')!, answer: clusters };
+  answer(c, [c.mine, c.other]);
+  let error: unknown;
+  let done = false;
+  const provider = realAws.getProvider(c.type) as ResourceProvider;
+  void withResourceDeadline(
+    async () => {
+      error = await provider
+        .delete('Res', c.physicalId, c.type, {}, {
+          expectedRegion: 'us-east-1',
+          removeProtection: true,
+          recordedAttributes: { ClusterResourceId: c.mine },
+        })
+        .catch((e: unknown) => e);
+      done = true;
+    },
+    { warnAfterMs: 1_000, timeoutMs: 3_000, onTimeout: () => new Error('timed out') }
+  ).catch(() => undefined);
+  while (!done) await vi.advanceTimersByTimeAsync(1000);
+  expect(error).toBeInstanceOf(RecordedIdentityError);
+  expect(sent.filter((name) => name.startsWith('Modify'))).toHaveLength(1);
+  expect(sent).not.toContain(c.del);
+  expect(log.warn.mock.calls.flat().join()).toContain('did not turn it back on');
+});
+
 it('a vector bucket that takes the name before the second try is not deleted', async () => {
   const c = CASES.find(({ type }) => type === 'AWS::S3Vectors::VectorBucket')!;
   answer(c, [c.mine, c.other]);
@@ -377,8 +467,9 @@ it('a vector bucket that takes the name before the second try is not deleted', a
 
 it('joins the delete of a game server group that lost its Auto Scaling group', async () => {
   const c = CASES.find(({ type }) => type === 'AWS::GameLift::GameServerGroup')!;
-  answer({ ...c, answer: () => ({ GameServerGroup: { Status: 'DELETING' } }) }, [c.mine]);
+  answer({ ...c, answer: () => ({ GameServerGroup: { Status: 'DELETING' } }) }, [c.mine, c.mine, c.gone()]);
   expect(await run(c, { AutoScalingGroupArn: c.mine })).toBeUndefined();
+  expect(sent).not.toContain(c.del);
 });
 
 describe('the compared value', () => {

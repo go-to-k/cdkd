@@ -1,4 +1,8 @@
-import { confirmRecordedIdentity, keepFlippedProtectionOff } from '../../recorded-identity-read.js';
+import {
+  confirmRecordedIdentity,
+  detachedBeforeRefusal,
+  keepFlippedProtectionOff,
+} from '../../recorded-identity-read.js';
 import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { DocDBProvider } from '../docdb-provider.js';
 import { sdkWaitCapMs, withinEnclosingDeadlineMs } from '../../resource-timeout-registry.js';
@@ -132,6 +136,8 @@ export async function deleteDBClusterOnce(
         identityOf: (cluster) => cluster?.DbClusterResourceId,
       });
     const identityRead = await confirmIdentity();
+    // A wait before the delete leaves time for another resource to take the name.
+    let waited = false;
     if (context?.removeProtection === true) {
       try {
         await observeThenDisableProtection({
@@ -146,6 +152,7 @@ export async function deleteDBClusterOnce(
           // AWS refuses the flip while the cluster is in a transient status (`backing-up` right
           // after create).
           disable: async () => {
+            waited = true;
             await modifyDbInstanceWhenAvailable({
               send: () =>
                 this.getClient().send(
@@ -184,6 +191,7 @@ export async function deleteDBClusterOnce(
 
     const globalClusterId = docdbGlobalClusterId(properties?.['GlobalClusterIdentifier']);
     if (globalClusterId !== undefined) {
+      waited = true;
       detachedFrom = (await this.detachFromGlobalCluster(
         logicalId,
         physicalId,
@@ -199,8 +207,7 @@ export async function deleteDBClusterOnce(
     const finalSnapshotId = context?.finalSnapshotIdentifier;
     // A final snapshot needs `available`, which the protection flip briefly takes away.
     const sendDelete = async () => {
-      // The wait before this send leaves time for another cluster to take the name.
-      if (flip.flippedOffByThisRun || detachedFrom !== undefined) await confirmIdentity();
+      if (flip.flippedOffByThisRun || waited) await confirmIdentity();
       return this.getClient().send(
         new DeleteDBClusterCommand({
           DBClusterIdentifier: physicalId,
@@ -261,6 +268,7 @@ export async function deleteDBClusterOnce(
   } catch (error) {
     if (error instanceof RecordedIdentityError) {
       keepFlippedProtectionOff(flip, this.logger, 'DocDB DBCluster', logicalId);
+      if (detachedFrom !== undefined) this.logger.warn(detachedBeforeRefusal('DocDB DBCluster', logicalId));
       throw error;
     }
     if (error instanceof GlobalClusterDetachError) {

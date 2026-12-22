@@ -52,8 +52,13 @@ export function keepFlippedProtectionOff(
   if (!flip.flippedOffByThisRun || flip.deleteAccepted) return;
   flip.flippedOffByThisRun = false;
   logger.warn(
-    safeMsg`${label} ${logicalId}: an earlier attempt of this delete turned its deletion protection off, ` +
+    safeMsg`${label} ${logicalId}: this delete turned its deletion protection off, ` +
       safeMsg`and cdkd did not turn it back on because it cannot confirm the ${label} now under the ` +
       `name is the one it recorded; check the deletion protection of the one you keep.`
   );
+}
+
+/** The detach is irreversible, so a refusal after it must say that it happened. */
+export function detachedBeforeRefusal(label: string, logicalId: string): string {
+  return safeMsg`${label} ${logicalId}: this delete already detached it from its global cluster before cdkd refused to go on; the cluster it recorded stays a standalone cluster.`;
 }

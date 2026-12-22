@@ -104,6 +104,8 @@ export async function deleteDBClusterOnce(
         identityOf: (cluster) => cluster?.DbClusterResourceId,
       });
     const identityRead = await confirmIdentity();
+    // A wait before the delete leaves time for another resource to take the name.
+    let waited = false;
     if (context?.removeProtection === true) {
       try {
         await observeThenDisableProtection({
@@ -116,6 +118,7 @@ export async function deleteDBClusterOnce(
             (identityRead ?? (await this.describeDBCluster(physicalId)))?.DeletionProtection ===
             true,
           disable: async () => {
+            waited = true;
             await modifyDbInstanceWhenAvailable({
               send: () =>
                 this.getClient().send(
@@ -155,8 +158,7 @@ export async function deleteDBClusterOnce(
     const finalSnapshotId = context?.finalSnapshotIdentifier;
     // A final snapshot needs `available`, which the protection flip briefly takes away.
     const sendDelete = async () => {
-      // The wait before this send leaves time for another cluster to take the name.
-      if (flip.flippedOffByThisRun) await confirmIdentity();
+      if (flip.flippedOffByThisRun || waited) await confirmIdentity();
       return this.getClient().send(
         new DeleteDBClusterCommand({
           DBClusterIdentifier: physicalId,

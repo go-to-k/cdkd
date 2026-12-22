@@ -11,7 +11,11 @@ import { stateOrphanRecordRemedy } from './state-orphan-remedy.js';
 import { remedyLogicalId } from './import-helpers.js';
 import { commandHole, pasteableCommand } from '../utils/pasteable-command.js';
 import { safeMsg } from '../utils/display-safe.js';
-import { deadlineSleep } from '../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineExpired,
+  isResourceDeadlineStop,
+} from '../deployment/resource-deadline.js';
 
 export function recordedIdentityId(
   resourceType: string,
@@ -123,8 +127,26 @@ export async function assertRecordedIdentity(params: {
   const { label, resourceType, logicalId, physicalId, context } = params;
   let liveId = params.liveId;
   if (typeof liveId === 'string' && liveId !== '' && !isSameIdentityValue(recorded.value, liveId)) {
-    await deadlineSleep(RECORDED_IDENTITY_REREAD_DELAY_MS);
-    liveId = await params.reread();
+    try {
+      await deadlineSleep(RECORDED_IDENTITY_REREAD_DELAY_MS);
+      liveId = await params.reread();
+    } catch (error) {
+      if (!isResourceDeadlineStop(error) && !enclosingDeadlineExpired()) throw error;
+      // Another id was read already, so no caller may write to this name, protection included.
+      throw markNonRetryable(
+        markNotGone(
+          new RecordedIdentityError(
+            `Cannot delete ${label} ${logicalId}: the ${label} holding the name cdkd recorded ` +
+              `answered with another ${recorded.key} than the recorded one, and --resource-timeout ` +
+              `passed before cdkd could read it again, so cdkd did not delete it and kept the record. Re-run the operation.`,
+            resourceType,
+            logicalId,
+            physicalId,
+            error instanceof Error ? error : undefined
+          )
+        )
+      );
+    }
   }
   if (typeof liveId !== 'string' || liveId === '') {
     // Marked not gone: a `NotFound` substring from the logical id would read as "already deleted".

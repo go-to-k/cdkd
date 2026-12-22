@@ -109,6 +109,8 @@ export async function deleteDBInstanceOnce(
     const confirmIdentity = () =>
       readRecordedInstanceIdentity.call(this, logicalId, physicalId, resourceType, context);
     const identityRead = await confirmIdentity();
+    // A wait before the delete leaves time for another resource to take the name.
+    let waited = false;
 
     if (context?.removeProtection === true) {
       try {
@@ -122,6 +124,7 @@ export async function deleteDBInstanceOnce(
             (identityRead ?? (await this.describeDBInstance(physicalId)))?.DeletionProtection ===
             true,
           disable: async () => {
+            waited = true;
             await modifyDbInstanceWhenAvailable({
               send: () =>
                 this.getClient().send(
@@ -194,8 +197,7 @@ export async function deleteDBInstanceOnce(
       );
     }
     const sendDelete = async () => {
-      // The wait before this send leaves time for another instance to take the name.
-      if (flip.flippedOffByThisRun) {
+      if (flip.flippedOffByThisRun || waited) {
         await confirmIdentity();
         throwIfDeadlineExpired();
       }
@@ -256,7 +258,7 @@ export async function deleteDBInstanceOnce(
       if (flip.flippedOffByThisRun && !flip.deleteAccepted) {
         flip.flippedOffByThisRun = false;
         this.logger.warn(
-          safeMsg`RDS DB instance ${logicalId}: an earlier attempt of this delete turned its deletion protection off, ` +
+          safeMsg`RDS DB instance ${logicalId}: this delete turned its deletion protection off, ` +
             `and cdkd did not turn it back on because it cannot confirm the RDS DB instance now under the ` +
             `name is the one it recorded; check the deletion protection of the one you keep.`
         );

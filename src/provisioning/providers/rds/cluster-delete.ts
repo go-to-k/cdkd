@@ -24,6 +24,7 @@ import {
   recordedIdentityId,
   RecordedIdentityError,
 } from '../../recorded-identity.js';
+import { detachedBeforeRefusal } from '../../recorded-identity-read.js';
 import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
 import {
   deleteWithProtectionCompensation,
@@ -130,6 +131,8 @@ export async function deleteDBClusterOnce(
     const confirmIdentity = () =>
       readRecordedClusterIdentity.call(this, logicalId, physicalId, resourceType, context);
     const identityRead = await confirmIdentity();
+    // A wait before the delete leaves time for another resource to take the name.
+    let waited = false;
 
     if (context?.removeProtection === true) {
       try {
@@ -143,6 +146,7 @@ export async function deleteDBClusterOnce(
             (identityRead ?? (await this.describeDBCluster(physicalId)))?.DeletionProtection ===
             true,
           disable: async () => {
+            waited = true;
             await modifyDbInstanceWhenAvailable({
               send: () =>
                 this.getClient().send(
@@ -190,6 +194,7 @@ export async function deleteDBClusterOnce(
         acceptedDrops
       ))
     ) {
+      waited = true;
       detachedFrom = (await this.detachFromGlobalCluster(
         logicalId,
         physicalId,
@@ -226,8 +231,7 @@ export async function deleteDBClusterOnce(
     // A final snapshot needs `available`, which the protection flip briefly removes; never wait
     // once AWS accepted the delete.
     const sendDelete = async () => {
-      // The wait before this send leaves time for another cluster to take the name.
-      if (flip.flippedOffByThisRun || detachedFrom !== undefined || progress.stripped) {
+      if (flip.flippedOffByThisRun || waited || progress.stripped) {
         await confirmIdentity();
         throwIfDeadlineExpired();
       }
@@ -296,12 +300,13 @@ export async function deleteDBClusterOnce(
     flip.deleteAccepted = true;
   } catch (error) {
     if (error instanceof RecordedIdentityError) {
+      if (detachedFrom !== undefined) this.logger.warn(detachedBeforeRefusal('RDS DB cluster', logicalId));
       // Do not re-enable protection here: it goes by name, and the cluster under that name is not
       // proven ours.
       if (flip.flippedOffByThisRun && !flip.deleteAccepted) {
         flip.flippedOffByThisRun = false;
         this.logger.warn(
-          safeMsg`RDS DB cluster ${logicalId}: an earlier attempt of this delete turned its deletion protection off, ` +
+          safeMsg`RDS DB cluster ${logicalId}: this delete turned its deletion protection off, ` +
             `and cdkd did not turn it back on because it cannot confirm the RDS DB cluster now under the ` +
             `name is the one it recorded; check the deletion protection of the one you keep.`
         );

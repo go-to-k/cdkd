@@ -669,7 +669,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     arn: string,
     option: GameServerGroupDeleteOption | undefined,
     mask: MaskerFn,
-    confirm?: () => Promise<unknown>
+    confirm?: () => Promise<{ GameServerGroup?: GameServerGroup | undefined } | undefined>
   ): Promise<void> {
     const status = (): Promise<string | undefined> =>
       statusOrGone(async () => {
@@ -686,7 +686,9 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
       resourceType: RESOURCE_TYPE,
       logger: this.logger,
       remove: async () => {
-        await confirm?.();
+        const confirmed = (await confirm?.())?.GameServerGroup;
+        // Already deleting: join its wait. A second delete goes by name, and could reach a successor.
+        if (confirmed?.Status === 'DELETE_SCHEDULED' || confirmed?.Status === 'DELETING') return;
         try {
           await this.getClient().send(
             new DeleteGameServerGroupCommand({
