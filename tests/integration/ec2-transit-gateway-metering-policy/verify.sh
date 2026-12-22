@@ -90,14 +90,14 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-trap cleanup EXIT
-trap '(exit 130); cleanup; exit 130' INT
-trap '(exit 143); cleanup; exit 143' TERM
-
 echo "==> Installing fixture deps"
 if [ ! -d node_modules ]; then
   npm install
 fi
+
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
 
 echo "==> Pre-run cleanup"
 cleanup

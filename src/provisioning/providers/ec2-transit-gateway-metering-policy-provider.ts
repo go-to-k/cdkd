@@ -18,6 +18,8 @@ import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/
 import { logicalIdShown } from '../composite-id.js';
 import { cdkdRemedy, deployReplaceCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import {
+  hasReplayMayCollide,
+  isAmbiguousOutcomeError,
   isThrottlingError,
   isTransientServerError,
   markNonRetryable,
@@ -289,7 +291,9 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
       if (id === undefined) return lead;
       const stackName = getCurrentStackName();
       const nested = stackName?.includes('~') === true;
-      const own = [...(getStackRecords()?.live() ?? [])]
+      const view = getStackRecords();
+      // The policy a replacement is leaving is not in live().
+      const own = [...(view?.replacing ? [view.replacing] : []), ...(view?.live() ?? [])]
         .filter(([, record]) => record.resourceType === RESOURCE_TYPE && record.physicalId === id)
         .map(([ownId]) => ownId);
       const other = own.find((ownId) => ownId !== logicalId);
@@ -504,7 +508,12 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
     ) {
       return undefined;
     }
-    const policy = await this.describe(physicalId);
+    const read = await this.describe(physicalId);
+    // An earlier attempt may have landed: its list is not final until the policy is available.
+    const policy =
+      read === undefined || read.State === 'available'
+        ? read
+        : await this.waitForAvailable(physicalId, logicalId, mask);
     // A policy that is gone takes the recorded change, so that EC2's not-found fails the update.
     const live = policy === undefined ? have : (policy.MiddleboxAttachmentIds ?? []);
     const add = want.filter((id) => !live.includes(id));
@@ -517,21 +526,36 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
         );
       }
     }
-    if (add.length === 0 && remove.length === 0) {
-      if (policy === undefined || policy.State === 'available') return policy;
-      return this.waitForAvailable(physicalId, logicalId, mask);
-    }
+    if (add.length === 0 && remove.length === 0) return policy;
     context?.markUnsettled?.('MiddleboxAttachmentIds');
     const client = await this.getSingleSendClient();
-    await client.send(
-      new ModifyTransitGatewayMeteringPolicyCommand({
-        TransitGatewayMeteringPolicyId: physicalId,
-        ...(add.length > 0 && { AddMiddleboxAttachmentIds: add }),
-        ...(remove.length > 0 && { RemoveMiddleboxAttachmentIds: remove }),
-      })
-    );
+    let landed: TransitGatewayMeteringPolicy | undefined;
+    try {
+      await client.send(
+        new ModifyTransitGatewayMeteringPolicyCommand({
+          TransitGatewayMeteringPolicyId: physicalId,
+          ...(add.length > 0 && { AddMiddleboxAttachmentIds: add }),
+          ...(remove.length > 0 && { RemoveMiddleboxAttachmentIds: remove }),
+        })
+      );
+    } catch (error) {
+      // The answer was lost, or EC2 refused the SDK's repeat of a change it had made.
+      if (!isAmbiguousOutcomeError(error) && !hasReplayMayCollide(error)) throw error;
+      landed = await this.waitForAvailable(physicalId, logicalId, mask).catch((e: unknown) => {
+        if (isInterruptedWaitError(e)) throw e;
+        return undefined;
+      });
+      const held = landed?.MiddleboxAttachmentIds ?? [];
+      if (
+        landed === undefined ||
+        !add.every((id) => held.includes(id)) ||
+        remove.some((id) => held.includes(id))
+      ) {
+        throw error;
+      }
+    }
     if (add.length > 0) context?.markAttempted?.('MiddleboxAttachmentIds', add);
-    return this.waitForAvailable(physicalId, logicalId, mask);
+    return landed ?? this.waitForAvailable(physicalId, logicalId, mask);
   }
 
   /**

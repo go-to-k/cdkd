@@ -1,7 +1,7 @@
 - **`AWS::EC2::TransitGatewayMeteringPolicy` can now be deployed (#8878).** Cloud Control's create handler for this type fails with `InternalFailure`, so every deploy that declared one failed, while CloudFormation created it. cdkd now calls the EC2 API itself (`src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.ts`):
   - **Create and update** wait until EC2 reports the policy `available`, so `Fn::GetAtt` of `State`, `UpdateEffectiveAt` and `TransitGatewayMeteringPolicyId` returns what CloudFormation returns. A change of `MiddleboxAttachmentIds` or `Tags` is an in-place update; a new `TransitGatewayId` replaces the policy.
   - **Removing `MiddleboxAttachmentIds`** empties the list. CloudFormation empties it too, but then fails the stack update with an internal error.
-  - **A transit gateway holds one metering policy.** A create that EC2 refuses for that reason names the existing policy and the `cdkd import --resource` command that adopts it.
+  - **A transit gateway holds one metering policy.** A create that EC2 refuses for that reason names the existing policy and how to resolve it: the `cdkd import --resource` command that adopts it, or, when it is this stack's own under another logical id, `cdkd refactor`.
   - **`cdkd drift`** compares the middlebox attachments as a set, and **`cdkd import`** takes the policy by `--resource <id>=<tgw-mp-id>`.
   - Metering policy **entries** keep going through Cloud Control, which handles them.
   - Permissions: `ec2:CreateTransitGatewayMeteringPolicy`, `ec2:ModifyTransitGatewayMeteringPolicy`, `ec2:DeleteTransitGatewayMeteringPolicy`, `ec2:DescribeTransitGatewayMeteringPolicies`, `ec2:CreateTags` and `ec2:DeleteTags`.

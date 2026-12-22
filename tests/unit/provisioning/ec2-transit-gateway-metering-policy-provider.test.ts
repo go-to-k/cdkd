@@ -29,7 +29,7 @@ vi.mock('../../../src/utils/logger.js', async (original) => {
 
 import { EC2TransitGatewayMeteringPolicyProvider } from '../../../src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.js';
 import { hasCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
-import { isNameCollisionError } from '../../../src/deployment/retryable-errors.js';
+import { isNameCollisionError, markReplayMayCollide } from '../../../src/deployment/retryable-errors.js';
 import { RESOURCE_NOT_FOUND, type UpdateContext } from '../../../src/types/resource.js';
 import {
   CreatedResourceSink,
@@ -41,6 +41,7 @@ import {
   interruptWatchTestSeam,
   isInterruptedWaitError,
 } from '../../../src/provisioning/interrupt-watch.js';
+import { withStackScope } from '../../../src/provisioning/resource-name/stack-scope.js';
 import { withRetry } from '../../../src/deployment/retry.js';
 import { withStackRecords } from '../../../src/deployment/stack-records-scope.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
@@ -217,14 +218,17 @@ describe('create', () => {
     });
   });
 
-  const collide = (records: [string, string][], logicalId = 'Policy') => {
+  const collide = (records: [string, string][], replacing?: string) => {
     live = { middleboxes: [], tags: {} };
     const view = records.map(
       ([id, physicalId]) => [id, { resourceType: TYPE, physicalId } as ResourceState] as const
     );
-    return withStackRecords({ live: () => view, survivors: () => view }, () =>
+    const leaving = replacing && {
+      replacing: [replacing, { resourceType: TYPE, physicalId: ID } as ResourceState] as const,
+    };
+    return withStackRecords({ live: () => view, survivors: () => view, ...leaving }, () =>
       provider()
-        .create(logicalId, TYPE, { TransitGatewayId: GATEWAY })
+        .create('Policy', TYPE, { TransitGatewayId: GATEWAY })
         .then(
           () => '',
           (e: unknown) => (e as Error).message
@@ -236,10 +240,17 @@ describe('create', () => {
     const renamed = await collide([['OldPolicy', ID]]);
     expect(renamed).toContain('It is OldPolicy of this same stack');
     expect(renamed).toContain('Do not delete or import the policy.');
-    const replaced = await collide([['Policy', ID]]);
+    const replaced = await collide([], 'Policy');
     expect(replaced).toContain('Deploy its removal, then add it again.');
     for (const text of [renamed, replaced]) expect(text).not.toContain('--resource');
     expect(await collide([['Other', 'tgw-mp-1']])).toContain(`--resource Policy=${ID}`);
+    // `cdkd import` takes no nested stack.
+    const nested = await withStackScope(
+      { stackName: 'Parent~Child', stackInstanceId: undefined, nameGenerations: undefined },
+      () => collide([])
+    );
+    expect(nested).toContain(`It is ${ID}: delete it if nothing uses it.`);
+    expect(nested).not.toContain('import');
   });
 
   it('keeps the refusal when the holder is on its way out or cannot be looked up', async () => {
@@ -379,6 +390,31 @@ describe('update', () => {
     expect(sent(ModifyTransitGatewayMeteringPolicyCommand)).toHaveLength(0);
   });
 
+  it('sends no removal of an attachment that is gone already', async () => {
+    live = { middleboxes: [], tags: {} };
+    await update({ MiddleboxAttachmentIds: [] }, { MiddleboxAttachmentIds: ['att-1'] });
+    expect(sent(ModifyTransitGatewayMeteringPolicyCommand)).toHaveLength(0);
+  });
+
+  it('reads back the recorded, declared and attempted ids of an unsettled list', async () => {
+    const names = new Set(['MiddleboxAttachmentIds']);
+    const read = async () =>
+      (await provider().readUnsettled(
+        ID,
+        'Policy',
+        TYPE,
+        names,
+        { MiddleboxAttachmentIds: ['att-recorded'] },
+        { MiddleboxAttachmentIds: ['att-declared'] },
+        new Map([['MiddleboxAttachmentIds', new Set(['att-attempted'])]])
+      )) as Record<string, unknown>;
+    const named = ['att-recorded', 'att-declared', 'att-attempted'];
+    live = { middleboxes: ['att-manual', ...named], tags: {} };
+    expect((await read())['MiddleboxAttachmentIds']).toEqual(named);
+    live = { middleboxes: [], tags: {} };
+    expect((await read())['MiddleboxAttachmentIds']).toEqual([]);
+  });
+
   it('leaves an attachment neither side names', async () => {
     live = { middleboxes: ['att-1', 'att-manual'], tags: {} };
     await update({}, { MiddleboxAttachmentIds: ['att-1'] });
@@ -414,6 +450,48 @@ describe('update', () => {
     });
     expect(live.middleboxes).toEqual(['att-manual', 'att-1']);
     expect(result.attributes).toMatchObject({ State: 'available' });
+  });
+
+  it.each([
+    ['a 5xx', () => Object.assign(awsError('InternalError'), { $metadata: { httpStatusCode: 500 } })],
+    ['a repeat of its own change', () => markReplayMayCollide(awsError('InvalidParameterValue'))],
+  ])('takes a modify as done when EC2 holds the change behind %s', async (_name, failure) => {
+    live = { middleboxes: ['att-1'], tags: {} };
+    let lands = true;
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof ModifyTransitGatewayMeteringPolicyCommand) {
+        if (lands) fakeEc2(command);
+        throw failure();
+      }
+      return fakeEc2(command);
+    });
+    const attempted: unknown[] = [];
+    const run = () =>
+      update(
+        { MiddleboxAttachmentIds: ['att-2'] },
+        { MiddleboxAttachmentIds: ['att-1'] },
+        { markAttempted: (path, items) => attempted.push([path, items]) }
+      );
+    expect((await run()).attributes).toMatchObject({ State: 'available' });
+    expect(attempted).toEqual([['MiddleboxAttachmentIds', ['att-2']]]);
+    live = { middleboxes: ['att-1'], tags: {} };
+    lands = false;
+    await expect(run()).rejects.toThrow(/Failed to update/);
+    expect(attempted).toHaveLength(1);
+  });
+
+  it('diffs against the list of a policy that has settled', async () => {
+    live = { middleboxes: ['att-1'], tags: {} };
+    states = ['modifying'];
+    let reads = 0;
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof DescribeTransitGatewayMeteringPoliciesCommand && reads++ === 1) {
+        live!.middleboxes = ['att-2'];
+      }
+      return fakeEc2(command);
+    });
+    await update({ MiddleboxAttachmentIds: ['att-2'] }, { MiddleboxAttachmentIds: ['att-1'] });
+    expect(sent(ModifyTransitGatewayMeteringPolicyCommand)).toHaveLength(0);
   });
 
   it('refuses to converge while EC2 is still changing the list, or it cannot be read', async () => {
