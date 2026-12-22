@@ -71,6 +71,8 @@ import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay
 import { safeMsg } from '../../utils/display-safe.js';
 import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
+  itemsNotReported,
+  owedMarks,
   unsettledContextOf,
   unsettledItemsOf,
   forwardUnsettledValuesFor,
@@ -78,6 +80,7 @@ import {
   unsettledPropertiesOf,
   withUnsettledItems,
   withUnsettledProperties,
+  owedDeleteContext,
 } from '../../state/unsettled-properties.js';
 import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
@@ -416,6 +419,7 @@ export async function replayFailedOperationsUnbound(
                   ]),
                   recordedTypedPayloadLeaves: failedCreateRecord?.typedPayloadLeaves,
                   recordedCustomResourceStackId: failedCreateRecord?.customResourceStackId,
+                  ...owedDeleteContext(failedCreateRecord),
                   ...(op.physicalIdRecoveredFromError === true && {
                     failedCreateOrphan: true,
                     ...(op.resourceType === 'AWS::DynamoDB::Table' &&
@@ -626,6 +630,7 @@ export async function replayFailedOperationsUnbound(
             mask,
             false
           );
+          const owed = owedMarks();
           const revertFailedResult = await inOriginalPrefix(() =>
             updateWithRollbackRetry(
               provider,
@@ -641,6 +646,7 @@ export async function replayFailedOperationsUnbound(
                   expectedRegion: ctx.region,
                   replayingState: true,
                   ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
+                  markAttempted: owed.markAttempted,
                   recordedAttributes: current.attributes,
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
@@ -665,7 +671,10 @@ export async function replayFailedOperationsUnbound(
               mask,
               ctx.logOnlyNeedlesFor?.(op.logicalId)
             )
-          );
+          ).catch((error: unknown) => {
+            stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
+            throw error;
+          });
           // NoEcho needles from returned attributes must be recorded before the redaction below.
           if (revertFailedResult)
             recordNoEchoAttributeValues(revertFailedResult, secrets, desiredProps);
@@ -716,7 +725,7 @@ export async function replayFailedOperationsUnbound(
               names: namesToConfirm(converge.unsettledProperties, revertFailedResult),
               desired: desiredProps ?? {},
               ...(converge.unsettledItems !== undefined && {
-                attemptedItems: converge.unsettledItems,
+                attemptedItems: itemsNotReported(converge.unsettledItems, revertFailedResult),
               }),
               restoredObserved: prev.observedProperties,
               forwardProperties: attemptedBag ?? current.properties,

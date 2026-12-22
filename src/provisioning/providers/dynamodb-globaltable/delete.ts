@@ -46,6 +46,8 @@ import {
 import { protectedDeleteMessage } from './protection-preflight.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { replicaTeardownPlan } from './delete-replicas.js';
+import { declaredIndexTargets, owedAtDelete } from './scaling-leftovers.js';
+import { joinedItems } from '../../../state/unsettled-properties.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
@@ -218,6 +220,33 @@ export async function deleteGlobalTableResource(
   this.droppedReplicaRegions.set(droppedKey, droppedReplicaRegions);
   const targetsPending = this.replicaTargetsPending.get(droppedKey) ?? new Set<string>();
   this.replicaTargetsPending.set(droppedKey, targetsPending);
+  const owed = owedAtDelete(
+    joinedItems(context?.owedItems, this.owedByFailedUpdate.get(physicalId)),
+    currentRegion
+  );
+  // `liveIndexes`: the indexes of a table that exists; its targets there are removed anyway.
+  const removeOwedLocalTargets = async (liveIndexes?: readonly string[]): Promise<void> => {
+    // CloudFormation leaves the declared targets of a table deleted by hand.
+    const declared = liveIndexes ? declaredIndexTargets(properties, currentRegion) : [];
+    const done = new Set<string>();
+    for (const { dimension, indexName } of [...owed.localTargets, ...declared]) {
+      if (liveIndexes && (indexName === undefined || liveIndexes.includes(indexName))) continue;
+      const key = `${dimension} ${indexName}`;
+      if (done.has(key)) continue;
+      done.add(key);
+      await this.applyAutoScalingDiff(
+        physicalId,
+        dimension,
+        {},
+        undefined,
+        await this.getLocalAutoScalingClient(),
+        indexName,
+        budget,
+        deleteMask,
+        progress
+      );
+    }
+  };
   try {
     const describe = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: physicalId })
@@ -283,6 +312,7 @@ export async function deleteGlobalTableResource(
     for (const region of recordedReplicaRegions(properties)) {
       if (region !== currentRegion) targetsPending.add(region);
     }
+    for (const region of owed.regions) targetsPending.add(region);
     for (const region of [...targetsPending]) {
       if (plan.replicaRegions.includes(region)) continue;
       await this.deregisterRemovedReplicaScalableTargets(physicalId, region, {
@@ -399,6 +429,7 @@ export async function deleteGlobalTableResource(
         progress
       );
     }
+    await removeOwedLocalTargets(tableIndexNames);
   } catch (describeErr) {
     if (describeErr instanceof ProvisioningError) throw describeErr;
     if (isInterruptedWaitError(describeErr)) throw describeErr;
@@ -514,6 +545,7 @@ export async function deleteGlobalTableResource(
     this.protectionFlips.release(deleteBudgetKey(physicalId, context?.expectedRegion));
     this.droppedReplicaRegions.delete(droppedKey);
     this.replicaTargetsPending.delete(droppedKey);
+    this.owedByFailedUpdate.delete(physicalId);
   } catch (error) {
     if (error instanceof ResourceNotFoundException) {
       const clientRegion = await this.dynamoDBClient.config.region();
@@ -525,9 +557,19 @@ export async function deleteGlobalTableResource(
       } else {
         this.logger.debug(`DynamoDB GlobalTable ${physicalId} does not exist, skipping`);
       }
+      // The table's targets outlive it, and the record that names them goes now.
+      for (const region of owed.regions) {
+        await this.deregisterRemovedReplicaScalableTargets(physicalId, region, {
+          budget,
+          maskSecrets: deleteMask,
+          progress,
+        });
+      }
+      await removeOwedLocalTargets();
       this.deleteBudgets.release(deleteBudgetKey(physicalId, context?.expectedRegion));
       this.droppedReplicaRegions.delete(droppedKey);
       this.replicaTargetsPending.delete(droppedKey);
+      this.owedByFailedUpdate.delete(physicalId);
       this.protectionFlips.release(deleteBudgetKey(physicalId, context?.expectedRegion));
       return;
     }

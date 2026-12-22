@@ -76,14 +76,14 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
     { path: ['AcrConfiguration'], value: COGNITO_DEFAULT_ACR_CONFIGURATION, undeclaredOnly: true },
   ],
   // An omitted removal leaves the old name in the model, and AWS refuses a second version of the
-  // same name (go-to-k/cdkd#8876).
+  // same name.
   'AWS::SSM::Document': [
     { path: ['VersionName'], anyValueWhenUndeclared: true, onlyWhenPatched: 'Content' },
   ],
   'AWS::Connect::User': [
     { path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] },
     // Per-channel copies of PhoneConfig: the handler sends them after PhoneConfig, which puts the
-    // old values back over a removal (go-to-k/cdkd#8876).
+    // old values back over a removal.
     ...[
       'AfterContactWorkConfigs',
       'AutoAcceptConfigs',

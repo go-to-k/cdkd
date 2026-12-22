@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../state/unsettled-properties.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { createUnionSecretMasker } from '../secret-redaction.js';
 import { boundPrintingBags } from '../resource-secrets-scope.js';
@@ -188,6 +189,7 @@ Drop the record with: ${dropCommand}`
             recordedNoEchoLeaves: currentResource.noEchoLeaves,
             recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
             recordedCustomResourceStackId: currentResource.customResourceStackId,
+            ...owedDeleteContext(currentResource),
             maskSecrets: createUnionSecretMasker([secretNameBagFor(deps.secretsRun(), logicalId)]),
             maskStackSecretNames: stackSecretNameMasker(deps.secretsRun()),
           }

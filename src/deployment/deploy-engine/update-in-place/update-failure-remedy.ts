@@ -157,9 +157,8 @@ function inPlaceByRule(
 }
 
 /**
- * The changed properties that hold a create-only member the template leaves as it was. Cloud Control
- * refuses such a change when the patch drops a value AWS filled in; CloudFormation compares
- * templates, so it has no reason to replace the resource. Empty once a create-only value changes.
+ * Cloud Control refuses to drop a create-only value AWS filled in; CloudFormation compares templates,
+ * so that refusal does not mean a replacement. Empty once a create-only value changes.
  */
 export function unchangedCreateOnlyHolders(
   properties: readonly string[],

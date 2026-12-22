@@ -1,7 +1,4 @@
-/**
- * A property the update removed that AWS still holds unchanged: the handler reported success and
- * did nothing. Decided on reads the deploy already made, so it costs no AWS call.
- */
+/** Decided on reads the deploy already made, so it costs no AWS call. */
 import type { Logger } from '../../types/config.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';

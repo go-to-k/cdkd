@@ -38,6 +38,7 @@ import { withSharedDrainBudget } from '../drain-budget.js';
 import type { CompletedOperation, FailedOperation } from '../rollback-executor.js';
 import {
   deployStackRecordsView,
+  dropPendingObservedEntries,
   dropPendingObservedKey,
   type InFlightWrite,
 } from '../stack-records-scope.js';
@@ -244,7 +245,9 @@ async function executeDeploymentBody(
       state: currentState,
       segments: engine.replacementRun.ccCreateSegments,
       resumes: engine.resumedCreates,
-    }
+    },
+    (logicalId, key, detached) =>
+      dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached)
   );
   engine.replacementRun.deferredReplacedDeletes = new Map();
   engine.replacementRun.supersededHost = currentState;

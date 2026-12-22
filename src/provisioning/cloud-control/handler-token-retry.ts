@@ -2,12 +2,11 @@ import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 
 /**
- * Types whose Cloud Control update handler refuses its own credentials at random: the request was
- * accepted with the caller's, and the same patch succeeds 5 to 15 s later (measured, 5 of 31 updates
- * that change only the name). Add a type only with such a measurement.
+ * Types whose Cloud Control update handler refuses its own credentials at random, although the
+ * caller's were accepted. Add a type only when the same patch was measured to succeed on a re-send.
  */
 const TYPES: ReadonlySet<string> = new Set(['AWS::GlobalAccelerator::CrossAccountAttachment']);
-/** The handler fails for some seconds: one re-send at once failed too. */
+/** The handler fails for some seconds, so an immediate re-send fails too. */
 const DELAYS_MS = [5_000, 10_000, 20_000];
 
 /** A failure of the caller's own credentials carries no handler code, so it is never retried. */

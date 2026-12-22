@@ -7,10 +7,8 @@ import { readTagList } from '../tag-list.js';
 type Model = Readonly<Record<string, unknown>>;
 
 /**
- * Which tags `cdkd rollback --revert-failed` may remove when cdkd changes the tags through the
- * service's own API; an update Cloud Control applies is outside this rule. The previous side holds what the failed update meant to send, and only the
- * record of the tags it added proves ownership: a value AWS shows proves nothing, since another
- * owner can hold the same one. A tag without that proof stays, and the rollback names it.
+ * Tags a rollback must not remove: only the record of added tags proves ownership, since another
+ * owner can hold the same value. Covers service-API tag calls, not updates Cloud Control applies.
  */
 export function unprovenTagKeys(
   previous: Model,
@@ -26,7 +24,6 @@ export function unprovenTagKeys(
 }
 
 /**
- * The tags to diff the template against, for every type whose tags a service step changes.
  * A failed update's accepted tag additions can appear after settleUnsettledPrevious reads, so
  * resend just those live keys.
  */
@@ -81,7 +78,6 @@ export function unprovenTagsWarning(
   return safeMsg`${displaySafe(logicalId)}: the failed update asked for a tag with the key ${displaySafe(keys)}, but cdkd has no record that it added one, so the tag can be another owner's. If AWS still shows it and nothing else needs it, remove it yourself (go-to-k/cdkd#8876).`;
 }
 
-/** The keys of a CloudFormation tag list or tag map; undefined when it is neither. */
 function tagKeys(value: unknown): Set<string> | undefined {
   if (value !== null && typeof value === 'object' && !Array.isArray(value))
     return new Set(Object.keys(value));

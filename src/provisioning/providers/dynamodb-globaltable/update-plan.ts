@@ -53,6 +53,11 @@ import {
   collectTableOnDemandCeilings,
   deepEqual,
 } from './gsi-diff.js';
+import {
+  changedUnlistedRegion,
+  recreateReplicaCommand,
+  unlistedReplicaRegions,
+} from './scalable-target-regions.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import type { UpdateInScopeLocals } from './update.js';
 
@@ -227,6 +232,33 @@ export async function updatePhasePlan(
       );
     }
     warn(`${vectorMessage}; that change was not applied`);
+  }
+  const listed = new Set((describeResp.Table?.Replicas ?? []).map((r) => r.RegionName));
+  const unlisted = unlistedReplicaRegions(previousProperties, currentRegion, listed);
+  const missing = changedUnlistedRegion(
+    unlisted,
+    properties,
+    previousProperties,
+    guardProperties['BillingMode'] === 'PAY_PER_REQUEST'
+  );
+  // Before the first write: a table of this name there is another one, and a rollback of any
+  // write would make the replica again.
+  if (missing !== undefined) {
+    const message =
+      `AWS lists no replica of ${maskSecrets(physicalId)} in ${missing}, so its changed ` +
+      `settings cannot be applied`;
+    if (statePath) {
+      warn(`${message}; the rest of this update goes on.`);
+    } else {
+      throw new ProvisioningError(
+        `${message}. Nothing was applied to the table; remove ${missing} from Replicas, or ` +
+          `make the replica again and deploy: ` +
+          recreateReplicaCommand(maskSecrets, physicalId, currentRegion, missing),
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
   }
   const extractLocalTags = (props: Record<string, unknown>): unknown => {
     const local = localReplicaEntry(props, currentRegion);
@@ -596,6 +628,8 @@ export async function updatePhasePlan(
     previousGsiUnusable,
     onUnusablePreviousGsiBlock,
     liveIndexNames,
+    listed,
+    unlisted,
     desiredSdkIndexes,
     deferredSseUpdate,
     deferredSseFromTemplate,

@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
   projectCleanupTarget,
   retainedReferences,
@@ -173,6 +174,7 @@ export async function deleteReplacedAfterCreate(
           recordedNoEchoLeaves: currentResource.noEchoLeaves,
           recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
           recordedCustomResourceStackId: currentResource.customResourceStackId,
+          ...owedDeleteContext(currentResource),
           ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
           ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
           maskSecrets: createUnionSecretMasker([
