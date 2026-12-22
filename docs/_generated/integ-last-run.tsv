@@ -34,6 +34,7 @@ asg-rolling-signals	2026-12-08T13:54:16Z	PASS	1132	verify.sh	PR #7866 sha feb6cc
 asg-update-policy	2026-12-11T13:48:50Z	PASS	918	verify.sh	rc ok, orph clean; #8049 lifecycle hooks on fresh role
 asset-auto-create	2026-12-21T17:28:37Z	PASS	176	verify.sh	367184c94 ca-central-1; rc ok, orph clean
 asset-bootstrap	2026-12-21T17:28:37Z	PASS	168	verify.sh	367184c94 eu-west-2; rc ok, orph clean
+asset-bucket-kms	2026-12-22T09:52:38Z	PASS	105	verify.sh	306436374 us-east-1; rc ok, orph clean
 asset-migration	2026-12-21T17:28:37Z	PASS	566	verify.sh	367184c94 eu-west-2; rc ok, orph clean
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
 athena-workgroup-update	2026-12-17T02:15:56Z	PASS	186	verify.sh	rc ok, orph clean, #8485 phase 4b
@@ -83,7 +84,7 @@ cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49
 cc-rds-instance-updates	2026-12-20T16:24:00Z	PASS	1873	verify.sh	c0f0e3f91: replica tag + SQL volume removal in place, no credential reset (Sql, Src); destroy 0 errors, 0 orphans
 cc-rds-omissions	2026-12-20T15:24:50Z	PASS	1167	verify.sh	rc ok, orph clean (batch11 #8741 re-run)
 cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
-cc-read-back-resends	2026-12-22T08:02:16Z	PASS	281	verify.sh	rc ok, orph clean
+cc-read-back-resends	2026-12-22T11:39:50Z	PASS	516	verify.sh	us-east-1: rc 0, clean destroy, orph clean; 1st run failed on S3 socket timeout, hand-destroyed
 cc-read-masked-members	2026-12-20T08:36:08Z	PASS	185	verify.sh	rc ok, orph clean; Phase 3c SSE step (#8729) passed
 cc-read-only-block-removals	2026-12-21T14:03:31Z	PASS	831	verify.sh	rc ok, orph clean; #8822 phases 4-5 rollback keep + plan refusal (integ VM)
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
@@ -176,7 +177,7 @@ deploy-first-force-quit	2026-12-05T01:35:45Z	PASS	161	verify.sh	rc ok, orph clea
 deploy-force-quit-rollback	2026-12-05T09:41:38Z	PASS	220	verify.sh	rc ok, orph clean
 deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
-destroy-data-guard	2026-12-11T06:16:55Z	PASS	90	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
+destroy-data-guard	2026-12-22T08:42:55Z	PASS	101	verify.sh	286414812 us-east-1; rc ok, orph clean
 destroy-failed-delete-keeps-dependencies	2026-12-01T18:59:05Z	PASS	80	verify.sh	rc ok, orph clean; #7540 DAG no-dispatch-after-failure
 destroy-interrupt	2026-11-29T05:09:30Z	PASS	417	verify.sh	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -267,7 +268,7 @@ efs-immutable-replacement	2026-12-15T13:42:43Z	PASS	84	verify.sh	862a2ecf9 rc ok
 efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 efs-replication	2026-12-17T17:32:44Z	PASS	1603	verify.sh	rc ok, orph clean, e95918b49
 efs-standalone	2026-12-20T14:45:39Z	PASS	796	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
-eks-service-omissions	2026-12-15T21:03:50Z	PASS	1111	verify.sh	us-east-1: preserved EKS cluster, active CA, nodegroup, and addon after write-only omissions; destroy 8 deleted, 0 errors, 0 orphans
+eks-service-omissions	2026-12-22T10:57:38Z	PASS	1092	verify.sh	us-east-1: rc 0, incl. node group Version upgrade and removal arm; destroy 10 deleted, 0 errors, 0 orphans
 elastic-beanstalk-environment-stack-failure	2026-12-12T14:37:18Z	PASS	586	verify.sh	final sha f6e01ae48 rc 0 orph clean
 elasticache-replicationgroup-getatt	2026-12-20T20:00:30Z	PASS	1424	verify.sh	rc ok, orph clean; Step 2a4 unsettled NumNodeGroups heals (#8750)
 elasticache-snapshot-arns	2026-12-20T19:46:18Z	PASS	646	verify.sh	rc ok, orph clean (PR #8767)
@@ -306,7 +307,7 @@ fsx-openzfs	2026-12-17T08:29:00Z	PASS	1763	verify.sh	rc ok, orph clean, final ba
 fsx-windows	2026-11-29T15:01:50Z	PASS	4840	verify.sh	rc ok, orph clean; #7208 full sweep
 full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 full sweep
 gamelift-game-server-group	2026-12-09T19:12:28Z	PASS	225	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
-gc-custom-asset-names	2026-12-22T08:11:42Z	PASS	338	verify.sh	0e1a2a6e7 eu-west-2; own state bucket; no GC_STATE_CHANGED/GC_LOCKED; rc ok, orph clean
+gc-custom-asset-names	2026-12-22T11:12:33Z	PASS	410	verify.sh	7d604bb72 eu-west-2; own state bucket; dist at 03d4e75f6 src; rc ok, orph clean
 generated-name-lifecycle	2026-12-15T08:36:31Z	PASS	1023	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 generated-name-security-group	2026-11-29T12:48:48Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-appsync-s3express-s3tables	2026-11-29T12:57:27Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -395,7 +396,7 @@ lambda-esm-self-managed-kafka	2026-12-15T16:05:14Z	PASS	270	verify.sh	rc ok, orp
 lambda-esm-vpc-destroy	2026-12-19T19:59:02Z	PASS	2024	verify.sh	rc ok, orph clean; phases 4 and 10 NOTE AWS removed ENI first (#8675 222095193)
 lambda-event-invoke-config-update	2026-12-02T05:09:11Z	PASS	205	verify.sh	rc ok, orph clean
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-layer-version-update	2026-11-30T08:33:54Z	PASS	350	verify.sh	rc ok, orph clean; #7362 phase 1.6 revert refusal
+lambda-layer-version-update	2026-12-22T10:00:53Z	PASS	286	verify.sh	306436374 us-east-1; rc ok, orph clean
 lambda-log-retention	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lambda-microvm-image	2026-12-17T12:43:18Z	PASS	1773	verify.sh	rc ok, orph clean; #8544 (#8527 readback keys)
 lambda-network-connector	2026-11-29T09:06:09Z	PASS	1240	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -512,7 +513,7 @@ output-never-resolved-diff	2026-11-29T11:31:06Z	PASS	162	verify.sh	rc ok, orph c
 outputs-only-export	2026-11-29T12:46:29Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
 parameters	2026-11-29T13:01:42Z	PASS	27	standard	rc ok, orph clean; #7208 full sweep
 partial-create-handback	2026-11-29T11:01:41Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
-perf-cross-backend-check	2026-11-29T08:10:32Z	PASS	3080	verify.sh	rc ok, orph clean; #7208 full sweep
+perf-cross-backend-check	2026-12-22T11:14:06Z	PASS	3290	verify.sh	306436374 us-east-1; no time differences, cw arms throttled; 2nd attempt (1st: DDB ACTIVE timeout AWS-side)
 pipes-fix-forward-orphan	2026-11-29T12:35:31Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
 pipes-input-template-removal	2026-12-19T16:02:23Z	PASS	235	verify.sh	rc ok, orph clean; #8649/#8651 PR #8669 phases 4-6 key on CC, pipe detached, at aed764854
 profile-region-default	2026-11-29T11:45:02Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -682,7 +683,7 @@ stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 fu
 stack-lock-renewal	2026-11-29T10:36:06Z	PASS	262	verify.sh	rc ok, orph clean; #7208 full sweep
 stage-assets	2026-11-29T13:43:27Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep
 stale-attribute-heal	2026-11-29T13:00:45Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
-state-bucket-kms	2026-12-22T07:40:26Z	PASS	131	verify.sh	239b37d9d us-east-1; rc ok, orph clean, key PendingDeletion
+state-bucket-kms	2026-12-22T09:55:29Z	PASS	125	verify.sh	306436374 us-east-1; rc ok, orph clean
 state-destroy	2026-11-29T13:02:06Z	PASS	27	standard	rc ok, orph clean; #7208 full sweep
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions	2026-12-20T14:45:39Z	PASS	171	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean

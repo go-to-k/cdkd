@@ -358,6 +358,10 @@ const CONTENT_FREE: Readonly<Record<string, { count: number; reason: string }>> 
     count: 1,
     reason: 'retained.json: logical id, type, physical id and a time; a physical id is never masked',
   },
+  'src/state/gc-marker.ts#writeGcMarker': {
+    count: 1,
+    reason: 'the gc marker: a state word, a random run id and a time (go-to-k/cdkd#8870)',
+  },
   'src/state/s3-state-backend/markers.ts#saveRefactorMarker': {
     count: 1,
     reason: 'the refactor marker: stack names, regions and logical ids of the moves',

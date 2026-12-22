@@ -233,7 +233,9 @@ describe('an unnamed refusal re-sends without measured-kept undeclared members (
       },
     });
     expect(sent).toHaveLength(1);
-    expect(reads).toBe(2); // the up-front pre-read and the named retry's, none for this pass
+    // The up-front pre-read, the named retry's and the undeclared-subtree one (go-to-k/cdkd#8873);
+    // none for this pass.
+    expect(reads).toBe(3);
   });
 
   it('a type with no kept row leaves the #8708 fallback as it was', async () => {

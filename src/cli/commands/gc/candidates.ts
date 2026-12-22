@@ -33,7 +33,8 @@ export async function listS3Candidates(
   accountId: string,
   refs: AssetReferences,
   cutoffMs: number,
-  logger: Logger
+  logger: Logger,
+  afterPage?: () => void
 ): Promise<S3Candidate[]> {
   const candidates: S3Candidate[] = [];
   let continuationToken: string | undefined;
@@ -55,6 +56,7 @@ export async function listS3Candidates(
         if (!obj.LastModified || obj.LastModified.getTime() >= cutoffMs) continue;
         candidates.push({ key: objKey, size: obj.Size ?? 0, lastModified: obj.LastModified });
       }
+      afterPage?.();
       continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
     } while (continuationToken);
   } catch (error) {
@@ -119,7 +121,8 @@ export async function listEcrCandidates(
   repositoryName: string,
   refs: AssetReferences,
   cutoffMs: number,
-  logger: Logger
+  logger: Logger,
+  afterPage?: () => void
 ): Promise<EcrCandidate[]> {
   const candidates: EcrCandidate[] = [];
   let nextToken: string | undefined;
@@ -145,6 +148,7 @@ export async function listEcrCandidates(
           pushedAt: image.imagePushedAt,
         });
       }
+      afterPage?.();
       nextToken = response.nextToken;
     } while (nextToken);
   } catch (error) {
@@ -156,6 +160,12 @@ export async function listEcrCandidates(
     throw normalizeAwsError(error, { operation: 'DescribeImages' });
   }
   return candidates;
+}
+
+/** The planned candidates a later listing still reports as candidates; never one it adds. */
+export function stillCandidates<T>(planned: T[], relisted: T[], id: (c: T) => string): T[] {
+  const still = new Set(relisted.map(id));
+  return planned.filter((c) => still.has(id(c)));
 }
 
 export function formatBytes(bytes: number): string {
@@ -214,10 +224,12 @@ export async function deleteS3Candidates(
   s3Client: Pick<S3Client, 'send'>,
   bucket: string,
   accountId: string,
-  candidates: S3Candidate[]
+  candidates: S3Candidate[],
+  beforeChunk?: () => Promise<void>
 ): Promise<void> {
   const failures: string[] = [];
   for (let i = 0; i < candidates.length; i += S3_DELETE_BATCH_SIZE) {
+    await beforeChunk?.();
     const chunk = candidates.slice(i, i + S3_DELETE_BATCH_SIZE);
     const response = await s3Client.send(
       new DeleteObjectsCommand({
@@ -242,10 +254,12 @@ export async function deleteS3Candidates(
 export async function deleteEcrCandidates(
   ecrClient: Pick<ECRClient, 'send'>,
   repositoryName: string,
-  candidates: EcrCandidate[]
+  candidates: EcrCandidate[],
+  beforeChunk?: () => Promise<void>
 ): Promise<void> {
   const failures: string[] = [];
   for (let i = 0; i < candidates.length; i += ECR_DELETE_BATCH_SIZE) {
+    await beforeChunk?.();
     const chunk = candidates.slice(i, i + ECR_DELETE_BATCH_SIZE);
     const response = await ecrClient.send(
       new BatchDeleteImageCommand({

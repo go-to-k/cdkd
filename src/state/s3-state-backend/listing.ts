@@ -287,24 +287,34 @@ export async function listRawKeys(this: S3StateBackend, keyPrefix: string): Prom
  * Entries missing metadata are dropped, never defaulted: a default date would defeat the sweep's
  * age guard.
  */
+export interface ListRawObjectsOptions {
+  /** A fresh signal for each page's request, e.g. a per-page time bound. */
+  pageSignal?: () => AbortSignal;
+  /** Runs after each page arrived; a throw stops the listing. */
+  afterPage?: () => void;
+}
+
 export async function listRawObjects(
   this: S3StateBackend,
-  keyPrefix: string
+  keyPrefix: string,
+  options: ListRawObjectsOptions = {}
 ): Promise<Array<{ key: string; lastModified: Date; size: number; etag?: string }>> {
   await this.ensureClientForBucket();
   const objects: Array<{ key: string; lastModified: Date; size: number; etag?: string }> = [];
   let continuationToken: string | undefined;
   do {
-    const response = await this.s3Client.send(
-      new ListObjectsV2Command({
-        Bucket: this.config.bucket,
-        ...(await this.ownerParam()),
-        Prefix: keyPrefix,
-        // Without URL encoding, a CR in a key comes back as LF.
-        EncodingType: LISTING_ENCODING_TYPE,
-        ...(continuationToken && { ContinuationToken: continuationToken }),
-      })
-    );
+    const command = new ListObjectsV2Command({
+      Bucket: this.config.bucket,
+      ...(await this.ownerParam()),
+      Prefix: keyPrefix,
+      // Without URL encoding, a CR in a key comes back as LF.
+      EncodingType: LISTING_ENCODING_TYPE,
+      ...(continuationToken && { ContinuationToken: continuationToken }),
+    });
+    const response = await (options.pageSignal === undefined
+      ? this.s3Client.send(command)
+      : this.s3Client.send(command, { abortSignal: options.pageSignal() }));
+    options.afterPage?.();
     for (const obj of response.Contents ?? []) {
       if (obj.Key === undefined || obj.LastModified === undefined || obj.Size === undefined) {
         const missing = [

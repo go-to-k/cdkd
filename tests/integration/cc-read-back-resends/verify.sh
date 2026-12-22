@@ -23,6 +23,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 
 cd "$(dirname "$0")"
+. ../cr-log-groups.sh
 STACK="CdkdCcReadBackResendsExample"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -47,6 +48,28 @@ assert_no_state() {
     assert_gone "${key} exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}" --region "${REGION}"
   done
 }
+# Each line: a list command's jq filter over the per-run name, then the delete it feeds.
+sweep_read_model_resends() {
+  local id kind
+  for id in $(aws securityagent list-agent-spaces --region "${REGION}" --output json |
+    jq -r --arg n "${NAME}" '.agentSpaceSummaries[]? | select(.name == $n) | .agentSpaceId'); do
+    aws securityagent delete-agent-space --agent-space-id "${id}" --region "${REGION}" >/dev/null
+  done
+  for id in $(aws supplychain list-instances --region "${REGION}" --output json |
+    jq -r --arg n "${NAME}" '.instances[]? | select(.instanceName == $n and .state != "Deleted" and .state != "Deleting") | .instanceId'); do
+    aws supplychain delete-instance --instance-id "${id}" --region "${REGION}" >/dev/null
+  done
+  for id in $(aws b2bi list-partnerships --region "${REGION}" --output json |
+    jq -r --arg n "${NAME}" '.partnerships[]? | select(.name == $n) | .partnershipId'); do
+    aws b2bi delete-partnership --partnership-id "${id}" --region "${REGION}"
+  done
+  for kind in capability:capabilities profile:profiles transformer:transformers; do
+    for id in $(aws b2bi "list-${kind#*:}" --region "${REGION}" --output json |
+      jq -r --arg n "${NAME}" --arg k "${kind#*:}" --arg i "${kind%:*}Id" '.[$k][]? | select(.name == $n) | .[$i]'); do
+      aws b2bi "delete-${kind%:*}" "--${kind%:*}-id" "${id}" --region "${REGION}"
+    done
+  done
+}
 STARTED=false
 cleanup() { (
   set +eu
@@ -68,6 +91,8 @@ cleanup() { (
     aws appsync list-graphql-apis --region "${REGION}" --output json |
       jq -r --arg name "${NAME}" '.graphqlApis[] | select(.name == $name) | .apiId' |
       while read -r id; do aws appsync delete-graphql-api --api-id "${id}" --region "${REGION}"; done
+    sweep_read_model_resends
+    sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
     local page token="" id
     local -a args=()
     while :; do
@@ -126,6 +151,36 @@ assert_resolver() { # phase
   grep -qF "resends-$1" <<<"${code}" || fail "expected the resolver to run the $1 code, got ${code}"
 }
 
+cc_model() { # logical id
+  local type id
+  type="$(state "$1" | jq -er '.resourceType')" || return 1
+  id="$(state "$1" | jq -er '.physicalId')" || return 1
+  aws cloudcontrol get-resource --type-name "${type}" --identifier "${id}" --region "${REGION}" \
+    --query ResourceDescription.Properties --output text
+}
+assert_model() { # logical id, jq condition, [jq args...]
+  local id="$1" condition="$2" model
+  shift 2
+  assert_cc "${id}"
+  model="$(cc_model "${id}")" || fail "cannot read ${id}"
+  jq -e "$@" "${condition}" <<<"${model}" >/dev/null || fail "${id}: expected ${condition}, got ${model}"
+}
+assert_read_model_resends() { # phase
+  # The premises: without these values in the read models nothing here is refused.
+  [ "$1" = before ] || assert_model AgentSpace '.CodeReviewSettings == {}'
+  assert_model Partnership '.CapabilityOptions.OutboundEdi.X12.Common.Delimiters == {}'
+  local tag='[.Tags[]? | select(.Key == "Probe") | .Value]' want='[$phase]'
+  [ "$1" != untagged ] || want='[]'
+  assert_model AgentSpace ".Description == \$phase and ${tag} == ${want}" --arg phase "$1"
+  assert_model SupplyChain "${tag} == ${want} and any(.Tags[]?; .Key | startswith(\"aws:scn:\"))" --arg phase "$1"
+  assert_model Partnership \
+    "${tag} == ${want} and .CapabilityOptions.InboundEdi.X12.AcknowledgmentOptions.FunctionalAcknowledgment == \"GENERATE_ALL_SEGMENTS\"" \
+    --arg phase "$1"
+  local keys='["inherited","own"]'
+  [ "$1" != untagged ] || keys='["own"]'
+  assert_model TwinChild ".Description == \$phase and (.PropertyDefinitions | keys) == ${keys}" --arg phase "$1"
+}
+
 unset CDKD_TEST_UPDATE
 echo "==> Create the pool and the stream, then move both to Cloud Control"
 deploy
@@ -138,6 +193,7 @@ POOL="$(state Pool | jq -er '.physicalId')"
 assert_pool before
 assert_stream before
 assert_resolver before
+assert_read_model_resends before
 
 echo "==> Update the LITE pool's tag, the stream's tag and prefix, and the resolver's code on Cloud Control"
 CDKD_TEST_UPDATE=after deploy --pin-cc-api Pool --pin-cc-api Stream --pin-cc-api Resolver
@@ -148,6 +204,14 @@ assert_cc Resolver
 assert_pool after
 assert_stream after
 assert_resolver after
+assert_read_model_resends after
+
+echo "==> Remove the tags and the inheritance: AWS refuses each update with the values it reads back"
+IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
+CDKD_TEST_UPDATE=untagged deploy --pin-cc-api Pool --pin-cc-api Stream --pin-cc-api Resolver
+assert_read_model_resends untagged
+KEPT_IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
+[ "${KEPT_IDS}" = "${IDS}" ] || fail "a resource was replaced: ${IDS} -> ${KEPT_IDS}"
 
 echo "==> Destroy and verify cleanup"
 BUCKET="$(state Bucket83908E77 | jq -er '.physicalId')"
@@ -161,6 +225,16 @@ assert_gone "role ${ROLE} still exists" aws iam get-role --role-name "${ROLE}"
 APIS="$(aws appsync list-graphql-apis --region "${REGION}" --output json |
   jq -er --arg name "${NAME}" '[.graphqlApis[] | select(.name == $name)] | length')"
 [ "${APIS}" = 0 ] || fail "${APIS} GraphQL API(s) named ${NAME} still exist"
+for LEFT in \
+  "securityagent list-agent-spaces .agentSpaceSummaries[]?|select(.name==\$n)" \
+  "supplychain list-instances .instances[]?|select(.instanceName==\$n and .state!=\"Deleted\")" \
+  "b2bi list-partnerships .partnerships[]?|select(.name==\$n)"; do
+  read -r SERVICE VERB FILTER <<<"${LEFT}"
+  COUNT="$(aws "${SERVICE}" "${VERB}" --region "${REGION}" --output json | jq -er --arg n "${NAME}" "[${FILTER}] | length")"
+  [ "${COUNT}" = 0 ] || fail "${COUNT} left by ${SERVICE} ${VERB}"
+done
+assert_gone "TwinMaker workspace still exists" aws iottwinmaker get-workspace --workspace-id "${NAME}" --region "${REGION}"
 assert_no_state
 trap - EXIT INT TERM
-echo "[verify] PASS — Cloud Control updates of a legacy-S3 Firehose stream, a LITE Cognito user pool and an S3-code AppSync resolver, and clean destroy"
+sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
+echo "[verify] PASS — Cloud Control updates of a legacy-S3 Firehose stream, a LITE Cognito user pool, an S3-code AppSync resolver, and types whose read model their own update refuses, and clean destroy"

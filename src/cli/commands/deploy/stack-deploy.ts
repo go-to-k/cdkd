@@ -1,4 +1,5 @@
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
+import { usedAssetLedgerOf } from '../../../assets/used-assets.js';
 import { replaceResourcesForStack } from './replace-resource-checks.js';
 import { bold, cyan, gray, green, red, yellow } from '../../../utils/colors.js';
 import { CdkdError, DeployCancelledError } from '../../../utils/error-handler.js';
@@ -279,6 +280,7 @@ export async function deployStackInScope(
     }
 
     const assetRedirect = stackRedirects.get(stackInfo);
+    const usedAssets = usedAssetLedgerOf(stackInfo);
     const updatePolicy = resolveUpdatePolicy(options.updatePolicy);
 
     const stackTags = ctx.stackTagsOverride ?? stackInfo.tags;
@@ -289,6 +291,7 @@ export async function deployStackInScope(
       ...(options.roleArn && { roleArn: options.roleArn }),
       refusalRecovery,
       ...(assetRedirect && { assetRedirect }),
+      ...(usedAssets && { usedAssets }),
       ...(eventRecorder && { eventRecorder }),
       onCurrentStateLoaded: composeStateLoadedGates(
         crossPrefix.firstDeployGate,

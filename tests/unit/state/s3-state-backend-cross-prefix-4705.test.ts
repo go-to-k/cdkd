@@ -237,6 +237,11 @@ describe('listTopLevelPrefixes', () => {
     expect(lists[0]!.input.Prefix).toBeUndefined();
   });
 
+  it('lists the gc marker root, which a --state-prefix may also name (go-to-k/cdkd#8870)', async () => {
+    pages = [['_cdkd-gc/', 'cdkd/', '_cdkd-registry/']];
+    await expect(backend.listTopLevelPrefixes()).resolves.toEqual(['_cdkd-gc', 'cdkd']);
+  });
+
   it('skips a prefix that is not valid URL encoding instead of failing the scan', async () => {
     pages = [['bad%zz/', 'team-b/']];
     await expect(backend.listTopLevelPrefixes()).resolves.toEqual(['team-b']);
@@ -244,6 +249,13 @@ describe('listTopLevelPrefixes', () => {
 });
 
 describe('recordUnderPrefix (strict)', () => {
+  it('finds a stack under --state-prefix _cdkd-gc, and the gc marker alone holds none (go-to-k/cdkd#8870)', async () => {
+    bodies.set('_cdkd-gc/us-east-1.json', '{"state":"done"}');
+    await expect(backend.recordUnderPrefix('_cdkd-gc', 'App', 'us-east-1')).resolves.toBe('absent');
+    bodies.set('_cdkd-gc/App/us-east-1/state.json', record({ resources: RESOURCE }));
+    await expect(backend.recordUnderPrefix('_cdkd-gc', 'App', 'us-east-1')).resolves.toBe('holder');
+  });
+
   it('is absent at ONE owner-pinned listing when nothing sits under `<prefix>/<stack>/`', async () => {
     bodies.set('team-b/AppTwo/us-east-1/state.json', record({ resources: RESOURCE }));
     await expect(backend.recordUnderPrefix('team-b', 'App', 'us-east-1')).resolves.toBe('absent');
