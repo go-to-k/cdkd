@@ -112,6 +112,7 @@ G0=$(gen_group)
 [ -n "${G0}" ] || { echo "FAIL: no GeneratedLogGroup record after phase 1" >&2; exit 1; }
 printf '%s\n' "${G0}" >>"${GEN_IDS_FILE}"
 V0=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Parameter.Value --output text)
+PV0=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Parameter.Version --output text)
 [ "${V0}" = "${G0}" ] || { echo "FAIL: phase 1: ${GEN_PARAM} holds ${V0}, expected ${G0}" >&2; exit 1; }
 echo "    OK: generated-name log group ${G0}, named by ${GEN_PARAM}"
 
@@ -176,6 +177,10 @@ for g in ParentLogGroup GeneratedLogGroup; do
     exit 1
   }
 done
+grep -qF "Replacing ${STREAM_KEY} (AWS::Logs::LogStream) - stored in ParentLogGroup, which was re-created under the same id" <<<"${OUT}" || {
+  echo "FAIL: the deploy did not name ParentLogGroup as the reason ${STREAM_KEY} was replaced (output above)" >&2
+  exit 1
+}
 C1=$(created)
 [ -n "${C1}" ] && [ "${C1}" != "None" ] && [ "${C1}" != "${C0}" ] || { echo "FAIL: premise: the log group was not re-created (creationTime ${C0} -> ${C1:-<none>})" >&2; exit 1; }
 CLASS=$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" \
@@ -197,6 +202,10 @@ OLD_LEFT=$(aws logs describe-log-groups --log-group-name-prefix "${G0}" --region
   --query "length(logGroups[?logGroupName=='${G0}'])" --output text)
 [ "${OLD_LEFT}" = "0" ] || { echo "FAIL: premise: the replaced log group ${G0} still exists" >&2; exit 1; }
 V1=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Parameter.Value --output text)
+PV1=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Parameter.Version --output text)
+# Updated in place, not deleted and re-created: a re-created parameter starts
+# again at version 1.
+[ "${PV1}" -gt "${PV0}" ] || { echo "FAIL: ${GEN_PARAM} is at version ${PV1} after the replacement (was ${PV0}); expected an in-place update to raise it" >&2; exit 1; }
 [ "${V1}" = "${G1}" ] || { echo "FAIL: SSM parameter ${GEN_PARAM} holds ${V1} after the replacement of the generated-name log group ${G0} -> ${G1}; expected the new name (issue #7081)" >&2; exit 1; }
 V1_STATE=$(record_field GeneratedNameParam .properties.Value)
 [ "${V1_STATE}" = "${G1}" ] || { echo "FAIL: state records ${GEN_PARAM}'s value as ${V1_STATE}, expected ${G1} (issue #7081)" >&2; exit 1; }

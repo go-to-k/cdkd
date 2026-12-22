@@ -424,6 +424,13 @@ describe('DeployEngine routes each half of a Type-change replacement on its own 
       expect(providerFor(NEW_TYPE).create).toHaveBeenCalledTimes(1);
       expect(providerFor(NEW_TYPE).update).not.toHaveBeenCalled();
       expect(providerFor(OLD_TYPE).delete).toHaveBeenCalledTimes(1);
+      // No property row requires the replacement: the line names the type
+      // change instead of an empty property list.
+      const { getLogger } = await import('../../../src/utils/logger.js');
+      const lines = vi.mocked(getLogger().info).mock.calls.map((c) => String(c[0]));
+      expect(lines.filter((l) => l.startsWith('Replacing '))).toEqual([
+        `Replacing Thing (${OLD_TYPE} -> ${NEW_TYPE}) - resource type changed`,
+      ]);
     });
 
     it('CONTROL: an unchanged type with equal bags is still skipped', async () => {
