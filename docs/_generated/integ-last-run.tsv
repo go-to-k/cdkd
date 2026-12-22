@@ -249,10 +249,8 @@ ec2-instance	2026-12-22T09:26:59Z	PASS	1181	verify.sh	us-east-1, PR #8839 f194a1
 ec2-instance-fanout	2026-12-22T20:49:15Z	PASS	85	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 ec2-instance-volume-attachment-drift	2026-12-20T09:57:31Z	PASS	2119	verify.sh	rc ok, orph clean (#8714 844be5463)
 ec2-route-targets	2026-12-22T09:43:36Z	PASS	977	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-ec2-sg-ipv6-default-egress	2026-12-22T18:54:04Z	PASS	195	verify.sh	PR #8923 (#8915/#8916) us-east-1; rc ok, orph clean
-ec2-sg-separate-egress	2026-12-22T22:30:01Z	PASS	350	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 ec2-sg-ipv6-default-egress	2026-12-22T21:57:00Z	PASS	340	verify.sh	rc ok, orph clean
-ec2-sg-separate-egress	2026-12-22T21:57:00Z	PASS	351	verify.sh	rc ok, orph clean
+ec2-sg-separate-egress	2026-12-22T22:30:01Z	PASS	350	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 ec2-sg-source-group-name	2026-12-17T12:26:37Z	PASS	120	verify.sh	rc ok, orph clean; #8485 Phase 2b arm; at e59e7c8
 ec2-subnet-dns64	2026-12-22T21:05:01Z	PASS	340	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 ec2-transit-gateway-metering-policy	2026-12-22T16:08:16Z	PASS	777	verify.sh	#8878 at 91798cebd: all phases incl. replacement and destroy; rc ok, orph clean
