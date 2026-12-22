@@ -3023,17 +3023,27 @@ describe('cdkd import', () => {
             state: { physicalId: 'old-b', resourceType: 'AWS::S3::Bucket', properties: {}, attributes: {} },
           },
         ];
+        // go-to-k/cdkd#8842: an old copy a record holds again is no longer owed.
+        const heldCopy = {
+          physicalId: 'held-b',
+          resourceType: 'AWS::S3::Bucket',
+          properties: {},
+          attributes: {},
+        };
         mockGetState.mockImplementation(async (name: string) =>
           name === 'P~Child'
             ? {
                 state: {
                   version: 13,
                   stackName: 'P~Child',
-                  resources: {},
+                  resources: { Held: heldCopy },
                   outputs: {},
                   stackInstanceId: OTHER_ID,
                   retiredNameGenerations,
-                  supersededResources,
+                  supersededResources: [
+                    ...supersededResources,
+                    { logicalId: 'Held', supersededAt: 1, state: heldCopy },
+                  ],
                   lastModified: 0,
                 },
                 etag: '"c"',

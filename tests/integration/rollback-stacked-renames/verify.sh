@@ -167,6 +167,11 @@ assert_copies_gone() { # usage: assert_copies_gone <suffix> <what>
     gone_probe aws sqs get-queue-url --region "${REGION}" --queue-name "${PREFIX}-q-$1" && break
     sleep 5
   done
+  for i in $(seq 1 6); do
+    gone_probe aws sns get-topic-attributes --region "${REGION}" --topic-arn "$(topic_arn "$1")" \
+      && gone_probe aws events describe-rule --region "${REGION}" --name "$(rule_name "$1")" && break
+    sleep 5
+  done
   assert_gone "$2: queue $1 is still in AWS" \
     aws sqs get-queue-url --region "${REGION}" --queue-name "${PREFIX}-q-$1"
   assert_gone "$2: topic $1 is still in AWS" \

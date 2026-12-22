@@ -431,7 +431,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           (plan.resources[0]?.names.length ?? 0) > 1 && plan.resources.some((r) => r.minted);
         const world = forward({
           ...plan,
-          refusals: 0,
           createRefusals: 0,
           ...(moved && { goneByHand: [] }),
         });
@@ -456,7 +455,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           loadCreateTokenLedger: async () => null,
           saveCreateTokenLedger: async () => undefined,
         };
-        await revertNestedChildFromJournal({
+        const reverted = await revertNestedChildFromJournal({
           ctx: {
             stateBackend,
             lockManager: { acquireLockWithRetry: async () => true, releaseLock: async () => undefined },
@@ -473,7 +472,18 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           region: REGION,
           run: { runId: 'run', settled: new Map(), warnings: 0 },
           logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
-        });
+        }).then(
+          () => true,
+          () => false
+        );
+        const tracked = new Set([
+          ...Object.values(saved.resources).map((r) => r.physicalId),
+          ...(saved.supersededResources ?? []).map((e) => e.state.physicalId),
+        ]);
+        expect([...world.live.keys()].filter((id) => !tracked.has(id)), 'untracked').toEqual([]);
+        // A refused re-adopt fails the revert and keeps the journal.
+        if (!reverted) return;
+
         expect(recordedNames(saved)).toEqual(originalNames(plan));
         expectNoStaleEntry(world, saved);
       }),
@@ -565,14 +575,17 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
     expect(withRecreatedId(op, { A: record }, replayMovesOf(new Map()))).toBe(op);
   });
 
+  const NO_ECHO = { noEchoLeaves: [['Tag']] };
+  const BUCKET = 'AWS::S3::Bucket';
   it.each([
-    ['its generation, so another owner\'s is told apart', 'owned', ['generation-1']],
-    ['no entry when its generation could not be read', 'unknown', []],
-  ])('records a bucket whose delete failed with %s', async (_label, kind, identities) => {
-    const BUCKET = 'AWS::S3::Bucket';
+    ["its generation, so another owner's is told apart", BUCKET, 'owned', {}, {}, ['generation-1']],
+    ['no entry when its generation could not be read', BUCKET, 'unknown', {}, {}, []],
+    ['no entry when the template retains it', NAMED, 'owned', { updateReplacePolicy: 'Retain' }, {}, []],
+    ['no entry when a later run could not send its value', BUCKET, 'owned', NO_ECHO, { Tag: '***' }, []],
+  ])('records a new copy whose delete failed with %s', async (_label, type, kind, extra, props, identities) => {
     const bucket = (physicalId: string): ResourceState => ({
       physicalId,
-      resourceType: BUCKET,
+      resourceType: type,
       properties: { BucketName: physicalId },
       attributes: {},
       dependencies: [],
@@ -583,7 +596,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
       delete: async (id: string) => {
         throw new ProvisioningError(
           'test: not empty',
-          BUCKET,
+          type,
           id,
           undefined,
           Object.assign(new Error('not empty'), { name: 'BucketNotEmpty' })
@@ -594,7 +607,9 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
         id !== 'new' ? { kind: 'gone' } : kind === 'owned' ? { kind, identity: 'generation-1' } : { kind },
     };
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => logger };
-    const state = { resources: { B: bucket('new') } } as unknown as StackState;
+    const current = { ...bucket('new'), ...extra } as ResourceState;
+    current.properties = { ...current.properties, ...props };
+    const state = { resources: { B: current } } as unknown as StackState;
     const result = await performRollback(
       {
         options: { skipFinalSnapshot: true },
@@ -616,12 +631,12 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
         {
           logicalId: 'B',
           changeType: 'UPDATE',
-          resourceType: BUCKET,
+          resourceType: type,
           provisionedBy: 'sdk',
           physicalId: 'new',
           properties: { BucketName: 'new' },
           previousState: bucket('old'),
-          previousResourceType: BUCKET,
+          previousResourceType: type,
           wasReplaced: true,
           oldResourceRetained: false,
           oldDeletedBeforeCreate: false,
