@@ -8,7 +8,7 @@ import { measuredShapeHolds } from './cc-measured-removal-shape.js';
 import { readModelAliasTarget } from './cc-read-model-aliases.js';
 
 export interface CcReadbackOmittedMeasurement {
-  /** `completes`: CloudFormation reports success, and AWS never reports the value on either engine. */
+  /** `completes`: CloudFormation reports success, and the AWS read named in the row showed no value. */
   readonly cfn: 'removes' | 'fails' | 'completes';
   readonly measuredOn: string;
   readonly evidence: string;

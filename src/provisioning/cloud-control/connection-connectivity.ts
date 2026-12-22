@@ -91,8 +91,10 @@ export async function clearConnectionConnectivity(input: {
             desired['AuthParameters']
           ) as UpdateConnectionCommandInput['AuthParameters'],
           Description: (desired['Description'] as string | undefined) ?? held.Description,
+          // Removed from the template: an empty string is EventBridge's own key.
           KmsKeyIdentifier:
-            (desired['KmsKeyIdentifier'] as string | undefined) ?? held.KmsKeyIdentifier,
+            (desired['KmsKeyIdentifier'] as string | undefined) ??
+            (moved.has('KmsKeyIdentifier') ? '' : held.KmsKeyIdentifier),
           InvocationConnectivityParameters: {
             ResourceParameters: { ResourceConfigurationArn: '' },
           },
@@ -104,6 +106,7 @@ export async function clearConnectionConnectivity(input: {
     let now = clears
       ? await client.send(new DescribeConnectionCommand({ Name: physicalId }))
       : held;
+    let failed = false;
     for (let poll = 0; ; poll++) {
       const state = now.ConnectionState ?? '';
       if (now.InvocationConnectivityParameters === undefined) {
@@ -111,9 +114,13 @@ export async function clearConnectionConnectivity(input: {
         if (FAILED_STATES.has(state)) {
           // Not this call's doing: Cloud Control sends the authorization again, which may repair it.
           if (!clears) break;
-          return fail(
-            `EventBridge removed ${PROPERTY} but left the connection ${state}. Check its authorization parameters and retry the deploy.`
-          );
+          // One such answer may be a step on the way to a new authorization.
+          if (failed) {
+            return fail(
+              `EventBridge removed ${PROPERTY} but left the connection ${state}. Check its authorization parameters and retry the deploy.`
+            );
+          }
+          failed = true;
         }
       }
       if (poll === POLLS) {

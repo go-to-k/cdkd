@@ -8,7 +8,6 @@ AWS::AmplifyGen3::Environment.Web AccessLogConfig.CloudWatchLogsConfig.LogGroupA
 AWS::Assurance::Environment.IdentityStore ApplicationArn Region
 AWS::Batch::ComputeEnvironment.EksConfiguration AccessEntry.Status
 AWS::Config::ConfigRule.Compliance Type
-AWS::DataSync::LocationFSxWindows.CmkSecretConfig SecretArn
 AWS::EC2::VPCEndpointService.PrivateDnsNameConfiguration Name State Type Value
 AWS::EKS::Cluster.CertificateAuthority Active.ActivatedBy Active.Id Data
 AWS::ElastiCache::ServerlessCache.Endpoint Address Port

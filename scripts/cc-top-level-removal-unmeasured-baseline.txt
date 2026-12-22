@@ -185,7 +185,7 @@ AWS::DataBrew::Job EncryptionKeyArn OutputLocation
 AWS::DataExchange::EventAction Tags
 AWS::DataPipeline::Pipeline Activate ParameterObjects ParameterValues PipelineObjects PipelineTags
 AWS::DataSync::LocationEFS AccessPointArn FileSystemAccessRoleArn InTransitEncryption Tags
-AWS::DataSync::LocationFSxWindows CmkSecretConfig CustomSecretConfig Domain Tags
+AWS::DataSync::LocationFSxWindows CustomSecretConfig Domain Tags
 AWS::DataZone::Connection Description
 AWS::DataZone::DataSource Description EnableSetting PublishOnImport Recommendation Schedule
 AWS::DataZone::Domain SingleSignOn

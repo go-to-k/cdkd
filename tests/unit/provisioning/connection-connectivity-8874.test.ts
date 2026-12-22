@@ -3,8 +3,15 @@
  * `InvocationConnectivityParameters`, so the removal goes to EventBridge as CloudFormation sends it:
  * an empty resource configuration ARN beside the template's authorization.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import {
+  beginCommandInterruptScope,
+  endCommandInterruptScope,
+  interruptWatchListenerCount,
+  isInterruptedWaitError,
+  resetInterruptWatchLatch,
+} from '../../../src/provisioning/interrupt-watch.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 
 const cc = vi.fn();
@@ -21,7 +28,7 @@ vi.mock('../../../src/utils/logger.js', async (original) => {
 });
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
-    cloudControl: { send: cc, config: { region: async () => 'eu-west-1' } },
+    cloudControl: { send: cc, config: { region: async () => region } },
     cloudFormation: {
       send: async () => ({
         Schema: JSON.stringify({
@@ -63,6 +70,7 @@ const base = { Name: 'c', AuthorizationType: 'API_KEY', AuthParameters: auth(), 
 const previous = { ...base, [PROPERTY]: connectivity };
 
 const yieldToEventLoop = setImmediate;
+let region: string | undefined;
 let live: Bag;
 let state: string;
 /** The states DescribeConnection answers after the update, one a poll; the last one stays. */
@@ -96,6 +104,7 @@ async function update(desired: Bag, before: Bag = previous, context?: Record<str
 beforeEach(() => {
   vi.useFakeTimers();
   logged.length = 0;
+  region = 'eu-west-1';
   live = {
     ...previous,
     AuthParameters: { ApiKeyAuthParameters: { ApiKeyName: 'k' } },
@@ -230,15 +239,67 @@ describe('removing a connection private endpoint (#8874)', () => {
   it('sends Cloud Control nothing the call made stale', async () => {
     const { error } = await update({ ...base, Description: 'other' });
     expect(error).toBeUndefined();
-    const reads = cc.mock.calls.map(([cmd]) => cmd.constructor.name);
-    // The model is read again after the endpoint left it.
-    expect(reads.filter((name) => name === 'GetResourceCommand').length).toBeGreaterThanOrEqual(2);
+    const written = native.mock.calls.findIndex(([cmd]) => cmd.constructor.name === 'UpdateConnectionCommand');
+    const at = native.mock.invocationCallOrder[written]!;
+    const order = (name: string) =>
+      cc.mock.calls.flatMap(([cmd], i) =>
+        cmd.constructor.name === name ? [cc.mock.invocationCallOrder[i]!] : []
+      );
+    const sent = order('UpdateResourceCommand')[0]!;
+    expect(order('GetResourceCommand').some((read) => read > at && read < sent)).toBe(true);
   });
 
   it.each(['DEAUTHORIZED', 'FAILED_CONNECTIVITY'])('fails when the connection ends %s', async (end) => {
     settling = ['DEAUTHORIZING', end];
     const { error } = await update(base);
     expect(error?.message).toContain(`left the connection ${end}`);
+    expect(patches()).toEqual([]);
+  });
+
+  it('gives the key up with a new secret when the template drops both', async () => {
+    live['KmsKeyIdentifier'] = 'key-1';
+    const { error } = await update(base, { ...previous, KmsKeyIdentifier: 'key-1' });
+    expect(error).toBeUndefined();
+    expect(calls('UpdateConnectionCommand')[0].input.KmsKeyIdentifier).toBe('');
+  });
+
+  it('refuses to guess a region', async () => {
+    region = undefined;
+    const { error } = await update(base);
+    expect(error?.message).toContain('no region for the EventBridge call');
+    expect(native).not.toHaveBeenCalled();
+  });
+
+  it('goes on when the connection only passes through DEAUTHORIZED', async () => {
+    settling = ['DEAUTHORIZED', 'AUTHORIZED'];
+    const { error } = await update(base);
+    expect(error).toBeUndefined();
+  });
+
+  it('reports Ctrl-C during the wait as an interrupt, not as a failed confirmation', async () => {
+    settling = ['DEAUTHORIZING'];
+    beginCommandInterruptScope();
+    // The command's own handler: the watch force-quits when it is the only listener.
+    const command = (): void => undefined;
+    process.on('SIGINT', command);
+    onTestFinished(() => {
+      process.off('SIGINT', command);
+      endCommandInterruptScope();
+      resetInterruptWatchLatch();
+    });
+    const pending = provider.update('Conn', 'c', TYPE, base, previous).catch((e: unknown) => e);
+    for (let second = 0; second < 60 && interruptWatchListenerCount() === 0; second++) {
+      await vi.advanceTimersByTimeAsync(100);
+      await new Promise((next) => yieldToEventLoop(next));
+    }
+    process.emit('SIGINT');
+    let error: unknown;
+    void pending.then((outcome) => (error = outcome));
+    for (let second = 0; second < 60 && error === undefined; second++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      await new Promise((next) => yieldToEventLoop(next));
+    }
+    expect(isInterruptedWaitError(error)).toBe(true);
     expect(patches()).toEqual([]);
   });
 

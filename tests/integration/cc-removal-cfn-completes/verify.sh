@@ -41,6 +41,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 NAME="cdkd-crc-${CRC_SUFFIX}"
 LOG=""
+# Set by phase 1 only: cleanup must never act on an id inherited from the caller's environment.
+FILES_ID="" LOCATION="" PACKAGE="" GATEWAY="" TARGET="" VPC="" SUBNETS="" KEY_A="" KEY_B=""
 
 state_json() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"; }
 owned() { # usage: owned <state json> <logical id> -> the recorded physical id, empty when none

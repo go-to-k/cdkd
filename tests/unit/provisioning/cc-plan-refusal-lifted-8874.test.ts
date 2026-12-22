@@ -45,7 +45,6 @@ const UNMEASURED: Readonly<Record<string, string>> = {
   'AWS::Assurance::Environment.IdentityStore': IDENTITY_CENTER,
   'AWS::Batch::ComputeEnvironment.EksConfiguration': REPLACES,
   'AWS::Config::ConfigRule.Compliance': READ_ONLY_WHOLE,
-  'AWS::DataSync::LocationFSxWindows.CmkSecretConfig': 'PENDING',
   'AWS::EC2::VPCEndpointService.PrivateDnsNameConfiguration': READ_ONLY_WHOLE,
   'AWS::EKS::Cluster.CertificateAuthority': READ_ONLY_WHOLE,
   'AWS::ElastiCache::ServerlessCache.Endpoint': READ_ONLY_WHOLE,
@@ -87,6 +86,8 @@ function writableMembers(type: string, property: string): string[] {
       const below = tree?.[member];
       return below?.$ === undefined ? [at] : walk(below, at);
     });
+  const trees = CFN_REFUSED_CLOSED_OBJECT_MEMBERS.get(type);
+  expect(trees, `${type} has a member tree`).toContain(`"${property}"`);
   return walk((JSON.parse(CFN_REFUSED_CLOSED_OBJECT_MEMBERS.get(type) ?? '{}') as MemberTree)[property], property);
 }
 
@@ -142,7 +143,7 @@ function planned(
 }
 
 const NOTHING_TO_MODIFY =
-  /nothing to modify|no modifications|no attributes|without any mutable settings|no update contents|no input specified/i;
+  /nothing to modify|no modifications|no attributes|without any mutable settings|no update contents|no input specified|no changes? (?:detected|to)|empty .*modification/i;
 
 /** Measured with a second change in the same update: the sibling that completes it. */
 const LIFTED_BY: Readonly<Record<string, string>> = {

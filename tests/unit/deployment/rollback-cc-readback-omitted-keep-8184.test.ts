@@ -382,6 +382,24 @@ const measured = population.filter(({ type, property }) =>
 const VALUE = 'cdkd-8184-not-a-default';
 const OBSERVED = { SomethingElse: 1 };
 
+describe('a removal CloudFormation completes unread (#8874)', () => {
+  it('says in the rollback what is unknown and which AWS read to check', () => {
+    const type = 'AWS::Cognito::UserPool';
+    const warned: string[] = [];
+    keepRecordedCcRemovals({
+      logicalId: 'R',
+      resourceType: type,
+      restored: res(type, {}),
+      current: res(type, { EmailAuthenticationMessage: 'm {####}' }, { observedProperties: OBSERVED }),
+      warn: (m) => warned.push(m),
+      viaCloudControl: true,
+    });
+    expect(warned.join()).toContain('the revert removes EmailAuthenticationMessage.');
+    expect(warned.join()).toContain('To check, look for it in `aws cognito-idp get-user-pool-mfa-config`');
+    expect(warned.join()).not.toContain('m {####}');
+  });
+});
+
 describe("the rollback keep covers #8171's whole population (#8184)", () => {
   it('reads a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
     expect(population.length).toBeGreaterThanOrEqual(6500);
