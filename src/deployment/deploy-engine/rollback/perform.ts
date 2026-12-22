@@ -215,7 +215,9 @@ async function performRollbackBody(
   const inlinePolicyWriters = new RollbackInlinePolicyWriters();
   // go-to-k/cdkd#6120: one cleanup queue for the unsettled revert and the
   // completed-op replay, so an id a revert moved off is deleted after both.
-  const cleanup = segmentCleanupOptions(true, supersededHost);
+  // Over the loaded state (go-to-k/cdkd#8842): the caller's save carries its
+  // entries, this deploy's own deferred deletes among them.
+  const cleanup = segmentCleanupOptions(true, supersededHost, previousState);
   // Issue #3754: a nested-stack row reverted here replays its child's
   // journal segments for THIS run, which `NestedStackProvider` reads from
   // the scope, and reports back into it.

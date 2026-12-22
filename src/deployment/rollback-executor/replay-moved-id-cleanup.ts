@@ -86,7 +86,7 @@ export function segmentCleanupOptions(
   shared: boolean,
   host: Pick<StackState, 'supersededResources'>,
   /**
-   * The state the run loaded, when the save carries its entries. A settled
+   * The state the run loaded, whose entries the save carries. A settled
    * id an earlier deploy already recorded there (stacked segments) leaves it
    * too, or the save would carry it and the next deploy would send a deleted
    * id its Delete again.

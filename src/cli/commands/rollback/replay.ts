@@ -1,5 +1,6 @@
 import {
   holdsSupersededResources,
+  recordsToReplay,
   supersededAfterRollback,
   supersededResourcesOf,
   withoutSuperseded,
@@ -123,9 +124,8 @@ import {
 } from './deferred-readers.js';
 
 /**
- * What {@link runRollbackReplay} reads from the enclosing
- * `rollbackCommand` call: its arguments and the locals it resolved
- * before entering the stack AWS client scope.
+ * What {@link runRollbackReplay} reads from the enclosing `rollbackCommand`
+ * call: its arguments and what it resolved before the stack AWS client scope.
  */
 export interface RollbackReplayContext {
   providerClasses: Awaited<ReturnType<typeof loadProviderClasses>>;
@@ -371,7 +371,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     );
     journal = await setAsideSuperseded(setup, stackName, region, journal, record.state);
     if (journal.segments.length === 0 && orphanedPending === 0) return;
-    const stateResources: Record<string, ResourceState> = { ...baseState.resources };
+    const stateResources = recordsToReplay(baseState);
     // Each save and replay sees earlier replays’ DeletionPolicy: Retain rows.
     const mintedOrphans: StackOrphanRecord[] = [];
     // Each save retires the generation of every CREATE taken back (#5064).

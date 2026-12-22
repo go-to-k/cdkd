@@ -356,6 +356,35 @@ export function removeSuperseded(
 }
 
 /**
+ * Forget every entry of `host` a record of `resources` holds again
+ * ({@link isSupersededHeldBySameType}). For good (go-to-k/cdkd#8842): the
+ * copy is the stack's own from here on, so whatever lets it go next deletes it
+ * or leaves it in AWS on purpose. An entry only HIDDEN while the record holds
+ * it comes back once the record moves on, and the next deploy deletes whatever
+ * took that name since. Every writer that removes a record, or points it at
+ * another resource, calls this first.
+ */
+export function dropHeldSuperseded(
+  host: Pick<StackState, 'supersededResources'>,
+  resources: Record<string, ResourceState>
+): void {
+  for (const entry of supersededResourcesOf(host)) {
+    if (isSupersededHeldBySameType(entry, resources)) removeSuperseded(host, entry);
+  }
+}
+
+/**
+ * The records a rollback replays over, copied from `state`, whose held entries
+ * go first ({@link dropHeldSuperseded}): the replay moves those records.
+ */
+export function recordsToReplay(
+  state: Pick<StackState, 'resources' | 'supersededResources'>
+): Record<string, ResourceState> {
+  dropHeldSuperseded(state, state.resources);
+  return { ...state.resources };
+}
+
+/**
  * go-to-k/cdkd#5064: a rollback save's `supersededResources`: the state's own
  * entries, plus the new resources a renamed reversal's deferred delete has yet
  * to remove (`pending`).
@@ -367,6 +396,10 @@ export function removeSuperseded(
  * reader it awaits a delete. It is the whole field: a save spreading the old
  * state must leave the old field out (`withoutSuperseded`), or an empty
  * answer keeps what the rollback took back.
+ *
+ * MUTATES `base` (go-to-k/cdkd#8842): such an entry leaves it for good
+ * ({@link dropHeldSuperseded}), since every later save of the same run starts
+ * from `base` again.
  */
 export function supersededAfterRollback(
   base: Pick<StackState, 'supersededResources'>,
@@ -374,9 +407,8 @@ export function supersededAfterRollback(
   resources: Record<string, ResourceState>
 ): Pick<StackState, 'supersededResources'> {
   const added = Array.isArray(pending.supersededResources) ? pending.supersededResources : [];
-  const own = ownNotPending(base, added).filter(
-    (entry) => !isSupersededResourceRecord(entry) || !isSupersededHeldBySameType(entry, resources)
-  );
+  dropHeldSuperseded(base, resources);
+  const own = ownNotPending(base, added);
   const all = [...own, ...added];
   return all.length > 0 ? { supersededResources: all } : {};
 }

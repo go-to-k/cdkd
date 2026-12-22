@@ -2,6 +2,7 @@ import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import { stackInstanceIdCarriedFrom } from '../../types/state.js';
 import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
+import { dropHeldSuperseded } from '../../deployment/superseded-resources.js';
 import type {
   OrphanRewrite,
   OrphanRewriteOptions,
@@ -151,11 +152,15 @@ export async function rewriteResourceReferences(
   // output resolve — with the output's own digest unmoved and no template
   // resource change for the diff's change map to un-bind on. Carried, the
   // record would preview a key as absent while the next deploy publishes it.
-  const { skippedOutputs: _droppedByOrphanRewrite, ...carriedState } = state;
+  // go-to-k/cdkd#8842: a copy a record took back (an import) leaves the stack
+  // with that record, so its entry goes too: the next deploy would delete it.
+  const carried = { ...state };
+  dropHeldSuperseded(carried, state.resources ?? {});
+  const { skippedOutputs: _droppedByOrphanRewrite, ...carriedState } = carried;
   return {
     state: {
       ...carriedState,
-      ...stackInstanceIdCarriedFrom(state),
+      ...stackInstanceIdCarriedFrom(carried),
       // go-to-k/cdkd#5064 phase 2: an orphaned record left the stack, so a
       // later create of its logical id asks for a name it never held.
       ...retiredNameGenerationsAfter(

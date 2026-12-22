@@ -36,6 +36,7 @@ import {
   type StackState,
 } from '../../../types/state.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import { dropHeldSuperseded } from '../../../deployment/superseded-resources.js';
 import { stackShown } from './overrides.js';
 import type { ImportRow } from './types.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
@@ -631,7 +632,7 @@ export function buildStackState(
     // State schema v13: the stack's lifetime id travels with its record; a
     // record built from nothing gets the one its caller resolves before the
     // save (`stackInstanceIdForFirstWrite`).
-    ...(existingState ? stackInstanceIdCarriedFrom(existingState) : {}),
+    ...(existingState ? stackInstanceIdCarriedFrom(withoutHeld(existingState, resources)) : {}),
     // The cross-stack reads travel too (go-to-k/cdkd#6400): `state.imports` is
     // what the destroy-time strong-reference scan refuses a producer destroy
     // on, and a resource this import keeps or re-imports still makes the reads
@@ -723,4 +724,19 @@ export function importedNameGenerationFields(
   } catch {
     return reachedField(retiredReached);
   }
+}
+
+/**
+ * go-to-k/cdkd#8842: `state` without the superseded entries whose copy one of
+ * its records held, or one of the imported `resources` holds: the import
+ * decides what becomes of such a copy, so no later deploy may delete it.
+ */
+export function withoutHeld(
+  state: StackState,
+  resources: Record<string, ResourceState>
+): StackState {
+  const carried = { ...state };
+  dropHeldSuperseded(carried, state.resources ?? {});
+  dropHeldSuperseded(carried, resources);
+  return carried;
 }
