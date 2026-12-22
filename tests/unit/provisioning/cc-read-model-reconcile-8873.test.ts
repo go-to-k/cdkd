@@ -16,7 +16,6 @@ import {
   readModelSchemaOf,
   unsetMembersNamedIn,
 } from '../../../src/provisioning/cc-read-model-refusals.js';
-import { withCcReadBackExclusiveKeyRemovals } from '../../../src/provisioning/cc-read-back-exclusive-keys.js';
 import { readModelReconcilingSend } from '../../../src/provisioning/cloud-control/read-model-reconcile.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 
@@ -413,17 +412,28 @@ describe('measured rows act on the first send', () => {
   });
 
   it('EC2 route: the GatewayId alias of a VPC endpoint goes with a new target', async () => {
-    const patch: JsonPatchOp[] = [
+    const type = 'AWS::EC2::Route';
+    const moved: JsonPatchOp[] = [
       { op: 'remove', path: '/VpcEndpointId' },
       { op: 'add', path: '/NetworkInterfaceId', value: 'eni-1' },
     ];
     const live = { VpcEndpointId: 'vpce-1', GatewayId: 'vpce-1' };
-    const sent = await withCcReadBackExclusiveKeyRemovals(
-      'AWS::EC2::Route',
-      patch,
-      { NetworkInterfaceId: 'eni-1' },
-      () => Promise.resolve(live)
-    );
-    expect(sent).toEqual([...patch, { op: 'remove', path: '/GatewayId' }]);
+    const desired = { NetworkInterfaceId: 'eni-1' };
+    const { sent } = await drive({ type, live, desired, patch: moved });
+    expect(sent).toEqual([[...moved, { op: 'remove', path: '/GatewayId' }]]);
+
+    const toGateway: JsonPatchOp[] = [
+      { op: 'remove', path: '/VpcEndpointId' },
+      { op: 'add', path: '/GatewayId', value: 'igw-1' },
+    ];
+    const gateway = await drive({ type, live, desired: { GatewayId: 'igw-1' }, patch: toGateway });
+    expect(gateway.sent).toEqual([toGateway]);
+    const plain = await drive({
+      type,
+      live: { NetworkInterfaceId: 'eni-0' },
+      desired,
+      patch: [moved[1]!],
+    });
+    expect(plain.sent).toEqual([[moved[1]]]);
   });
 });

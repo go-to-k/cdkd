@@ -6,7 +6,6 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
-import { CC_READ_BACK_EXCLUSIVE_KEYS } from '../../../src/provisioning/cc-read-back-exclusive-keys.js';
 import { CC_READ_MODEL_ROWS } from '../../../src/provisioning/cc-read-model-rows.js';
 import { readModelSchemaOf } from '../../../src/provisioning/cc-read-model-refusals.js';
 import { immutablePathsBeyondSchema } from '../../../src/provisioning/cc-update-immutable-paths.js';
@@ -132,18 +131,10 @@ describe('read-model corrections over the registry population (go-to-k/cdkd#8873
     expect(seen.object).toBeGreaterThan(50);
   });
 
-  it('every measured row names a type the registry publishes, and Route every alias target', () => {
+  it('every measured row names a type the registry publishes', () => {
     for (const [type, row] of CC_READ_MODEL_ROWS) {
       expect(topLevel[type], type).toBeTruthy();
       expect(row.evidence.length, type).toBeGreaterThan(20);
     }
-    const targets = CC_READ_BACK_EXCLUSIVE_KEYS['AWS::EC2::Route']![0]!.writtenAs;
-    const fixed = new Set([
-      ...(createOnly['AWS::EC2::Route'] ?? []).map((p) => p[0]),
-      ...(readOnly['AWS::EC2::Route'] ?? []).map((p) => p[0]),
-      'GatewayId',
-    ]);
-    const mutable = topLevel['AWS::EC2::Route']!.map((p) => p[0]!).filter((k) => !fixed.has(k));
-    expect([...targets].sort()).toEqual(mutable.sort());
   });
 });

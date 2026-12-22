@@ -23,6 +23,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 
 cd "$(dirname "$0")"
+. ../cr-log-groups.sh
 STACK="CdkdCcReadBackResendsExample"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -85,6 +86,7 @@ cleanup() { (
       jq -r --arg name "${NAME}" '.graphqlApis[] | select(.name == $name) | .apiId' |
       while read -r id; do aws appsync delete-graphql-api --api-id "${id}" --region "${REGION}"; done
     sweep_read_model_resends
+    sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
     local page token="" id
     local -a args=()
     while :; do
@@ -225,4 +227,5 @@ done
 assert_gone "TwinMaker workspace still exists" aws iottwinmaker get-workspace --workspace-id "${NAME}" --region "${REGION}"
 assert_no_state
 trap - EXIT INT TERM
+sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 echo "[verify] PASS — Cloud Control updates of a legacy-S3 Firehose stream, a LITE Cognito user pool, an S3-code AppSync resolver, and types whose read model their own update refuses, and clean destroy"

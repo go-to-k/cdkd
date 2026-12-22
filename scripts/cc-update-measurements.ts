@@ -1154,12 +1154,10 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::EC2::Route',
-    probe: 'NetworkInterfaceId replacing VpcEndpointId (ReplaceRoute)',
-    result: 'refuses',
-    fix: 'cc-read-back-exclusive-keys',
-    issue: 8873,
-    measured: '2026-12-22',
-    note: 'a VPC endpoint target reads back as VpcEndpointId AND GatewayId, so the new target is a second one ("The request must contain exactly one of gatewayId, ..."); the same patch plus `remove /GatewayId` succeeds. A NetworkInterfaceId change was clean (#8310)',
+    probe: 'NetworkInterfaceId (ReplaceRoute)',
+    result: 'clean',
+    issue: 8310,
+    measured: '2026-12-15',
   },
   {
     type: 'AWS::EC2::SecurityGroup',

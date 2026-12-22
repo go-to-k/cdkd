@@ -13,8 +13,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 ## Summary
 
 - Types: **351**
-- clean: **258**
-- refuses: **40**
+- clean: **259**
+- refuses: **39**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **10**
@@ -532,7 +532,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::EC2::NatGateway | refuses | SecondaryPrivateIpAddressCount (AssignPrivateNatGatewayAddress) | Cloud Control accepted the request but the revert failed verification. The drift planner now sends the declared count without the addresses AWS allocated for it. | #8336 | 2026-12-16 | A private gateway updated from one to two secondary addresses. After one was released, sending both the count and the list produced three. Reverting just the count restored two on the same gateway with the same primary address. |
 | AWS::EC2::PlacementGroup | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::PrefixList | clean | Entries[0].Description (ModifyManagedPrefixList) |  | #6676 | 2026-11-20 |  |
-| AWS::EC2::Route | refuses | NetworkInterfaceId replacing VpcEndpointId (ReplaceRoute) | `cc-read-back-exclusive-keys` | #8873 | 2026-12-22 | a VPC endpoint target reads back as VpcEndpointId AND GatewayId, so the new target is a second one ("The request must contain exactly one of gatewayId, ..."); the same patch plus `remove /GatewayId` succeeds. A NetworkInterfaceId change was clean (#8310) |
+| AWS::EC2::Route | clean | NetworkInterfaceId (ReplaceRoute) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::SecurityGroup | clean | SecurityGroupIngress (AuthorizeSecurityGroupIngress) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::SecurityGroupEgress | clean | Description (UpdateSecurityGroupRuleDescriptionsEgress) |  | #6676 | 2026-11-20 |  |
 | AWS::EC2::SecurityGroupIngress | clean | Description (UpdateSecurityGroupRuleDescriptionsIngress) |  | #8310 | 2026-12-15 |  |

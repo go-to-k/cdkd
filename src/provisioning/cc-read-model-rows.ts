@@ -83,6 +83,17 @@ function withoutInherited(via: string, maps: readonly string[]): CcReadModelRow[
   };
 }
 
+/** A VPC endpoint target is read back under GatewayId too, a second target beside a new one. */
+function routeTargetAlias(): CcReadModelRow['apply'] {
+  const alias = 'GatewayId';
+  return ({ patch, desired, live }) => {
+    const aliased = isSet(live[alias]) && live[alias] === live['VpcEndpointId'];
+    if (!aliased || isSet(desired[alias]) || touches(patch, alias)) return [...patch];
+    if (!touches(patch, 'VpcEndpointId')) return [...patch];
+    return [...patch, { op: 'remove', path: toPointer([alias]) }];
+  };
+}
+
 /** Add a row only by measurement: no schema shows these relations. */
 export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map([
   [
@@ -98,6 +109,14 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map([
         'HttpPost',
         'Port',
       ]),
+    },
+  ],
+  [
+    'AWS::EC2::Route',
+    {
+      evidence:
+        'VPC endpoint to network interface: "The request must contain exactly one of gatewayId, ..."; with the read-back GatewayId removed the route moves',
+      apply: routeTargetAlias(),
     },
   ],
   [
