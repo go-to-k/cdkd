@@ -25,11 +25,11 @@ import {
   CLASSIC_ELB_RESOURCE_TYPE,
   buildClassicElbPolicyClient,
   holdsDesiredAttachments,
-  classicElbListenersShown,
   classicElbPoliciesShown,
   previouslyManagedNames,
   type ClassicElbPolicyClient,
 } from './elb-classic-policy-detach.js';
+import { classicElbListenersShown } from './elb-classic-ownership.js';
 
 export const LATE_APPLY_STABLE_MS = 60_000;
 export const LATE_APPLY_BOUND_MS = 300_000;

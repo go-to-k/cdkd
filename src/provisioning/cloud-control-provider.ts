@@ -13,10 +13,10 @@ import { getLogger } from '../utils/logger.js';
 import { JsonPatchGenerator } from './json-patch-generator.js';
 import {
   CLASSIC_ELB_RESOURCE_TYPE,
-  classicElbListenersShown,
   attachmentsFingerprint,
   classicElbPoliciesShown,
 } from './cloud-control/elb-classic-policy-detach.js';
+import { classicElbListenersShown } from './cloud-control/elb-classic-ownership.js';
 import type { ApiGatewayV2Reimport } from './apigwv2-body-import-patch.js';
 import type { MaskerFn } from './masked-retry-logger.js';
 import type { DeleteContext, RegionCheckPhase } from './region-check.js';

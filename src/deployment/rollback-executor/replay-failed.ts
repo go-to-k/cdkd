@@ -13,10 +13,8 @@ import {
   type OwnUnsettled,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
-import {
-  CLASSIC_ELB_RESOURCE_TYPE,
-  ownedForwardSide,
-} from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
+import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
+import { ownedForwardSide } from '../../provisioning/cloud-control/elb-classic-ownership.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';

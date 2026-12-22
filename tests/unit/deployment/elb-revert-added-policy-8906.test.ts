@@ -12,12 +12,12 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import {
   planClassicElbDetaches,
-  ownedForwardSide,
   prepareClassicElbUpdate,
   stickinessPoliciesToDelete,
   type ClassicElbAttachments,
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { ownedForwardSide } from '../../../src/provisioning/cloud-control/elb-classic-ownership.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
 
@@ -59,11 +59,19 @@ const ATTEMPTED = {
   Policies: [PP, ST, ST9],
 };
 
-function live(stickiness: string[]): ClassicElbAttachments {
+/** As DescribeLoadBalancers reports it: st at 60 s, st9 at 120 s unless `st9Period` says otherwise. */
+function live(stickiness: string[], st9Period = '120'): ClassicElbAttachments {
+  const period = (name: string) => (name === 'st9' ? st9Period : '60');
   return {
     backend: new Map([['80', ['pp']]]),
     listener: new Map([['80', ['st']]]),
     stickiness: new Set(stickiness),
+    stickinessDefinitions: new Map(
+      stickiness.map((name) => [
+        name,
+        `LBCookieStickinessPolicyType|[["CookieExpirationPeriod","${period(name)}"]]`,
+      ])
+    ),
   };
 }
 
@@ -79,6 +87,13 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
 
   it('deletes a stickiness policy only the failed update declared', () => {
     expect(stickinessPoliciesToDelete(V1, V1, live(['st', 'st9']), sides)).toEqual(['st9']);
+  });
+
+  it('keeps a same-name policy AWS holds with another definition (an out-of-band twin)', () => {
+    expect(stickinessPoliciesToDelete(V1, V1, live(['st', 'st9'], '60'), sides)).toEqual([]);
+    // Without the definitions, nothing proves it is the update's.
+    const bare = { ...live(['st', 'st9']), stickinessDefinitions: undefined };
+    expect(stickinessPoliciesToDelete(V1, V1, bare, sides)).toEqual([]);
   });
 
   it('without the failed update side, the added policy is not seen', () => {
