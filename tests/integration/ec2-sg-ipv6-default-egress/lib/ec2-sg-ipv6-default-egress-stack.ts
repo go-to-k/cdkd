@@ -3,8 +3,8 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import type { Construct } from 'constructs';
 
 /**
- * Each group in `Vpc` must depend on the VPC's IPv6 block: a group whose IPv4 default is already
- * revoked gains no ::/0 rule later.
+ * Each group in `Vpc` must depend on the VPC's IPv6 block, so that its create finds both of AWS's
+ * default egress rules.
  * covers: AWS::EC2::VPC
  * covers: AWS::EC2::VPCCidrBlock
  * covers: AWS::EC2::SecurityGroup
@@ -91,6 +91,11 @@ export class Ec2SgIpv6DefaultEgressStack extends cdk.Stack {
     });
     new ec2.CfnSecurityGroup(this, 'GainsPlain', {
       groupDescription: 'cdkd 8911 no egress declared',
+      vpcId: lateVpc.ref,
+    });
+    // verify.sh moves this one to Cloud Control before the block arrives.
+    new ec2.CfnSecurityGroup(this, 'GainsCc', {
+      groupDescription: 'cdkd 8911 no egress declared, on Cloud Control',
       vpcId: lateVpc.ref,
     });
 

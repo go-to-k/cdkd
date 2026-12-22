@@ -659,8 +659,15 @@ describe('an IPv6 block the VPC gains after the group was recorded (go-to-k/cdkd
     }
   );
 
-  it.each([{ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' }, '***'])(
-    'an egress declaration that is no list (%j) is not read as undeclared',
+  it.each([
+    { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' },
+    '***',
+    [
+      { IpProtocol: '-1', CidrIp: '0.0.0.0/0' },
+      { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, DestinationPrefixListId: 'pl-1' },
+    ],
+  ])(
+    'a declaration that is no list, or limits egress by a prefix list (%j), keeps ::/0 reported',
     async (declared) => {
       const { baseline, aws } = await recorded('undeclared');
       const pair = await provider.canonicalizeDriftPair!(TYPE, baseline, aws, {

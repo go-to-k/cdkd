@@ -65,8 +65,8 @@ function isIpv6DefaultShaped(rule: unknown): boolean {
 }
 
 /**
- * AWS puts `::/0` beside an all-traffic IPv4 rule by itself. A template naming any IPv6 range
- * limits IPv6 egress, so there the rule stays reported.
+ * AWS puts `::/0` beside an all-traffic IPv4 rule by itself. A template naming an IPv6 range or a
+ * prefix list may limit IPv6 egress, so there the rule stays reported.
  */
 function leavesIpv6EgressToAws(declared: unknown): boolean {
   if (declared === undefined || declared === null) return true;
@@ -78,7 +78,9 @@ function leavesIpv6EgressToAws(declared: unknown): boolean {
       (rule) =>
         rule !== null &&
         typeof rule === 'object' &&
-        (rule as Record<string, unknown>)['CidrIpv6'] !== undefined
+        ['CidrIpv6', 'DestinationPrefixListId'].some(
+          (key) => (rule as Record<string, unknown>)[key] !== undefined
+        )
     )
   );
 }
