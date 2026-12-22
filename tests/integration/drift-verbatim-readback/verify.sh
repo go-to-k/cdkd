@@ -701,7 +701,11 @@ assert_gone "event bus ${BUS} still exists after destroy" \
   aws events describe-event-bus --name "${BUS}" --region "${REGION}"
 assert_gone "table ${TABLE} still exists after destroy" \
   aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"
-left="$(aws logs describe-delivery-destinations --region "${REGION}" --query "deliveryDestinations[?name=='${DEST}'].name" --output text)$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" --query 'logGroups[].logGroupName' --output text)$(vpc_ids)$(fs_ids)"
+for _ in $(seq 1 12); do
+  left="$(aws logs describe-delivery-destinations --region "${REGION}" --query "deliveryDestinations[?name=='${DEST}'].name" --output text)$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" --query 'logGroups[].logGroupName' --output text)$(vpc_ids)$(fs_ids)"
+  [ -n "${left}" ] || break
+  sleep 10
+done
 [ -z "${left}" ] || { echo "FAIL: left after destroy: ${left}" >&2; exit 1; }
 # SQS and Secrets Manager settle a delete asynchronously.
 for probe in queue secret; do
