@@ -45,10 +45,13 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -n "${CLEANUP_FILES:-}" ] && rm -f ${CLEANUP_FILES}
+  CLEANUP_LOG="$(mktemp)"
   if [ -f "${LOCAL_DIST}" ]; then
     # Settles a create a killed run left behind before it deletes, so it can take half an hour.
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1 | tail -20
-    [ "${PIPESTATUS[0]}" = "0" ] || echo "WARN: 'cdkd state destroy' failed; an InfluxDB instance of this fixture may still be billed" >&2
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >"${CLEANUP_LOG}" 2>&1
+    CLEANUP_RC=$?
+    tail -20 "${CLEANUP_LOG}"
+    [ "${CLEANUP_RC}" = "0" ] || grep -q "No state found" "${CLEANUP_LOG}" || echo "WARN: 'cdkd state destroy' failed; an InfluxDB instance of this fixture may still be billed" >&2
   fi
   case "${INFLUX_ID:-}" in
     ?*) aws timestream-influxdb delete-db-instance --identifier "${INFLUX_ID}" --region "${REGION}" >/dev/null 2>&1 || true ;;
@@ -62,6 +65,7 @@ cleanup() {
   for vpc in $(fixture_vpcs); do
     echo "WARN: ${vpc} of this fixture is still there; rerun '/cleanup' once its InfluxDB instance is gone" >&2
   done
+  rm -f "${CLEANUP_LOG}"
   set -eu
 }
 trap cleanup EXIT
@@ -109,6 +113,10 @@ FINISHED="$(aws cloudcontrol list-resource-requests --region "${REGION}" \
 FINISHED_AT="$(python3 -I -c 'import sys,datetime;v=sys.argv[1];print(int(float(v)) if v.replace(".","",1).isdigit() else int(datetime.datetime.fromisoformat(v.replace("Z","+00:00")).timestamp()))' "${FINISHED}")" || {
   echo "FAIL: phase 2: Cloud Control names no finish time for the create of ${INFLUX_ID} ('${FINISHED}')" >&2; exit 1; }
 TEN_MINUTES_AT="$(sed -n "s/^\([0-9]*\) .*Still waiting for the CREATE of ${INFLUX_LID} .* after 10m.*/\1/p" <<<"${CLEAN}" | head -1)"
+STARTED_AT="$(head -1 "${LOG}" | cut -d' ' -f1)"
+if [ -z "${TEN_MINUTES_AT}" ] && [ $((FINISHED_AT - STARTED_AT)) -gt "${OLD_CAP_SECONDS}" ]; then
+  echo "FAIL: phase 2: the create finished $((FINISHED_AT - STARTED_AT))s after the deploy began, with no 'Still waiting' line at 10m" >&2; exit 1
+fi
 POLL_SECONDS=0
 [ -z "${TEN_MINUTES_AT}" ] || POLL_SECONDS=$((FINISHED_AT - TEN_MINUTES_AT + 600))
 echo "    cdkd polled the create of ${INFLUX_LID} for at least ${POLL_SECONDS}s"
