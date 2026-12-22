@@ -60,8 +60,6 @@ export async function listS3Candidates(
       continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
     } while (continuationToken);
   } catch (error) {
-    // The window's own refusal from `afterPage`, not an AWS failure.
-    if (error instanceof CdkdError) throw error;
     const err = error as { name?: string; $metadata?: { httpStatusCode?: number } };
     if (err.name === 'NoSuchBucket' || err.name === 'NotFound') {
       logger.info(`Asset bucket ${bucket} does not exist — skipping`);
@@ -154,7 +152,6 @@ export async function listEcrCandidates(
       nextToken = response.nextToken;
     } while (nextToken);
   } catch (error) {
-    if (error instanceof CdkdError) throw error;
     const err = error as { name?: string };
     if (err.name === 'RepositoryNotFoundException') {
       logger.info(`Container-asset repository ${repositoryName} does not exist — skipping`);

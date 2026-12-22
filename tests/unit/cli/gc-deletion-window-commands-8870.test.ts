@@ -239,13 +239,16 @@ describe('cdkd gc re-lists its candidates under the running marker (go-to-k/cdkd
   });
 
   it('a lease refusal after a list page stops the listing as itself, not as an AWS failure', async () => {
-    const pages = vi.fn(async () => ({
-      Contents: [{ Key: 'a', Size: 1, LastModified: new Date(0) }],
-      IsTruncated: true,
-      NextContinuationToken: 't',
-      nextToken: 't',
-      imageDetails: [],
-    }));
+    let call = 0;
+    const pages = vi.fn(async () => {
+      const more = ++call === 1;
+      return {
+        Contents: [{ Key: 'a', Size: 1, LastModified: new Date(0) }],
+        IsTruncated: more,
+        ...(more && { NextContinuationToken: 't', nextToken: 't' }),
+        imageDetails: [],
+      };
+    });
     const refusal = new CdkdError('stopped', 'GC_CONCURRENT_RUN');
     const stop = () => {
       throw refusal;
@@ -257,6 +260,7 @@ describe('cdkd gc re-lists its candidates under the running marker (go-to-k/cdkd
     ).rejects.toBe(refusal);
     expect(pages).toHaveBeenCalledTimes(1);
     pages.mockClear();
+    call = 0;
     await expect(listEcrCandidates({ send: pages } as never, 'r', refs, Date.now(), log, stop)).rejects.toBe(
       refusal
     );
