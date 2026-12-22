@@ -148,16 +148,16 @@ assert_tags() { # expected {key: value} of every resource
     [ "${actual}" = "$(jq -cS . <<<"$1")" ] || fail "${pair%% *}: expected tags $1, got ${actual}"
   done
 }
-assert_held() { # logical id, its other property, its Probe tag
+assert_held() { # logical id, its other property, its Probe tag; no tag may be missing or added
   local read
   case "$1" in
     Environment) read="$(model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -c '[.Description, .Tags]')" ;;
     Endpoint) read="$(model "${ENDPOINT_TYPE}" "${ENDPOINT}" | jq -c '[.Contact, .Tags]')" ;;
     *) fail "no mixed phase for $1" ;;
   esac
-  jq -e --arg other "$2" --arg probe "$3" '.[0] == $other
-    and any(.[1][]?; .Key == "Probe" and .Value == $probe)' <<<"${read}" >/dev/null ||
-    fail "$1: expected $2 and the tag $3, AWS holds ${read}"
+  jq -e --arg other "$2" --arg probe "$3" --arg run "${CDKD_TEST_RUN_ID}" '.[0] == $other
+    and ([.[1][]? | {(.Key): .Value}] | add) == {Probe: $probe, Run: $run}' <<<"${read}" >/dev/null ||
+    fail "$1: expected $2 and the tags Probe=$3 and Run, AWS holds ${read}"
 }
 
 provider_updated_at() { model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -er '.UpdatedAt'; }
@@ -204,7 +204,8 @@ for id in Environment Endpoint; do
     Endpoint) TYPE="${ENDPOINT_TYPE}" CAUSE='required key [CertificateAuthority] not found' OLD=REQUIRED NEW=NOT_REQUIRED ;;
   esac
   if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback 2>&1)"; then
-    echo "NOTICE: Cloud Control applied the mixed update of ${id}; for Endpoint, review neverUpdates in service-tag-types.ts"
+    echo "NOTICE: Cloud Control applied the mixed update of ${id}"
+    [ "${id}" != Endpoint ] || echo "NOTICE: review neverUpdates of ${TYPE} in service-tag-types.ts"
     assert_held "${id}" "${NEW}" "mixed-${id}"
     CDKD_TEST_UPDATE=after deploy
   else
