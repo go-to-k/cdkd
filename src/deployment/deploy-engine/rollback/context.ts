@@ -8,6 +8,7 @@ import {
 import { type RollbackExecutorContext, producerRegionsFromState } from '../../rollback-executor.js';
 import { maskEventTextWithBoundBags } from '../../secret-name-needles.js';
 import { stackSecretNameMasker } from '../masking.js';
+import { OtherStackMembers } from '../../other-stack-members.js';
 import type { RollbackDeps } from './deps.js';
 
 /** A nested child names no command: a stack-less `cdkd rollback` resolves to the top-level stack. */
@@ -34,6 +35,12 @@ export function rollbackExecutorContext(
     finalSnapshotClients: deps.options.finalSnapshotClients,
     skipFinalSnapshot: deps.options.skipFinalSnapshot,
     captureObservedState: deps.options.captureObservedState,
+    otherStacks: new OtherStackMembers({
+      stateBackend: deps.stateBackend,
+      logger: deps.logger,
+      stackName,
+      region: deps.stackRegion,
+    }),
     ...(deps.options.parentStackInfo && { nestedChildStack: stackName }),
     logOnlyNeedlesFor: (logicalId) => deps.secretsRun().perResourceSecrets.get(logicalId),
     maskStackSecretNames: (own) => (text) => stackSecretNameMasker(deps.secretsRun(), own)(text),

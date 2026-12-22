@@ -355,8 +355,8 @@ export class DeployEngine {
   }
 
   /** @internal */
-  freshObservedCapture(): ObservedCapture {
-    return freshObservedCapture.call(this);
+  freshObservedCapture(stackName?: string): ObservedCapture {
+    return freshObservedCapture.call(this, stackName);
   }
 
   /** @internal */

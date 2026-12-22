@@ -34,6 +34,7 @@ import {
   type StackState,
   hasReasonlessBaselineRefusal,
 } from '../../types/state.js';
+import type { OtherStackMembers } from '../other-stack-members.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
@@ -88,6 +89,7 @@ export interface ObservedCaptureDeps {
   printingSecretsFor: (logicalId: string) => RecordedSecretValues | undefined;
   fingerprintNoEchoValues: () => RecordedSecretValues | undefined;
   provenanceCapture: () => ProvenanceCapture;
+  otherStacks?: OtherStackMembers | undefined;
 }
 
 export class ObservedCapture {
@@ -215,15 +217,27 @@ export class ObservedCapture {
     let installed = 0;
     for (let i = 0; i < entries.length; i++) {
       const logicalId = entries[i]![0];
-      const observed = resolved[i];
       const target = stateResources[logicalId];
+      const raw = resolved[i];
+      const recapturedFrom = raw === undefined ? undefined : this.recapturedBaselines.get(raw);
+      if (recapturedFrom !== undefined && target?.observedProperties !== recapturedFrom) {
+        if (target) delete target.observedCaptureMissed;
+        continue;
+      }
+      const others = target && this.deps.otherStacks;
+      const observed =
+        raw && others
+          ? await others.withoutOthersSecretsAtDrain(logicalId, raw, stateResources, previous, () =>
+              createUnionSecretMasker([
+                this.deps.printingSecretsFor(logicalId),
+                this.deps.fingerprintNoEchoValues(),
+              ])
+            )
+          : raw;
       const ownRead = ownReads.get(logicalId);
       if (target && ownRead?.task === entries[i]![1] && observed === undefined) {
         settleOwnWriteRead(this.deps.logger, logicalId, target, ownRead.missed.value);
       } else if (target && observed !== undefined) delete target.observedCaptureMissed;
-      const recapturedFrom =
-        observed === undefined ? undefined : this.recapturedBaselines.get(observed);
-      if (recapturedFrom !== undefined && target?.observedProperties !== recapturedFrom) continue;
       if (target && observed !== undefined) {
         installed++;
         // Mark a copy same-generation (a provider may return `properties` itself); never mark a

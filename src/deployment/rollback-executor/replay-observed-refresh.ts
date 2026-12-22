@@ -9,6 +9,7 @@ import {
   undeclaredWrittenKeysOf,
 } from '../../provisioning/undeclared-unset-recapture.js';
 import type { ResourceState } from '../../types/state.js';
+import type { OtherStackMembers } from '../other-stack-members.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
@@ -43,6 +44,7 @@ export interface ObservedBaselineRefresh {
   // Only `false` skips the capture.
   capture: boolean | undefined;
   recreated?: true | undefined;
+  otherStacks?: OtherStackMembers | undefined;
   publicTokens: ReadonlySet<string>;
 }
 
@@ -100,6 +102,7 @@ export async function withRefreshedObservedBaseline(
   if (observed === undefined || observed === RESOURCE_NOT_FOUND) {
     return unread(record, refresh, observed === RESOURCE_NOT_FOUND);
   }
+  const inPlace = refresh.recreated !== true && !isReplacedByRevert(record);
   // Now, not only at the save: this rollback may delete the sibling's record before it.
   observed = withoutRedactedSiblingMembers(
     refresh.op.resourceType,
@@ -112,9 +115,19 @@ export async function withRefreshedObservedBaseline(
       context: { ...readContext, afterOwnWrite: true },
     }
   );
+  if (inPlace && refresh.otherStacks) {
+    observed = await refresh.otherStacks.withoutOthersSecrets({
+      logicalId: refresh.op.logicalId,
+      record: { ...record, properties: refresh.desiredProps ?? record.properties },
+      readback: observed,
+      previous: record.observedProperties,
+      siblings: () => readContext.siblings,
+      mask: refresh.mask,
+    });
+  }
   // Only a completed forward op's bag is evidence AWS holds a key; a failed op's attempted bag is
   // not.
-  if (refresh.recreated !== true && !isReplacedByRevert(record)) {
+  if (inPlace) {
     observed = withDriftOnlyKeysCarried(
       observed,
       provider,
@@ -131,7 +144,6 @@ export async function withRefreshedObservedBaseline(
       refresh.op.properties
     );
   }
-  const inPlace = refresh.recreated !== true && !isReplacedByRevert(record);
   const baselineRead = await withUnappliedRevertKeys({
     logicalId: refresh.op.logicalId,
     record,

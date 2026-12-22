@@ -10,7 +10,7 @@ import {
   loadCrossStackWriters,
   unreadableStacksFor,
   unreadableStacksRemedy,
-} from '../drift/cross-stack-writers.js';
+} from '../../../deployment/cross-stack-writers.js';
 import type { StackState } from '../../../types/state.js';
 import {
   captureObservedForImportedResources,

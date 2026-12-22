@@ -8,6 +8,7 @@ import type { ReplacementDeps } from './replacement.js';
 import type { OutputsDeps } from './outputs.js';
 import type { RollbackDeps } from './rollback.js';
 import { ObservedCapture } from './observed-capture.js';
+import { OtherStackMembers } from '../other-stack-members.js';
 import {
   maskForResource,
   printingSecretsFor,
@@ -29,7 +30,7 @@ import { noEchoPositionSources, type NoEchoDeps } from './noecho.js';
  * constructor and `deploy()`'s per-run reset.
  * @internal
  */
-export function freshObservedCapture(this: DeployEngine): ObservedCapture {
+export function freshObservedCapture(this: DeployEngine, stackName?: string): ObservedCapture {
   return new ObservedCapture({
     logger: this.logger,
     options: this.options,
@@ -39,6 +40,15 @@ export function freshObservedCapture(this: DeployEngine): ObservedCapture {
     // Getter: replaced mid-run by the schema-upgrade backfill.
     fingerprintNoEchoValues: () => this.secretsRun.fingerprintNoEchoValues,
     provenanceCapture: () => this.provenanceCapture,
+    otherStacks:
+      stackName === undefined
+        ? undefined
+        : new OtherStackMembers({
+            stateBackend: this.stateBackend,
+            logger: this.logger,
+            stackName,
+            region: this.stackRegion,
+          }),
   });
 }
 

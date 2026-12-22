@@ -46,6 +46,7 @@ import {
 import { resolveSkipPrefix } from '../../config-loader.js';
 import { startRunRecorder } from '../deployment-events-run.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
+import { OtherStackMembers } from '../../../deployment/other-stack-members.js';
 import {
   completedReplayEntries,
   journaledOrphanPrintingBag,
@@ -423,6 +424,12 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       skipFinalSnapshot: options.skipFinalSnapshot === true,
       ...(options.removeProtection === true && { removeProtection: true }),
       removeProtectionCommand: 'rollback',
+      otherStacks: new OtherStackMembers({
+        stateBackend: setup.stateBackend,
+        logger: logger.child('rollback'),
+        stackName,
+        region,
+      }),
       foreignHolder: makeForeignHolderScan(setup.stateBackend)({ stackName, region }),
       importedProducerRegions: producerRegionsFromState(baseState),
       // `~` marks a nested child (whatever `parentStack` says); rolled back alone it lacks the

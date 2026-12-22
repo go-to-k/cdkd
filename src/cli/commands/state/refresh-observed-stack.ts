@@ -3,7 +3,7 @@ import {
   NO_CROSS_STACK_WRITERS,
   unreadableStacksFor,
   unreadableStacksRemedy,
-} from '../drift/cross-stack-writers.js';
+} from '../../../deployment/cross-stack-writers.js';
 import { recordWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { hasUnexplainedMember } from '../../../provisioning/sibling-owned-members/unexplained-members.js';
 import { getLogger } from '../../../utils/logger.js';

@@ -241,7 +241,7 @@ export function getAt(bag: unknown, path: readonly string[]): unknown {
   return node;
 }
 
-function withAt(bag: Bag, path: readonly string[], value: unknown): Bag {
+export function withAt(bag: Bag, path: readonly string[], value: unknown): Bag {
   const [head, ...rest] = path;
   if (head === undefined) return bag;
   if (rest.length > 0) {

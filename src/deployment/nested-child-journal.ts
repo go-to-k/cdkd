@@ -2,6 +2,7 @@
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
  */
+import { OtherStackMembers } from './other-stack-members.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { withPrintingSecrets } from './resource-secrets-scope.js';
 import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
@@ -625,6 +626,12 @@ export async function revertNestedChildFromJournal(args: {
       importedProducerRegions: producerRegions.regions,
       producerRegionsIncomplete: !producerRegions.complete,
       nestedChildRevert: true,
+      otherStacks: new OtherStackMembers({
+        stateBackend: ctx.stateBackend,
+        logger,
+        stackName: childStackName,
+        region,
+      }),
       maskStackSecretNames: stackSecretNamesMasker(stateResources, undefined),
     };
     const childCtx: NestedStackProviderContext = {
