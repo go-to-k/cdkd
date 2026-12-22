@@ -394,6 +394,10 @@ function targetReferenceKeys(target: DeleteOrderingResource): string[] {
   const keys = [typedId(target.resourceType, id)];
   const scoped = target[cleanupApiTarget] ?? apiGatewayTargetId(target);
   if (scoped !== undefined) keys.push(typedId(target.resourceType, scoped));
+  // An Elastic IP is recorded as <public ip>|<allocation id>, and a cluster names the address.
+  if (target.resourceType === 'AWS::EC2::EIP' && id.includes('|')) {
+    keys.push(typedId(target.resourceType, id.slice(0, id.indexOf('|'))));
+  }
   const arn = id.startsWith('arn:') ? canonicalArn(id) : recordedTargetArn(target);
   if (arn !== undefined) {
     keys.push(arn);
@@ -429,6 +433,39 @@ const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, 
   ['AWS::Transfer::Profile', new Map([['CertificateIds', CERT]])],
 ]);
 
+/** Kept properties that hold their ARNs under another name or in members, with the member paths. */
+const RETAINED_ARN_PATHS = new Map<string, ReadonlyArray<readonly string[]>>([
+  ['AWS::IVSChat::Room.LoggingConfigurationIdentifiers', [[]]],
+  ['AWS::MSK::Cluster.ConfigurationInfo', [['Arn']]],
+  ['AWS::NetworkSecurityManager::Deployment.AssociatedPolicyList', [['PolicyArn']]],
+  ['AWS::NetworkSecurityManager::Deployment.AssociatedScopeList', [['ScopeArn']]],
+  [
+    'AWS::NetworkSecurityManager::Policy.AssociatedTemplateAndRuleList',
+    [['TemplateArn'], ['RuleArn']],
+  ],
+  ['AWS::NetworkSecurityManager::Template.AssociatedRuleList', [['RuleArn']]],
+  ['AWS::Transfer::Connector.EgressConfig', [['VpcLattice', 'ResourceConfigurationArn']]],
+]);
+
+/** Kept references whose name does not end in Id(s) or Arn(s). */
+const RETAINED_OTHER_KEYS: ReadonlySet<string> = new Set([
+  ...RETAINED_ARN_PATHS.keys(),
+  'AWS::DMS::InstanceProfile.SubnetGroupIdentifier',
+  'AWS::Redshift::Cluster.ElasticIp',
+]);
+
+function addArnsAt(result: Set<string>, value: unknown, path: readonly string[]): void {
+  if (Array.isArray(value)) {
+    for (const item of value) addArnsAt(result, item, path);
+  } else if (path.length > 0) {
+    if (typeof value === 'object' && value !== null) {
+      addArnsAt(result, (value as Record<string, unknown>)[path[0]!], path.slice(1));
+    }
+  } else if (typeof value === 'string' && value.startsWith('arn:')) {
+    result.add(canonicalArn(value));
+  }
+}
+
 /** Keep ARNs intact: extracting an id could select another account's or region's key. */
 function addRetainedId(
   result: Set<string>,
@@ -443,8 +480,32 @@ function addRetainedId(
     }
     return;
   }
+  const paths = RETAINED_ARN_PATHS.get(`${resource.resourceType}.${key}`);
+  if (paths) {
+    for (const path of paths) addArnsAt(result, value, path);
+    return;
+  }
   if (typeof value !== 'string') return;
   switch (`${resource.resourceType}.${key}`) {
+    // The value is the bare group id; the group records an ARN of the same Connect instance.
+    case 'AWS::Connect::SecurityProfile.AllowedAccessControlHierarchyGroupId': {
+      const instance =
+        /^(arn:[^:]+:connect:[^:]+:[^:]+:instance\/[a-f0-9-]+)\/security-profile\//.exec(
+          resource.physicalId ?? ''
+        )?.[1];
+      if (instance !== undefined && /^[a-f0-9-]{36}$/.test(value)) {
+        result.add(`${instance}/agent-group/${value}`);
+      }
+      break;
+    }
+    case 'AWS::DMS::InstanceProfile.SubnetGroupIdentifier':
+      if (/^[a-z0-9._-]+$/i.test(value)) {
+        result.add(typedId('AWS::DMS::ReplicationSubnetGroup', value));
+      }
+      break;
+    case 'AWS::Redshift::Cluster.ElasticIp':
+      if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) result.add(typedId('AWS::EC2::EIP', value));
+      break;
     case 'AWS::EC2::ClientVpnEndpoint.VpcId':
       if (/^vpc-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::VPC', value));
       break;
@@ -537,7 +598,10 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
       result.add(typedId(...child));
       continue;
     }
-    if (/ids?$|^SecurityGroups$/i.test(key)) {
+    if (
+      /ids?$|^SecurityGroups$/i.test(key) ||
+      RETAINED_OTHER_KEYS.has(`${resource.resourceType}.${key}`)
+    ) {
       addRetainedId(result, resource, key, value);
       continue;
     }

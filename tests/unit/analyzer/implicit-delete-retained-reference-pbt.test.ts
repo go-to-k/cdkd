@@ -101,7 +101,8 @@ describe('delete a retained reference before its target (#8260)', () => {
     for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
       for (const [key, row] of Object.entries(rows)) {
         const plural = /arn(?:s|list)$/i.test(key);
-        const isArn = plural || key.toLowerCase().endsWith('arn');
+        const isArn = plural || key.toLowerCase().endsWith('arn') ||
+          (resourceType === 'AWS::IVSChat::Room' && key === 'LoggingConfigurationIdentifiers');
         const kept = row.verdict === 'kept-cfn-parity';
         if (!isArn && !kept) continue;
         if (isArn && kept) {
@@ -187,7 +188,7 @@ describe('delete a retained reference before its target (#8260)', () => {
       ['AWS::Redshift::Cluster.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
       ['AWS::Route53Resolver::ResolverRule.ResolverEndpointId', ['AWS::Route53Resolver::ResolverEndpoint', 'rslvr-out-abcd1234', 'rslvr-out-abcd1234']],
       ['AWS::SecurityAgent::AgentSpace.TargetDomainIds', ['AWS::SecurityAgent::TargetDomain', 'td-0abcd123-0123-5678-9abc-0123456789ab', 'td-0abcd123-0123-5678-9abc-0123456789ab']],
-      // A foundation model, zone names and a policy name, then a bare group id whose target records an ARN.
+      // A foundation model, zone names and a policy name, then a group id read with the holder's instance (next test).
       ['AWS::OpenSearchMemory::Space.ExtractionModelId', undefined],
       ['AWS::AutoScaling::AutoScalingGroup.AvailabilityZoneIds', undefined],
       ['AWS::FSx::SnapmirrorRelationship.PolicyId', undefined],
@@ -244,6 +245,45 @@ describe('delete a retained reference before its target (#8260)', () => {
         WrongId: { ...target, physicalId: 'link120' },
       });
       expect(computeImplicitDeleteEdges(state.resources), type).toEqual([{ before: 'Holder', after: 'Target' }]);
+    }
+  });
+
+  const connect = 'arn:aws:connect:us-east-1:<ACCOUNT_ID>:instance/00000000-0000-0000-0000-00000000000a';
+  const groupId = '00000000-0000-0000-0000-00000000000b';
+  const arnOf = (service: string, name: string) => `arn:aws:${service}:us-east-1:<ACCOUNT_ID>:${name}`;
+  it.each<[string, string, unknown, string, string, string?]>([
+    ['AWS::Connect::SecurityProfile', 'AllowedAccessControlHierarchyGroupId', groupId,
+      'AWS::Connect::UserHierarchyGroup', `${connect}/agent-group/${groupId}`, `${connect}/security-profile/${groupId}`],
+    ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'group-1', 'AWS::DMS::ReplicationSubnetGroup', 'group-1'],
+    ['AWS::IVSChat::Room', 'LoggingConfigurationIdentifiers', [arnOf('ivschat', 'logging-configuration/a1')],
+      'AWS::IVSChat::LoggingConfiguration', arnOf('ivschat', 'logging-configuration/a1')],
+    ['AWS::MSK::Cluster', 'ConfigurationInfo', { Arn: arnOf('kafka', 'configuration/c/1'), Revision: 1 },
+      'AWS::MSK::Configuration', arnOf('kafka', 'configuration/c/1')],
+    ['AWS::NetworkSecurityManager::Deployment', 'AssociatedPolicyList', [{ PolicyArn: arnOf('network-security-manager', 'policy:p') }],
+      'AWS::NetworkSecurityManager::Policy', arnOf('network-security-manager', 'policy:p')],
+    ['AWS::NetworkSecurityManager::Deployment', 'AssociatedScopeList', [{ ScopeArn: arnOf('network-security-manager', 'scope:s') }],
+      'AWS::NetworkSecurityManager::Scope', arnOf('network-security-manager', 'scope:s')],
+    ['AWS::NetworkSecurityManager::Policy', 'AssociatedTemplateAndRuleList', [{ RuleArn: arnOf('network-security-manager', 'rule:r') }],
+      'AWS::NetworkSecurityManager::Rule', arnOf('network-security-manager', 'rule:r')],
+    ['AWS::NetworkSecurityManager::Policy', 'AssociatedTemplateAndRuleList', [{ TemplateArn: arnOf('network-security-manager', 'template:t') }],
+      'AWS::NetworkSecurityManager::Template', arnOf('network-security-manager', 'template:t')],
+    ['AWS::NetworkSecurityManager::Template', 'AssociatedRuleList', [{ RuleArn: arnOf('network-security-manager', 'rule:r') }],
+      'AWS::NetworkSecurityManager::Rule', arnOf('network-security-manager', 'rule:r')],
+    ['AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', 'AWS::EC2::EIP', '192.0.2.10|eipalloc-0abc'],
+    ['AWS::Transfer::Connector', 'EgressConfig',
+      { VpcLattice: { ResourceConfigurationArn: arnOf('vpc-lattice', 'resourceconfiguration/rcfg-1'), PortNumber: 22 } },
+      'AWS::VpcLattice::ResourceConfiguration', arnOf('vpc-lattice', 'resourceconfiguration/rcfg-1')],
+  ])('orders %s before the target of its kept %s (#8040)', (resourceType, key, value, type, physicalId, holderId = 'holder') => {
+    expect(CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[key]?.verdict).toBe('kept-cfn-parity');
+    const holder = { resourceType, physicalId: holderId, properties: {}, observedProperties: { [key]: value } };
+    const target = { resourceType: type, physicalId, properties: {} };
+    const wrongId = physicalId.replace(/^([^|]*)/, '$10');
+    expect(computeImplicitDeleteEdges(
+      stack({ Holder: holder, Target: target, WrongId: { ...target, physicalId: wrongId } }).resources
+    )).toEqual([{ before: 'Holder', after: 'Target' }]);
+    expect(retainedReferences({ ...holder, properties: { [key]: value } })).toEqual(new Set());
+    for (const invalid of ['invalid/id', 7, null, { Other: 'x' }]) {
+      expect(retainedReferences({ ...holder, observedProperties: { [key]: invalid } })).toEqual(new Set());
     }
   });
 

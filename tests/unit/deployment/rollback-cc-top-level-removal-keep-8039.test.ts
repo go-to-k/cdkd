@@ -344,6 +344,16 @@ it('judges CIDR additions and removals in the rollback direction (#8040)', () =>
   expect(classify([a, b], [b, a])).toEqual([property]);
 });
 
+it.each([
+  ['AWS::FSx::DataRepositoryAssociation', 'ImportedFileChunkSize', 'S3'],
+  ['AWS::OpenSearchServerless::SecurityConfig', 'Description', 'SamlOptions'],
+])('%s %s: an equal %s from a separately parsed record is unchanged (#8040)', (type, property, sibling) => {
+  const classify = (restored: unknown) =>
+    classifyCcRemovals(type, { [sibling]: restored }, { [property]: 'v', [sibling]: { a: ['x'] } }).keep;
+  expect(classify({ a: ['x'] })).toEqual([property]);
+  expect(classify({ a: ['y'] })).toEqual([]);
+});
+
 it('keeps the last archive setting only on a Cloud Control revert (#8040)', () => {
   const type = 'AWS::Events::Archive';
   for (const property of ['Description', 'EventPattern', 'RetentionDays']) {

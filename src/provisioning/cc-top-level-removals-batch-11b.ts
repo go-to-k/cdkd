@@ -469,16 +469,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
       SetIdentifier: refusedViaCc14(
         'Route 53 requires SetIdentifier on a record with a routing policy',
         'remove the routing policy together with SetIdentifier, or keep it',
-        {
-          onlyWhileDeclared: [
-            'CidrRoutingConfig',
-            'Failover',
-            'GeoLocation',
-            'MultiValueAnswer',
-            'Region',
-            'Weight',
-          ],
-        }
+        { onlyWhileDeclared: ['CidrRoutingConfig', 'Failover', 'GeoLocation', 'Region', 'Weight'] }
       ),
       AZAffinity: recordSetRouting11('AZAffinity'),
       AliasTarget: refusedViaCc11(

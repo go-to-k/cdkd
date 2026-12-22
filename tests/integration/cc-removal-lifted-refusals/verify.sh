@@ -132,6 +132,10 @@ cc_record() { # usage: cc_record <logical id> -> the physical id; FAILs unless r
   [ "${pid}" != "<absent>" ] || { echo "FAIL: $1 has no recorded physical id" >&2; return 1; }
   printf '%s\n' "${pid}"
 }
+recorded_property() { # usage: recorded_property <logical id> <property> -> the recorded value, "null" when absent
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | jq -r --arg id "$1" --arg p "$2" '.resources[$id].properties[$p] | if . == null then "null" else tostring end'
+}
 read_rcs() { # usage: read_rcs <agent id> -> the agent as JSON
   aws pinpoint-sms-voice-v2 describe-rcs-agents --rcs-agent-ids "$1" --region "${REGION}" \
     --query 'RcsAgents[0]' --output json
@@ -180,6 +184,8 @@ ENDPOINT_PID=$(cc_record Endpoint)
 SCHEMA=$(read_schema)
 [ "$(member .Description "${SCHEMA}")" = "cdkd integ schema" ] || { echo "FAIL: phase 1: schema description: $(got .Description "${SCHEMA}")" >&2; exit 1; }
 SCHEMA_V1=$(member .SchemaVersion "${SCHEMA}")
+RECORDED=$(recorded_property Schema Description)
+[ "${RECORDED}" = "cdkd integ schema" ] || { echo "FAIL: phase 1: recorded schema description: ${RECORDED}" >&2; exit 1; }
 ENDPOINT=$(read_endpoint)
 [ "$(member '.DashManifests[0].ManifestName' "${ENDPOINT}")" = "dash" ] || { echo "FAIL: phase 1: DASH manifest: $(got .DashManifests "${ENDPOINT}")" >&2; exit 1; }
 [ "$(member '.HlsManifests[0].ManifestName' "${ENDPOINT}")" = "hls" ] || { echo "FAIL: phase 1: HLS manifest: $(got .HlsManifests "${ENDPOINT}")" >&2; exit 1; }
@@ -217,6 +223,9 @@ GUARD=$(read_guardrail "${ASSISTANT_ID}" "${GUARD_ID}")
 SCHEMA=$(read_schema)
 [ "$(member .SchemaVersion "${SCHEMA}")" != "${SCHEMA_V1}" ] || { echo "FAIL: the schema still has version ${SCHEMA_V1} after its Content change" >&2; exit 1; }
 [ "$(member '.Content | fromjson | .info.version' "${SCHEMA}")" = "2.0.0" ] || { echo "FAIL: the schema does not hold the new Content" >&2; exit 1; }
+RECORDED=$(recorded_property Schema Description)
+[ "${RECORDED}" = "null" ] || { echo "FAIL: the state still records the removed schema Description: ${RECORDED}" >&2; exit 1; }
+echo "    Live schema Description after its removal: $(got .Description "${SCHEMA}")"
 ENDPOINT=$(read_endpoint)
 [ "$(member '(.DashManifests // []) | length' "${ENDPOINT}")" = "0" ] || { echo "FAIL: the endpoint kept DashManifests after its removal: $(got .DashManifests "${ENDPOINT}")" >&2; exit 1; }
 [ "$(member '.HlsManifests[0].ManifestName' "${ENDPOINT}")" = "hls" ] || { echo "FAIL: the endpoint lost HlsManifests: $(got .HlsManifests "${ENDPOINT}")" >&2; exit 1; }

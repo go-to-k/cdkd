@@ -326,7 +326,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
       LowLatencyHlsManifests: RESET_14,
       MssManifests: refused14(
         'an origin endpoint needs at least one manifest ("NUM_MANIFESTS_LOW")',
-        'keep MssManifests, or declare another manifest in the same deploy',
+        'keep MssManifests in the template',
         { onlyWhileUndeclared: ['DashManifests', 'HlsManifests', 'LowLatencyHlsManifests'] }
       ),
       ForceEndpointErrorConfiguration: RESET_12,

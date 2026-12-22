@@ -160,7 +160,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::DocDB::DBCluster',
     {
-      GlobalClusterIdentifier: RESET_14,
       MasterUserSecretKmsKeyId: KEPT_14,
       NetworkType: KEPT_14,
       BackupRetentionPeriod: DOCDB_KEPT,

@@ -13,6 +13,7 @@ AWS::APIPortal::OrganizationDiscoveryConfiguration DiscoveryFeatures DiscoveryFi
 AWS::APIPortal::Product ApiSelectionConfiguration
 AWS::APIPortal::ProductApiPage Tags TryItState
 AWS::APS::Scraper RoleConfiguration
+AWS::ARCRegionSwitch::Plan ServiceQuotaChecksEnabled
 AWS::ARCZonalShift::ZonalAutoshiftConfiguration PracticeRunConfiguration
 AWS::AWSExternalAnthropic::Workspace Tags
 AWS::AccessAnalyzer::Analyzer AnalyzerConfiguration
@@ -174,6 +175,7 @@ AWS::CustomerProfiles::RecommenderSchema Tags
 AWS::DAX::Cluster Description NotificationTopicARN ParameterGroupName PreferredMaintenanceWindow SecurityGroupIds
 AWS::DLM::LifecyclePolicy CopyTags CreateInterval CrossRegionCopyConfiguration CrossRegionCopyTargets DefaultPolicy Exclusions ExtendDeletion PolicyDetails RetainInterval
 AWS::DMS::Endpoint ElasticsearchSettings NeptuneSettings
+AWS::DMS::InstanceProfile PubliclyAccessible
 AWS::DRS::LaunchConfigurationTemplate CopyPrivateIp CopyTags ExportBucketArn LaunchDisposition LaunchIntoSourceInstance Licensing PostLaunchEnabled RecoveryMode TargetInstanceTypeRightSizingMethod
 AWS::DRS::RecoveryPlan Description Tags
 AWS::DRS::ReplicationConfigurationTemplate AssociateDefaultSecurityGroup AutoReplicateNewDisks CreatePublicIP DataPlaneRouting DefaultLargeStagingDiskType EbsEncryptionKeyArn InternetProtocol ReplicationServerInstanceType Tags UseDedicatedReplicationServer
@@ -213,8 +215,9 @@ AWS::DirectConnect::PublicVirtualInterface RateLimit Tags
 AWS::DirectConnect::ResiliencyGroup ConnectionArns Tags
 AWS::DirectConnect::TransitVirtualInterface EnableSiteLink Mtu RateLimit Tags
 AWS::DirectoryService::SimpleAD EnableSso Tags
+AWS::DocDB::DBCluster GlobalClusterIdentifier
 AWS::DocDBElastic::Cluster BackupRetentionPeriod PreferredBackupWindow PreferredMaintenanceWindow ShardInstanceCount SubnetIds VpcSecurityGroupIds
-AWS::DynamoDB::GlobalTable BillingMode GlobalTableWitnesses LocalSecondaryIndexes MultiRegionConsistency ReadProvisionedThroughputSettings TableType VectorIndexes
+AWS::DynamoDB::GlobalTable BillingMode GlobalTableWitnesses LocalSecondaryIndexes MultiRegionConsistency ReadProvisionedThroughputSettings StreamSpecification TableType VectorIndexes
 AWS::DynamoDB::Table BillingMode LocalSecondaryIndexes ProvisionedThroughput
 AWS::EC2::CapacityManagerDataExport Tags
 AWS::EC2::EC2Fleet TargetCapacitySpecification
@@ -588,6 +591,7 @@ AWS::ResilienceHubV2::ServiceFunction Description
 AWS::ResilienceHubV2::System SharingEnabled
 AWS::ResilienceHubV2::TestTemplate Actions Description EvaluationCriteria SharingEnabled Tags VersionDescription
 AWS::ResourceExplorer2::Index Tags
+AWS::ResourceGroups::Group Resources
 AWS::RoboMaker::Fleet Tags
 AWS::RoboMaker::Robot Tags
 AWS::RoboMaker::RobotApplication CurrentRevisionId Environment Tags

@@ -594,7 +594,7 @@ cc-api AWS::DMS::ReplicationConfig ComputeConfig ReplicationConfigIdentifier Rep
 cc-api AWS::DMS::ReplicationInstance AllocatedStorage AutoMinorVersionUpgrade AvailabilityZone DnsNameServers EngineVersion KmsKeyId MultiAZ NetworkType PreferredMaintenanceWindow PubliclyAccessible ReplicationInstanceClass ReplicationInstanceIdentifier ReplicationSubnetGroupIdentifier VpcSecurityGroupIds
 cc-api AWS::DMS::ReplicationSubnetGroup ReplicationSubnetGroupDescription ReplicationSubnetGroupIdentifier SubnetIds
 cc-api AWS::DMS::ReplicationTask CdcStartPosition CdcStopPosition MigrationType ReplicationInstanceArn ReplicationTaskIdentifier ReplicationTaskSettings ResourceIdentifier SourceEndpointArn TableMappings TargetEndpointArn TaskData
-cc-api AWS::DocDB::DBCluster AvailabilityZones BackupRetentionPeriod CopyTagsToSnapshot DBClusterIdentifier DBClusterParameterGroupName DBSubnetGroupName DeletionProtection EnableCloudwatchLogsExports EngineVersion KmsKeyId MasterUserSecretKmsKeyId MasterUsername NetworkType PreferredBackupWindow PreferredMaintenanceWindow ServerlessV2ScalingConfiguration StorageEncrypted StorageType VpcSecurityGroupIds
+cc-api AWS::DocDB::DBCluster AvailabilityZones BackupRetentionPeriod CopyTagsToSnapshot DBClusterIdentifier DBClusterParameterGroupName DBSubnetGroupName DeletionProtection EnableCloudwatchLogsExports EngineVersion GlobalClusterIdentifier KmsKeyId MasterUserSecretKmsKeyId MasterUsername NetworkType PreferredBackupWindow PreferredMaintenanceWindow ServerlessV2ScalingConfiguration StorageEncrypted StorageType VpcSecurityGroupIds
 cc-api AWS::DocDB::DBClusterParameterGroup Description Family Name Parameters
 cc-api AWS::DocDB::DBInstance AutoMinorVersionUpgrade AvailabilityZone CACertificateIdentifier DBClusterIdentifier DBInstanceClass DBInstanceIdentifier EnablePerformanceInsights PreferredMaintenanceWindow
 cc-api AWS::DocDB::DBSubnetGroup DBSubnetGroupDescription DBSubnetGroupName SubnetIds
@@ -1554,7 +1554,7 @@ cc-api AWS::ResilienceHubV2::UserJourney Description Name PolicyArn SystemIdenti
 cc-api AWS::ResourceExplorer2::DefaultViewAssociation ViewArn
 cc-api AWS::ResourceExplorer2::Index Tags Type
 cc-api AWS::ResourceExplorer2::View Scope ViewName
-cc-api AWS::ResourceGroups::Group Configuration Name ResourceQuery
+cc-api AWS::ResourceGroups::Group Configuration Name ResourceQuery Resources
 cc-api AWS::ResourceGroups::TagSyncTask Group RoleArn TagKey TagValue
 cc-api AWS::RoboMaker::Fleet Name Tags
 cc-api AWS::RoboMaker::Robot Architecture Fleet GreengrassGroupId Name Tags

@@ -595,7 +595,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::ResourceGroups::Group',
     {
-      Resources: RESET_14,
       Configuration: refused(
         'the Resource Groups API refuses removing a group\'s configuration ("The updated properties can\'t be updated for the target group"); Cloud Control and CloudFormation both fail this update',
         'keep Configuration, or replace the group by changing its Name'

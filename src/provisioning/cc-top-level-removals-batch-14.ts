@@ -50,7 +50,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       RecoveryTimeObjectiveMinutes: RESET_14,
       ReportConfiguration: RESET_14,
-      ServiceQuotaChecksEnabled: KEPT_14,
       Tags: RESET_14,
       Triggers: RESET_14,
       Workflows: refused14(
@@ -206,7 +205,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       DataAccessRoleArn: KEPT_14,
       ModelArn: refused14(
         'an entity recognizer endpoint needs exactly one of ModelArn or FlywheelArn',
-        'keep ModelArn, or declare FlywheelArn in the same deploy',
+        'keep ModelArn in the template',
         { onlyWhileUndeclared: ['FlywheelArn'] }
       ),
       Tags: RESET_14,
@@ -261,7 +260,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     {
       ObjectTypeName: refused14(
         'an integration needs ObjectTypeName or ObjectTypeNames',
-        'keep ObjectTypeName, or declare ObjectTypeNames in the same deploy',
+        'keep ObjectTypeName in the template',
         { onlyWhileUndeclared: ['ObjectTypeNames'] }
       ),
       Tags: RESET_14,
@@ -299,7 +298,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       InstanceProfileName: KEPT_14,
       KmsKeyArn: KEPT_14,
       NetworkType: KEPT_14,
-      PubliclyAccessible: KEPT_14,
       SubnetGroupIdentifier: KEPT_14,
       Tags: RESET_14,
       VpcSecurityGroups: KEPT_14,
@@ -395,10 +393,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       KeySchema: refusedViaCc14('DynamoDB requires a key schema', 'keep KeySchema in the template'),
       ReadOnDemandThroughputSettings: RESET_14,
       SSESpecification: RESET_14,
-      StreamSpecification: refusedViaCc14(
-        'DynamoDB cannot disable the stream of a global table replica',
-        'keep StreamSpecification in the template'
-      ),
       TimeToLiveSpecification: RESET_14,
       WarmThroughput: KEPT_14,
       WriteOnDemandThroughputSettings: RESET_14,

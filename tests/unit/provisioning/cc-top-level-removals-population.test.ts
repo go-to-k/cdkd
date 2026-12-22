@@ -224,7 +224,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       ({ measurement }) =>
         measurement.onlyWhileDeclared !== undefined ||
         measurement.onlyWhileUndeclared !== undefined ||
-        measurement.onlyWhileMemberDeclared !== undefined
+        measurement.onlyWhileMemberDeclared !== undefined ||
+        measurement.onlyWhileSetUnchanged !== undefined
     );
     // Batch 1's four sibling-conditioned rows, the Lattice row (#8037),
     // batch 2's and batch 3's (#8040): a floor, so a batch whose conditions
