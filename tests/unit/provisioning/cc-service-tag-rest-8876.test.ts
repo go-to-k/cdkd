@@ -282,11 +282,42 @@ describe('an attachment whose tags Cloud Control cannot change (#8876)', () => {
       if (!unsettled.includes('Tags')) expect(order).toEqual(['/Name']);
     });
 
-    it('sends no removal of a tag the listing does not show', async () => {
+    it('leaves an unchanged tag someone else edited, with no tag call', async () => {
+      live = { Name: 'new', tags: { a: 'edited' } };
+      order.length = 0;
+      const previous = bag('new', { a: 'old', owner: 'mine' });
+      live.tags['owner'] = 'external';
+      await provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), previous, {
+        replayingState: true,
+        previousIsAttempted: true,
+        unsettledProperties: new Set(['Name']),
+      });
+      expect(order).toEqual(['/Name']);
+      expect(live.tags).toEqual({ a: 'edited', owner: 'external' });
+    });
+
+    it('removes a tag the listing does not show yet, which may be an addition that lags', async () => {
       live = { Name: 'new', tags: { a: 'old' } };
       order.length = 0;
-      await revertFailed();
-      expect(order).not.toContain('UntagResourceCommand');
+      await revertFailed({ unsettledProperties: new Set(['Name']) });
+      expect(order).toContain('UntagResourceCommand');
+    });
+
+    // The state masks a key that holds a secret, and the journal masks a value that holds one.
+    it.each([
+      ['removes a tag whose recorded key and value are masked', ['team***'], '***', {}],
+      ["keeps another owner's tag when nothing was recorded", [], '***', { teamstage: 'stage' }],
+      ["keeps another owner's tag beside a value of asterisks", [], '****', { teamstage: 'stage' }],
+    ])('%s', async (_, items, Value, left) => {
+      live = { Name: 'new', tags: { a: 'old', teamstage: 'stage' } };
+      const previous = bag('new', { a: 'old', teamstage: Value });
+      await provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), previous, {
+        replayingState: true,
+        previousIsAttempted: true,
+        unsettledProperties: new Set(['Name', 'Tags']),
+        ...(items.length > 0 && { unsettledItems: new Map([['Tags', new Set(items)]]) }),
+      });
+      expect(live.tags).toEqual({ a: 'old', ...left });
     });
 
     it('removes a tag AWS shows as sent, although a force quit lost the record of it', async () => {
