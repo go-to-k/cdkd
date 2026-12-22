@@ -585,16 +585,17 @@ describe('measured rows act on the first send', () => {
 });
 
 describe('under --resource-timeout', () => {
-  it('sends no corrected patch once the deadline fired during the refused send', async () => {
+  it('sends no corrected patch, and reads nothing more, once the deadline fired during the refused send', async () => {
     vi.useFakeTimers();
     try {
       const sent: JsonPatchOp[][] = [];
       const refusal = validation(INCOMPLETE);
+      const reads = vi.fn(() => Promise.resolve({ Description: 'd1', CodeReviewSettings: {} }));
       const send = readModelReconcilingSend({
         resourceType: 'AWS::Test::Type',
         desired: {},
         previous: {},
-        readLiveModel: () => Promise.resolve({ Description: 'd1', CodeReviewSettings: {} }),
+        readLiveModel: reads,
         requireModel: (purpose) => Promise.reject(new Error(`unreadable: ${purpose}`)),
         owner: {},
         schema: () => Promise.resolve(readModelSchemaOf('AWS::Test::Type', REVIEW_SCHEMA)),
@@ -618,6 +619,8 @@ describe('under --resource-timeout', () => {
       await outer;
       expect(sent).toEqual([[DESCRIBE]]);
       expect(inner).toBe(refusal);
+      expect(reads).not.toHaveBeenCalled();
+      expect(firstRefusalBehind(refusal)).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }

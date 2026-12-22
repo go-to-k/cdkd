@@ -123,9 +123,13 @@ export function readModelReconcilingSend<T>(args: {
       }
       throw error;
     };
-    let refusal: unknown;
+    let refusal: unknown = learned.failed?.error;
     for (;;) {
-      throwIfDeadlineExpired(refusal);
+      try {
+        throwIfDeadlineExpired(refusal);
+      } catch (stop) {
+        return propagate(stop);
+      }
       try {
         const result = await send(out);
         learned.first = undefined;
@@ -135,6 +139,11 @@ export function readModelReconcilingSend<T>(args: {
         learned.failed = { error };
         refusal = error;
         if (!learnFrom(error)) return propagate(error);
+        try {
+          throwIfDeadlineExpired(error);
+        } catch (stop) {
+          return propagate(stop);
+        }
         const next = await corrected(patch).catch(() => out);
         if (JSON.stringify(next) === JSON.stringify(out)) return propagate(error);
         out = next;
