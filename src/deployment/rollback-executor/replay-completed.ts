@@ -63,6 +63,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
+import { discardedNoEchoProducers } from './unrestorable-credential.js';
 export { replaySingle } from './replay-single.js';
 
 /**
@@ -265,6 +266,8 @@ export async function replayRollbackUnbound(
   // steps: its re-create ahead of the first op naming its old copy, the
   // delete of its new copy after the last op naming that copy.
   const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger);
+  // go-to-k/cdkd#8832: read before any op rewrites a record.
+  const discardedProducers = discardedNoEchoProducers(operations, stateResources);
   // go-to-k/cdkd#6591: logical id -> addresses of each secret whose revert
   // regenerated its value in this replay.
   const regenerated = new Map<string, Set<string>>();
@@ -494,7 +497,8 @@ export async function replayRollbackUnbound(
         );
         if (settled) settledLostIds.add(op.logicalId);
         return settled;
-      }
+      },
+      discardedProducers
     );
     if (postponed) {
       if (pendingRegeneration !== undefined) {

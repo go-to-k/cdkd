@@ -37,7 +37,7 @@
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
                   one -- a "renamed" reversal (plan.ts:126), which the replay
-                  may split into two steps (replay-completed.ts:732)
+                  may split into two steps (replay-completed.ts:736)
        "cfKeepGone"  as "cfKeep", but the old copy is gone by the rollback
                   (deleted out of band): the replay reads AWS
                   (replay-reverse-replacement.ts:173) and re-creates it
@@ -45,7 +45,7 @@
                   like a renamed reversal (plan.ts:126, replay-order.ts:81):
                   its first step re-creates a gone old copy ahead of the ops
                   naming it and postpones a survivor's re-adopt to its delete
-                  step (replay-completed.ts:732); without it, one step with
+                  step (replay-completed.ts:736); without it, one step with
                   no write ordered after it
        "tcGone", "tcKeepGone"  as "cfGone" and "cfKeepGone", for a
                   replacement that kept its physical id: a TYPE change (two
@@ -420,7 +420,7 @@ RunActs(r) ==
     [] kind[r] = "pdf"     -> IF Fix8001 THEN <<Act("dfReverse", r)>>
                               ELSE <<Act("recreateOld", r), Act("delNew", r)>>
 
-\* recreateAhead (replay-completed.ts:732-719): a renamed reversal re-created
+\* recreateAhead (replay-completed.ts:736-723): a renamed reversal re-created
 \* before the first op naming it, unless its own old record names (or, since
 \* #7377, reaches) an op still to revert ahead of its slot that is not renamed.
 Eligible(t, st, so) ==
@@ -436,7 +436,7 @@ RA(refs, st, as, so) ==
        THEN LET inner == RA(SeqAsc(RevRefs(t)), st \cup {t}, as, so) IN
             RA(Tail(refs), inner[1], Append(inner[2], Act("recreateOld", t)), so)
        ELSE RA(Tail(refs), st, as, so)
-\* replay-completed.ts:693-732: each slot; a hoisted op's slot deletes its new copy.
+\* replay-completed.ts:697-736: each slot; a hoisted op's slot deletes its new copy.
 RECURSIVE Exec(_, _, _, _)
 Exec(k, st, as, so) ==
   IF k > Len(so) THEN as
@@ -466,7 +466,7 @@ PlanBefore7556 ==
 \* ------------------------------------------- the one replay order (#7556)
 \* replay-order.ts:35 orderReplaySteps over plan.ts:91 replaySteps's base order;
 \* edges replay-order.ts:173 (1), :198 (3), :217 (4); RKahn replay-order.ts:271;
-\* executed by replay-completed.ts:693.
+\* executed by replay-completed.ts:697.
 \* A deferred old delete (`oldResourceMaySurvive`): with Fix8632 a first
 \* step re-creating a gone old copy ("survivorAhead") and a delete step
 \* re-adopting a survivor or deleting the new copy ("survivorDel").

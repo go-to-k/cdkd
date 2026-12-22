@@ -1107,6 +1107,12 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(a) Event patterns, schedules and target bindings define routing. A rule does not own an event archive.',
   ],
   [
+    'AWS::IAM::AccessKey',
+    '(c) A credential for a separate user; UserName, Serial and Status are declared. The ' +
+      'secret is minted at create, and a replacement (a Serial change) is the ' +
+      'documented rotation that hands every reader the new secret, as under CloudFormation (#8832).',
+  ],
+  [
     'AWS::IAM::InstanceProfile',
     '(b) A named container for separately provisioned roles. Removing the association leaves the roles intact.',
   ],
@@ -2012,7 +2018,7 @@ const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-le
 export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
 
 /** The ratchet's ceiling, a literal: lowered when a baseline line leaves. */
-export const MAX_UNREVIEWED_BASELINE = 1339;
+export const MAX_UNREVIEWED_BASELINE = 1338;
 
 /** Floor on the population, a literal the derivation does not read. */
 export const MIN_REGISTRY_POPULATION = 1700;

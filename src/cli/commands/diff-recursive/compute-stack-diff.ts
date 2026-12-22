@@ -50,6 +50,8 @@ import {
 import { changeChecks } from './allow-change.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
+import { producerStatesFrom } from './producer-states-from.js';
+import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
 import { crossStackOutputProvenanceSource } from '../../../deployment/read-provenance-sources.js';
 import { logger } from './logger.js';
 import { warnLegacySpelling } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
@@ -361,11 +363,15 @@ export async function computeStackDiff(
     (
       bag: RecordedSecretValues,
       printingSecrets?: RecordedSecretValues,
-      crossStackReads?: Map<string, CrossStackRead>
+      crossStackReads?: Map<string, CrossStackRead>,
+      redactedAttributeReads?: RedactedAttributeRead[],
+      backend: S3StateBackend = stateBackend
     ) =>
     (value: unknown): Promise<unknown> =>
       intrinsicResolver.resolve(value, {
         recordedSecretValues: bag,
+        // go-to-k/cdkd#8832: the cross-stack refusal preview's bag.
+        ...(redactedAttributeReads && { redactedAttributeReads }),
         ...(printingSecrets && { printingSecrets }),
         // go-to-k/cdkd#4852: the diff's cross-stack reads, for the read-provenance arm.
         ...(crossStackReads && { crossStackReads }),
@@ -379,7 +385,7 @@ export async function computeStackDiff(
         ...(secretStandInTokens && { secretStandInTokens }),
         template: effectiveTemplate,
         resources: currentState.resources,
-        stateBackend,
+        stateBackend: backend,
         stackName,
         ...(crossStackPreview && { crossStackPreview }),
         // go-to-k/cdkd#6170: the tail the deploy resolves `AWS::StackId` with.
@@ -675,6 +681,18 @@ export async function computeStackDiff(
     scalarConversion,
     stackRegion: region,
     ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),
+    knownConditions,
+    parameters: mergedParameters,
+    // An own bag (nothing it resolves is printed or persisted); producer
+    // states come from this diff's `crossStackReads`: no extra S3 read.
+    resolveForRedactedReads: (node, reads) =>
+      resolveRecordingInto(
+        new Map(),
+        undefined,
+        undefined,
+        reads,
+        producerStatesFrom(crossStackReads, stateBackend)
+      )(node),
   })) {
     logger.warn(printing.mask(reason));
   }

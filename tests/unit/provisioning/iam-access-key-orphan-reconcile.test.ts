@@ -450,6 +450,8 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
       // The channels did carry the reconcile, so the absence below is meaningful.
       expect(everything).toContain('AKIA0001');
       expect(result.attributes?.['SecretAccessKey']).toBe('secret-AKIA0002');
+      // go-to-k/cdkd#8832: the secret is declared NoEcho so state stores only the mask.
+      expect(result.noEchoAttributeNames).toEqual(['SecretAccessKey']);
       expect(everything).not.toContain('secret-AKIA0002');
       expect(everything).not.toContain('secret-AKIA0001');
       expect(everything).not.toContain('secret-');

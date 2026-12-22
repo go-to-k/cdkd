@@ -1,4 +1,5 @@
 import { redactOutputs } from '../masking.js';
+import { maskCreateOnlyCredentialCopies } from '../../secret-redaction/create-only-credential-copies.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
 import { importableOutputs } from '../../../types/state.js';
@@ -120,10 +121,13 @@ export async function settleSuccessfulDeploy(
           // Output name, and an index fed the whole bag served those to
           // `Fn::ImportValue` — a same-named plain Output in an unrelated
           // stack could shadow a real export.
-          importableOutputs({
-            ...newState,
-            outputs: redactOutputs(engine.maskingDeps(), newState.outputs),
-          }),
+          // go-to-k/cdkd#8832: no create-only credential copy, as the save.
+          importableOutputs(
+            maskCreateOnlyCredentialCopies(newState.resources, {
+              ...newState,
+              outputs: redactOutputs(engine.maskingDeps(), newState.outputs),
+            })
+          ),
           // go-to-k/cdkd#7831: marks an export holding one of its credentials,
           // or one its outputs read from another stack (a re-export).
           newState,

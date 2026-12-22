@@ -634,7 +634,8 @@ async function executeDeploymentBody(
       engine.maskingDeps(),
       stackName,
       resolvedOutputsBeforeRedaction,
-      outputs
+      outputs,
+      engine.outputsRun.maskReadOutputs
     );
     resolvedOutputFields = {
       outputs,

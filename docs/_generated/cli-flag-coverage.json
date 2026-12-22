@@ -810,6 +810,7 @@
         "globaltable-keyschema-replace",
         "glue-update-hardening",
         "healthimaging-stateful-update-fallback",
+        "iam-access-key",
         "iam-recreate-reattach",
         "lambda-esm-self-managed-kafka",
         "lambda-esm-vpc-destroy",

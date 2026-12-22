@@ -681,10 +681,9 @@ export async function replayFailedOperationsUnbound(
           // properties when resolution never got that far.
           // Re-resolve redacted secret expressions on BOTH sides for the
           // provider call (GHSA fix); `secrets` redacts the rebuilt record.
-          // See {@link updateWithRollbackRetry} (retry / disableOuterRetry /
-          // interrupt); `secrets` is hoisted above the `try` for the catch's mask.
-          // go-to-k/cdkd#4043 Phase C, the `revert` arm's twin: a marked
-          // NoEcho leaf takes the value AWS holds, or the op refuses.
+          // See {@link updateWithRollbackRetry}; `secrets` is hoisted above the
+          // `try` for the catch's mask. go-to-k/cdkd#4043 Phase C, the `revert`
+          // arm's twin: a marked NoEcho leaf takes AWS's value, or refuses.
           const noEcho = await substituteMarkedNoEchoLeaves({
             desired: await resolveReplayProps(
               prev.properties,
