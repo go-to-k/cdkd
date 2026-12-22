@@ -18,6 +18,7 @@ export type PropertyScrutiny =
 export const RESOURCE_SCRUTINY: Readonly<Record<string, ResourceScrutiny>> = {
   'AWS::Bedrock::KnowledgeBasePolicy': 'ResourcePolicyResource',
   'AWS::Bedrock::ResourcePolicy': 'ResourcePolicyResource',
+  'AWS::CloudFormation::TypePolicy': 'ResourcePolicyResource',
   'AWS::CloudTrail::ResourcePolicy': 'ResourcePolicyResource',
   'AWS::EC2::SecurityGroupEgress': 'EgressRuleResource',
   'AWS::EC2::SecurityGroupIngress': 'IngressRuleResource',

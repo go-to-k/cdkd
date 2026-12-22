@@ -200,13 +200,6 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ['AWS::RedshiftServerless::Namespace#Tags', update('cc-measured', 7070)],
   ['AWS::SageMaker::AppImageConfig#Tags', update('cc-measured', 7070)],
   ['AWS::Wisdom::KnowledgeBase#Tags', update('cc-measured', 7890)],
-  [
-    'AWS::NetworkFirewall::Firewall#NatGatewayMappings',
-    cannotProbe(
-      'Network Firewall refuses any firewall declaring it (deprecated: it no longer attaches an existing NAT gateway)',
-      7617
-    ),
-  ],
   ['AWS::AppConfig::ConfigurationProfile#Type', replace('aws-api', 7083)],
   ['AWS::AppConfig::Extension#Tags', update('cc-measured', 7083)],
   ['AWS::AppConfig::ExtensionAssociation#Tags', update('cc-measured', 7083)],

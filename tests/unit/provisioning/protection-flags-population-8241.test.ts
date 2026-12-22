@@ -189,6 +189,8 @@ const MESSAGE_FILTER = "a country's message filtering, not the configuration's d
 
 /** Candidates decided by reading the spec or a decision record, and NOT in the table. */
 const REVIEWED: Readonly<Record<string, string>> = {
+  'AWS::ACMPCA::CertificateAuthority ServiceAffiliation':
+    'a create-only service affiliation, no flag a delete-time flip can clear; a multi-Region one refuses the delete while Region replicas made outside the stack exist, as CloudFormation does (#8792)',
   'AWS::AgentRegistry::Registry CustomMetadataSchemaConfiguration': NOT_THIS_RESOURCE,
   'AWS::AppConfig::ConfigurationProfile DeletionProtectionCheck':
     'a write-only per-call override of the ACCOUNT-level protection, never a recorded ON value; forwarded on delete by write-only-delete-parameters/force-deletes.ts (#5875)',

@@ -15,13 +15,14 @@ describe('childLostWithRecreatedParent', () => {
     Version: 'AWS::Lambda::Version',
     Topic: 'AWS::SNS::Topic',
     Role: 'AWS::IAM::Role',
+    Layer: 'AWS::Lambda::Layer',
   };
   const recordedTypeOf = (id: string): string | undefined =>
     Object.hasOwn(types, id) ? types[id] : undefined;
   const ask = (
     resourceType: string,
     templateProperties: Record<string, unknown>,
-    recreated: string[] = ['Fn', 'Topic', 'Role', 'Alias', 'Version']
+    recreated: string[] = ['Fn', 'Topic', 'Role', 'Alias', 'Version', 'Layer']
   ): ReturnType<typeof childLostWithRecreatedParent> =>
     childLostWithRecreatedParent({
       resourceType,
@@ -49,6 +50,17 @@ describe('childLostWithRecreatedParent', () => {
     });
     expect(ask('AWS::SNS::TopicPolicy', { Topics: [{ Ref: 'Topic' }] })?.mode).toBe('reput');
     expect(ask('AWS::IAM::RolePolicy', { RoleName: { Ref: 'Role' } })?.mode).toBe('recreate');
+  });
+
+  it('re-creates a layer version whose layer was re-created: DeleteLayer took every version (#8792)', () => {
+    for (const LayerName of [{ Ref: 'Layer' }, { 'Fn::GetAtt': ['Layer', 'Arn'] }]) {
+      expect(ask('AWS::Lambda::LayerVersion', { LayerName })).toEqual({
+        parent: 'Layer',
+        property: 'LayerName',
+        mode: 'recreate',
+      });
+    }
+    expect(ask('AWS::Lambda::LayerVersion', { LayerName: { Ref: 'Layer' } }, ['Fn'])).toBeUndefined();
   });
 
   it('answers undefined when the parent was not recreated under the same id', () => {
@@ -151,6 +163,7 @@ describe('childLostWithRecreatedParent', () => {
       'AWS::IAM::UserPolicy',
       'AWS::IAM::UserToGroupAddition',
       'AWS::Lambda::Alias',
+      'AWS::Lambda::LayerVersion',
       'AWS::Lambda::Permission',
       'AWS::Lambda::Version',
       'AWS::Logs::LogStream',

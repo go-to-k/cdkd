@@ -132,6 +132,9 @@ describe('moved-attribute lifetimes (#7673)', () => {
       'AWS::RDS::DBInstance.ListenerEndpoint',
       'AWS::RDS::DBInstance.ListenerEndpoint.Port',
       'AWS::RDS::DBInstance.MasterUserSecret.SecretArn',
+      'AWS::RolesAnywhere::CRL.AliasArn',
+      'AWS::RolesAnywhere::Profile.AliasArn',
+      'AWS::RolesAnywhere::TrustAnchor.AliasArn',
     ]);
   });
 

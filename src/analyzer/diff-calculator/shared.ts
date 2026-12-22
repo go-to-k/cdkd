@@ -58,6 +58,16 @@ export const HAND_IN_PLACE_UPDATE_DERIVED_ATTRS: Readonly<Record<string, Readonl
 
 export const HAND_IN_PLACE_UPDATE_STATUS_ATTRS: Readonly<Record<string, ReadonlySet<string>>> =
   Object.freeze({
+    'AWS::BackupExternal::Appliance': new Set(['ApplianceOperationMode']),
+    'AWS::BackupExternal::ResourceProvider': new Set(['LastSyncStartedAt', 'LastSyncCompletedAt']),
+    'AWS::BackupExternal::ResourceTarget': new Set(['LastSyncedAt']),
+    'AWS::RDS::Integration': new Set([
+      'Statistics',
+      'Statistics.ReplicationLagMilliseconds',
+      'Statistics.TablesDropped',
+      'Statistics.TablesErrored',
+      'Statistics.TablesReplicating',
+    ]),
     'AWS::BedrockAgentCore::Browser': new Set(['Status']),
     'AWS::BedrockAgentCore::CodeInterpreter': new Set(['Status']),
     'AWS::BedrockAgentCore::Evaluator': new Set(['Status']),
@@ -325,6 +335,9 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
   'AWS::WAFv2::WebACL': Object.freeze({
     Capacity: new Set(['Rules']),
   }),
+  'AWS::RolesAnywhere::CRL': Object.freeze({ AliasArn: new Set(['AliasName']) }),
+  'AWS::RolesAnywhere::Profile': Object.freeze({ AliasArn: new Set(['AliasName']) }),
+  'AWS::RolesAnywhere::TrustAnchor': Object.freeze({ AliasArn: new Set(['AliasName']) }),
 });
 
 function streamViewTypeOf(spec: unknown): string | null | undefined {

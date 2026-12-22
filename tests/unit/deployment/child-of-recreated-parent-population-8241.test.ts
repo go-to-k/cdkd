@@ -158,6 +158,16 @@ const REVIEWED: Readonly<Record<string, string>> = {
     'measured (#8313): DeleteProfile drops entries, but creating the same name returns a new ProfileId. The create-only ProfileId on the entry changes, forcing replacement.',
   'AWS::RedshiftServerless::Workgroup AWS::RedshiftServerless::ExpressConfiguration':
     'an ordinary workgroup is independent of the service-managed express-default endpoint. Deleting ExpressConfiguration resets its settings only (Redshift Serverless Express guide).',
+  'AWS::BackupExternal::ApplianceNode AWS::BackupExternal::Appliance':
+    'an appliance ARN ends in a service-generated 36-character id (ApplianceId, read-only in the CFn schema), so a re-created appliance never keeps it; the create-only ApplianceArn changes, an ordinary replacement (#8792)',
+  'AWS::BackupExternal::ResourceProvider AWS::BackupExternal::Appliance':
+    'the re-created appliance gets a new service-generated ARN, so the create-only ApplianceArn changes, an ordinary replacement; DeleteAppliance leaves providers in SYNC_FAILED (AWS Backup guide, deleting an appliance) (#8792)',
+  'AWS::CloudFormation::HookTypeConfig AWS::CloudFormation::TypePolicy':
+    "TypeArn is a shared spelling only: the CFn schemas pin a hook config's to `type/hook/` and a type policy's to `type/resource/`, so a hook config never names a policy's type (#8792)",
+  'AWS::DSQL::Stream AWS::DSQL::Cluster':
+    'a cluster identifier is service-generated (CreateCluster takes none), so a re-created cluster never keeps it; the create-only ClusterIdentifier changes, an ordinary replacement. Measured (#8792): DeleteCluster also deletes its streams',
+  'AWS::Lambda::Function AWS::Lambda::Layer':
+    'measured (#8792): the function survives DeleteLayer and the layer re-created under the name, still invoking with its deleted version listed in Layers',
   'AWS::Lambda::EventInvokeConfig AWS::Lambda::Function':
     'measured (#8229): survives DeleteFunction and stays on the function re-created under the name',
   'AWS::Lambda::EventInvokeConfig AWS::Lambda::Version':
@@ -227,13 +237,7 @@ describe('child-of-recreated-parent: one verdict per spec-derived candidate (#82
  * PR that refreshes the snapshot.
  */
 const REGISTRY_TYPES_NOT_IN_SPEC: readonly string[] = [
-  'AWS::BackupExternal::Appliance',
-  'AWS::BackupExternal::ApplianceNode',
-  'AWS::BackupExternal::ResourceProvider',
-  'AWS::BackupExternal::ResourceTarget',
-  'AWS::CloudFormation::TypePolicy',
   'AWS::CustomerProfiles::IntentDefinition',
-  'AWS::DSQL::Stream',
   'AWS::IAM::WorkloadIdentityProvider',
   'AWS::IAM::WorkloadIdentityTemplate',
   'AWS::IoTManagedIntegrations::AccountAssociation',
@@ -242,8 +246,6 @@ const REGISTRY_TYPES_NOT_IN_SPEC: readonly string[] = [
   'AWS::IoTManagedIntegrations::ManagedThing',
   'AWS::IoTManagedIntegrations::OtaTask',
   'AWS::IoTManagedIntegrations::ProvisioningProfile',
-  'AWS::Lambda::Layer',
-  'AWS::ObservabilityAdmin::Connector',
   'AWS::QuickSight::Account',
   'AWS::ResilienceHubV2::TestTemplate',
 ];

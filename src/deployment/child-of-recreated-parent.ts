@@ -48,6 +48,11 @@ const CHILD_STORED_IN_PARENT: Readonly<Record<string, ChildEntry>> = {
     properties: ['FunctionName'],
     parentTypes: [LAMBDA_FUNCTION],
   },
+  'AWS::Lambda::LayerVersion': {
+    measured: { issue: 'go-to-k/cdkd#8792', verdict: 'deleted-by-aws' },
+    properties: ['LayerName'],
+    parentTypes: ['AWS::Lambda::Layer'],
+  },
   'AWS::SNS::Subscription': {
     measured: CDKD_DELETES,
     properties: ['TopicArn'],

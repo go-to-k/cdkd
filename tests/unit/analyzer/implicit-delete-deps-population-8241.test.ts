@@ -160,6 +160,20 @@ const EDGE_KIND_COVERED: Readonly<Record<string, string>> = {
 const REVIEWED: Readonly<Record<string, string>> = {
   'AWS::CloudExtensions::ProfileEntry AWS::CloudExtensions::Profile':
     'measured (#8313): DeleteProfile succeeds with an entry present. Deleting the entry afterwards returns ResourceNotFoundException, an idempotent delete.',
+  'AWS::BackupExternal::ApplianceNode AWS::BackupExternal::Appliance':
+    'not measured (needs appliance software on EC2 or VMware). DeleteAppliance is how a whole appliance goes, refused only while a software update or a node delete is in progress, and the guide removes the node instances after it; for a node of a gone appliance DeleteNode documents ResourceNotFoundException (AWS Backup guide and API reference) (#8792).',
+  'AWS::BackupExternal::ResourceProvider AWS::BackupExternal::Appliance':
+    'not measured (needs appliance software). DeleteAppliance does not refuse over registered providers: they turn SYNC_FAILED and can then be deleted (AWS Backup guide, deleting an appliance) (#8792).',
+  'AWS::CloudFormation::HookTypeConfig AWS::CloudFormation::TypePolicy':
+    "TypeArn is a shared spelling only: the CFn schemas pin a hook config's to `type/hook/` and a type policy's to `type/resource/`, so neither names the other (#8792).",
+  'AWS::DSQL::Stream AWS::DSQL::Cluster':
+    'measured (#8792): DeleteCluster succeeds with an ACTIVE stream and deletes it. DeleteStream afterwards returns ResourceNotFoundException.',
+  'AWS::Lambda::Function AWS::Lambda::Layer':
+    'measured (#8792): DeleteLayer succeeds while a function uses its version, and the function still invokes. DeleteFunction needs no layer.',
+  'AWS::Lambda::LayerVersion AWS::Lambda::Layer':
+    'measured (#8792): DeleteLayer succeeds with a version present and deletes it. DeleteLayerVersion afterwards succeeds, an idempotent delete.',
+  'AWS::ObservabilityAdmin::Connector AWS::ObservabilityAdmin::TelemetryEnrichment':
+    "Scope is a shared spelling only: a connector's nested Scope selects Azure resources, the enrichment's is the account (`ACCOUNT`), and neither delete handler calls the other's API (CFn schemas) (#8792).",
   'AWS::RedshiftServerless::Workgroup AWS::RedshiftServerless::ExpressConfiguration':
     'WorkgroupName is a shared spelling only. Deleting ExpressConfiguration resets express-default, independent of ordinary workgroup deletion (Redshift Serverless Express guide).',
 };
