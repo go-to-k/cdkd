@@ -123,11 +123,7 @@ PLAN=$(env CDKD_TEST_PHASE=reclass node "${LOCAL_DIST}" diff "${STACK}" --state-
   echo "FAIL: premise: cdkd diff failed" >&2
   exit 1
 }
-# The row cdkd's diff prints for property $2 of resource $1: the indented
-# `- <prop>:` line under that resource's `[~] <id> (` header. The header and
-# the property name are the sentinels: each must be present before the row's
-# markers are read, so a reworded plan fails loudly instead of reading as
-# "not planned".
+# The resource header and the property name are sentinels: a reworded plan fails, never reads as unplanned.
 plan_row() {
   local block row
   block=$(awk -v id="$1" '/^ *\[[-+~]\] / { inblk = ($2 == id); if (inblk) print; next } inblk { print }' <<<"${PLAN}")
@@ -144,7 +140,6 @@ plan_row() {
   }
   printf '%s\n' "${row}"
 }
-# plan_marks <logical id> <property> <marker>...: every marker is on the row.
 plan_marks() {
   local id="$1" prop="$2" row m
   shift 2
@@ -161,9 +156,7 @@ plan_marks "${STREAM_KEY}" LogGroupName '[may require replacement]' '[replacemen
 plan_marks GeneratedLogGroup LogGroupClass '[requires replacement]'
 plan_marks "${GEN_STREAM_KEY}" LogGroupName '[may require replacement]' '[replacement propagated]'
 plan_marks "${GEN_PARAM_KEY}" Value '[replacement propagated]'
-# --replace: the fixed-name log group cannot be created before the old one is
-# deleted, and without it cdkd refuses that delete-first order.
-# --force-stateful-recreation: a log group with a stream is stateful.
+# --replace: the fixed-name log group cannot be created before the old one is deleted.
 OUT=$(env CDKD_TEST_PHASE=reclass node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --replace --force-stateful-recreation --yes 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g') || {
   printf '%s\n' "${OUT}" >&2
@@ -203,8 +196,7 @@ OLD_LEFT=$(aws logs describe-log-groups --log-group-name-prefix "${G0}" --region
 [ "${OLD_LEFT}" = "0" ] || { echo "FAIL: premise: the replaced log group ${G0} still exists" >&2; exit 1; }
 V1=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Parameter.Value --output text)
 PV1=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Parameter.Version --output text)
-# Updated in place, not deleted and re-created: a re-created parameter starts
-# again at version 1.
+# A re-created parameter starts again at version 1.
 [ "${PV1}" -gt "${PV0}" ] || { echo "FAIL: ${GEN_PARAM} is at version ${PV1} after the replacement (was ${PV0}); expected an in-place update to raise it" >&2; exit 1; }
 [ "${V1}" = "${G1}" ] || { echo "FAIL: SSM parameter ${GEN_PARAM} holds ${V1} after the replacement of the generated-name log group ${G0} -> ${G1}; expected the new name (issue #7081)" >&2; exit 1; }
 V1_STATE=$(record_field GeneratedNameParam .properties.Value)

@@ -133,8 +133,6 @@ export async function updateByReplacement(
   } else if (change.prefixRename !== undefined) {
     replacementReason = prefixRenameReason(change.prefixRename);
   } else {
-    // A child lost with its re-created parent, or a type change, can replace
-    // with no property requiring it: name that cause, never an empty list.
     const immutablePaths = (change.propertyChanges ?? [])
       .filter((pc) => pc.requiresReplacement)
       .map((pc) => pc.path);
