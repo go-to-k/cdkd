@@ -4,6 +4,7 @@ import { CdkdError } from '../../../utils/error-handler.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
+import { proseQuoted } from '../../../utils/pasteable-command.js';
 import {
   GC_HEARTBEAT_INTERVAL_MS,
   GC_MARKER_TTL_MS,
@@ -20,41 +21,49 @@ import {
 } from '../state-file-keys.js';
 
 export interface DeletionWindow {
-  /** Renews the marker once the interval passed; throws when another run took it over. */
+  /**
+   * Renews the marker once the interval passed. Throws, so nothing more is deleted, when another
+   * run took the marker over or this run's last beat is old enough to read as dead.
+   */
   readonly heartbeat: () => Promise<void>;
 }
 
 export interface DeletionWindowInput {
-  backend: GcMarkerBackend & Pick<S3StateBackend, 'listRawObjects'>;
+  backend: GcMarkerBackend & Pick<S3StateBackend, 'listRawObjects' | 'purgeNoncurrentVersions'>;
   region: string;
   /** The scan's first listing; undefined only when no scan ran (`bootstrap --destroy --force`). */
   scanListing: ListedStateObject[] | undefined;
-  command: 'cdkd gc' | 'cdkd bootstrap --destroy';
+  /** The command to re-run, built with `cdkdRemedy`. */
+  rerun: string;
   logger: Logger;
   now?: () => number;
 }
 
-function concurrentRunRefusal(command: string, key: string): CdkdError {
+function concurrentRunRefusal(rerun: string, key: string): CdkdError {
   return new CdkdError(
-    `Another 'cdkd gc' or 'cdkd bootstrap --destroy' is deleting from this region's asset ` +
-      `storage (the marker ${key} says so and its heartbeat is fresh) — ${command} deleted ` +
-      `nothing. Re-run it once that run finished; a marker left by a run that died stops ` +
-      `blocking after ${GC_MARKER_TTL_MS / 60000} minutes.`,
+    `Another gc or asset storage teardown is deleting from this region's asset storage (the ` +
+      `marker ${key} says so and it was renewed recently) — deleted nothing. Re-run ` +
+      `${proseQuoted(rerun)} once that run finished; a marker left by a run that died stops ` +
+      `blocking ${GC_MARKER_TTL_MS / 60000} minutes after its last renewal.`,
     'GC_CONCURRENT_RUN'
   );
 }
 
-function changedDuringPromptRefusal(
-  command: string,
-  changed: string[],
-  locked: string[]
-): CdkdError {
+function changedDuringPromptRefusal(rerun: string, changed: string[], locked: string[]): CdkdError {
   return new CdkdError(
-    `A deploy or rollback ran after ${command} scanned the state bucket (${locked.length} ` +
-      `lock(s), ${changed.length} state file(s) or rollback journal(s) changed) — deleted ` +
-      `nothing: it can name an asset the scan saw as unreferenced. Re-run once it finished.\n` +
-      listKeysForRefusal([...changed, ...locked]),
+    `A deploy or rollback ran after the state bucket was scanned (${locked.length} lock(s), ` +
+      `${changed.length} state file(s) or rollback journal(s) changed) — deleted nothing: it ` +
+      `can name an asset the scan saw as unreferenced. Re-run ${proseQuoted(rerun)} once it ` +
+      `finished.\n${listKeysForRefusal([...changed, ...locked])}`,
     changed.length === 0 ? 'GC_LOCKED' : 'GC_STATE_CHANGED'
+  );
+}
+
+function stoppedRefusal(rerun: string, key: string, why: string): CdkdError {
+  return new CdkdError(
+    `Stopped deleting: ${why}, so a deploy may already treat this run as ended (marker ${key}). ` +
+      `What was deleted stays deleted; re-run ${proseQuoted(rerun)} to finish.`,
+    'GC_CONCURRENT_RUN'
   );
 }
 
@@ -72,7 +81,8 @@ export async function withDeletionWindow<T>(
   const key = gcMarkerKey(input.region);
   const runId = randomUUID();
   const current = await readGcMarker(input.backend, input.region);
-  if (isFreshRunning(current, now())) throw concurrentRunRefusal(input.command, key);
+  if (isFreshRunning(current)) throw concurrentRunRefusal(input.rerun, key);
+  // Taken before the write: the marker's renewal time can only be later than this.
   let lastBeat = now();
   const first = await writeGcMarker(
     input.backend,
@@ -80,12 +90,17 @@ export async function withDeletionWindow<T>(
     { state: 'running', runId, heartbeatMs: lastBeat },
     current?.etag ?? null
   );
-  if (first === 'conflict') throw concurrentRunRefusal(input.command, key);
+  if (first === 'conflict') throw concurrentRunRefusal(input.rerun, key);
   let etag = first.etag;
 
   const window: DeletionWindow = {
     heartbeat: async () => {
-      if (now() - lastBeat < GC_HEARTBEAT_INTERVAL_MS) return;
+      const elapsed = now() - lastBeat;
+      // Elapsed on this host's clock: past this bound a reader could already see the marker dead.
+      if (elapsed >= GC_MARKER_TTL_MS - GC_HEARTBEAT_INTERVAL_MS) {
+        throw stoppedRefusal(input.rerun, key, 'the marker was not renewed in time');
+      }
+      if (elapsed < GC_HEARTBEAT_INTERVAL_MS) return;
       const beat = now();
       const written = await writeGcMarker(
         input.backend,
@@ -94,11 +109,7 @@ export async function withDeletionWindow<T>(
         etag
       );
       if (written === 'conflict') {
-        throw new CdkdError(
-          `${input.command} stopped deleting: another run took over the marker ${key}, so ` +
-            `this run's heartbeat was too old to hold it. Re-run once that run finished.`,
-          'GC_CONCURRENT_RUN'
-        );
+        throw stoppedRefusal(input.rerun, key, 'another run took the marker over');
       }
       etag = written.etag;
       lastBeat = beat;
@@ -112,9 +123,10 @@ export async function withDeletionWindow<T>(
         await input.backend.listRawObjects('')
       );
       if (changed.length > 0 || locked.length > 0) {
-        throw changedDuringPromptRefusal(input.command, changed, locked);
+        throw changedDuringPromptRefusal(input.rerun, changed, locked);
       }
     }
+    await window.heartbeat();
     return await fn(window);
   } finally {
     await closeWindow(input, key, { runId, heartbeatMs: now() }, etag);
@@ -129,8 +141,8 @@ async function closeWindow(
 ): Promise<void> {
   const lost = `Could not record the end of this run in ${key}`;
   const consequence =
-    `deploys that reused an asset treat the run as ended once its heartbeat is ` +
-    `${GC_MARKER_TTL_MS / 60000} minutes old, and re-check their assets then.`;
+    `deploys treat the run as ended ${GC_MARKER_TTL_MS / 60000} minutes after its last ` +
+    `renewal, and check their assets again then.`;
   try {
     const written = await writeGcMarker(
       input.backend,
@@ -140,8 +152,20 @@ async function closeWindow(
     );
     if (written === 'conflict') {
       input.logger.warn(safeMsg`${lost}: another run rewrote it first. ${consequence}`);
+      return;
     }
   } catch (error) {
     input.logger.warn(safeMsg`${lost} (${describeAwsFailure(error).summary}); ${consequence}`);
+    return;
   }
+  // The state bucket is versioned: every renewal leaves a noncurrent version behind.
+  await input.backend
+    .purgeNoncurrentVersions([key], {
+      objectDescription: "the gc marker, which records a region's asset deletion window",
+    })
+    .catch((error: unknown) =>
+      input.logger.warn(
+        safeMsg`Could not purge the earlier versions of ${key}: ${describeAwsFailure(error).summary}`
+      )
+    );
 }

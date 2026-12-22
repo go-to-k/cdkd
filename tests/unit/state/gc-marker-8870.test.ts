@@ -36,19 +36,14 @@ describe('gcMarkerKey', () => {
 });
 
 describe('readGcMarker', () => {
-  it('reads state, run id and heartbeat from metadata with a HEAD, owner pinned', async () => {
+  it('reads state and run id from metadata with a HEAD, owner pinned', async () => {
     send.mockResolvedValue({
       ETag: '"e1"',
       LastModified: new Date(5000),
       Metadata: { 'cdkd-gc-state': 'running', 'cdkd-gc-run-id': 'r1', 'cdkd-gc-heartbeat': '4000' },
     });
-    await expect(readGcMarker(backend, 'us-east-1')).resolves.toEqual({
-      state: 'running',
-      runId: 'r1',
-      heartbeatMs: 4000,
-      etag: '"e1"',
-      lastModifiedMs: 5000,
-    });
+    const marker = await readGcMarker(backend, 'us-east-1');
+    expect(marker).toMatchObject({ state: 'running', runId: 'r1', etag: '"e1"', lastModifiedMs: 5000 });
     const cmd = send.mock.calls[0]![0] as HeadObjectCommand;
     expect(cmd).toBeInstanceOf(HeadObjectCommand);
     expect(cmd.input).toEqual({
@@ -56,6 +51,34 @@ describe('readGcMarker', () => {
       ExpectedBucketOwner: '123456789012',
       Key: '_cdkd-gc/us-east-1.json',
     });
+  });
+
+  it("takes S3's clock from the response Date header, and the offset to the local clock", async () => {
+    const serverDate = new Date(Date.now() + 3_600_000);
+    serverDate.setMilliseconds(0);
+    send.mockImplementation(async (cmd: HeadObjectCommand) => {
+      const handler = cmd.middlewareStack.resolve(
+        async () =>
+          ({
+            output: { ETag: '"e"', LastModified: new Date(1000), Metadata: {} },
+            response: { headers: { date: serverDate.toUTCString() } },
+          }) as never,
+        {} as never
+      );
+      return (await handler({ input: cmd.input } as never)).output;
+    });
+    const marker = await readGcMarker(backend, 'us-east-1');
+    expect(marker?.serverNowMs).toBe(serverDate.getTime());
+    expect(marker!.clockOffsetMs).toBeGreaterThan(3_590_000);
+    expect(marker!.clockOffsetMs).toBeLessThanOrEqual(3_600_000);
+  });
+
+  it('falls back to the local clock when no Date header is seen', async () => {
+    send.mockResolvedValue({ ETag: '"e"', LastModified: new Date(1000), Metadata: {} });
+    const before = Date.now();
+    const marker = await readGcMarker(backend, 'us-east-1');
+    expect(marker!.serverNowMs).toBeGreaterThanOrEqual(before);
+    expect(marker!.clockOffsetMs).toBe(0);
   });
 
   it.each([
@@ -73,8 +96,7 @@ describe('readGcMarker', () => {
 
   it.each([
     ['no metadata', {}],
-    ['a running state with no heartbeat', { 'cdkd-gc-state': 'running' }],
-    ['an unknown state', { 'cdkd-gc-state': 'paused', 'cdkd-gc-heartbeat': '1' }],
+    ['an unknown state', { 'cdkd-gc-state': 'paused' }],
   ])('reads %s as done at LastModified', async (_label, Metadata) => {
     send.mockResolvedValue({ ETag: '"e"', LastModified: new Date(7000), Metadata });
     const marker = await readGcMarker(backend, 'us-east-1');
@@ -126,18 +148,28 @@ describe('writeGcMarker', () => {
 });
 
 describe('isFreshRunning', () => {
-  const marker = (state: 'running' | 'done', heartbeatMs: number): GcMarker => ({
+  const marker = (state: 'running' | 'done', lastModifiedMs: number, serverNowMs: number): GcMarker => ({
     state,
     runId: 'r',
-    heartbeatMs,
     etag: '"e"',
-    lastModifiedMs: heartbeatMs,
+    lastModifiedMs,
+    serverNowMs,
+    clockOffsetMs: 0,
   });
 
-  it('holds for a running marker younger than the TTL, and only then', () => {
-    expect(isFreshRunning(marker('running', 1000), 1000 + GC_MARKER_TTL_MS - 1)).toBe(true);
-    expect(isFreshRunning(marker('running', 1000), 1000 + GC_MARKER_TTL_MS)).toBe(false);
-    expect(isFreshRunning(marker('done', 1000), 1000)).toBe(false);
-    expect(isFreshRunning(null, 0)).toBe(false);
+  it("compares S3's clock with the last renewal, and only for a running marker", () => {
+    expect(isFreshRunning(marker('running', 1000, 1000 + GC_MARKER_TTL_MS - 1))).toBe(true);
+    expect(isFreshRunning(marker('running', 1000, 1000 + GC_MARKER_TTL_MS))).toBe(false);
+    expect(isFreshRunning(marker('done', 1000, 1000))).toBe(false);
+    expect(isFreshRunning(null)).toBe(false);
+  });
+
+  it('ignores the writer-clock heartbeat metadata: a crafted future value cannot keep it fresh', async () => {
+    send.mockResolvedValue({
+      ETag: '"e"',
+      LastModified: new Date(Date.now() - GC_MARKER_TTL_MS - 1000),
+      Metadata: { 'cdkd-gc-state': 'running', 'cdkd-gc-heartbeat': String(Date.now() + 10 ** 12) },
+    });
+    expect(isFreshRunning(await readGcMarker(backend, 'us-east-1'))).toBe(false);
   });
 });

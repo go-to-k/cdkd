@@ -11,6 +11,7 @@ const { mockS3Send, mockStsSend, mockEcrSend, stateBackendMocks, loggerMocks, am
       listRawKeys: vi.fn(),
       listRawObjects: vi.fn(),
       deleteRawObjects: vi.fn(),
+      purgeNoncurrentVersions: vi.fn(async () => undefined),
     },
     loggerMocks: {
       setLevel: vi.fn(),

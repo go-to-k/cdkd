@@ -611,7 +611,7 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
           region,
           // --force skipped the scan, so there is no listing to compare against.
           scanListing: options.force ? undefined : (scanListing.before ?? []),
-          command: 'cdkd bootstrap --destroy',
+          rerun: cdkdRemedy('cdkd bootstrap', '--destroy'),
           logger,
         },
         async (window) => {

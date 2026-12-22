@@ -307,12 +307,12 @@ export async function gcCommand(options: GcOptions): Promise<void> {
           backend: stateBackend,
           region,
           scanListing: scanListing.before ?? [],
-          command: 'cdkd gc',
+          rerun: cdkdRemedy('cdkd gc'),
           logger,
         },
         async (window) => {
-          // Re-list under `running`: a deploy that missed an asset and uploaded it again takes
-          // it out of the plan (newer than the cutoff), since that deploy re-checks nothing.
+          // Re-list under `running`: an asset uploaded again since the plan (newer than the cutoff)
+          // is kept, rather than deleted under a deploy that would then refuse.
           const s3Now =
             s3Candidates.length === 0
               ? []
@@ -336,6 +336,8 @@ export async function gcCommand(options: GcOptions): Promise<void> {
                   await listEcrCandidates(ecrClient, marker.containerRepo, refs, cutoffMs, logger),
                   (c) => c.digest
                 );
+          // The re-list can be long: renew (or stop) before the first delete.
+          await window.heartbeat();
           if (s3Now.length > 0) {
             await deleteS3Candidates(
               awsClients.s3,

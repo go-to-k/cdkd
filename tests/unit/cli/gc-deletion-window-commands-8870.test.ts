@@ -86,7 +86,7 @@ vi.mock('@aws-sdk/client-ecr', async (importOriginal) => {
         return {
           imageDetails: Array.from({ length: h.images }, (_, i) => ({
             imageDigest: `sha256:${String(i).padStart(64, '0')}`,
-            imagePushedAt: new Date(0),
+            imagePushedAt: h.uploadedAt,
           })),
         };
       },
@@ -125,6 +125,7 @@ vi.mock('../../../src/utils/error-handler.js', async (importOriginal) => {
 });
 
 import { gcCommand } from '../../../src/cli/commands/gc/command.js';
+import { stillCandidates } from '../../../src/cli/commands/gc/candidates.js';
 import { bootstrapDestroyCommand } from '../../../src/cli/commands/bootstrap-destroy.js';
 
 const STATE = 'cdkd/App/us-east-1/state.json';
@@ -211,6 +212,25 @@ describe('cdkd gc re-lists its candidates under the running marker (go-to-k/cdkd
     expect(h.calls.filter((c) => c === 's3:ListObjectsV2Command')).toHaveLength(2);
     expect(h.calls).not.toContain('s3:DeleteObjectsCommand');
     expect(h.calls.at(-1)).toBe('marker:done:"running"');
+  });
+
+  it('keeps a planned image pushed again during the prompt', async () => {
+    h.assetObjects = 0;
+    h.images = 1;
+    h.onMarkerRead = () => {
+      h.uploadedAt = new Date();
+    };
+    await runGc();
+    expect(h.calls.filter((c) => c === 'ecr:DescribeImagesCommand')).toHaveLength(2);
+    expect(h.calls).not.toContain('ecr:BatchDeleteImageCommand');
+    expect(h.calls.at(-1)).toBe('marker:done:"running"');
+  });
+
+  it('never adds a candidate the confirmed plan lacked', () => {
+    const planned = [{ key: 'a' }, { key: 'b' }];
+    const relisted = [{ key: 'b' }, { key: 'c' }];
+    expect(stillCandidates(planned, relisted, (c) => c.key)).toEqual([{ key: 'b' }]);
+    expect(stillCandidates([], relisted, (c) => c.key)).toEqual([]);
   });
 
   it('re-lists only after running is written', async () => {

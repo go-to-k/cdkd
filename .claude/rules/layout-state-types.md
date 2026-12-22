@@ -31,7 +31,7 @@ paths:
   Every write is conditional (`If-None-Match` / `If-Match`, the release
   `If-Match` on the version read); any claim but a first deploy's fresh one
   runs the prefix scan first. `listTopLevelPrefixes`
-  must skip `_cdkd-registry/` and the gc marker's `_cdkd-gc/`. `retained.json` (a destroy's kept resources) is
+  must skip `_cdkd-registry/`. `retained.json` (a destroy's kept resources) is
   a `state.json` sibling that `deleteState` must NOT sweep: it exists to
   outlive the record.
 

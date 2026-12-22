@@ -128,6 +128,8 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
       keys: string[],
       options?: Record<string, unknown>
     ): Promise<void> => {
+      // The gc marker's own purge (go-to-k/cdkd#8870) is not the bootstrap marker's.
+      if (keys.every((k) => k.startsWith('_cdkd-gc/'))) return;
       callLog.push('state:purgeNoncurrentVersions');
       await stateBackendMocks.purgeNoncurrentVersions(keys, options);
     },

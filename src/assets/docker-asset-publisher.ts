@@ -112,8 +112,7 @@ export class DockerAssetPublisher {
     accountId: string,
     region: string,
     localTag: string,
-    ensureRepository = false,
-    onReused?: (found: { repositoryName: string; imageTag: string; region: string }) => void
+    ensureRepository = false
   ): Promise<void> {
     refuseDockerAssetUnderAwsEmulator(asset.displayName || localTag);
     for (const [, dest] of Object.entries(asset.destinations)) {
@@ -134,7 +133,6 @@ export class DockerAssetPublisher {
         }
         if (await this.imageExists(client, repositoryName, imageTag)) {
           this.logger.debug(`Image already exists, skipping: ${ecrUri}`);
-          onReused?.({ repositoryName, imageTag, region: destRegion });
           continue;
         }
 

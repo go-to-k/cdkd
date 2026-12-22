@@ -1,6 +1,7 @@
 /**
- * The cdkd-asset-storage objects and images a deploy found already there and did not upload: a
- * `cdkd gc` that ran in between can delete one before the deploy reads it.
+ * Every cdkd-asset-storage object and image a deploy's stack uses, uploaded or found there: a
+ * `cdkd gc` or `cdkd bootstrap --destroy` that ran meanwhile can delete either before the deploy
+ * reads it.
  */
 import type { AssetManifest } from '../types/assets.js';
 import { publishableFileAssetEntries } from './asset-manifest-loader.js';
@@ -11,16 +12,16 @@ import {
   type AssetRedirectMap,
 } from './asset-redirect.js';
 
-export type ReusedAsset =
+export type UsedAsset =
   | { kind: 'file'; bucket: string; key: string; region: string }
   | { kind: 'image'; repositoryName: string; imageTag: string; region: string };
 
-export class ReusedAssetLedger {
-  /** Local clock, taken before the first asset was looked up. */
+export class UsedAssetLedger {
+  /** Local clock, taken before the first asset was looked up or uploaded. */
   readonly startedAt: number;
   /** Set when `--skip-assets` left every asset unpublished. */
   publishSkipped = false;
-  private readonly byKey = new Map<string, ReusedAsset>();
+  private readonly byKey = new Map<string, UsedAsset>();
   private readonly storage: { assetBucket: string; containerRepo: string };
 
   constructor(storage: { assetBucket: string; containerRepo: string }, now: number = Date.now()) {
@@ -30,12 +31,17 @@ export class ReusedAssetLedger {
 
   noteFile(bucket: string, key: string, region: string): void {
     if (bucket !== this.storage.assetBucket) return;
-    this.byKey.set(`s3:${region}:${bucket}/${key}`, { kind: 'file', bucket, key, region });
+    this.byKey.set(JSON.stringify(['s3', region, bucket, key]), {
+      kind: 'file',
+      bucket,
+      key,
+      region,
+    });
   }
 
   noteImage(repositoryName: string, imageTag: string, region: string): void {
     if (repositoryName !== this.storage.containerRepo) return;
-    this.byKey.set(`ecr:${region}:${repositoryName}:${imageTag}`, {
+    this.byKey.set(JSON.stringify(['ecr', region, repositoryName, imageTag]), {
       kind: 'image',
       repositoryName,
       imageTag,
@@ -43,7 +49,7 @@ export class ReusedAssetLedger {
     });
   }
 
-  get assets(): ReusedAsset[] {
+  get assets(): UsedAsset[] {
     return [...this.byKey.values()];
   }
 
@@ -52,27 +58,27 @@ export class ReusedAssetLedger {
   }
 }
 
-const ledgers = new WeakMap<object, ReusedAssetLedger>();
+const ledgers = new WeakMap<object, UsedAssetLedger>();
 
-export function reusedAssetLedgerFor(
+export function usedAssetLedgerFor(
   stack: object,
   storage: { assetBucket: string; containerRepo: string }
-): ReusedAssetLedger {
+): UsedAssetLedger {
   let ledger = ledgers.get(stack);
   if (ledger === undefined) {
-    ledger = new ReusedAssetLedger(storage);
+    ledger = new UsedAssetLedger(storage);
     ledgers.set(stack, ledger);
   }
   return ledger;
 }
 
-export function reusedAssetLedgerOf(stack: object): ReusedAssetLedger | undefined {
+export function usedAssetLedgerOf(stack: object): UsedAssetLedger | undefined {
   return ledgers.get(stack);
 }
 
-/** `--skip-assets`: every destination the manifest names counts as reused. */
-export function noteUnpublishedManifest(
-  ledger: ReusedAssetLedger,
+/** Every destination the manifest names; only those in the ledger's storage are kept. */
+export function noteManifestAssets(
+  ledger: UsedAssetLedger,
   manifest: AssetManifest,
   options: {
     accountId: string;
@@ -85,7 +91,6 @@ export function noteUnpublishedManifest(
   // The publishers fill placeholders with the deploy region, the destination's own region aside.
   const flat = (value: string, within: string): string =>
     flattenAssetPlaceholders(value, accountId, within);
-  ledger.publishSkipped = true;
   for (const [, raw] of publishableFileAssetEntries(manifest, options.manifestPath)) {
     const asset = redirect ? redirectFileAsset(raw, redirect) : raw;
     for (const dest of Object.values(asset.destinations)) {

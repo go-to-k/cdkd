@@ -3,7 +3,7 @@ import { stampSupersededJournalSegments } from '../../types/state/superseded-jou
 import { maskLegacyTaintedRowOutputs } from '../legacy-row-output-mask.js';
 import { armSignalReceiver, ensureSignalReceiver, settledAfter } from './signal-receiver-run.js';
 import { readRefactorMarker } from '../../state/refactor-marker.js';
-import { readGcMarkersForReuse, settleReusedAssets } from './deploy-flow/reused-assets-check.js';
+import { readGcMarkersForUsedAssets, settleUsedAssets } from './deploy-flow/used-assets-check.js';
 import { seedPersistedNoEchoAttributes } from './noecho.js';
 import {
   pruneStoppedSiblingMembersBestEffort,
@@ -137,11 +137,11 @@ export async function doDeployWithPrefetch(
     const [currentStateData, refactorMarker, gcMarkers] = await Promise.all([
       engine.stateBackend.getState(stackName, engine.stackRegion, { retainBodyText: true }),
       readRefactorMarker(engine.stateBackend),
-      readGcMarkersForReuse(engine),
+      readGcMarkersForUsedAssets(engine),
     ]);
     clock.lap('state load');
-    // Before anything is provisioned: a gc may have deleted an asset this run reused.
-    await settleReusedAssets(engine, gcMarkers);
+    // Before anything is provisioned: a gc may have deleted an asset this run uses.
+    if (gcMarkers !== undefined) await settleUsedAssets(engine, gcMarkers);
     if (stackTagged !== undefined) template = await stackTagged;
     noteDeployStateRecord(currentStateData?.state !== undefined);
     const currentState: StackState = currentStateData?.state ?? {

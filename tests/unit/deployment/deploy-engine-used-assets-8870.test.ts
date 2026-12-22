@@ -1,7 +1,7 @@
 /**
- * go-to-k/cdkd#8870: the deploy engine's wiring of the reused-asset check. The gc marker HEAD runs
+ * go-to-k/cdkd#8870: the deploy engine's wiring of the used-asset check. The gc marker HEAD runs
  * beside the post-lock state read, never after it; a gone asset refuses before any provider call
- * or save; a nested child and a run that reused nothing make no call.
+ * or save; a nested child and a run using no cdkd-storage asset make no call.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
@@ -44,7 +44,7 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
-import { ReusedAssetLedger } from '../../../src/assets/reused-assets.js';
+import { UsedAssetLedger } from '../../../src/assets/used-assets.js';
 import { resetRefactorMarkerReadsForTest } from '../../../src/state/refactor-marker.js';
 import type { DeployEngineOptions } from '../../../src/deployment/deploy-engine/options.js';
 
@@ -83,8 +83,8 @@ const loaded = () => ({
   etag: 'etag-old',
 });
 
-function reused(): ReusedAssetLedger {
-  const l = new ReusedAssetLedger({ assetBucket: 'cdkd-assets', containerRepo: 'cdkd-repo' }, Date.now() - 1000);
+function used(): UsedAssetLedger {
+  const l = new UsedAssetLedger({ assetBucket: 'cdkd-assets', containerRepo: 'cdkd-repo' }, Date.now() - 1000);
   l.noteFile('cdkd-assets', 'code.zip', REGION);
   return l;
 }
@@ -151,7 +151,7 @@ const doneNow = () => ({
   Metadata: { 'cdkd-gc-state': 'done', 'cdkd-gc-heartbeat': String(Date.now()) },
 });
 
-describe('deploy engine: reused-asset check wiring (go-to-k/cdkd#8870)', () => {
+describe('deploy engine: used-asset check wiring (go-to-k/cdkd#8870)', () => {
   it('sends the marker HEAD while the state read is still pending', async () => {
     let headSent!: () => void;
     const sent = new Promise<void>((r) => (headSent = r));
@@ -166,18 +166,18 @@ describe('deploy engine: reused-asset check wiring (go-to-k/cdkd#8870)', () => {
       }
       return loaded();
     });
-    await makeEngine({ reusedAssets: reused() }).deploy(STACK, template);
+    await makeEngine({ usedAssets: used() }).deploy(STACK, template);
     const head = markerHead.mock.calls[0]![0] as HeadObjectCommand;
     expect(head.input.Key).toBe('_cdkd-gc/us-east-1.json');
     expect(provider.update).toHaveBeenCalled();
   });
 
-  it('refuses before any provider call or save when a gc deleted a reused asset', async () => {
+  it('refuses before any provider call or save when a gc deleted an asset the run uses', async () => {
     markerHead.mockResolvedValue(doneNow());
     sdk.assetHead.mockRejectedValue(
       Object.assign(new Error('NotFound'), { name: 'NotFound', $metadata: { httpStatusCode: 404 } })
     );
-    await expect(makeEngine({ reusedAssets: reused() }).deploy(STACK, template)).rejects.toMatchObject({
+    await expect(makeEngine({ usedAssets: used() }).deploy(STACK, template)).rejects.toMatchObject({
       code: 'ASSET_DELETED_BY_GC',
     });
     for (const fn of Object.values(provider)) expect(fn).not.toHaveBeenCalled();
@@ -186,14 +186,14 @@ describe('deploy engine: reused-asset check wiring (go-to-k/cdkd#8870)', () => {
 
   it('deploys when the re-checked assets are still there', async () => {
     markerHead.mockResolvedValue(doneNow());
-    await makeEngine({ reusedAssets: reused() }).deploy(STACK, template);
+    await makeEngine({ usedAssets: used() }).deploy(STACK, template);
     expect(sdk.assetHead).toHaveBeenCalledTimes(1);
     expect(provider.update).toHaveBeenCalled();
   });
 
   it.each([
-    ['a run that reused nothing', {}],
-    ['a nested child', { reusedAssets: reused(), parentStackInfo: { parentStack: 'P', parentLogicalId: 'C', parentRegion: REGION }, parameters: {} }],
+    ['a run using no cdkd-storage asset', {}],
+    ['a nested child', { usedAssets: used(), parentStackInfo: { parentStack: 'P', parentLogicalId: 'C', parentRegion: REGION }, parameters: {} }],
   ])('makes no marker call for %s', async (_label, options) => {
     markerHead.mockResolvedValue(doneNow());
     sdk.assetHead.mockRejectedValue(new Error('must not be called'));

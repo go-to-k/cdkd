@@ -89,7 +89,7 @@ BUG_CONFIGS="$BUG_CONFIGS band-recreate/B-prefix:NoRegrownDetector"
 # gc-scan/CdkdGcScan.tla (#8864, #8870).
 CI_CONFIGS="$CI_CONFIGS gc-scan/S gc-scan/R"
 BUG_CONFIGS="$BUG_CONFIGS gc-scan/S-prefix:NoLiveAssetDeleted gc-scan/J-prefix:NoLiveAssetDeleted"
-BUG_CONFIGS="$BUG_CONFIGS gc-scan/R-relist-prefix:ReusedAssetKept gc-scan/R-check-prefix:ReusedAssetKept gc-scan/R-cond-prefix:ReusedAssetKept gc-scan/R-refresh-prefix:ReusedAssetKept"
+BUG_CONFIGS="$BUG_CONFIGS gc-scan/R-relist-prefix:ReusedAssetKept gc-scan/R-check-prefix:ReusedAssetKept gc-scan/R-cond-prefix:ReusedAssetKept"
 # failed-update-revert/CdkdFailedUpdateRevert.tla (#8642).
 CI_CONFIGS="$CI_CONFIGS failed-update-revert/FR failed-update-revert/FR-revert-failed"
 BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful failed-update-revert/FR-stop-prefix:RunsAfterFailedUpdate failed-update-revert/FR-refusal-prefix:NextDeployConverges failed-update-revert/FR-legacy-prefix:NextDeployConverges"

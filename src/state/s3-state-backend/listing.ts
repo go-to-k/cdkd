@@ -43,7 +43,6 @@ import {
   isConditionFailure,
   isNoSuchKey,
 } from './shared.js';
-import { GC_MARKER_ROOT } from '../gc-marker.js';
 
 /**
  * The `deployments/` segment every stack/region's event history sits under
@@ -194,8 +193,8 @@ export async function listTopLevelPrefixes(this: S3StateBackend): Promise<string
         continue;
       }
       if (decoded === undefined || !decoded.endsWith('/')) continue;
-      // The registry's and the gc marker's roots are no state prefix (go-to-k/cdkd#4705).
-      if (decoded === `${REGISTRY_ROOT}/` || decoded === `${GC_MARKER_ROOT}/`) continue;
+      // The registry's own root is no state prefix (go-to-k/cdkd#4705).
+      if (decoded === `${REGISTRY_ROOT}/`) continue;
       out.push(decoded.slice(0, -1));
     }
     continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;

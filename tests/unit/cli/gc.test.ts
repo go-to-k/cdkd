@@ -15,6 +15,7 @@ const { mockS3Send, mockStsSend, mockEcrSend, mockQuestion, stateBackendMocks, l
       // own matrix lives in `gc-custom-resource-responses.test.ts`.
       listRawObjects: vi.fn(),
       deleteRawObjects: vi.fn(),
+      purgeNoncurrentVersions: vi.fn(async () => undefined),
     },
     // Hoisted rather than created per `getLogger()` call so what gc PRINTS is
     // assertable: the not-opted-in message is the whole user-visible outcome of

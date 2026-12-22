@@ -170,9 +170,7 @@ describe('addStacksToWorkGraph: LegacyStackSynthesizer assets', () => {
       '123456789012',
       'us-east-1',
       'cdkd-asset-img',
-      true,
-      // go-to-k/cdkd#8870: records an image found already there as reused.
-      expect.any(Function)
+      true
     );
   });
 

@@ -1,19 +1,18 @@
 /**
  * The per-region record of a `cdkd gc` / `cdkd bootstrap --destroy` deletion window in the state
- * bucket. A deploy that reused an asset it did not upload reads it after taking its stack lock.
+ * bucket. A deploy that uses cdkd asset storage reads it after taking its stack lock.
  */
 import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import type { S3StateBackend } from './s3-state-backend.js';
 import { isConditionFailure, isNoSuchKey } from './s3-state-backend/shared.js';
 
-/** Outside every state prefix; `listTopLevelPrefixes` skips it. */
+/** Outside every state prefix. */
 export const GC_MARKER_ROOT = '_cdkd-gc';
 
-/** A `running` marker whose heartbeat is older than this belongs to a run that died. */
+/** A `running` marker not rewritten for this long belongs to a run that died. */
 export const GC_MARKER_TTL_MS = 5 * 60 * 1000;
 
-/** Well under the TTL, so a live run never looks dead to a reader with a skewed clock. */
 export const GC_HEARTBEAT_INTERVAL_MS = 60 * 1000;
 
 export type GcMarkerState = 'running' | 'done';
@@ -21,14 +20,20 @@ export type GcMarkerState = 'running' | 'done';
 export interface GcMarkerFields {
   state: GcMarkerState;
   runId: string;
-  /** Epoch ms on the writer's clock. */
+  /** Epoch ms on the writer's clock; informational, never compared. */
   heartbeatMs: number;
 }
 
-export interface GcMarker extends GcMarkerFields {
+export interface GcMarker {
+  state: GcMarkerState;
+  runId: string;
   etag: string;
-  /** Epoch ms on S3's clock. */
+  /** S3's clock: every heartbeat rewrites the object. */
   lastModifiedMs: number;
+  /** S3's clock at this read (the response `Date`), else the local clock. */
+  serverNowMs: number;
+  /** `serverNowMs` minus the local clock at this read. */
+  clockOffsetMs: number;
 }
 
 export type GcMarkerBackend = Pick<
@@ -44,28 +49,43 @@ export function gcMarkerKey(region: string): string {
   return `${GC_MARKER_ROOT}/${canonicalizeRegion(region)}.json`;
 }
 
-export function isFreshRunning(marker: GcMarker | null, nowMs: number): boolean {
-  return marker?.state === 'running' && nowMs - marker.heartbeatMs < GC_MARKER_TTL_MS;
+/** Compares S3 times only. A LastModified ahead of S3's own clock counts as fresh just now. */
+export function isFreshRunning(marker: GcMarker | null): boolean {
+  if (marker?.state !== 'running') return false;
+  return Math.max(0, marker.serverNowMs - marker.lastModifiedMs) < GC_MARKER_TTL_MS;
 }
 
 /**
- * HEAD only: the fields live in metadata. A marker whose metadata is not a well-formed `running`
- * reads as `done`, which every reader treats as "a window may have closed at LastModified".
+ * HEAD only: the fields live in metadata. A marker whose metadata is not `running` reads as `done`,
+ * which every reader treats as "a window may have closed at LastModified".
  */
 export async function readGcMarker(
   backend: GcMarkerBackend,
   region: string
 ): Promise<GcMarker | null> {
   await backend.ensureClientForBucket();
+  const command = new HeadObjectCommand({
+    Bucket: backend.config.bucket,
+    ...(await backend.ownerParam()),
+    Key: gcMarkerKey(region),
+  });
+  let serverDate: number | undefined;
+  command.middlewareStack.add(
+    (next) => async (args) => {
+      const result = await next(args);
+      const date = (result.response as { headers?: Record<string, string> } | undefined)?.headers?.[
+        'date'
+      ];
+      const parsed = date === undefined ? NaN : Date.parse(date);
+      if (Number.isFinite(parsed)) serverDate = parsed;
+      return result;
+    },
+    { step: 'deserialize', name: 'cdkdGcMarkerServerDate' }
+  );
+  const localNow = Date.now();
   let response;
   try {
-    response = await backend.s3Client.send(
-      new HeadObjectCommand({
-        Bucket: backend.config.bucket,
-        ...(await backend.ownerParam()),
-        Key: gcMarkerKey(region),
-      })
-    );
+    response = await backend.s3Client.send(command);
   } catch (error) {
     const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
     if (isNoSuchKey(error) || (error as { name?: string }).name === 'NotFound' || status === 404) {
@@ -73,16 +93,15 @@ export async function readGcMarker(
     }
     throw error;
   }
+  const serverNowMs = serverDate ?? localNow;
   const meta = response.Metadata ?? {};
-  const heartbeatMs = Number(meta[META_HEARTBEAT]);
-  const lastModifiedMs = response.LastModified?.getTime() ?? Date.now();
-  const running = meta[META_STATE] === 'running' && Number.isFinite(heartbeatMs);
   return {
-    state: running ? 'running' : 'done',
+    state: meta[META_STATE] === 'running' ? 'running' : 'done',
     runId: meta[META_RUN_ID] ?? '',
-    heartbeatMs: Number.isFinite(heartbeatMs) ? heartbeatMs : lastModifiedMs,
     etag: response.ETag ?? '',
-    lastModifiedMs,
+    lastModifiedMs: response.LastModified?.getTime() ?? serverNowMs,
+    serverNowMs,
+    clockOffsetMs: serverNowMs - localNow,
   };
 }
 
