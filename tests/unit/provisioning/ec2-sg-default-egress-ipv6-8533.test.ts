@@ -45,6 +45,8 @@ vi.mock('../../../src/utils/logger.js', () => ({
 }));
 
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { stripSiblingOwnedParentMembers } from '../../../src/provisioning/sibling-owned-members.js';
 import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
 
 const TYPE = 'AWS::EC2::SecurityGroup';
@@ -207,6 +209,11 @@ const SHAPES: Record<string, Array<Record<string, unknown>> | undefined> = {
       Description: 'Allow all outbound ipv6 traffic by default',
       IpProtocol: '-1',
     },
+  ],
+  // aws-cdk-lib `allowAllOutbound: true` plus `addEgressRule(Peer.anyIpv6(), Port.tcp(443))`
+  cdkAllowAllNarrowIpv6: [
+    { CidrIp: '0.0.0.0/0', Description: 'Allow all outbound traffic by default', IpProtocol: '-1' },
+    { CidrIpv6: '::/0', Description: 'https', FromPort: 443, IpProtocol: 'tcp', ToPort: 443 },
   ],
   exactIpv4Default: [{ IpProtocol: '-1', CidrIp: '0.0.0.0/0' }],
   exactIpv6Default: [{ IpProtocol: '-1', CidrIpv6: '::/0' }],
@@ -459,12 +466,20 @@ describe('a baseline an earlier cdkd captured holding the ::/0 default (go-to-k/
     return { paths: (outcomes[0]!.changes ?? []).map((c) => c.path), physicalId, properties };
   };
 
-  it.each(['cdkNoTraffic', 'cdkAllowAll', 'httpsOnly', 'exactIpv4Default'])(
+  it.each(['cdkNoTraffic', 'httpsOnly', 'cdkAllowAllNarrowIpv6'])(
     '%s: the ::/0 default in baseline and live is reported',
     async (shape) => {
       expect((await driftWithBaseline(shape, [IPV6_DEFAULT])).paths).toContain(
         'SecurityGroupEgress'
       );
+    }
+  );
+
+  // A record refreshed after AWS added the rule looks the same as the one an earlier cdkd left.
+  it.each(['cdkAllowAll', 'exactIpv4Default'])(
+    '%s (allows all IPv4): the ::/0 default in baseline and live reads clean',
+    async (shape) => {
+      expect((await driftWithBaseline(shape, [IPV6_DEFAULT])).paths).toEqual([]);
     }
   );
 
@@ -565,5 +580,133 @@ describe('a drift revert of an emptied group (go-to-k/cdkd#8631)', () => {
     });
     expect(fake.calls.filter((c) => c.startsWith('revoke'))).toEqual([]);
     expect(live(physicalId)).toEqual(expected('undeclared', vpcIpv6));
+  });
+});
+
+describe('an IPv6 block the VPC gains after the group was recorded (go-to-k/cdkd#8911)', () => {
+  type Bag = Record<string, unknown>;
+  const strip = (b: Bag, a: Bag, p: Bag) =>
+    stripSiblingOwnedParentMembers(TYPE, 'sg-1', b, a, p, undefined);
+  const pairs = {
+    sdk: (b: Bag, a: Bag, p: Bag) => {
+      const own = strip(b, a, p);
+      return provider.canonicalizeDriftPair!(TYPE, own.baseline, own.aws, p);
+    },
+    cc: (b: Bag, a: Bag, p: Bag) => {
+      const own = strip(b, a, p);
+      return new CloudControlProvider().canonicalizeDriftPair(TYPE, own.baseline, own.aws, p);
+    },
+  };
+  const PORT_22: Entry = { p: 'tcp', f: 22, t: 22, v4: '10.0.0.0/8' };
+
+  /** Record the group in an IPv4 VPC, associate the block, then change egress outside cdkd. */
+  const recorded = async (
+    shape: string,
+    outside: (egress: Entry[]) => Entry[] = (e) => e
+  ): Promise<{ id: string; properties: Bag; baseline: Bag; aws: Bag }> => {
+    use(false, 'answers');
+    const properties = bag(shape);
+    const { physicalId: id } = await provider.create('Sg', TYPE, properties);
+    const read = async () => (await provider.readCurrentState(id, 'Sg', TYPE, properties)) as Bag;
+    const baseline = await read();
+    fake.associateIpv6();
+    fake.groups.set(id, outside(fake.groups.get(id)!));
+    return { id, properties, baseline, aws: await read() };
+  };
+  const egress = (b: Bag): string[] =>
+    (b['SecurityGroupEgress'] as unknown[]).map((r) => JSON.stringify(r)).sort();
+  const cases = SHAPE_NAMES.filter((shape) => shape !== 'cdkAllowAllNarrowIpv6').flatMap((shape) =>
+    (['sdk', 'cc'] as const).map((route) => ({ shape, route }))
+  );
+
+  it.each(cases)('$shape on $route: the rule AWS added is not drift', async ({ shape, route }) => {
+    const { properties, baseline, aws } = await recorded(shape);
+    const pair = await pairs[route](baseline, aws, properties);
+    expect(egress(pair.baseline)).toEqual(egress(pair.aws));
+    const again = await pairs[route](pair.baseline, pair.aws, properties);
+    expect(again.baseline).toEqual(pair.baseline);
+  });
+
+  it.each(cases)(
+    '$shape on $route: another rule added outside cdkd is drift, and its revert keeps ::/0',
+    async ({ shape, route }) => {
+      const before = await recorded(shape);
+      const want = live(before.id);
+      const { id, properties, baseline, aws } = await recorded(shape, (e) => [...e, PORT_22]);
+      const pair = await pairs[route](baseline, aws, properties);
+      expect(egress(pair.baseline)).not.toEqual(egress(pair.aws));
+      await provider.update('Sg', id, TYPE, pair.baseline, aws, {
+        desiredFromAwsReadback: true,
+      } as never);
+      expect(live(id)).toEqual(want);
+    }
+  );
+
+  it.each(cases.filter(({ shape }) => ['undeclared', 'empty', 'cdkAllowAll'].includes(shape)))(
+    '$shape on $route: a described ::/0 rule is still drift',
+    async ({ shape, route }) => {
+      const { properties, baseline, aws } = await recorded(shape, (e) =>
+        e.map((r) => (r.v6 === undefined ? r : { ...r, d: 'ops' }))
+      );
+      const pair = await pairs[route](baseline, aws, properties);
+      expect(egress(pair.baseline)).not.toEqual(egress(pair.aws));
+    }
+  );
+
+  it.each(['sdk', 'cc'] as const)(
+    'a template limiting IPv6 egress on %s: the rule AWS added is drift, and its revert removes it',
+    async (route) => {
+      const { id, properties, baseline, aws } = await recorded('cdkAllowAllNarrowIpv6');
+      expect(live(id)).toContain(render(IPV6_DEFAULT));
+      const pair = await pairs[route](baseline, aws, properties);
+      expect(pair.baseline).toEqual(baseline);
+      await provider.update('Sg', id, TYPE, pair.baseline, aws, {
+        desiredFromAwsReadback: true,
+      } as never);
+      expect(live(id)).toEqual(expected('cdkAllowAllNarrowIpv6', true));
+    }
+  );
+
+  it.each([
+    { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' },
+    '***',
+    [
+      { IpProtocol: '-1', CidrIp: '0.0.0.0/0' },
+      { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, DestinationPrefixListId: 'pl-1' },
+    ],
+  ])(
+    'a declaration that is no list, or limits egress by a prefix list (%j), keeps ::/0 reported',
+    async (declared) => {
+      const { baseline, aws } = await recorded('undeclared');
+      const pair = await pairs.sdk(baseline, aws, {
+        SecurityGroupEgress: declared,
+      });
+      expect(pair.baseline).toEqual(baseline);
+    }
+  );
+
+  it.each(['cdkNoTraffic', 'httpsOnly'])(
+    '%s: a ::/0 rule added outside cdkd is still drift, and its revert removes it',
+    async (shape) => {
+      for (const route of ['sdk', 'cc'] as const) {
+        const { id, properties, baseline, aws } = await recorded(shape, (e) => [
+          ...e,
+          { ...IPV6_DEFAULT },
+        ]);
+        const pair = await pairs[route](baseline, aws, properties);
+        expect(egress(pair.baseline)).not.toEqual(egress(pair.aws));
+        await provider.update('Sg', id, TYPE, pair.baseline, aws, {
+          desiredFromAwsReadback: true,
+        } as never);
+        expect(live(id)).toEqual(expected(shape, false));
+      }
+    }
+  );
+
+  it('a recorded ::/0 rule someone removed is still drift', async () => {
+    const { properties, aws } = await recorded('undeclared');
+    const { baseline } = await recorded('undeclared');
+    const pair = await pairs.sdk(aws, baseline, properties);
+    expect(egress(pair.baseline)).not.toEqual(egress(pair.aws));
   });
 });

@@ -153,6 +153,7 @@ describe('an in-place update never replaces a recorded identity id (go-to-k/cdkd
 
   it('keepRecordedIdentity covers every listed type', () => {
     expect(Object.keys(SURVIVOR_IDENTITY_ATTRIBUTES).sort()).toEqual([
+      'AWS::DynamoDB::GlobalTable',
       'AWS::DynamoDB::Table',
       'AWS::ECR::Repository',
       'AWS::IAM::Group',

@@ -29,6 +29,7 @@ import {
 } from './sns-subscription/attribute-plan.js';
 import { confirmTopicMembership } from './sns-subscription/topic-membership.js';
 import { readSubscriptionAbsence } from './sns-subscription/absence.js';
+import { childLeftToInlineParent } from '../inline-parent-child-delete.js';
 import { SNS_SUBSCRIPTION_READBACK_KEYS } from './sns-subscription/readback-keys.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
 import type {
@@ -443,7 +444,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     logicalId: string,
     physicalId: string,
     resourceType: string,
-    _properties?: Record<string, unknown>,
+    properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
     const mask = maskerOrIdentity(context?.maskSecrets);
@@ -467,6 +468,18 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       );
       return;
     }
+    const handedOver = await childLeftToInlineParent(
+      {
+        resourceType,
+        logicalId,
+        physicalId,
+        clients: { sns: (use) => use(this.snsClient), ec2: async () => getAwsClients().ec2 },
+        logger: this.logger,
+      },
+      properties,
+      context?.recreatedAs
+    );
+    if (handedOver !== undefined) return handedOver;
 
     try {
       await this.snsClient.send(

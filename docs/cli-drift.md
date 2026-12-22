@@ -418,7 +418,10 @@ declare the allow-all rule; CloudFormation revokes it there.
 A stack deployed before cdkd revoked the rule still holds it. When the group's
 snapshot lists the rule, a deploy warns, drift reports it, and `--revert` revokes
 it. A stack without a snapshot (`--no-capture-observed-state`) gets neither: run
-`cdkd state refresh-observed --yes` first.
+`cdkd state refresh-observed --yes` first. A leftover `::/0` rule gets neither on
+a group whose separate rules allow all IPv4 egress and name no IPv6 range, prefix
+list or ICMPv6, because AWS adds that rule there itself
+([what is not reported as drift](cli-drift-not-compared.md#what-is-not-reported-as-drift)).
 
 While a separate rule's address is a secret or `NoEcho` value and the group's
 snapshot lists no egress rule, drift does not compare the group's egress, so an

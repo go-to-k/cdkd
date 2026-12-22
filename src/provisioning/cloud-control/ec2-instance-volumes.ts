@@ -13,7 +13,8 @@ export async function withUndeclaredInstanceVolumesKept(
   properties: Bag,
   previousProperties: Bag,
   live: Pick<UpdateLiveModel, 'readRequired'>,
-  desiredFromAwsReadback = false
+  desiredFromAwsReadback = false,
+  heldByAttachment: (volumeId: unknown) => boolean = () => false
 ): Promise<Bag> {
   const desired = properties['Volumes'];
   const previous = previousProperties['Volumes'];
@@ -28,7 +29,11 @@ export async function withUndeclaredInstanceVolumesKept(
   const desiredEntries = entries(desired);
   const kept = entries(model?.['Volumes']).filter(
     (read) =>
-      !declared.some((d) => d['Device'] === read['Device'] && d['VolumeId'] === read['VolumeId']) &&
+      (!declared.some(
+        (d) => d['Device'] === read['Device'] && d['VolumeId'] === read['VolumeId']
+      ) ||
+        (heldByAttachment(read['VolumeId']) &&
+          !desiredEntries.some((d) => d['VolumeId'] === read['VolumeId']))) &&
       !desiredEntries.some((d) => d['Device'] === read['Device'])
   );
   if (kept.length === 0) return properties;
