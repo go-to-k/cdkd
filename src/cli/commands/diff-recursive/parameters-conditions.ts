@@ -45,6 +45,16 @@ export function collectRefTargets(value: unknown, refs: Set<string>): void {
   for (const nested of Object.values(obj)) collectRefTargets(nested, refs);
 }
 
+/** The text of every `Fn::Sub` in `value`. */
+function substitutionText(value: unknown): string {
+  if (!value || typeof value !== 'object') return '';
+  return Object.entries(value)
+    .map(([key, nested]) =>
+      key === 'Fn::Sub' ? (JSON.stringify(nested) ?? '') : substitutionText(nested)
+    )
+    .join('\n');
+}
+
 function collectConditionTargets(value: unknown, names: Set<string>): void {
   if (Array.isArray(value)) {
     for (const element of value) collectConditionTargets(element, names);
@@ -78,7 +88,7 @@ function unknownConditionNames(
     collectRefTargets(definition, parameterRefs);
     for (const ref of parser.extractReferences(definition)) parameterRefs.add(ref);
     // The parser skips a pseudo parameter inside an `Fn::Sub`.
-    const text = JSON.stringify(definition) ?? '';
+    const text = substitutionText(definition);
     const readsUnknown = [...unknownParameterNames].some(
       (ref) => parameterRefs.has(ref) || (ref.startsWith('AWS::') && text.includes(`\${${ref}}`))
     );
@@ -186,6 +196,7 @@ export async function bindParametersAndConditions({
           type.startsWith(SSM_VALUE_PARAMETER_PREFIX) &&
           typeof path === 'string' &&
           !Object.hasOwn(userParameters, name) &&
+          parentUnresolvedParameters?.has(name) !== true &&
           // CDK declares an unread BootstrapVersion in every stack; spare those the scan.
           (referencedNames ??= collectReferencedParameterNames(template)).has(name) &&
           mayWriteSsm?.(path) === true

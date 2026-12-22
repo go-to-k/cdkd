@@ -89,6 +89,11 @@ const REFUSED: Record<RefusalId, Record<string, unknown>[]> = {
       Resources: { T: topic() },
       Outputs: { O: { Value: { 'Fn::If': ['C', { Ref: 'AWS::NoValue' }, 'x'] } } },
     },
+    {
+      Conditions: { C: equals('${AWS::StackId}', '${AWS::StackId}') },
+      Resources: { T: topic() },
+      Outputs: { O: { Value: { 'Fn::If': ['C', { Ref: 'AWS::NoValue' }, 'x'] } } },
+    },
   ],
   'parameter-constraints': [
     {
@@ -502,6 +507,21 @@ describe('an SSM parameter this run may write before the stack binds is no refus
       true,
     ],
     'the unslashed spelling of the name': [parameter({ Name: 'gone' }), true],
+    'the unslashed name on a resource that writes none': [topic({ DisplayName: 'gone' }), false],
+    'the name in the environment of a custom resource handler': [
+      {
+        Type: 'AWS::Lambda::Function',
+        Properties: { Environment: { Variables: { PARAM: '/gone' } } },
+      },
+      true,
+    ],
+    'the unslashed name in the environment of such a handler': [
+      {
+        Type: 'AWS::Lambda::Function',
+        Properties: { Environment: { Variables: { PARAM: 'gone' } } },
+      },
+      true,
+    ],
     'a longer name': [parameter({ Name: '/gone-away' }), false],
     'another name': [parameter({ Name: '/other' }), false],
     'a generated name': [parameter({}), false],
@@ -535,6 +555,15 @@ describe('an SSM parameter this run may write before the stack binds is no refus
       Resources: { T: topic({ DisplayName: { Ref: 'P' } }) },
     });
     expect((await diff(template, { mayWriteSsm: () => true })).blocking).toHaveLength(1);
+  });
+
+  it('judges no constraint by the default of one the parent supplies on deploy', async () => {
+    const template = as({
+      Parameters: { P: { Type: SSM, Default: '/gone', AllowedValues: ['/good'] } },
+      Resources: { T: topic({ DisplayName: { Ref: 'P' } }) },
+    });
+    const options = { mayWriteSsm: () => true, parentUnresolvedParameters: new Set(['P']) };
+    expect((await diff(template, options)).blocking).toEqual([]);
   });
 
   it('counts templates it cannot read as writers', () => {
