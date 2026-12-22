@@ -239,7 +239,7 @@ describe('a concurrent resolution drains every part before a rejection surfaces 
       () => undefined,
       (reason: unknown) => reason
     );
-    expect((error as Error).message).toBe(`refused ${FAIL_ID}`);
+    expect((error as Error).message).toContain(`refused ${FAIL_ID}`);
     expect(control.events).toEqual([`reject:${FAIL_ID}`, `reject:${FAIL_LATE_ID}`]);
   });
 
@@ -748,7 +748,7 @@ describe('a concurrent resolution drains every part before a rejection surfaces 
       () => undefined,
       (reason: unknown) => reason
     );
-    expect((error as Error).message, 'the earlier, deeper failure is the one reported').toBe(
+    expect((error as Error).message, 'the earlier, deeper failure is the one reported').toContain(
       `refused ${FAIL_DEEP_ID}`
     );
     expect(control.events, 'deep rejects, shallow rejects, then the held sibling records').toEqual([
@@ -817,7 +817,7 @@ describe('a concurrent resolution drains every part before a rejection surfaces 
       () => undefined,
       (reason: unknown) => reason
     );
-    expect((error as Error).message, 'the earliest failure, two levels down').toBe(
+    expect((error as Error).message, 'the earliest failure, two levels down').toContain(
       `refused ${FAIL_DEEP_ID}`
     );
     expect(control.events).toEqual([

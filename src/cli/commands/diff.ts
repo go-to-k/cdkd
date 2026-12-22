@@ -38,7 +38,10 @@ import {
   createLazyAssetModeContext,
   rewriteTemplateAssetReferences,
 } from '../../assets/asset-redirect.js';
-import { createLegacyAssetParameterBinder } from '../../assets/legacy-synthesizer-assets.js';
+import {
+  createLegacyAssetParameterBinder,
+  legacyAssetParameterNames,
+} from '../../assets/legacy-synthesizer-assets.js';
 import { setAwsClients, AwsClients, runWithStackAwsClients } from '../../utils/aws-clients.js';
 import { applyRoleArnIfSet } from '../../utils/role-arn.js';
 import {
@@ -491,9 +494,11 @@ async function runDiff(
       logger.info(`\nCalculating diff for stack: ${shownName}`);
       const stackRegion = await regionForStack(stackInfo.stackName, stackInfo.region);
       const assetRedirect = await resolveAssetRedirect(stackInfo.assetManifestPath, stackRegion);
+      let deployBoundParameters: ReadonlySet<string> | undefined;
       try {
         await bindLegacyAssets(stackInfo, stackRegion);
       } catch (error) {
+        deployBoundParameters = legacyAssetParameterNames(stackInfo);
         logger.warn(
           safeMsg`Could not bind the LegacyStackSynthesizer asset parameters of stack ${stackInfo.stackName}, ` +
             safeMsg`so values built from them show as unresolved: ${error instanceof Error ? error.message : String(error)}`
@@ -537,6 +542,7 @@ async function runDiff(
             }),
           },
           ...(assetRedirect && { assetRedirect }),
+          ...(deployBoundParameters && { parentUnresolvedParameters: deployBoundParameters }),
           ...(options.cfnFallback === false && { cfnFallback: false }),
           ...(resolveUpdatePolicy(options.updatePolicy) === true && { updatePolicy: true }),
           ...(replaceResources && { replaceResources: replaceResources.logicalIds }),

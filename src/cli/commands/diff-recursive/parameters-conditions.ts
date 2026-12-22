@@ -28,7 +28,7 @@ import { logger } from './logger.js';
 import { STABLE_PSEUDO_PARAMETERS } from './trust.js';
 import { previewBindingRefusals } from './binding-refusals.js';
 import { isMarkedNonRetryable } from '../../../deployment/retryable-errors.js';
-import { carriesSecretMask } from '../../../deployment/secret-redaction.js';
+import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { isSelectOutOfBounds } from '../../../deployment/intrinsic-resolver/string-functions.js';
 
@@ -330,7 +330,7 @@ export async function bindParametersAndConditions({
       ...tokenParameterNames,
       ...(parentUnresolvedParameters ?? []),
       ...Object.entries(parameters ?? {})
-        .filter(([name, value]) => !Object.hasOwn(userParameters, name) || carriesSecretMask(value))
+        .filter(([name, value]) => !Object.hasOwn(userParameters, name) || holdsMaskLeaf(value))
         .map(([name]) => name),
     ]);
     refusals.push(

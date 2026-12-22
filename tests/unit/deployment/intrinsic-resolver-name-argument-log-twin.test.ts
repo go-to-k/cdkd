@@ -3095,6 +3095,14 @@ describe('go-to-k/cdkd#3171: SDK text quoting a name assembled around a sub-floo
     return outcome as Error;
   }
 
+  const missingParameter = (name: string): string =>
+    `Dynamic reference: SSM parameter '${name}' is missing in region us-east-1. ` +
+    'Create it there, or fix the {{resolve:ssm:...}} reference.';
+  const missingSecret = (answer: string): string =>
+    "Dynamic reference: secret 'other', or the version the reference asks for, is missing in " +
+    'region us-east-1. Create it there, or fix the {{resolve:secretsmanager:...}} reference. ' +
+    `AWS answered: ${answer}`;
+
   /** The rejection's message, stack and every cause link: what `formatError` can reach. */
   function everyTextOf(error: Error): string[] {
     const out: string[] = [];
@@ -3111,15 +3119,15 @@ describe('go-to-k/cdkd#3171: SDK text quoting a name assembled around a sub-floo
   describe('the SSM lookup', () => {
     it('the rejection re-thrown out of the lookup', async () => {
       const error = await rejectionOf(inline('{{resolve:ssm:missing-${P}}}'));
-      expect(error.message).toBe('ParameterNotFound: missing-***');
+      expect(error.message).toBe(missingParameter('missing-***'));
       // The CLONE keeps the class the classifiers and the renderers read.
-      expect(error.name).toBe('ParameterNotFound');
+      expect((error.cause as Error).name).toBe('ParameterNotFound');
       expectNowhere(`missing-${PIN}`, ...everyTextOf(error));
     });
 
     it('CONTROL: an unrecorded name in the rejection prints verbatim', async () => {
       const error = await rejectionOf(inlinePlain('{{resolve:ssm:missing-${P}}}'));
-      expect(error.message).toBe(`ParameterNotFound: missing-${UNRECORDED}`);
+      expect(error.message).toBe(missingParameter(`missing-${UNRECORDED}`));
     });
 
     it('the per-attempt retry line of a throttled lookup, which is still retried', async () => {
@@ -3127,7 +3135,7 @@ describe('go-to-k/cdkd#3171: SDK text quoting a name assembled around a sub-floo
       const error = await rejectionOf(inline('{{resolve:ssm:missing-${P}}}'));
       // The retry HAPPENED: only the second attempt answers `ParameterNotFound`.
       expect(lookupBehaviour.ssmThrottles).toBe(0);
-      expect(error.message).toBe('ParameterNotFound: missing-***');
+      expect(error.message).toBe(missingParameter('missing-***'));
       const retries = everyLine().filter((l) => l.includes('Retrying ssm:'));
       expect(retries).toHaveLength(1);
       // `retry.ts`'s indent survives the mask, which trims.
@@ -3207,7 +3215,9 @@ describe('go-to-k/cdkd#3171: SDK text quoting a name assembled around a sub-floo
         `{{resolve:secretsmanager:other:SecretString:pin:stage-${PIN}}}`
       );
       expect(error.message).toBe(
-        "Secrets Manager can't find the specified secret value for staging label: stage-***"
+        missingSecret(
+          "Secrets Manager can't find the specified secret value for staging label: stage-***"
+        )
       );
       expectNowhere(`stage-${PIN}`, ...everyTextOf(error));
     });
@@ -3217,7 +3227,9 @@ describe('go-to-k/cdkd#3171: SDK text quoting a name assembled around a sub-floo
         inlinePlain('{{resolve:secretsmanager:other:SecretString:pin:stage-${P}}}')
       );
       expect(error.message).toBe(
-        `Secrets Manager can't find the specified secret value for staging label: stage-${UNRECORDED}`
+        missingSecret(
+          `Secrets Manager can't find the specified secret value for staging label: stage-${UNRECORDED}`
+        )
       );
     });
 
@@ -3227,7 +3239,7 @@ describe('go-to-k/cdkd#3171: SDK text quoting a name assembled around a sub-floo
         `{{resolve:secretsmanager:other:SecretString:pin::ver-${PIN}}}`
       );
       expect(error.message).toBe(
-        "Secrets Manager can't find the specified secret value for VersionId: ver-***"
+        missingSecret("Secrets Manager can't find the specified secret value for VersionId: ver-***")
       );
       expectNowhere(`ver-${PIN}`, ...everyTextOf(error));
     });
@@ -3266,7 +3278,9 @@ describe('go-to-k/cdkd#3171: SDK text quoting a name assembled around a sub-floo
         inlinePlain('{{resolve:secretsmanager:other:SecretString:pin::ver-${P}}}')
       );
       expect(error.message).toBe(
-        `Secrets Manager can't find the specified secret value for VersionId: ver-${UNRECORDED}`
+        missingSecret(
+          `Secrets Manager can't find the specified secret value for VersionId: ver-${UNRECORDED}`
+        )
       );
     });
   });

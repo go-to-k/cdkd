@@ -24,10 +24,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 
 cd "$(dirname "$0")"
+. ../s3-versions.sh
 
 STACK="CdkdSsmTypedParameterNotFoundExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 # Must match PARAMETER_PATH in lib/ssm-typed-parameter-not-found-stack.ts.
 PARAM_PATH="/cdkd-integ-6380/topic-display-name"
 PARAM_VALUE="cdkd-6380-display-name"
@@ -60,6 +62,7 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
   fi
   if [ -n "${DEPLOY_LOG:-}" ]; then
     rm -f "${DEPLOY_LOG}"
@@ -199,5 +202,8 @@ echo "    OK: cdkd state removed"
 aws ssm delete-parameter --name "${PARAM_PATH}" --region "${REGION}" >/dev/null
 assert_gone "${PARAM_PATH} still exists after the run" aws ssm get-parameter --name "${PARAM_PATH}" --region "${REGION}"
 echo "    OK: ${PARAM_PATH} deleted"
+
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "ssm-typed-parameter-not-found state teardown"
 
 echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it (#8903); a missing dynamic reference names itself (#8904), all phases passed"
