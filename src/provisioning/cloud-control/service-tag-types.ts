@@ -50,8 +50,8 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       wayOut:
         'To change another property, replace the environment: declare a DomainPrefix that starts with a ' +
         'lowercase letter and a new EnvironmentName, and deploy with --force-stateful-recreation. This ' +
-        "deletes the environment. The new one has another ARN and starts without the old one's evidence, " +
-        'assessments, projects, connections and permission sets.',
+        'deletes the old environment, unless its UpdateReplacePolicy is Retain. The new one has another ARN ' +
+        "and starts without the old one's evidence, assessments, projects, connections and permission sets.",
       open: async (region, resourceArn) => {
         const { AssuranceClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-assurance');

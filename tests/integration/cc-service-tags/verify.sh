@@ -148,16 +148,16 @@ assert_tags() { # expected {key: value} of every resource
     [ "${actual}" = "$(jq -cS . <<<"$1")" ] || fail "${pair%% *}: expected tags $1, got ${actual}"
   done
 }
-assert_mixed() { # logical id: its other property and its tag both changed
+assert_held() { # logical id, its other property, its Probe tag
   local read
   case "$1" in
     Environment) read="$(model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -c '[.Description, .Tags]')" ;;
     Endpoint) read="$(model "${ENDPOINT_TYPE}" "${ENDPOINT}" | jq -c '[.Contact, .Tags]')" ;;
     *) fail "no mixed phase for $1" ;;
   esac
-  jq -e --arg probe "mixed-$1" '(.[0] == "changed" or .[0] == "NOT_REQUIRED")
+  jq -e --arg other "$2" --arg probe "$3" '.[0] == $other
     and any(.[1][]?; .Key == "Probe" and .Value == $probe)' <<<"${read}" >/dev/null ||
-    fail "the mixed update of $1 succeeded but AWS holds ${read}"
+    fail "$1: expected $2 and the tag $3, AWS holds ${read}"
 }
 
 provider_updated_at() { model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -er '.UpdatedAt'; }
@@ -199,19 +199,29 @@ echo "==> Another change beside the tags is refused or applied as a whole, and t
 PREFIX="$(model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -er '.DomainPrefix')"
 echo "Generated DomainPrefix: ${PREFIX} (a refusal is expected when it starts with a digit)"
 for id in Environment Endpoint; do
+  case "${id}" in
+    Environment) TYPE="${ENVIRONMENT_TYPE}" CAUSE='#/DomainPrefix' OLD=probe NEW=changed ;;
+    Endpoint) TYPE="${ENDPOINT_TYPE}" CAUSE='required key [CertificateAuthority] not found' OLD=REQUIRED NEW=NOT_REQUIRED ;;
+  esac
   if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback 2>&1)"; then
-    echo "NOTICE: Cloud Control applied the mixed update of ${id}"
-    assert_mixed "${id}"
+    echo "NOTICE: Cloud Control applied the mixed update of ${id}; for Endpoint, review neverUpdates in service-tag-types.ts"
+    assert_held "${id}" "${NEW}" "mixed-${id}"
     CDKD_TEST_UPDATE=after deploy
-    assert_tags "${AFTER}"
-    continue
+  else
+    echo "Cloud Control refused the mixed update of ${id}"
+    out="$(plain <<<"${out}")"
+    for text in "${CAUSE}" "Cloud Control refuses every update of this ${TYPE}," \
+      'cdkd can change its Tags, in an update that changes nothing else'; do
+      grep -qF "${text}" <<<"${out}" || fail "the refusal of ${id} does not say '${text}': ${out}"
+    done
+    # The error tells users that such a prefix is the way to an environment that updates.
+    if [ "${id}" = Environment ]; then
+      case "${PREFIX}" in [0-9]*) ;; *) fail "refused with the prefix ${PREFIX}" ;; esac
+    fi
+    state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"
   fi
-  echo "Cloud Control refused the mixed update of ${id}"
-  out="$(plain <<<"${out}")"
-  grep -qF 'cdkd can change its Tags, in an update that changes nothing else' <<<"${out}" ||
-    fail "the refusal does not say what can be changed: ${out}"
-  state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"
-  # Without a rollback, a tag changed before the refusal would still show.
+  # Without a rollback, a change applied before a refusal would still show.
+  assert_held "${id}" "${OLD}" after
   assert_tags "${AFTER}"
 done
 
