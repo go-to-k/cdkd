@@ -8,7 +8,7 @@ import { carryRedactionMarks } from './secret-redaction/pairs.js';
 
 /** A stack of any region may write onto a resource of these services. */
 export const isGlobalType = (resourceType: string): boolean =>
-  /^AWS::(IAM|Route53)::/.test(resourceType);
+  resourceType.startsWith('AWS::IAM::') || resourceType.startsWith('AWS::Route53::');
 
 type Siblings = ReturnType<typeof redactedSiblingsAmong>;
 
