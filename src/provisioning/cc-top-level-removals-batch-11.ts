@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-11 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_14, RESET_14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13, refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -69,6 +70,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   [
     'AWS::AutoScaling::AutoScalingGroup',
     {
+      AvailabilityZoneIds: KEPT_14,
+      AvailabilityZones: KEPT_14,
+      NotificationConfiguration: RESET_14,
+      ServiceLinkedRoleARN: KEPT_14,
       AvailabilityZoneDistribution: RESET_11,
       AvailabilityZoneImpairmentPolicy: RESET_11,
       CapacityRebalance: KEPT_11,
@@ -101,6 +106,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   [
     'AWS::CloudTrail::Trail',
     {
+      AggregationConfigurations: RESET_14,
       AdvancedEventSelectors: RESET_11,
       CloudWatchLogsLogGroupArn: refusedViaCc11(
         'CloudTrail needs a log group and a role ARN together ("You must specify a log group and a role ARN")',
@@ -197,6 +203,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   [
     'AWS::DataSync::Task',
     {
+      CloudWatchLogGroupArn: KEPT_14,
       Excludes: RESET_11,
       Includes: RESET_11,
       ManifestConfig: KEPT_11,
@@ -313,7 +320,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   ],
   ['AWS::EC2::IPAMPrefixListResolver', { Description: RESET_11, Rules: KEPT_11, Tags: RESET_11 }],
   ['AWS::EC2::IPAMPrefixListResolverTarget', { Tags: RESET_11 }],
-  ['AWS::EC2::IPAMResourceDiscovery', { Description: KEPT_11, Tags: RESET_11 }],
+  [
+    'AWS::EC2::IPAMResourceDiscovery',
+    { OperatingRegions: RESET_14, Description: KEPT_11, Tags: RESET_11 },
+  ],
   ['AWS::EC2::IPAMResourceDiscoveryAssociation', { Tags: RESET_11 }],
   [
     'AWS::EC2::IPAMScope',

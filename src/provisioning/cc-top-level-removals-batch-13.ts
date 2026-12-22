@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_13 = { measuredOn: '2026-12-21', evidence: '#8040' } as const;
@@ -147,6 +148,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::BedrockAgentCore::Harness',
     {
+      Hooks: KEPT_14,
+      Skills: KEPT_14,
       AllowedTools: KEPT_13,
       AuthorizerConfiguration: RESET_13,
       Environment: kept8797(
@@ -168,6 +171,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::BedrockAgentCore::Runtime',
     {
+      FilesystemConfigurations: RESET_14,
+      HooksConfiguration: RESET_14,
+      ResourceConfigurations: RESET_14,
       AuthorizerConfiguration: RESET_13,
       Description: RESET_13,
       EnvironmentVariables: RESET_13,
@@ -193,6 +199,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::Connect::EvaluationForm',
     {
+      AutoEvaluationConfiguration: RESET_14,
+      ReviewConfiguration: RESET_14,
+      TargetConfiguration: RESET_14,
       Description: KEPT_13,
       Items: refused13('CloudFormation requires Items on update', 'keep Items in the template'),
       LanguageConfiguration: RESET_13,
@@ -252,7 +261,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   ['AWS::CustomerProfiles::EventStream', { Tags: RESET_13 }],
   [
     'AWS::CustomerProfiles::EventTrigger',
-    { Description: KEPT_13, EventTriggerLimits: KEPT_13, SegmentFilter: KEPT_13, Tags: RESET_13 },
+    {
+      IntentFilterDefinition: KEPT_14,
+      Description: KEPT_13,
+      EventTriggerLimits: KEPT_13,
+      SegmentFilter: KEPT_13,
+      Tags: RESET_13,
+    },
   ],
   ['AWS::DataZone::Domain', { Description: KEPT_13, DomainExecutionRole: KEPT_13, Tags: RESET_13 }],
   ['AWS::DataZone::DomainUnit', { Description: RESET_13 }],
@@ -260,6 +275,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::DataZone::ProjectProfile',
     {
+      EnvironmentConfigurations: KEPT_14,
       AllowCustomProjectResourceTags: KEPT_13,
       Description: KEPT_13,
       ProjectResourceTags: KEPT_13,
@@ -416,6 +432,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::Lightsail::Database',
     {
+      BackupRetention: KEPT_14,
       CaCertificateIdentifier: KEPT_13,
       PreferredBackupWindow: KEPT_13,
       PreferredMaintenanceWindow: KEPT_13,
@@ -470,6 +487,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::MediaConnect::FlowSource',
     {
+      RtmpPushSettings: KEPT_14,
+      VpcInterfaceName: KEPT_14,
       Decryption: RESET_13,
       IngestPort: KEPT_13,
       MaxBitrate: KEPT_13,
@@ -503,13 +522,28 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
       ),
     },
   ],
-  ['AWS::MediaLive::Node', { Name: KEPT_13, Role: KEPT_13, Tags: RESET_13 }],
+  [
+    'AWS::MediaLive::Node',
+    { SdiSourceMappings: KEPT_14, Name: KEPT_13, Role: KEPT_13, Tags: RESET_13 },
+  ],
   ['AWS::MediaLive::SignalMap', { Description: KEPT_13 }],
   ['AWS::MediaTailor::PrefetchSchedule', { Tags: RESET_13 }],
   ['AWS::MediaTailor::Program', { AdBreaks: KEPT_13, AudienceMedia: RESET_13 }],
   [
     'AWS::NetworkFirewall::Firewall',
     {
+      AvailabilityZoneChangeProtection: RESET_14,
+      AvailabilityZoneMappings: refused14(
+        'a transit gateway-attached firewall needs its Availability Zones',
+        'keep AvailabilityZoneMappings in the template',
+        { onlyWhileDeclared: ['TransitGatewayId'] }
+      ),
+      SubnetMappings: refused14(
+        'a VPC firewall needs at least one subnet mapping',
+        'keep SubnetMappings in the template',
+        { onlyWhileDeclared: ['VpcId'] }
+      ),
+      TransitGatewayId: KEPT_14,
       DeleteProtection: RESET_13,
       Description: RESET_13,
       EnabledAnalysisTypes: RESET_13,
@@ -540,6 +574,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::QBusiness::DataSource',
     {
+      VpcConfiguration: RESET_14,
       Description: KEPT_13,
       DocumentEnrichmentConfiguration: KEPT_13,
       MediaExtractionConfiguration: KEPT_13,
@@ -564,6 +599,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::QBusiness::WebExperience',
     {
+      CustomizationConfiguration: KEPT_14,
       BrowserExtensionConfiguration: KEPT_13,
       IdentityProviderConfiguration: KEPT_13,
       Origins: KEPT_13,
@@ -578,6 +614,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::Redshift::Cluster',
     {
+      AvailabilityZone: KEPT_14,
+      ElasticIp: KEPT_14,
+      KmsKeyId: KEPT_14,
+      LoggingProperties: RESET_14,
+      MaintenanceTrackName: RESET_14,
+      MasterPasswordSecretKmsKeyId: RESET_14,
+      MultiAZ: KEPT_14,
+      NamespaceResourcePolicy: KEPT_14,
+      NumberOfNodes: KEPT_14,
+      PubliclyAccessible: KEPT_14,
+      VpcSecurityGroupIds: KEPT_14,
       AllowVersionUpgrade: KEPT_13,
       AutomatedSnapshotRetentionPeriod: KEPT_13,
       EnhancedVpcRouting: KEPT_13,
@@ -608,6 +655,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::RolesAnywhere::TrustAnchor',
     {
+      Enabled: KEPT_14,
       AliasName: RESET_13,
       CrlDpRevocationEnabled: KEPT_13,
       NotificationSettings: KEPT_13,
@@ -641,6 +689,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::Route53Resolver::ResolverEndpoint',
     {
+      Dns64Enabled: KEPT_14,
+      Ipv6InternetAccessEnabled: KEPT_14,
+      ResolverEndpointType: KEPT_14,
       Name: KEPT_13,
       Protocols: KEPT_13,
       RniEnhancedMetricsEnabled: KEPT_13,
@@ -737,6 +788,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::StorageGateway::NFSFileShare',
     {
+      AuditDestinationARN: RESET_14,
       CacheAttributes: KEPT_13,
       ClientList: KEPT_13,
       DefaultStorageClass: RESET_13,
@@ -755,6 +807,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::StorageGateway::SMBFileShare',
     {
+      AuditDestinationARN: RESET_14,
       AccessBasedEnumeration: RESET_13,
       CacheAttributes: KEPT_13,
       CaseSensitivity: RESET_13,
